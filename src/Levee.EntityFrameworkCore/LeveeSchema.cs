@@ -130,7 +130,7 @@ public static class LeveeSchema
               attempts integer,
               ended_at timestamptz
             );
-            -- The connection a send was authenticated with, as the app names it (0.0.1-alpha.6.1).
+            -- By its definition alone, so no send from before is rewritten: each keeps a null connection.
             alter table {schema}.{BilledSendTable} add column if not exists connection text;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
@@ -186,12 +186,19 @@ public static class LeveeSchema
                   where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
                 return found;
               end $$;
+            -- alpha.6's writer, kept as one that names no connection: an instance of alpha.6 still running as the owner upgrades
+            -- (a rolling deploy) records its sends, and one that restarts finds the writer its start check asks for.
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+              returns uuid language sql
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null) $$;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
@@ -703,6 +710,11 @@ public static class LeveeSchema
               end if;
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
               end if;
               execute $ddl$create or replace function {schema}.levee_runtime() returns text language sql immutable as $body$ select '{role}' $body$$ddl$;

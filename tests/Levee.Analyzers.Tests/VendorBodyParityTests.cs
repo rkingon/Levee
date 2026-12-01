@@ -66,6 +66,12 @@ public sealed class VendorBodyParityTests
     [InlineData("public sealed record Form(System.Text.Json.JsonElement Raw);", true)]
     [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] public int Count { get; init; } }", true)]
     [InlineData("public abstract record Base(System.Collections.Generic.List<string> Tags); public sealed record Form(string Id) : Base([]);", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string[]? Tags { get; init; } }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Always)] public string[] Kept { get; init; } = []; }", false)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] private string[] _scopes = []; }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] public string[] Scopes = []; }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] internal int Count { get; init; } }", false)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] internal string[] Hidden { get; init; } = []; }", true)]
     public async Task The_build_and_the_client_agree_on_a_vendors_form(string types, bool refused)
     {
         var name = $"Forms{types.GetHashCode(StringComparison.Ordinal):x8}";

@@ -6,42 +6,41 @@ What a consumer's migration onto alpha.6 had to write by hand, each a decision i
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
-by its definition alone, so every send from before keeps it null, and replaces `levee_billed_send_begin` with the writer
-that keeps it. Until it's run, a Host that registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its
-message naming the upgrade and the grants. `catalog.json` now carries each member's `description` (its own
-`[Description]`, or its vocabulary's term): a catalog published before lists each as a change `levee diff` doesn't
-break on, recorded with `dotnet levee catalog --write`.
+by its definition alone, so every send from before keeps it null, and a seven-argument `levee_billed_send_begin` that
+keeps it; alpha.6's six-argument writer stays, granted, forwarding no connection, so an instance of alpha.6 still running
+through a rolling deploy records its sends and passes its start check. Until it's run, a Host of this release that
+registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its message naming the upgrade and the grants.
+`catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
+`levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
+refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below).
 
 ### Levee
 - `WorkScope.Partition` and `WorkScope.Subscope` read a scope key of two parts, `partition:subscope` (a tenant and its
-  mode), split at the first `WorkScope.PartitionSeparator` (`:`) as the database's partition policy splits it;
+  mode), split at the first `:` as the database's partition policy splits it;
   `WorkScope.Partitioned(partition, subscope)` makes one, refusing a partition that holds the separator. An app reads
   its scope's parts from these, never by parsing the key.
-- `[assembly: Vocabulary(typeof(Terms))]` names a Contracts assembly's data dictionary: a static class whose
-  `const string` fields are wire names, each with its `[Description]`. A member with no `[Description]` of its own is
-  described by its wire name's term in every schema a projection shows (MCP's tools, `/ops`).
-- `BilledSend.Connection`: the connection a billed send was made with, as its request named it; null for the provider's
-  own credentials.
+- `BilledSend.Connection`: the connection a billed send was made with, as its `ProviderCredential` named it; null for
+  the provider's own credentials.
 
 ### Levee.Http
 - `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
   endpoint's. Each member of the vendor's record is a field, named as the provider's wire names it and written as one
   value, a null one left out; a member that isn't one value is refused before anything is sent, as LEVEE023 refuses it
   at the build. Never logged, traced or recorded, as no body is.
-- `ProviderRequest.WithConnection(id)`: the connection a request is authenticated with (a tenant's own credential, the
-  platform's), by the app's id for it. A billed send's record keeps it, and the call's span tags it
-  `levee.provider.connection`. One named by a value the request also sends (a header, a scheme's token, its query, its
-  key, a form's field) is refused before anything is recorded or sent.
 - `ProviderCredential` and `ProviderRequest.WithCredential(credential)`: a credential chosen per call (a tenant's own
   key), made at the adapter's edge as `Bearer(connection, token)`, `Header(connection, name, value)` or
   `Query(connection, name, value)`. Sent where the vendor reads it, on every attempt, and nowhere else; it prints as its
-  connection alone, and a billed send's record names the connection. A header set by hand where it goes, or a second
-  connection on the request, is refused before anything is sent.
+  connection alone. A billed send's record keeps the connection, and the call's span tags it
+  `levee.provider.connection`. The last handler before the wire holds the credential as it was taken: a handler of the
+  provider's that rewrites it (its own authentication, on any attempt) is refused there, since the vendor would
+  authenticate another connection than the record names. A credential named by itself is refused where it's made; a
+  header set by hand where it goes, or a second credential on one request, before anything is sent.
 
 ### Levee.Oxbow
-- Oxbow's spans keep their status's code alone as each stops: the exception message Oxbow wrote there for an errored job
-  or a failed enqueue (an operation's refusal, a constraint quoting a value) no longer reaches an exporter, by a listener
-  made as `AddLeveeOxbow` registers Oxbow, before any exporter.
+- A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
+  trace alone, never its message, which Oxbow writes into its span's status while the span runs. An exception of Oxbow's
+  own has its message taken off the status as the span stops, by a listener made as `AddLeveeOxbow` registers Oxbow,
+  before any exporter it builds (open where an exporter's listener was made first).
 
 ### Levee.EntityFrameworkCore
 - `EnableScopePartitionIsolation(table, column)` (`LeveeSchema.PartitionIsolation`): a table every subscope of one
@@ -51,18 +50,21 @@ break on, recorded with `dotnet levee catalog --write`.
   where they are to what the grants accept (no superuser, `bypassrls`, `createrole`, `createdb` or `replication`),
   refusing the owner itself; PUBLIC's `create` on `public` and `temporary` on the database revoked. `dotnet levee dev`
   and `Levee.Testing` make their roles by it. Passwords stay the Tool's.
-- `levee_billed_send` keeps each send's `connection`, written by the new `levee_billed_send_begin`.
+- `levee_billed_send` keeps each send's `connection`, written by a seven-argument `levee_billed_send_begin`; alpha.6's
+  six-argument one forwards no connection, and is granted beside it.
 
 ### Levee.Analyzers
-- LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each of its members to one value: text, a
-  number, a boolean, an enum, a `Guid` or a date (`VendorBodies.FormValue`, shared with the client's check).
-- LEVEE023 refuses `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) made in an action's
-  read: what the read is handed came after Levee answered what's transient, so a vendor's refusal is `Validation` or
+- LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
+  text, a number, a boolean, an enum, a `Guid` or a date (`VendorBodies.FormValue`, shared with the client's check). The
+  members are the wire's: a public property, any property or field marked `[JsonInclude]`, and one `[JsonIgnore]` skips
+  only when it says always.
+- LEVEE023 refuses `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) made in a read,
+  whatever takes the `ProviderReply` (the lambda handed to `SendAsync`, one kept in a local, a method or local function
+  handed as a method group): what the read is handed came after Levee answered what's transient, so a vendor's refusal is `Validation` or
   `reply.Unexpected(...)`, and only a wait the vendor names is `Unavailable`, with it. An adapter that answered a key
   refused, or input the vendor can't serve, as `Unavailable` no longer builds: its callers retried the same refusal, and
   a billed action was billed for each.
-- The generator writes each contract member's `description` into the build's contract: its own `[Description]`, or its
-  wire name's term in its assembly's vocabulary.
+- The generator writes each contract member's own `[Description]` into the build's contract, as its `description`.
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
@@ -91,19 +93,20 @@ break on, recorded with `dotnet levee catalog --write`.
 
 ### Decisions
 - Built: [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
-  [a billed send naming its connection](docs/decisions/billed-send-names-its-connection.md),
   [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
-  [a scope read in parts](docs/decisions/scope-read-in-parts.md),
-  [a vocabulary's descriptions in the catalog and schemas](docs/decisions/vocabulary-describes-contract-members.md),
   [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
-  [a credential chosen per call](docs/decisions/per-call-credentials.md),
+  [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
   [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md).
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md);
-  [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`.
-- Open: [a list's items shown taking null](docs/decisions/catalog-list-items-take-null.md), what the wire accepts today.
+  [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`;
+  [a scope's parts as the app's own types](docs/decisions/scope-read-in-parts.md);
+  [descriptions from a data dictionary](docs/decisions/vocabulary-describes-contract-members.md), each member's
+  `[Description]` naming its term.
+- Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
+  what the wire accepts today.
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
   the connection string's.
 

@@ -90,7 +90,7 @@ internal sealed class MeterApi(ProviderClient<MeterApi> meter)
     public Task<Result<MeterReading>> ReadAsync(string point, CancellationToken ct, string? connection = null) =>
         meter.SendAsync<MeterReading>(connection is null
             ? ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}")
-            : ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithConnection(connection), ct);
+            : ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(ProviderCredential.Header(connection, "X-Meter-Key", $"key-of-{connection}")), ct);
 
     [ProviderAction("echo", Acts.Reads)]
     public Task<Result<MeterReading>> EchoAsync(string point, CancellationToken ct) =>
@@ -940,5 +940,25 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await owner.OpenAsync(ct);
         await using var recorded = new NpgsqlCommand("select count(*) from levee_billed_send where outcome = 'answered' and connection = 'conn-1'", owner);
         Assert.Equal(1L, await recorded.ExecuteScalarAsync(ct));
+
+        // An instance of alpha.6 still running through the upgrade: its start check finds its writer granted, and records by it.
+        await using var alpha6 = new NpgsqlConnection(app);
+        await alpha6.OpenAsync(ct);
+        await using var tx = await alpha6.BeginTransactionAsync(ct);
+        await using (var scoped = new NpgsqlCommand("select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true)", alpha6, tx))
+        {
+            await scoped.ExecuteNonQueryAsync(ct);
+        }
+        await using (var granted = new NpgsqlCommand("select has_function_privilege(to_regprocedure('public.levee_billed_send_begin(uuid, text, text, text, text, text)'), 'execute')", alpha6, tx))
+        {
+            Assert.Equal(true, await granted.ExecuteScalarAsync(ct));
+        }
+        await using (var begin = new NpgsqlCommand("select public.levee_billed_send_begin('0190a1b2-0000-7000-8000-000000000006', 'acme', 'ada', 'probe.meter_read', 'meter', 'reading')", alpha6, tx))
+        {
+            await begin.ExecuteScalarAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        await using var kept = new NpgsqlCommand("select coalesce(connection, 'none') from levee_billed_send where id = '0190a1b2-0000-7000-8000-000000000006'", owner);
+        Assert.Equal("none", await kept.ExecuteScalarAsync(ct));
     }
 }

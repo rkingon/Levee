@@ -116,7 +116,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   the table qualified (`EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`). `db isolate` and
   `db share` qualify it for you.
 - **A scope's partition.** A key may have two parts, `partition:subscope` (a tenant and its mode, `acme:live`), made by
-  `WorkScope.Partitioned(partition, subscope)` and read back typed as `context.Scope.Partition` and `Subscope`, never
+  `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never
   parsed by hand. A table isolated by partition (`EnableScopePartitionIsolation`, `PartitionIsolation`) is shared by
   every subscope of the partition its column names: an operation in `acme:live` and one in `acme:test` read and write
   the same rows, and `globex:live` reaches none. Its policy is Levee's, so the grants and the Host's start hold it as

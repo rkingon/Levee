@@ -63,7 +63,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c, client)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
@@ -159,62 +159,88 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         else if (method.Name == "PostForm" && body is INamedTypeSymbol form && NotForm(form) is { } member)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
-                member.Type.ToDisplayString()));
+                (member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type).ToDisplayString()));
         }
     }
 
     /// <summary>
-    /// <c>Error.Unavailable(code, message)</c>, or <c>Error.Of(ErrorKind.Unavailable, ...)</c>, made in the read an action
-    /// hands <c>SendAsync</c>: Levee answers what's transient before the read runs, so what the read is handed is the
-    /// vendor's answer, the same next time. A wait the vendor names (the overload with one) is the vendor's word, and held.
+    /// <c>Error.Unavailable(code, message)</c>, or <c>Error.Of(ErrorKind.Unavailable, ...)</c>, made in a read: whatever takes a
+    /// <c>ProviderReply</c> (the lambda an action hands <c>SendAsync</c>, one kept in a local, a method or local function
+    /// handed as a method group, a helper it calls with the reply). Levee answers what's transient before the read runs, so
+    /// what it's handed is the vendor's answer, the same next time. A wait the vendor names (the overload with one) is held.
     /// </summary>
-    private static void OnReadTransient(OperationAnalysisContext context, INamedTypeSymbol client)
+    private static void OnReadTransient(OperationAnalysisContext context)
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
         if (method.ContainingType.ToDisplayString() != "Levee.Error"
             || !(method.Name == "Unavailable" && method.Parameters.Length == 2
-                || method.Name == "Of" && invocation.Arguments.FirstOrDefault()?.Value.ConstantValue is { HasValue: true, Value: 5 }))
+                || method.Name == "Of" && Unwrapped(invocation.Arguments.FirstOrDefault()?.Value) is IFieldReferenceOperation
+                    { Field: { Name: "Unavailable", ContainingType: var kind } } && kind.ToDisplayString() == "Levee.ErrorKind"))
         {
             return;
         }
-        for (var at = invocation.Parent; at is not null; at = at.Parent)
+        var reads = false;
+        for (var at = invocation.Parent; at is not null && !reads; at = at.Parent)
         {
-            if (at is IAnonymousFunctionOperation && Unwrapped(at.Parent) is var held
-                && (held is IDelegateCreationOperation { Parent: IArgumentOperation { Parameter.Name: "read", Parent: IInvocationOperation send } }
-                    && send.TargetMethod.Name == "SendAsync" && SymbolEqualityComparer.Default.Equals(send.TargetMethod.ContainingType.OriginalDefinition, client)))
+            reads = at switch
             {
-                var action = Caller(context.ContainingSymbol);
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(),
-                    $"{action?.ContainingType?.Name}.{action?.Name}"));
-                return;
-            }
+                IAnonymousFunctionOperation lambda => TakesReply(lambda.Symbol),
+                ILocalFunctionOperation local => TakesReply(local.Symbol),
+                _ => false,
+            };
+        }
+        if (reads || context.ContainingSymbol is IMethodSymbol containing && TakesReply(containing))
+        {
+            var action = Caller(context.ContainingSymbol);
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(),
+                $"{action?.ContainingType?.Name}.{action?.Name}"));
         }
     }
 
-    /// <summary>The first member the wire writes of <paramref name="form"/> that a form can't hold as one value (<see cref="VendorBodies.FormValue"/>), or null.</summary>
-    private static IPropertySymbol? NotForm(INamedTypeSymbol form)
+    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() == ProviderReply);
+
+    /// <summary>
+    /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
+    /// (<see cref="VendorBodies.FormValue"/>), or null. The wire writes a public property with a public getter, and any
+    /// property or field marked <c>[JsonInclude]</c>, unless <c>[JsonIgnore]</c> says always (one ignored only when null or
+    /// default is written otherwise); a base type's private members are its own.
+    /// </summary>
+    private static ISymbol? NotForm(INamedTypeSymbol form)
     {
         for (var at = form; at is not null; at = at.BaseType)
         {
-            foreach (var property in at.GetMembers().OfType<IPropertySymbol>())
+            foreach (var member in at.GetMembers())
             {
-                if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public || property.GetMethod is not { DeclaredAccessibility: Accessibility.Public }
-                    || property.GetAttributes().Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonIgnoreAttribute")))
+                var (type, written) = member switch
+                {
+                    IPropertySymbol { IsStatic: false, IsIndexer: false } p => (p.Type, p.DeclaredAccessibility == Accessibility.Public
+                        && p.GetMethod is { DeclaredAccessibility: Accessibility.Public } || Marked(p, "System.Text.Json.Serialization.JsonIncludeAttribute")),
+                    IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false } f => (f.Type, Marked(f, "System.Text.Json.Serialization.JsonIncludeAttribute")),
+                    _ => (null, false),
+                };
+                if (type is null || !written || IgnoredAlways(member) || (!SymbolEqualityComparer.Default.Equals(at, form) && member.DeclaredAccessibility == Accessibility.Private))
                 {
                     continue;
                 }
-                var value = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : property.Type;
-                var converted = property.GetAttributes().Concat(value.GetAttributes()).Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonConverterAttribute"));
+                var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+                var converted = member.GetAttributes().Concat(value.GetAttributes()).Any(a => Derives(a.AttributeClass, "System.Text.Json.Serialization.JsonConverterAttribute"));
                 var name = value.ContainingNamespace is { IsGlobalNamespace: false } ns ? $"{ns.ToDisplayString()}.{value.MetadataName}" : value.MetadataName;
                 if (!VendorBodies.FormValue(name, value.TypeKind == TypeKind.Enum, converted))
                 {
-                    return property;
+                    return member;
                 }
             }
         }
         return null;
     }
+
+    private static bool Marked(ISymbol member, string attribute) => member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attribute);
+
+    /// <summary><c>[JsonIgnore]</c> as written: always, unless its <c>Condition</c> names another (<c>JsonIgnoreCondition.Always</c> is 1).</summary>
+    private static bool IgnoredAlways(ISymbol member) =>
+        member.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonIgnoreAttribute") is { } ignore
+        && (ignore.NamedArguments.FirstOrDefault(n => n.Key == "Condition").Value.Value is not int condition || condition == 1);
 
     private static bool Derives(INamedTypeSymbol? type, string name)
     {

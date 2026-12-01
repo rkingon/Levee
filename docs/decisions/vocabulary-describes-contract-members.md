@@ -1,20 +1,16 @@
 ---
-status: built
+status: held
 release: 0.0.1-alpha.6.1
 from: a consumer
 ---
 
 # Field descriptions kept in a data dictionary, not on each member
 
-Built: `[assembly: Vocabulary(typeof(Terms))]` in a Contracts project names its data dictionary, a static class whose
-`const string` fields are wire names, each with its `[Description]`. A member with no `[Description]` of its own is
-described by its wire name's term: the generator writes it into `catalog.json` (each member's `description`, its own
-`[Description]` first), and `LeveeJson.Schema` into every schema a projection shows (MCP's tools, `/ops`). `levee diff`
-lists a description's change as never breaking.
+Held: a member's description is its own `[Description]`, which now reaches `catalog.json` (each member's
+`description`) as it reaches every schema a projection shows, and whose change `levee diff` lists as never breaking. An
+app that keeps a closed dictionary of fields describes each member by its term, `[property: Description(Terms.FirstName)]`
+over the dictionary's `const string`s, and holds its members to the dictionary with an analyzer of its own.
 
-**Why:** an app that holds its fields to a closed vocabulary keeps each description once, with the term, and forbids it
-on the member; its descriptions then reached neither the catalog nor an agent's tool schema. Whether fields come from a
-dictionary is the app's choice, so the hook is where the dictionary is named, read the same way by the build and at run
-time; Levee doesn't hold a member to being one of its terms. Member descriptions weren't in `catalog.json` at all, so
-they're there now whichever way they're written, and a description changes nothing on the wire, so its change strands
-no one.
+**Why:** whether fields come from a dictionary, and which, is the app's choice, and an attribute's constant already
+says the term once, where the build and the run time both read it alike. A hook that looked members up by wire name
+would be a second reading of descriptions, one from the source and one from metadata, kept in step by nothing.

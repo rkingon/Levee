@@ -39,8 +39,8 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
     // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
     // send's record names its connection.
     [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential connection, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(connection), ct);
+    public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
+        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
     // end-snippet
 }
 

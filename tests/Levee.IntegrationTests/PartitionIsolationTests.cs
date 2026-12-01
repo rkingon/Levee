@@ -31,12 +31,12 @@ internal sealed class TenantLinksDb(DbContextOptions<TenantLinksDb> options) : D
     }
 }
 
-/// <summary>A table isolated by the scope's partition, and the roles Levee makes, as the app's own role reaches them.</summary>
+/// <summary>A table isolated by the scope's partition, as the app's own role reaches it.</summary>
 public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>Once per database: a table every mode of a tenant shares, and one held to the exact scope beside it.</summary>
+    /// <summary>Once per database: a table every mode of a tenant shares.</summary>
     private async Task TablesAsync()
     {
         if (await postgres.CountAsync("select count(*) from pg_class where relname = 'tenant_links'") == 0)
@@ -44,8 +44,6 @@ public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFi
             await postgres.ExecuteAsync($"""
                 create table tenant_links (id uuid primary key, tenant text not null);
                 {LeveeSchema.PartitionIsolation("tenant_links", "tenant")}
-                create table mode_links (id uuid primary key, scope text not null);
-                {LeveeSchema.Isolation("mode_links", "scope")}
                 """);
         }
     }
@@ -89,11 +87,10 @@ public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFi
         var stray = await Assert.ThrowsAsync<PostgresException>(() =>
             AsAppAsync(WorkScope.Partitioned(other, "live"), $"insert into tenant_links values (gen_random_uuid(), '{tenant}')"));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, stray.SqlState);
-        var moved = await AsAppAsync(live, $"update tenant_links set tenant = '{other}' where tenant = '{tenant}'").ContinueWith(t => t.Exception?.InnerException);
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, Assert.IsType<PostgresException>(moved).SqlState);
+        var moved = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(live, $"update tenant_links set tenant = '{other}' where tenant = '{tenant}'"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, moved.SqlState);
     }
 
-    /// <summary>What the partition doesn't hold, the exact scope still does: a row of a tenant's live mode is no row of its test mode.</summary>
     [Fact]
     public async Task A_table_isolated_by_the_exact_scope_keeps_each_subscope_apart()
     {
@@ -134,36 +131,5 @@ public sealed class PartitionIsolationTests(PostgresFixture postgres) : IClassFi
             Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'tenant_links', $1)", privilege));
         }
         Assert.Equal("False", await postgres.TextAsync("select has_table_privilege('app', 'tenant_links', 'truncate')"));
-    }
-
-    [Fact]
-    public async Task Levees_roles_are_made_once_held_to_what_its_grants_accept_and_never_the_owner()
-    {
-        var (fresh, raised) = ($"r{Guid.CreateVersion7():N}"[..20], $"r{Guid.CreateVersion7():N}"[..20]);
-        await postgres.ExecuteAsync($"create role {raised} login createdb createrole bypassrls");
-
-        await postgres.ExecuteAsync(LeveeSchema.Roles(fresh, raised));
-        await postgres.ExecuteAsync(LeveeSchema.Roles(fresh, raised));
-
-        foreach (var role in new[] { fresh, raised })
-        {
-            Assert.Equal("t|f|f|f|f|f", await postgres.TextAsync(
-                "select concat_ws('|', rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication) from pg_roles where rolname = $1", role));
-        }
-        Assert.Equal("False", await postgres.TextAsync("select has_schema_privilege('public', 'public', 'create')"));
-        Assert.Equal("False", await postgres.TextAsync("select has_database_privilege('public', current_database(), 'temporary')"));
-        var owner = await postgres.TextAsync("select current_user");
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.Roles(owner)));
-        Assert.Contains("is the owner", refused.MessageText, StringComparison.Ordinal);
-        Assert.Equal("True", await postgres.TextAsync("select rolsuper from pg_roles where rolname = current_user"));
-        // Levee's grants accept what Roles made: run and rolled back, so the fixture's runtime role stays the one registered.
-        await using var connection = new NpgsqlConnection(postgres.Owner);
-        await connection.OpenAsync(Ct);
-        await using var tx = await connection.BeginTransactionAsync(Ct);
-        await using (var grants = new NpgsqlCommand(LeveeSchema.Grants(fresh), connection, tx))
-        {
-            await grants.ExecuteNonQueryAsync(Ct);
-        }
-        await tx.RollbackAsync(Ct);
     }
 }

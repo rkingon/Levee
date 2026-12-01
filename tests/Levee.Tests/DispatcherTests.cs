@@ -289,24 +289,3 @@ public sealed class DispatcherTests
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement;
 }
-
-public sealed class WorkScopeTests
-{
-    [Theory]
-    [InlineData("acme:live", "acme", "live")]
-    [InlineData("acme:test:eu", "acme", "test:eu")]
-    [InlineData("acme", "acme", null)]
-    [InlineData(null, null, null)]
-    public void A_keys_parts_are_read_as_the_database_splits_them(string? key, string? partition, string? subscope) =>
-        Assert.Equal((partition, subscope), (new WorkScope(key, ReadOnly: true).Partition, new WorkScope(key, ReadOnly: true).Subscope));
-
-    [Fact]
-    public void A_key_made_of_parts_reads_them_back_and_a_partition_holding_the_separator_is_refused()
-    {
-        var key = WorkScope.Partitioned("acme", "live");
-
-        Assert.Equal(("acme:live", "acme", "live"), (key, new WorkScope(key, ReadOnly: false).Partition, new WorkScope(key, ReadOnly: false).Subscope));
-        Assert.Throws<ArgumentException>(() => WorkScope.Partitioned("acme:eu", "live"));
-        Assert.Throws<ArgumentException>(() => WorkScope.Partitioned("acme", " "));
-    }
-}

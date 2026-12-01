@@ -121,21 +121,17 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("form.nested", Acts.Reads)]
     public Task<Result<Unit>> NestedFormAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.PostForm("forms", new NestedForm(["read"])), ct);
 
-    [ProviderAction("price.connected", Acts.Reads, Billed = true)]
-    public Task<Result<Quote>> ConnectedPriceAsync(string connection, string apiKey, CancellationToken ct) =>
-        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", $"Bearer {apiKey}").WithConnection(connection), ct);
-
     [ProviderAction("price.as", Acts.Reads, Billed = true)]
     public Task<Result<Quote>> PriceAsAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithCredential(credential), ct);
 
+    [ProviderAction("quote.as", Acts.Reads)]
+    public Task<Result<Quote>> QuoteAsAsync(ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("quotes/p").WithCredential(credential), ct);
+
     [ProviderAction("price.as_and_keyed", Acts.Reads)]
     public Task<Result<Quote>> PriceAsAndByHandAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", "Bearer mine").WithCredential(credential), ct);
-
-    [ProviderAction("token.connected", Acts.Reads, Billed = true)]
-    public Task<Result<Token>> ConnectedExchangeAsync(TokenForm form, string connection, CancellationToken ct) =>
-        vendor.SendAsync<Token>(ProviderRequest.PostForm("oauth/token", form).WithConnection(connection), ct);
 }
 
 /// <summary>An OAuth client-credentials token request, as RFC 6749 §4.4 sends it: a form.</summary>
@@ -531,6 +527,21 @@ internal sealed class Auth : DelegatingHandler
     }
 }
 
+/// <summary>The provider's own authentication, set only from the second attempt on: what a retry would send authenticated otherwise.</summary>
+internal sealed class AuthOnRetry : DelegatingHandler
+{
+    private int _attempts;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (Interlocked.Increment(ref _attempts) > 1)
+        {
+            request.Headers.Authorization = new("Bearer", "platform-key");
+        }
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
 /// <summary>Every log, its exception kept whole: a leak in an exception's message is a leak.</summary>
 internal sealed class Logs : ILoggerProvider
 {
@@ -569,6 +580,29 @@ public sealed class ProviderTests : IDisposable
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Every span of Levee's that stops while it's listening.</summary>
+    private sealed class Heard : IDisposable
+    {
+        private readonly ActivityListener _listener;
+
+        public Heard()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = s => s.Name == "Levee",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = Stopped.Enqueue,
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public ConcurrentQueue<Activity> Stopped { get; } = new();
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    private static Heard Spans() => new();
 
     /// <param name="ledger">Whether billed sends are recorded, as a test's recorder does unless <paramref name="more"/> registers another.</param>
     private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
@@ -993,21 +1027,14 @@ public sealed class ProviderTests : IDisposable
     [Fact]
     public async Task A_forms_secret_reaches_no_log_or_span()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var heard = Spans();
         _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.BadRequest, """{"error":"invalid_client"}""");
 
         await Vendor().ExchangeAsync(new TokenForm("client_credentials", "client-mark", "secret-mark"), Ct);
 
         Assert.Equal(2, _transport.Sent.Count);
         Assert.NotEmpty(_logs.Entries);
-        var call = Assert.Single(spans, s => s.DisplayName == "vendor token.exchange");
+        var call = Assert.Single(heard.Stopped, s => s.DisplayName == "vendor token.exchange");
         var told = _logs.Written.Concat(call.TagObjects.Select(t => $"{t.Key}={t.Value}"))
             .Concat(call.Events.SelectMany(e => e.Tags.Select(t => $"{t.Key}={t.Value}")));
         foreach (var mark in new[] { "secret-mark", "client-mark", "client_credentials" })
@@ -1017,39 +1044,9 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_billed_send_records_the_connection_its_request_names_and_its_span_says_it()
-    {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
-        var ledger = new Ledger(_transport);
-        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
-        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
-
-        await Charging(() => vendor.ConnectedPriceAsync("conn-acme", "key-1", Ct));
-        await Charging(() => vendor.PriceAsync("p", Ct));
-
-        Assert.Equal(["conn-acme", null], ledger.Started.Select(s => s.Send.Connection));
-        Assert.Equal("conn-acme", Assert.Single(spans, s => s.DisplayName == "vendor price.connected").GetTagItem("levee.provider.connection"));
-        Assert.Null(Assert.Single(spans, s => s.DisplayName == "vendor price").GetTagItem("levee.provider.connection"));
-    }
-
-    [Fact]
     public async Task A_credential_chosen_per_call_is_sent_on_every_attempt_names_its_connection_and_is_never_told()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var heard = Spans();
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""").Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
@@ -1062,38 +1059,47 @@ public sealed class ProviderTests : IDisposable
         Assert.Equal("https://vendor.test/v1/prices/p?api_key=query-mark", _transport.Sent.Last().Uri.AbsoluteUri);
         Assert.Equal(["conn-acme", "conn-platform"], ledger.Started.Select(s => s.Send.Connection));
         Assert.Equal("conn-acme's credential", tenants.ToString());
-        var told = _logs.Written.Concat(spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        Assert.Equal("conn-acme", heard.Stopped.First(s => s.DisplayName == "vendor price.as").GetTagItem("levee.provider.connection"));
+        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
         Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_credential_beside_one_set_by_hand_or_another_connection_is_refused_before_anything_is_sent()
+    public async Task A_credential_beside_one_set_by_hand_a_second_one_or_one_named_by_itself_is_refused_before_anything_is_sent()
     {
         var vendor = Vendor();
         var credential = ProviderCredential.Bearer("conn-acme", "token");
 
         var byHand = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PriceAsAndByHandAsync(credential, Ct));
-        var named = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.PriceAsAsync(ProviderCredential.Bearer("same", "same"), Ct)));
 
         Assert.Empty(_transport.Sent);
-        Assert.Contains("sets Authorization by hand and sends its credential there too", byHand.Message, StringComparison.Ordinal);
-        Assert.Contains("names its connection by a value it also sends", named.Message, StringComparison.Ordinal);
-        Assert.Throws<InvalidOperationException>(() => ProviderRequest.Get("a").WithCredential(credential).WithConnection("other"));
+        Assert.Contains("sets Authorization by hand and sends its per-call credential there too", byHand.Message, StringComparison.Ordinal);
+        Assert.Contains("A request was given conn-other's credential after conn-acme's",
+            Assert.Throws<InvalidOperationException>(() => ProviderRequest.Get("a").WithCredential(credential).WithCredential(ProviderCredential.Bearer("conn-other", "t"))).Message,
+            StringComparison.Ordinal);
+        Assert.All(new Func<ProviderCredential>[] { () => ProviderCredential.Bearer("same", "same"), () => ProviderCredential.Header("same", "X-Api-Key", "same") },
+            make => Assert.Contains("A credential's connection is named by the credential itself", Assert.Throws<InvalidOperationException>(make).Message, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The provider's own authentication handler, on the first attempt or only on a retry, never swaps a per-call credential
+    /// for its own: the vendor would authenticate another connection than the record names, so the attempt is refused at
+    /// the wire.
+    /// </summary>
     [Fact]
-    public async Task A_connection_named_by_a_credential_it_sends_is_refused_before_anything_is_recorded_or_sent()
+    public async Task A_handler_that_rewrites_a_per_call_credential_is_refused_at_the_wire_on_any_attempt()
     {
-        var ledger = new Ledger(_transport);
-        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
-
-        var header = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.ConnectedPriceAsync("key-1", "key-1", Ct)));
-        var form = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Charging(() => vendor.ConnectedExchangeAsync(new TokenForm("client_credentials", "id", "s3cret"), "s3cret", Ct)));
-
+        var every = Vendor(client: c => c.AddHttpMessageHandler(() => new Auth()));
+        var rewritten = await Assert.ThrowsAsync<InvalidOperationException>(() => every.QuoteAsAsync(ProviderCredential.Bearer("conn-acme", "tenant-key"), Ct));
         Assert.Empty(_transport.Sent);
-        Assert.Empty(ledger.Started);
-        Assert.All([header, form], e => Assert.Contains("names its connection by a value it also sends", e.Message, StringComparison.Ordinal));
+
+        _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var onRetry = Vendor(client: c => c.AddHttpMessageHandler(() => new AuthOnRetry()));
+        var retried = await Assert.ThrowsAsync<InvalidOperationException>(() => onRetry.QuoteAsAsync(ProviderCredential.Bearer("conn-acme", "tenant-key"), Ct));
+
+        Assert.Equal(["Bearer tenant-key"], _transport.Sent.Select(s => s.Auth));
+        Assert.All([rewritten, retried], e => Assert.Contains("vendor quote.as's per-call credential, in Authorization, was changed by a handler", e.Message, StringComparison.Ordinal));
+        Assert.All([rewritten, retried], e => Assert.DoesNotContain("tenant-key", e.Message, StringComparison.Ordinal));
     }
 
     [Fact]

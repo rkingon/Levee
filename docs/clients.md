@@ -151,33 +151,12 @@ object are refused. Every value a caller sends or reads is one the catalog lists
 
 ### Field descriptions
 
-A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record), or, where it
-has none, its wire name's term in the data dictionary its Contracts assembly names. An app that keeps one dictionary of
-fields, rather than describing each member where it's declared, names it once:
-
-<!-- snippet: vocabulary -->
-```csharp
-// The data dictionary: each field described once, by its wire name, wherever a contract carries it.
-[assembly: Vocabulary(typeof(Examples.Contracts.Terms))]
-
-namespace Examples.Contracts;
-
-public static class Terms
-{
-    [Description("The tenant's key, as its members sign in under it.")]
-    public const string Tenant = "tenant";
-
-    [Description("A note's text, as its writer wrote it.")]
-    public const string Text = "text";
-}
-```
-<!-- end-snippet -->
-
-The dictionary is a static class whose `const string` fields are wire names, each with its `[Description]`; one without
-describes nothing. Its descriptions reach `catalog.json` (each member's `description`), every schema MCP's tools and
-`/ops` show, and so whatever is generated from either. A description is what the contract says of a member, never what
-the wire carries, so `levee diff` lists its change as never breaking: it's recorded as any change is, and strands no one.
-Which fields the dictionary holds, and whether every member must be one of its terms, is the app's.
+A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record), in
+`catalog.json` (each member's `description`) and in every schema MCP's tools and `/ops` show. A description is what the
+contract says of a member, never what the wire carries, so `levee diff` lists its change as never breaking: it's
+recorded as any change is, and strands no one. An app that keeps one data dictionary of fields describes each member by
+its term, `[property: Description(Terms.FirstName)]` over the dictionary's `const string`s, and holds its members to the
+dictionary with an analyzer of its own ([why](decisions/vocabulary-describes-contract-members.md)).
 
 ### What strands whom
 
@@ -358,3 +337,5 @@ the app's decision, made in review. A public API's routes, versions and names ar
   `Projection` of the app's own.
 - [A shared refusal declared once](decisions/shared-refusal-declared-once.md): declared on each operation that returns
   it, the code shared as a constant.
+- [A data dictionary every member's description comes from](decisions/vocabulary-describes-contract-members.md): each
+  member's `[Description]` names its term; the dictionary and its analyzer are the app's.

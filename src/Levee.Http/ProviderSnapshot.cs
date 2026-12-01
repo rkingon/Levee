@@ -8,10 +8,10 @@ namespace Levee.Http;
 /// attempt to; and the origin it's held to.
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
-    ProviderBody? body, KeyValuePair<string, string>? sendId = null, string? connection = null)
+    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential)
 {
     /// <summary>The connection the request is authenticated with, as the app names it, or null for the provider's own.</summary>
-    public string? Connection => connection;
+    public string? Connection => credential?.Connection;
 
     /// <summary>A keyed action's header and the key it carries in it, or null for an action that sends none.</summary>
     public KeyValuePair<string, string>? Key => key;
@@ -35,6 +35,10 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         if (sendId is { } id)
         {
             message.Headers.Add(id.Key, id.Value);
+        }
+        if (credential is { Place: CredentialPlace.Header } header)
+        {
+            message.Headers.TryAddWithoutValidation(header.Name, header.Value);
         }
         return message;
     }
@@ -66,6 +70,22 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     public bool SendIdHeld(HttpRequestMessage request) =>
         sendId is not { } id
         || (request.Headers.TryGetValues(id.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, id.Value, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether <paramref name="request"/> carries the per-call credential as it was taken: its header's one value, or the
+    /// address it was resolved to, which holds it in the query. A handler that authenticates the provider's own way and
+    /// rewrites it would have the vendor authenticate another connection than the record names.
+    /// </summary>
+    public bool CredentialHeld(HttpRequestMessage request) => credential switch
+    {
+        null => true,
+        { Place: CredentialPlace.Header } header => request.Headers.TryGetValues(header.Name, out var sent) && sent.ToArray() is [var only]
+            && string.Equals(only, header.Value, StringComparison.Ordinal),
+        _ => string.Equals(request.RequestUri?.AbsoluteUri, target.AbsoluteUri, StringComparison.Ordinal),
+    };
+
+    /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
+    public string? CredentialName => credential?.Name;
 
     public string Origin => origin.GetLeftPart(UriPartial.Authority);
 

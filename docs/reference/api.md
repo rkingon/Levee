@@ -64,7 +64,7 @@ there to write it with.
 - `Action { get; init; } -> string!`: The action's name, as `[ProviderAction]` declares it.
 - `At { get; init; } -> System.DateTimeOffset`: When its record committed, just before it was sent.
 - `BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void`
-- `Connection { get; init; } -> string?`: The connection it was authenticated with, as the request named it (`WithConnection`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
+- `Connection { get; init; } -> string?`: The connection it was authenticated with, as its credential named it (`ProviderCredential`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
 - `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
@@ -656,20 +656,14 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
-**`Levee.VocabularyAttribute`**: On a Contracts assembly: the type that holds its data dictionary, a static class whose `const string` fields are wire names, each marked `DescriptionAttribute`. A member of one of the assembly's records with no `[Description]` of its own is described by the term its wire name is, in the published catalog and in every schema a projection shows (MCP's tools, `/ops`), so a field is described once, where the app's vocabulary is kept.
-
-- `Terms { get; } -> System.Type!`
-- `VocabularyAttribute(System.Type! terms) -> void`
-
 **`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`. A key may have two parts, `partition:subscope` (a tenant and its mode): a table isolated by partition (`EnableScopePartitionIsolation`) is shared by every subscope of one partition, and read here as `WorkScope.Partition` and `WorkScope.Subscope`, never parsed by hand.
 
 - `Key { get; init; } -> string?`: The scope row-level security holds the operation to; null when it's every scope's or none's.
-- `Partition { get; } -> string?`: The key's partition: what's before its first `WorkScope.PartitionSeparator`, or the whole key when it has none; null with no key.
-- `const PartitionSeparator = ':' -> char`: What divides a key's partition from its subscope: the first one in the key, as the database's policy splits it.
+- `Partition { get; } -> string?`: The key's partition: what's before its first `:`, or the whole key when it has none; null with no key.
 - `static Partitioned(string! partition, string! subscope) -> string!`: The key of `subscope` within `partition`, as an `IScopedPrincipal` or `IScopedOperation` names it: the one way a key is made of parts, so `WorkScope.Partition` reads back the partition.
 - `Platform { get; } -> bool`: Across every scope: an operator's, never what anyone may call.
 - `ReadOnly { get; init; } -> bool`: Whether its transaction is read-only, as its contract declares.
-- `Subscope { get; } -> string?`: What follows the key's first `WorkScope.PartitionSeparator`; null when the key has none.
+- `Subscope { get; } -> string?`: What follows the key's first `:`; null when the key has none.
 - `Unscoped { get; init; } -> bool`: In no one's scope: no tenant's rows, only what every scope shares (`OperationAttribute.Unscoped`).
 - `WorkScope(string? Key, bool ReadOnly) -> void`
 
@@ -837,7 +831,6 @@ there to write it with.
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
-- `Connection { get; } -> string!`: The app's id for the connection the credential is kept under, which a billed send's record names.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
 
@@ -865,8 +858,7 @@ there to write it with.
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
-- `WithConnection(string! connection) -> Levee.Http.ProviderRequest!`: The same request naming the connection it's authenticated with (a tenant's own credential, the platform's), by the app's id for it, never the credential: a billed send's record keeps it, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none was made with the provider's own credentials, those configured where it's registered.
-- `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, never logged, and its connection named on a billed send's record as `ProviderRequest.WithConnection` names one.
+- `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.

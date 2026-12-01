@@ -14,32 +14,35 @@ public sealed class ProviderRequest
     private readonly object? _body;
     private readonly Type? _bodyType;
     private readonly bool _form;
-    private readonly KeyValuePair<string, string>[] _query;
-    private readonly KeyValuePair<string, string>[] _headers;
-    private readonly string? _key;
-    private readonly string? _connection;
-    private readonly ProviderCredential? _credential;
+    private KeyValuePair<string, string>[] _query = [];
+    private KeyValuePair<string, string>[] _headers = [];
+    private string? _key;
+    private ProviderCredential? _credential;
 
-    private ProviderRequest(HttpMethod method, string path, object? body, Type? bodyType, bool form, KeyValuePair<string, string>[] query,
-        KeyValuePair<string, string>[] headers, string? key, string? connection, ProviderCredential? credential = null)
+    private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
         _method = method;
         _path = path;
         _body = body;
         _bodyType = bodyType;
         _form = form;
-        _query = query;
-        _headers = headers;
-        _key = key;
-        _connection = connection;
-        _credential = credential;
     }
 
-    public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path), null, null, false, [], [], null, null);
+    /// <summary>This request with what's named changed: a request is never changed in place, so one kept and sent twice is the same.</summary>
+    private ProviderRequest Copy(KeyValuePair<string, string>[]? query = null, KeyValuePair<string, string>[]? headers = null, string? key = null,
+        ProviderCredential? credential = null) => new(_method, _path, _body, _bodyType, _form)
+    {
+        _query = query ?? _query,
+        _headers = headers ?? _headers,
+        _key = key ?? _key,
+        _credential = credential ?? _credential,
+    };
 
-    public static ProviderRequest Delete(string path) => new(HttpMethod.Delete, Relative(path), null, null, false, [], [], null, null);
+    public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
 
-    public static ProviderRequest Post(string path) => new(HttpMethod.Post, Relative(path), null, null, false, [], [], null, null);
+    public static ProviderRequest Delete(string path) => new(HttpMethod.Delete, Relative(path));
+
+    public static ProviderRequest Post(string path) => new(HttpMethod.Post, Relative(path));
 
     /// <summary>
     /// A post whose body is a form (<c>application/x-www-form-urlencoded</c>), as an OAuth token endpoint takes one: one of
@@ -50,7 +53,7 @@ public sealed class ProviderRequest
         where TForm : notnull
     {
         ArgumentNullException.ThrowIfNull(form);
-        return new(HttpMethod.Post, Relative(path), form, typeof(TForm), true, [], [], null, null);
+        return new(HttpMethod.Post, Relative(path), form, typeof(TForm), form: true);
     }
 
     public static ProviderRequest Post<TBody>(string path, TBody body)
@@ -67,7 +70,7 @@ public sealed class ProviderRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
-        return new(_method, _path, _body, _bodyType, _form, [.. _query, new(name, value)], _headers, _key, _connection, _credential);
+        return Copy(query: [.. _query, new(name, value)]);
     }
 
     /// <summary>The same request with a header of the vendor's (a version, a request's id), never logged.</summary>
@@ -75,7 +78,7 @@ public sealed class ProviderRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(value);
-        return new(_method, _path, _body, _bodyType, _form, _query, [.. _headers, new(name, value)], _key, _connection, _credential);
+        return Copy(headers: [.. _headers, new(name, value)]);
     }
 
     /// <summary>
@@ -87,43 +90,28 @@ public sealed class ProviderRequest
     public ProviderRequest WithIdempotencyKey(string key)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        return new(_method, _path, _body, _bodyType, _form, _query, _headers, key, _connection, _credential);
-    }
-
-    /// <summary>
-    /// The same request naming the connection it's authenticated with (a tenant's own credential, the platform's), by the
-    /// app's id for it, never the credential: a billed send's record keeps it, so the vendor's invoice for each credential is
-    /// reconciled against the sends made with it. A request with none was made with the provider's own credentials, those
-    /// configured where it's registered.
-    /// </summary>
-    public ProviderRequest WithConnection(string connection)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connection);
-        return _credential is null
-            ? new(_method, _path, _body, _bodyType, _form, _query, _headers, _key, connection)
-            : throw new InvalidOperationException("The request's credential names its connection already: send it WithCredential alone.");
+        return Copy(key: key);
     }
 
     /// <summary>
     /// The same request authenticated by <paramref name="credential"/>, chosen for this call (a tenant's own, the platform's):
-    /// sent where the vendor reads it, never logged, and its connection named on a billed send's record as
-    /// <see cref="WithConnection"/> names one.
+    /// sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection
+    /// named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made
+    /// with it. A request with none is authenticated the provider's own way, configured where it's registered.
     /// </summary>
     public ProviderRequest WithCredential(ProviderCredential credential)
     {
         ArgumentNullException.ThrowIfNull(credential);
-        if (_connection is not null || _credential is not null)
-        {
-            throw new InvalidOperationException("A request is sent with one connection: name it WithCredential alone.");
-        }
-        return new(_method, _path, _body, _bodyType, _form, _query, _headers, _key, credential.Connection, credential);
+        return _credential is null
+            ? Copy(credential: credential)
+            : throw new InvalidOperationException(ProviderChecks.CredentialTwice.Format(credential.Connection, _credential.Connection));
     }
 
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
         where TBody : notnull
     {
         ArgumentNullException.ThrowIfNull(body);
-        return new(method, Relative(path), body, typeof(TBody), false, [], [], null, null);
+        return new(method, Relative(path), body, typeof(TBody));
     }
 
     private static string Relative(string path)
@@ -139,17 +127,16 @@ public sealed class ProviderRequest
     /// the address as resolved, not the path as written (a path becomes another host in ways no reading of the text
     /// foresees, <c>" //host"</c> trimmed and resolved, and the provider's credentials go wherever the request does); its
     /// body one of the vendor's records, written once, so every attempt sends the same bytes; its key where the action
-    /// repeats by one; and its connection, never a value it sends.
+    /// repeats by one; and its credential, apart, so the last handler before the wire holds it as it was taken.
     /// </summary>
     /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
     internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null)
     {
         KeyValuePair<string, string>[] queried = _credential is { Place: CredentialPlace.Query } inQuery ? [.. _query, new(inQuery.Name, inQuery.Value)] : _query;
-        KeyValuePair<string, string>[] headers = _credential is { Place: CredentialPlace.Header } inHeader ? [.. _headers, new(inHeader.Name, inHeader.Value)] : _headers;
         if (_credential is { } held && (_headers.Any(h => string.Equals(h.Key, held.Name, StringComparison.OrdinalIgnoreCase))
             || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == held.Name))))
         {
-            throw new InvalidOperationException($"{provider} {action.Name} sets {held.Name} by hand and sends its credential there too: send the credential alone.");
+            throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, held.Name));
         }
         var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
@@ -178,12 +165,10 @@ public sealed class ProviderRequest
                 sent = new(named, id.ToString());
             }
         }
-        var body = _body is null ? null : _form ? Form(_body, _bodyType!, wire) : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), Fields: null);
-        if (_connection is { } connection && Sends(connection, body))
-        {
-            throw new InvalidOperationException(ProviderChecks.ConnectionSent.Format(provider, action.Name));
-        }
-        return new(_method, target, baseAddress, headers, Keyed(action, provider), body, sent, _connection);
+        var body = _body is null ? null
+            : _form ? Form(_body, _bodyType!, wire)
+            : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), "application/json");
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential);
     }
 
     /// <summary>
@@ -203,7 +188,8 @@ public sealed class ProviderRequest
                 JsonValueKind.Number => member.Value.GetRawText(),
                 JsonValueKind.True => "true",
                 JsonValueKind.False => "false",
-                _ => throw new InvalidOperationException($"{type.Name}.{member.Name} is sent as a form's field, and the wire wrote it as {member.Value.ValueKind}: {VendorBodies.FormRefusal}."),
+                // HoldForm refused every member the wire writes as anything else, before this runs.
+                _ => throw new System.Diagnostics.UnreachableException($"{type.Name}.{member.Name} is a form's field the wire wrote as {member.Value.ValueKind}."),
             };
             if (value is not null)
             {
@@ -211,22 +197,10 @@ public sealed class ProviderRequest
             }
         }
         var encoded = string.Join('&', fields.Select(f => $"{Escaped(f.Key)}={Escaped(f.Value)}"));
-        return new(System.Text.Encoding.UTF8.GetBytes(encoded), fields);
+        return new(System.Text.Encoding.UTF8.GetBytes(encoded), "application/x-www-form-urlencoded");
     }
 
     private static string Escaped(string text) => Uri.EscapeDataString(text).Replace("%20", "+", StringComparison.Ordinal);
-
-    /// <summary>
-    /// Whether <paramref name="connection"/> is a value the request sends where a credential goes (a header, a scheme's
-    /// token, the query, a form's field): named by it, the record would keep the credential.
-    /// </summary>
-    private bool Sends(string connection, ProviderBody? body)
-    {
-        bool Is(string value) => string.Equals(value, connection, StringComparison.Ordinal)
-            || (value.LastIndexOf(' ') is var space and >= 0 && string.Equals(value[(space + 1)..], connection, StringComparison.Ordinal));
-        return _headers.Any(h => Is(h.Value)) || _query.Any(q => Is(q.Value)) || _key == connection || (_credential is { } credential && Is(credential.Value))
-            || body?.Fields?.Any(f => Is(f.Value)) == true;
-    }
 
     private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch
     {
@@ -239,8 +213,5 @@ public sealed class ProviderRequest
     };
 }
 
-/// <summary>A request's body as it's sent on every attempt: its bytes, and a form's fields, null for JSON.</summary>
-internal sealed record ProviderBody(byte[] Bytes, IReadOnlyList<KeyValuePair<string, string>>? Fields)
-{
-    public string MediaType => Fields is null ? "application/json" : "application/x-www-form-urlencoded";
-}
+/// <summary>A request's body as it's sent on every attempt: its bytes, and what they are.</summary>
+internal sealed record ProviderBody(byte[] Bytes, string MediaType);

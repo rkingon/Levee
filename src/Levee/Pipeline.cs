@@ -205,7 +205,7 @@ internal sealed record OwnedRelations(IReadOnlyList<string> Names,
 public sealed record WorkScope(string? Key, bool ReadOnly)
 {
     /// <summary>What divides a key's partition from its subscope: the first one in the key, as the database's policy splits it.</summary>
-    public const char PartitionSeparator = ':';
+    internal const char PartitionSeparator = ':';
 
     /// <summary>In no one's scope: no tenant's rows, only what every scope shares (<see cref="OperationAttribute.Unscoped"/>).</summary>
     public bool Unscoped { get; init; }
@@ -213,10 +213,10 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped;
 
-    /// <summary>The key's partition: what's before its first <see cref="PartitionSeparator"/>, or the whole key when it has none; null with no key.</summary>
+    /// <summary>The key's partition: what's before its first <c>:</c>, or the whole key when it has none; null with no key.</summary>
     public string? Partition => Key is null ? null : Key.IndexOf(PartitionSeparator, StringComparison.Ordinal) is var at and >= 0 ? Key[..at] : Key;
 
-    /// <summary>What follows the key's first <see cref="PartitionSeparator"/>; null when the key has none.</summary>
+    /// <summary>What follows the key's first <c>:</c>; null when the key has none.</summary>
     public string? Subscope => Key?.IndexOf(PartitionSeparator, StringComparison.Ordinal) is { } at and >= 0 ? Key[(at + 1)..] : null;
 
     /// <summary>

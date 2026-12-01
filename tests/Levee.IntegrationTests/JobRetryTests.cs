@@ -91,27 +91,37 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     /// <summary>
-    /// A job's failure is told by its kind and code, never its text: what a handler's error or an exception says (a value a
-    /// constraint quoted, a person's name) reaches no span Levee enlists, Oxbow's included, whatever exports them.
+    /// A job's failure is told by its code, never its text: what a handler's error says (a value a constraint quoted, a
+    /// person's name) reaches no span of Oxbow's, as even a listener made before Levee's reads it, the moment it stops.
     /// </summary>
     [Fact]
-    public async Task A_failed_jobs_text_reaches_no_span_of_Levees_or_Oxbows()
+    public async Task A_failed_jobs_text_reaches_no_span_of_Oxbows_even_for_a_listener_made_first()
     {
-        var spans = new ConcurrentQueue<System.Diagnostics.Activity>();
-        using var listener = new System.Diagnostics.ActivityListener
+        var told = new ConcurrentQueue<string>();
+        var errored = 0;
+        using var first = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = s => s.Name.StartsWith("Oxbow", StringComparison.Ordinal) || s.Name == LeveeTelemetry.ActivitySourceName,
             Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
+            // What an exporter reading as it's told copies: the span as it stops, before any later listener changes it.
+            ActivityStopped = s =>
+            {
+                if (s.Status == System.Diagnostics.ActivityStatusCode.Error && s.Source.Name.StartsWith("Oxbow", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref errored);
+                }
+                foreach (var text in new[] { s.StatusDescription ?? "" }.Concat(s.TagObjects.Select(t => $"{t.Value}")).Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}"))))
+                {
+                    told.Enqueue(text);
+                }
+            },
         };
-        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        System.Diagnostics.ActivitySource.AddActivityListener(first);
 
         await RunAsync(VendorWork.WriteThenWaitOnce, Guid.CreateVersion7());
         await RunAsync(VendorWork.RefusedForGood, Guid.CreateVersion7());
 
-        Assert.Contains(spans, s => s.Source.Name.StartsWith("Oxbow", StringComparison.Ordinal) && s.Status == System.Diagnostics.ActivityStatusCode.Error);
-        var told = spans.SelectMany(s => new[] { s.StatusDescription ?? "" }.Concat(s.TagObjects.Select(t => $"{t.Value}"))
-            .Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}"))));
+        Assert.True(errored > 0);
         foreach (var text in new[] { "Try again shortly.", "It never will." })
         {
             Assert.All(told, t => Assert.DoesNotContain(text, t, StringComparison.Ordinal));
@@ -219,6 +229,19 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.Equal(ErrorKind.Internal, checkedWrite.Error!.Kind);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", id.ToString()));
+    }
+
+    /// <summary>What Levee hands Oxbow of a failed job is the code and trace alone, so its text is never on Oxbow's span to take off.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_failed_jobs_ending_carries_its_code_and_trace_never_its_message(bool transient)
+    {
+        var error = (transient ? Error.Unavailable("probe.slow", "Ada's card 4242 was slow.") : Error.Conflict("probe.never", "Ada's card 4242 never will.")) with { Trace = "abc123" };
+
+        var ending = Run.Ending(error);
+
+        Assert.Equal($"{error.Code} (trace abc123)", ending.Message);
     }
 
     [Fact]

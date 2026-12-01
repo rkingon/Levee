@@ -292,16 +292,17 @@ connection's id, never the credential:
 // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
 // send's record names its connection.
 [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential connection, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(connection), ct);
+public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
+    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
 ```
 <!-- end-snippet -->
 
-A request authenticated the provider's own way names a connection with `WithConnection(id)` instead. `BilledSend.Connection` reads it back, so the invoice for each credential is reconciled against the sends made with it;
+`BilledSend.Connection` reads it back, so the invoice for each credential is reconciled against the sends made with it;
 a send with none was made with the provider's own credentials, those its registration configures. The span says it too,
-`levee.provider.connection`. A connection named by a value the request also sends (a header, a scheme's token, its query,
-its key, a form's field) is refused before anything is recorded or sent: that's the credential, which the record would
-keep ([run-time checks](reference/run-time-checks.md#vendor-calls)).
+`levee.provider.connection`. The last handler before the wire holds the credential as it was taken: a handler of the
+provider's that rewrites it (its own authentication) is refused there, on any attempt, since the vendor would
+authenticate another connection than the record names; and a credential whose connection is named by itself is refused
+where it's made ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
@@ -345,11 +346,8 @@ would tell the caller their input was wrong. A refusal's text for people isn't t
 
 ## Failures
 
-What an action's read is handed came after Levee answered what's transient itself, so it's the vendor's answer, and the
-same next time: a refusal of the caller's input is `Error.Validation`, a credential or an answer of the vendor's the
-platform didn't expect is `reply.Unexpected(...)` (never transient), and only a wait the vendor names is
-`Error.Unavailable(code, message, retryAfter)`. A read that answers `Unavailable` without one fails the build
-(LEVEE023): its caller's retries would send the same refusal again, and a billed action bill each.
+A read never answers `Unavailable` without the wait the vendor names: what it's handed came after Levee answered what's
+transient, so a refusal is `Error.Validation` or `reply.Unexpected(...)` ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
 
 | What happened | Code | Kind | Transient |
 |---|---|---|---|
@@ -433,16 +431,14 @@ internal static void AddAcmeAuth(IServiceCollection services, IConfiguration con
 ```
 <!-- end-snippet -->
 
-A token the vendor refuses (a 401) is answered, and the adapter exchanges it again and sends once more: two sends,
-each recorded as one, the first answered 401. A vendor that bills no unauthenticated request is reconciled by
-`BilledSend.Status`, as any send it doesn't bill is.
+The token is the adapter's to cache, and to exchange again when the vendor answers 401: the send after is a send of its
+own, and both are recorded ([why](decisions/oauth-refresh-is-two-sends.md)).
 
 Every member of a form is one value: text, a number, a boolean, an enum, a `Guid` or a date. A list, a record, or a
 member a converter writes has no field to be, and LEVEE023 refuses it, as the client does before a send
 ([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret (the client's)
 is a body, so it's held as an `Authorization` header is: no log, span or record of Levee's holds it
-([below](#logs-and-events)). The token is the adapter's to keep: cached until shortly before it expires, and exchanged
-again when the vendor refuses it.
+([below](#logs-and-events)).
 
 ## Logs and events
 
@@ -513,7 +509,7 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
   action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, or
   options out of bounds stop the app as it composes.
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
-  or another with one, a connection named by a credential it sends ([run-time checks](reference/run-time-checks.md#vendor-calls));
+  or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit. Each is thrown, or
   answered, before anything leaves.
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the

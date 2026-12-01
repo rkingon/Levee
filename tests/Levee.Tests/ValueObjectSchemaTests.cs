@@ -4,8 +4,6 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-[assembly: Levee.Vocabulary(typeof(Levee.Tests.Terms))]
-
 namespace Levee.Tests;
 
 [JsonConverter(typeof(ZipJson))]
@@ -18,8 +16,6 @@ public sealed class ZipJson : JsonConverter<Zip>
 
     public override void Write(Utf8JsonWriter writer, Zip value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
 }
-
-public sealed record NamedPerson(string GivenName, [property: Description("Their own words.")] string OwnWords, Zip Area);
 
 public sealed record FindHomes([property: Description("The area's five-digit zip.")] Zip Area, Zip? Near, string Text,
     [property: Description("Where they were born.")] Zip? Born = null, Plate? Plate = null);
@@ -35,28 +31,8 @@ public sealed class PlateJson : JsonConverter<Plate>
     public override void Write(Utf8JsonWriter writer, Plate value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
 }
 
-/// <summary>This assembly's data dictionary: each term a wire name, described once.</summary>
-public static class Terms
-{
-    [Description("Given name, e.g. 'Avery'.")]
-    public const string GivenName = "givenName";
-
-    [Description("Not this one: the member says its own.")]
-    public const string OwnWords = "ownWords";
-}
-
 public sealed class ValueObjectSchemaTests
 {
-    [Fact]
-    public void A_member_without_a_description_of_its_own_is_described_by_its_wire_names_term()
-    {
-        var properties = LeveeJson.Schema(typeof(NamedPerson))["properties"]!;
-
-        Assert.Equal("Given name, e.g. 'Avery'.", properties["givenName"]!["description"]!.GetValue<string>());
-        Assert.Equal("Their own words.", properties["ownWords"]!["description"]!.GetValue<string>());
-        Assert.Null(properties["area"]!["description"]);
-    }
-
     [Fact]
     public void A_value_object_is_shown_as_what_its_converter_writes_with_its_description()
     {

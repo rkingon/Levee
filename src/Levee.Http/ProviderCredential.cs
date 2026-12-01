@@ -12,6 +12,10 @@ public sealed class ProviderCredential
         ArgumentException.ThrowIfNullOrWhiteSpace(connection);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (string.Equals(connection, value, StringComparison.Ordinal) || value.EndsWith($" {connection}", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialIsConnection.Format());
+        }
         Connection = connection;
         Place = place;
         Name = name;
@@ -19,7 +23,7 @@ public sealed class ProviderCredential
     }
 
     /// <summary>The app's id for the connection the credential is kept under, which a billed send's record names.</summary>
-    public string Connection { get; }
+    internal string Connection { get; }
 
     internal CredentialPlace Place { get; }
 

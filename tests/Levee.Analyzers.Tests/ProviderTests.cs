@@ -262,10 +262,8 @@ public sealed class ProviderTests
     [InlineData("public sealed record Form(System.Collections.Generic.IReadOnlyList<string> Scopes);", "Form is sent as a vendor's form, and its member Scopes is System.Collections.Generic.IReadOnlyList<string>, which isn't one value")]
     [InlineData("public sealed record Inner(string Id); public sealed record Form(Inner Client);", "Form is sent as a vendor's form, and its member Client is Inner, which isn't one value")]
     [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] public object? Extra { get; init; } }", "Form is sent as a vendor's form, and its member Extra is object?, which isn't one value")]
-    [InlineData("public sealed record Form(string Id);", "ProviderRequest.PostForm takes string as a vendor's body")]
     public async Task A_vendors_form_is_a_record_whose_every_member_is_one_value(string types, string named)
     {
-        var form = named.Contains("takes string", StringComparison.Ordinal) ? "\"grant_type=x\"" : "form";
         var output = await Compile("Adapter", $$"""
             {{types}}
 
@@ -273,7 +271,7 @@ public sealed class ProviderTests
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("token", Acts.Reads)]
-                public Task<Result<Unit>> TokenAsync(Form form, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.PostForm("token", {{form}}), ct);
+                public Task<Result<Unit>> TokenAsync(Form form, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.PostForm("token", form), ct);
             }
             """);
 
@@ -303,6 +301,41 @@ public sealed class ProviderTests
         Assert.Contains(Raw(output), m => m.StartsWith("Other.QuoteAsync's read answers Error.Unavailable", StringComparison.Ordinal));
     }
 
+    /// <summary>A read is whatever takes the reply, however it's handed over: a lambda kept in a local, a method group, a helper.</summary>
+    [Theory]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct)
+        {
+            Func<ProviderReply, Result<Quote>> read = reply => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+            return other.SendAsync(ProviderRequest.Get("q"), read, ct);
+        }
+        """, "Other.QuoteAsync")]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct) => other.SendAsync(ProviderRequest.Get("q"), Read, ct);
+
+        private static Result<Quote> Read(ProviderReply reply) => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+        """, "Other.Read")]
+    [InlineData("""
+        public Task<Result<Quote>> QuoteAsync(CancellationToken ct)
+        {
+            Result<Quote> Read(ProviderReply reply) => reply.Status == HttpStatusCode.Forbidden ? Error.Unavailable("acme.refused", "Refused.") : reply.Read<Quote>();
+            return other.SendAsync(ProviderRequest.Get("q"), Read, ct);
+        }
+        """, "Other.QuoteAsync")]
+    public async Task A_read_handed_over_as_a_local_or_a_method_group_is_held_the_same(string action, string named)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("quote", Acts.Reads, Billed = true)]
+                {{action}}
+            }
+            """);
+
+        Assert.Contains(Raw(output), m => m.StartsWith($"{named}'s read answers Error.Unavailable", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_read_that_answers_the_wait_the_vendor_names_or_a_refusal_for_good_and_an_adapter_unavailable_outside_it_are_held()
     {
@@ -329,29 +362,6 @@ public sealed class ProviderTests
             """);
 
         Assert.DoesNotContain(Raw(output), m => m.Contains("'s read answers Error.Unavailable", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task A_vendors_form_of_text_numbers_flags_enums_ids_and_dates_is_held()
-    {
-        var output = await Compile("Adapter", """
-            public enum Grant { ClientCredentials }
-
-            public sealed record TokenForm(Grant GrantType, string ClientId, string ClientSecret, string? Scope, int? Ttl, bool Offline, Guid Nonce, DateOnly? Since, decimal Limit)
-            {
-                [System.Text.Json.Serialization.JsonIgnore]
-                public System.Collections.Generic.IReadOnlyList<string> Kept { get; init; } = [];
-            }
-
-            [Provider("other")]
-            public sealed class Other(ProviderClient<Other> other)
-            {
-                [ProviderAction("token", Acts.Reads)]
-                public Task<Result<Quote>> TokenAsync(TokenForm form, CancellationToken ct) => other.SendAsync<Quote>(ProviderRequest.PostForm("token", form), ct);
-            }
-            """);
-
-        Assert.Empty(output.Errors);
     }
 
     [Theory]

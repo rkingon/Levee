@@ -295,10 +295,28 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
-### Connection sent
+### Credential changed
 
 ```text wrap
-… … names its connection by a value it also sends (a header, its query, its key or a form's field): a connection is named by the app's id for it, which a billed send's record keeps, never by the credential. Fix: name it by the id the app keeps the credential under, WithConnection(<yourConnectionId>).
+… …'s per-call credential, in …, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves … as the request carries it, and adds it only where it's missing.
+```
+
+### Credential is connection
+
+```text wrap
+A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).
+```
+
+### Credential set by hand
+
+```text wrap
+… … sets … by hand and sends its per-call credential there too: the vendor would read one, and the record name the other's connection. Fix: take the … set by hand off; WithCredential(<yourCredential>) sends it.
+```
+
+### Credential twice
+
+```text wrap
+A request was given …'s credential after …'s: a request is authenticated by one connection, the one its billed send's record names. Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.
 ```
 
 ### Elsewhere

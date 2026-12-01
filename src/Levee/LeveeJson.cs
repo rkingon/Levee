@@ -368,10 +368,7 @@ public static class LeveeJson
                                     ? WireSchema(memberType, skipped, memberType != member.PropertyType || member.IsGetNullable)
                                     : null) is JsonObject filled)
                         {
-                            if ((member.AttributeProvider?.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true)
-                                is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } memberText }, ..]
-                                    ? memberText
-                                    : Vocabularies.Describe(member.DeclaringType, member.Name)) is { } describedBy)
+                            if (Described(member.AttributeProvider) is { } describedBy)
                             {
                                 filled["description"] = describedBy;
                             }
@@ -383,11 +380,7 @@ public static class LeveeJson
                         }
                     }
                 }
-                if (node is JsonObject described
-                    && ((context.PropertyInfo?.AttributeProvider ?? (context.PropertyInfo is null ? context.TypeInfo.Type : null))?
-                        .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true) is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } text }, ..]
-                        ? text
-                        : context.PropertyInfo is { } property ? Vocabularies.Describe(property.DeclaringType, property.Name) : null) is { } description)
+                if (node is JsonObject described && Described(context.PropertyInfo?.AttributeProvider ?? (context.PropertyInfo is null ? context.TypeInfo.Type : null)) is { } description)
                 {
                     described["description"] = description;
                 }
@@ -400,6 +393,12 @@ public static class LeveeJson
         };
         return (options ?? Options).GetJsonSchemaAsNode(type, exporter);
     }
+
+    /// <summary>A member's or a type's own <c>[Description]</c>: an empty one says nothing.</summary>
+    private static string? Described(System.Reflection.ICustomAttributeProvider? provider) =>
+        provider?.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true) is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } text }, ..]
+            ? text
+            : null;
 
     private static bool BuiltIn(JsonConverter converter) => converter.GetType().Assembly == typeof(JsonSerializer).Assembly;
 
