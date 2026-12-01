@@ -23,8 +23,8 @@ outbound grant; a Host that answers its own clients' client-credentials exchange
 Held: the token is a cache entry, never durable data: the client's credentials have another whenever one's needed, so a
 process's own cache is its store, and a restart or a second node costs one exchange. A vendor that rate-limits its token
 endpoint across nodes is what a shared cache, Levee.Caching's when it comes, would answer. A grant for each of the app's
-users, by their consent (an authorization code, a refresh token), is [open](oauth-authorization-code-and-refresh-token-grants.md),
-and a registration for it would be named for that grant, as this one is for its own. No rule: a token exchange is a form
+users, by their consent (an authorization code, a refresh token), is the adapter's ([declined](oauth-authorization-code-and-refresh-token-grants.md)),
+and the registration's name says which grant it makes. No rule: a token exchange is a form
 like any other, and a grant Levee doesn't make (a JWT assertion) is the adapter's to send.
 
 **Why:** every app with a server-to-server vendor wrote the same exchange and cache, and each way to write it wrong

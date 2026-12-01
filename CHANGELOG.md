@@ -79,7 +79,7 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   where the action is billed, the first tagged `levee.provider.token_refused`. A Host whose provider's registration makes
   no https base address doesn't start. A request carrying a credential of its own is refused before anything is sent; a handler that changes the token, at the wire. No token or client secret is in a log,
   a span or an exception, and `ClientCredentials` prints neither its secret nor its address's credentials. No refresh
-  tokens and no authorization-code or consent flow: those grants are [open](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md).
+  tokens and no authorization-code or consent flow: those grants are [declined](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md).
 - What leaves is held directly before the transport, past every handler of the provider's and any wrapper of its
   primary handler: its origin, by its address and by an explicit `Host` read raw, one value or none (a shared ingress
   routes by it), its key, its
@@ -206,8 +206,8 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `[Description]` naming its term.
 - Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
   what the wire accepts today.
-- Open: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
-  with what three reviews found a grant kept between nodes must hold.
+- Declined: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
+  the adapter's, with what three reviews found a grant kept between nodes must hold.
 - Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
   the connection string's.
 
