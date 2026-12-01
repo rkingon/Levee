@@ -8,11 +8,12 @@ using Levee.Web.Vite;
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c> at once, after one build of the solution,
-/// so no two watches build the same project together, and one install of the webs' packages, so no two hosts install the
-/// same workspace together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
-/// as its <see cref="PlatformSetting"/>; once all of them listen, it says where. Each web's host runs its own Vite on a port
-/// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
+/// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
+/// before it has built, so no two start by building the projects they share together. Each listens on the port <see cref="DevPorts"/>
+/// gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them listen, it says
+/// where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C stops them
+/// all, each with everything it started.
 /// </summary>
 internal static partial class Dev
 {
@@ -105,7 +106,13 @@ internal static partial class Dev
     /// </summary>
     internal static Dictionary<string, string> Variables(Func<string, string?> inherited)
     {
-        var variables = new Dictionary<string, string>(StringComparer.Ordinal) { ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1" };
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1",
+            // Its "Now listening on:" is how dev knows each is up, and when the next watch may start: an app's settings
+            // that quiet it would hold the rest. Not a property name, for its dots.
+            [LifetimeVariable] = "Information",
+        };
         if (inherited("ASPNETCORE_ENVIRONMENT") is null && inherited("DOTNET_ENVIRONMENT") is null)
         {
             // A launch profile says its own; a Host with none would otherwise run as Production.
@@ -140,6 +147,9 @@ internal static partial class Dev
             }),
         ];
     }
+
+    /// <summary>The level of the log that says an app listens, as the variable dev sets: over any the app's settings give it.</summary>
+    internal const string LifetimeVariable = "Logging__LogLevel__Microsoft.Hosting.Lifetime";
 
     /// <summary>The setting a web reads its Host's URL from, as generate web writes it: in Levee's section, so no one else's.</summary>
     internal const string PlatformSetting = "Levee:Platform";
@@ -272,11 +282,13 @@ internal static partial class Dev
 
     /// <summary>
     /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name,
-    /// and calls <paramref name="listening"/> once every one has listened. A failure before a process is up is reported at
-    /// once with its last lines: the app under a watch exiting before it listened, or its build failing, leaves the rest
-    /// running, since the watch starts it again on the save that fixes it; a watch itself ending before it listened stops
-    /// them all, since nothing would start it again. One that ends after it listened is said, and the rest go on. Stopped,
-    /// every process is killed with everything it started.
+    /// and calls <paramref name="listening"/> once every one has listened. Each starts once the one before it has built (its
+    /// watch started the app or said its build failed, the app listened, or it ended): a watch builds everything its project
+    /// references before it starts the app, and two started together build what they share at once, one failing on a file
+    /// the other holds. A failure before a process is up is reported at once with its last lines: the app under a watch
+    /// exiting before it listened, or its build failing, leaves the rest running, since the watch starts it again on the
+    /// save that fixes it; a watch itself ending before it listened stops them all, since nothing would start it again. One
+    /// that ends after it listened is said, and the rest go on. Stopped, every process is killed with everything it started.
     /// </summary>
     internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start)> processes, TextWriter output, CancellationToken ct,
         Action? listening = null)
@@ -284,8 +296,9 @@ internal static partial class Dev
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var width = processes.Max(p => p.Name.Length);
         var listened = new HashSet<string>(StringComparer.Ordinal);
+        var up = processes.Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
         int? ended = null;
-        var codes = await Task.WhenAll(processes.Select(async p =>
+        var codes = await Task.WhenAll(processes.Select(async (p, i) =>
         {
             var prefix = $"{p.Name.PadRight(width)} | ";
             var recent = new Queue<string>();
@@ -329,14 +342,27 @@ internal static partial class Dev
                     {
                         listening?.Invoke();
                     }
+                    up[i].TrySetResult();
                 }
-                else if (!stopping.IsCancellationRequested && Watched(line) is { } failure && (failure.Build || !Listened()))
+                else if (!stopping.IsCancellationRequested && Watched(line) is { } failure)
                 {
-                    Say(output, Report(p.Name, failure, Last()));
+                    if (failure.Build || !Listened())
+                    {
+                        Say(output, Report(p.Name, failure, Last()));
+                    }
+                    up[i].TrySetResult();
+                }
+                else if (Launched(line))
+                {
+                    up[i].TrySetResult();
                 }
             }
             try
             {
+                if (i > 0)
+                {
+                    await up[i - 1].Task.WaitAsync(stopping.Token);
+                }
                 var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, stopping.Token, Line, Line);
                 if (stopping.IsCancellationRequested)
                 {
@@ -359,9 +385,19 @@ internal static partial class Dev
             {
                 return 0;
             }
+            finally
+            {
+                up[i].TrySetResult();
+            }
         }));
         return ct.IsCancellationRequested ? 0 : ended ?? codes.FirstOrDefault(c => c != 0);
     }
+
+    /// <summary>
+    /// Whether a line is <c>dotnet watch</c> saying it built and started the app, and waits for a change: what it does to the
+    /// projects is done. An app that doesn't log that it listens (its <c>Microsoft.Hosting.Lifetime</c> quieted) still says it.
+    /// </summary>
+    internal static bool Launched(string line) => line.StartsWith("dotnet watch", StringComparison.Ordinal) && line.EndsWith("Waiting for changes", StringComparison.Ordinal);
 
     /// <summary>What a watch said of the app it runs: its build failed, or the app exited, with its code when the watch knew it.</summary>
     internal sealed record Failure(bool Build, int? Code);

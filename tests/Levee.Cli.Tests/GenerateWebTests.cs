@@ -550,7 +550,8 @@ public sealed class DevTests : IDisposable
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using var output = new StringWriter();
         var pids = Path.Combine(_dir, "pids");
-        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 30 & echo $! >> {pids}; echo {name} started; wait"]);
+        // Outliving the test, so only the kill ends it.
+        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 300 & echo $! >> {pids}; echo {name} started; echo 'Now listening on: http://localhost:5200'; wait"]);
 
         var running = Dev.RunAllAsync([("Host", Started("host")), ("Site", Started("site"))], output, stop.Token);
         while (Count(output, "started") < 2)
@@ -565,7 +566,7 @@ public sealed class DevTests : IDisposable
         Assert.Contains("Site | site started", said, StringComparison.Ordinal);
         foreach (var pid in File.ReadAllLines(pids).Select(int.Parse))
         {
-            Assert.Throws<ArgumentException>(() => Process.GetProcessById(pid));
+            await Processes.ExitedAsync(pid, TestContext.Current.CancellationToken);
         }
     }
 
@@ -593,6 +594,49 @@ public sealed class DevTests : IDisposable
     }
 
     private static ProcessStartInfo Shell(string script) => new("sh", ["-c", script]);
+
+    [Theory(Timeout = 60_000)]
+    [InlineData("Now listening on: http://localhost:5200")]
+    [InlineData("dotnet watch : Waiting for changes")]
+    [InlineData("dotnet watch : Fix the error to continue or press Ctrl+C to exit.")]
+    public async Task Each_watch_starts_once_the_one_before_it_has_built_so_no_two_build_what_they_share_together(string built)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var done = Path.Combine(_dir, "done");
+        var site = $"levee-dev-site-{Guid.NewGuid():N}";
+
+        var running = Dev.RunAllAsync([
+            ("Host", Shell($"echo building; while [ ! -e {done} ]; do sleep 0.05; done; echo '{built}'; sleep 300")),
+            ("Site", Shell($": {site}; echo 'Now listening on: http://localhost:5100'; sleep 300"))], output, stop.Token);
+        try
+        {
+            while (Count(output, "Host | building") < 1)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+
+            Assert.False(Running(site), "Site started while Host's watch was still building.");
+            await File.WriteAllTextAsync(done, "", TestContext.Current.CancellationToken);
+            while (Count(output, "Site | Now listening") < 1)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            Assert.Equal(0, await running);
+        }
+    }
+
+    private static bool Running(string marker)
+    {
+        using var pgrep = Process.Start(new ProcessStartInfo("pgrep", ["-f", marker]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        pgrep.WaitForExit();
+        return pgrep.ExitCode == 0;
+    }
 
     [Fact(Timeout = 60_000)]
     public async Task A_watch_that_ends_before_it_listened_is_reported_with_its_last_lines_and_stops_the_rest()
@@ -651,6 +695,15 @@ public sealed class DevTests : IDisposable
     [InlineData("dotnet watch : Exited with unknown error code", false, null)]
     [InlineData("dotnet watch : Fix the error to continue or press Ctrl+C to exit.", true, null)]
     public void A_watchs_failure_is_read_from_its_line(string line, bool build, int? code) => Assert.Equal(new Dev.Failure(build, code), Dev.Watched(line));
+
+    [Fact]
+    public void A_watch_that_started_its_app_is_read_from_its_line()
+    {
+        Assert.True(Dev.Launched("dotnet watch : Waiting for changes"));
+        Assert.True(Dev.Launched("dotnet watch ⌚ Waiting for changes"));
+        Assert.False(Dev.Launched("dotnet watch : Waiting for a file to change before restarting ..."));
+        Assert.False(Dev.Launched("info: Waiting for changes"));
+    }
 
     [Theory]
     [InlineData("dotnet watch : Unable to apply changes due to compilation errors.")]

@@ -79,7 +79,7 @@ public sealed class DevDatabaseTests : IDisposable
         public Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
         {
             Ran.Add(string.Join(' ', args));
-            return Task.FromResult(answers.GetValueOrDefault(args[0] == "volume" ? "volume" : args[0], (0, "")));
+            return Task.FromResult(answers.GetValueOrDefault(args[0] switch { "volume" => "volume", "container" => args[1], _ => args[0] }, (0, "")));
         }
     }
 
@@ -90,14 +90,14 @@ public sealed class DevDatabaseTests : IDisposable
         + "--env POSTGRES_PASSWORD=levee --env POSTGRES_DB=acme_desk --label levee.dev=postgres postgres:17-alpine";
 
     [Fact]
-    public async Task With_no_container_it_makes_one_on_the_loopback_its_data_in_a_volume_named_for_it()
+    public async Task With_no_container_it_makes_one_on_the_loopback_its_data_in_a_volume_named_for_it_whether_or_not_that_was_kept()
     {
         var docker = new Docker(new() { ["inspect"] = (1, "Error: No such object") });
 
         var started = await DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct);
 
         Assert.Equal(new DevDatabase.Started(5433, "made"), started);
-        Assert.Equal(["info --format {{.ServerVersion}}", "inspect levee-acme-desk-dev", Run], docker.Ran);
+        Assert.Equal(["info --format {{.ServerVersion}}", "container inspect levee-acme-desk-dev", Run], docker.Ran);
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class DevDatabaseTests : IDisposable
         var started = await DevDatabase.StartAsync(docker, Names, reset: true, _ => 5433, Ct);
 
         Assert.Equal("made afresh", started.Did);
-        Assert.Equal(["rm --force levee-acme-desk-dev", "volume rm --force levee-acme-desk-dev", "inspect levee-acme-desk-dev", Run], docker.Ran[1..]);
+        Assert.Equal(["rm --force levee-acme-desk-dev", "volume rm --force levee-acme-desk-dev", "container inspect levee-acme-desk-dev", Run], docker.Ran[1..]);
     }
 
     [Fact]

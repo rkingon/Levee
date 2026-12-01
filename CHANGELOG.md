@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.1-alpha.6.1 (unreleased)
+
+### Levee.Cli
+- **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
+  changes`) or said the build failed, the app listened, or the watch ended. dev sets
+  `Logging__LogLevel__Microsoft.Hosting.Lifetime=Information` for each, so an app whose settings quiet that log still
+  says it listens: SDK 10.0.100's watch says `Waiting for changes` only when verbose.
+  Every `dotnet watch` builds everything its project references before it starts the app, so three started together
+  built the projects they share at once, and one failed on a file another held (`The process cannot access the file
+  ... Acme.Web/bin/Debug/net10.0/...`), then waited for a save; dev never said its processes listen. Its own build of
+  the solution first didn't prevent it: whenever the watches' builds do real work (an SDK other than the one dev's build
+  ran on, a file saved meanwhile) they collide. Seen as `ScaffoldDevTests` hanging on Linux CI, whose runner has SDK 11
+  beside the repo's SDK 10, so every watch restored and rebuilt.
+- **`dotnet levee dev` makes the app's container again when only its volume is left** (the container deleted, as Docker
+  Desktop's delete does). It asked `docker inspect` by name, which answers with the volume of the same name, and failed
+  with a `KeyNotFoundException`; it asks for a container (`docker container inspect`).
+- The Cli tests: a dev that never says its processes listen fails with what it said, the step it was in and every
+  process with the pipes it holds; a killed process is waited for until it's gone or a zombie, since a grandchild's new
+  parent reaps it when it gets to it.
+
 ## 0.0.1-alpha.6 (2026-11-30)
 
 The web: a `Web` role and `Levee.Web` ([the roadmap](docs/roadmap.md#001-alpha6)).

@@ -260,7 +260,8 @@ internal static partial class DevDatabase
             await docker.RunAsync(["rm", "--force", names.Container], ct);
             await docker.RunAsync(["volume", "rm", "--force", names.Container], ct);
         }
-        var inspected = await docker.RunAsync(["inspect", names.Container], ct);
+        // A container's alone: the volume of the same name outlives it, and docker inspect would answer with the volume.
+        var inspected = await docker.RunAsync(["container", "inspect", names.Container], ct);
         var container = Inspected(inspected.Code, inspected.Said);
         if (container is { Running: true, Port: { } running })
         {
@@ -339,7 +340,7 @@ internal static partial class DevDatabase
             }
             // An image pulled for the first time is the slow one.
             var ran = await Child.RunAsync(start, Child.Build, ct);
-            return (ran.Code, args[0] == "inspect" ? ran.Output : ran.Said);
+            return (ran.Code, args is ["container", "inspect", ..] ? ran.Output : ran.Said);
         }
 
         private static bool? _available;
