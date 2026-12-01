@@ -168,7 +168,10 @@ public sealed partial class ScaffoldDevTests : IDisposable
         Assert.False(running.IsCompleted, said.Text);
     }
 
-    /// <summary>The step of dev's a stall is in, by the last of its own lines it said.</summary>
+    /// <summary>
+    /// The step of dev's a stall is in, by the last of its own lines it said: a timeout alone doesn't say whether it waited on
+    /// Docker, an install, the build or a watch, and each has its own suspects.
+    /// </summary>
     private static string Step(string said) =>
         said.Contains("Running ", StringComparison.Ordinal) ? "its watches running, not yet all listening"
         : said.Contains("Postgres: ", StringComparison.Ordinal) ? "the database provisioned, its watches not yet started"

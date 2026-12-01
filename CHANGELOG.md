@@ -4,7 +4,9 @@
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
-  changes`) or said the build failed, the app listened, or the watch ended.
+  changes`) or said the build failed, the app listened, or the watch ended. dev sets
+  `Logging__LogLevel__Microsoft.Hosting.Lifetime=Information` for each, so an app whose settings quiet that log still
+  says it listens: SDK 10.0.100's watch says `Waiting for changes` only when verbose.
   Every `dotnet watch` builds everything its project references before it starts the app, so three started together
   built the projects they share at once, and one failed on a file another held (`The process cannot access the file
   ... Acme.Web/bin/Debug/net10.0/...`), then waited for a save; dev never said its processes listen. Its own build of

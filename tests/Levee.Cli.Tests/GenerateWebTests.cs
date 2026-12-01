@@ -610,19 +610,25 @@ public sealed class DevTests : IDisposable
         var running = Dev.RunAllAsync([
             ("Host", Shell($"echo building; while [ ! -e {done} ]; do sleep 0.05; done; echo '{built}'; sleep 300")),
             ("Site", Shell($": {site}; echo 'Now listening on: http://localhost:5100'; sleep 300"))], output, stop.Token);
-        while (Count(output, "Host | building") < 1)
+        try
         {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
+            while (Count(output, "Host | building") < 1)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
 
-        Assert.False(Running(site), "Site started while Host's watch was still building.");
-        await File.WriteAllTextAsync(done, "", TestContext.Current.CancellationToken);
-        while (Count(output, "Site | Now listening") < 1)
-        {
-            await Task.Delay(50, TestContext.Current.CancellationToken);
+            Assert.False(Running(site), "Site started while Host's watch was still building.");
+            await File.WriteAllTextAsync(done, "", TestContext.Current.CancellationToken);
+            while (Count(output, "Site | Now listening") < 1)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
         }
-        await stop.CancelAsync();
-        Assert.Equal(0, await running);
+        finally
+        {
+            await stop.CancelAsync();
+            Assert.Equal(0, await running);
+        }
     }
 
     private static bool Running(string marker)

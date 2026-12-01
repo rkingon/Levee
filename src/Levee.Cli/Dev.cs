@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
 /// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
-/// before it has built, so no two build the projects they share together. Each listens on the port <see cref="DevPorts"/>
+/// before it has built, so no two start by building the projects they share together. Each listens on the port <see cref="DevPorts"/>
 /// gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them listen, it says
 /// where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C stops them
 /// all, each with everything it started.
@@ -106,7 +106,13 @@ internal static partial class Dev
     /// </summary>
     internal static Dictionary<string, string> Variables(Func<string, string?> inherited)
     {
-        var variables = new Dictionary<string, string>(StringComparer.Ordinal) { ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1" };
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1",
+            // Its "Now listening on:" is how dev knows each is up, and when the next watch may start: an app's settings
+            // that quiet it would hold the rest. Not a property name, for its dots.
+            [LifetimeVariable] = "Information",
+        };
         if (inherited("ASPNETCORE_ENVIRONMENT") is null && inherited("DOTNET_ENVIRONMENT") is null)
         {
             // A launch profile says its own; a Host with none would otherwise run as Production.
@@ -141,6 +147,9 @@ internal static partial class Dev
             }),
         ];
     }
+
+    /// <summary>The level of the log that says an app listens, as the variable dev sets: over any the app's settings give it.</summary>
+    internal const string LifetimeVariable = "Logging__LogLevel__Microsoft.Hosting.Lifetime";
 
     /// <summary>The setting a web reads its Host's URL from, as generate web writes it: in Levee's section, so no one else's.</summary>
     internal const string PlatformSetting = "Levee:Platform";

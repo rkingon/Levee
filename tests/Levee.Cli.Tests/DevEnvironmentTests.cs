@@ -45,6 +45,14 @@ public sealed class DevEnvironmentTests : IDisposable
         Assert.DoesNotContain(set.Keys, name => Steering.Contains(name, StringComparer.OrdinalIgnoreCase) || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void Dev_has_every_app_log_that_it_listens_whatever_its_settings_quiet()
+    {
+        // A variable is read over the app's appsettings, so this level is the one it runs with.
+        Assert.Equal("Information", Set()[Dev.LifetimeVariable]);
+        Assert.Equal("Logging:LogLevel:Microsoft.Hosting.Lifetime", Dev.LifetimeVariable.Replace("__", ":", StringComparison.Ordinal));
+    }
+
     private string Web()
     {
         var project = Path.Combine(_dir, "Site", "Site.csproj");
