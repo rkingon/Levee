@@ -186,6 +186,29 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
         await host.StopAsync(Ct);
     }
 
+    /// <summary>A caller's baggage and <c>tracestate</c> stay with the request: the job keeps its trace's id alone, and runs under neither.</summary>
+    [Fact]
+    public async Task A_job_carries_none_of_its_enqueuers_baggage_or_tracestate()
+    {
+        using var host = Build(work: true);
+        await host.StartAsync(Ct);
+        var (acme, ada) = NewTenant();
+        var caller = $"ada-{Guid.NewGuid():N}";
+        using var root = Traced.Root().AddBaggage("user.id", caller);
+        root.TraceStateString = $"vendorx={caller}";
+
+        Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNoteLater(acme, "later"), ada, Ct)).IsSuccess);
+
+        await Until(() => postgres.CountAsync("select count(*) from notes where tenant = $1", acme), 1);
+        var job = await Eventually(() => _traced.LinkedTo(root.TraceId).SingleOrDefault(s => s.DisplayName == "notes.create"));
+        Assert.Null(Assert.Single(job.Links).Context.TraceState);
+        Assert.Empty(job.Baggage);
+        Assert.Null(job.TraceStateString);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job j where j::text like '%' || $1 || '%'", acme));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job j where j::text like '%' || $1 || '%'", caller));
+        await host.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task A_process_run_links_to_the_operation_that_started_it_and_holds_its_steps()
     {
