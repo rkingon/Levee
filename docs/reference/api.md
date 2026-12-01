@@ -227,6 +227,17 @@ there to write it with.
 
 - `RunAsync(TInput input, Levee.ProcessContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
+**`Levee.IProviderGrantLease`**: One caller's lease on a grant: what was kept as it was had, and its one write. Disposed, it's let go.
+
+- `Grant { get; } -> byte[]?`: The grant kept as the lease was had, or null when there was none.
+- `WriteAsync(byte[]? grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Keeps `grant` in place of what was there, or forgets it when null, and lets the lease go. False, and nothing written, when the lease ran out first: another may have had it since and written a newer grant.
+
+**`Levee.IProviderGrantStore`**: Where a vendor's OAuth grants are kept between processes: a connection's refresh token, and the access token last had by it, so every node sends the one token and only one refreshes. What it keeps is opaque to it, and written only under a lease that's one node's at a time, re-read as it's had, and fenced, so a lease that ran out writes nothing. Levee.EntityFrameworkCore's, registered by `AddLeveePostgres`, keeps them in Levee's schema; a store of the app's replaces it, and holds what `ProviderGrantStoreConformance` (Levee.Testing) checks.
+
+- `Durable { get; } -> bool`: Whether what it keeps outlives a process's restart and is the same on every node. A refresh grant needs one that is: a refresh token rotated and then lost is a grant the vendor won't refresh again, and the app's start refuses one that isn't.
+- `LeaseAsync(Levee.ProviderGrantKey! key, System.TimeSpan hold, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.IProviderGrantLease!>!`: The lease on `key`'s grant, once it's this caller's alone across every instance of the store: waits while another holds it, and gets it when that one ends or has held it for its whole `hold`. The grant is read again as it's had, so a caller that waited sees what the one before it wrote.
+- `ReadAsync(Levee.ProviderGrantKey! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<byte[]?>!`: The grant kept under `key`, or null when there's none.
+
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
 **`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
@@ -310,6 +321,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
+- `const ProviderNotConnected = "provider.not_connected" -> string!`: A vendor's OAuth grant for the connection isn't there: none was handed in, it was disconnected, or the vendor refused it (consent withdrawn, a refresh token revoked) and it was forgotten. Repeating it can't help: the connection is made again.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -604,6 +616,12 @@ there to write it with.
 - `EventIds { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The `ProductEvent.EventId`s it will never take.
 - `ProductEventsRejectedException(System.Collections.Generic.IReadOnlyCollection<string!>! eventIds, string! reason) -> void`
 
+**`Levee.ProviderGrantKey`**: Which grant a vendor's token is had by: the provider, the connection the app keeps it under, and the scope of the operations that use it. Levee makes each from the request and the operation sending it, never from a string of the app's, so a tenant's token can't be sent on another's call, and two keys are one grant only when all three are equal.
+
+- `Connection { get; } -> string?`: The app's id for the connection (a tenant's own grant), or null for the provider's own.
+- `Provider { get; } -> string!`: The provider's name, as `[Provider]` declares it.
+- `Scope { get; } -> string!`: The scope key of the operations the grant is used in: `""` for an unscoped operation's, and for the provider's own. A platform operation has none.
+
 **`Levee.RefusesAttribute`**: On an `IAccessPolicy` or `IAdmission`: the codes it refuses with. They apply to every operation, so the catalog lists them once (`OperationCatalog.Refusals`), and a literal code it doesn't declare fails the build (LEVEE111).
 
 - `Codes { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
@@ -762,7 +780,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's key has none: Levee's jobs sweep it once its process's job is gone.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), and the page and element a web says a write came from (0.0.1-alpha.6). Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and each connection's OAuth grant for a vendor (0.0.1-alpha.6.1). Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
@@ -831,8 +849,25 @@ there to write it with.
 
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
+- `static AddLeveeOAuth<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.OAuthClient!>! client, System.Action<Levee.Http.ProviderOAuthOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+
+**`Levee.Http.OAuthClient`**: The app's client at a vendor's token endpoint, made from the app's settings record (`settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret)`), its secret marked `[property: Secret]` there: where the token endpoint is (https), and who the client is. It never prints its secret.
+
+- `Id { get; } -> string!`: The app's client id at the vendor.
+- `OAuthClient(System.Uri! tokenEndpoint, string! id, string! secret) -> void`
+- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https: `https://auth.acme.example/oauth/token`.
+
+**`Levee.Http.OAuthClientAuthentication`**: How a client authenticates at a token endpoint (RFC 6749 §2.3.1).
+
+- `Basic = 0 -> Levee.Http.OAuthClientAuthentication`: HTTP Basic, the client id and secret as its user and password (`client_secret_basic`).
+- `Body = 1 -> Levee.Http.OAuthClientAuthentication`: The client id and secret as fields of the form (`client_secret_post`).
+
+**`Levee.Http.OAuthGrant`**: The grant a provider's OAuth tokens are had by.
+
+- `ClientCredentials = 0 -> Levee.Http.OAuthGrant`: The client's own credentials (RFC 6749 §4.4): the provider's own token, had again whenever it's needed, by any node.
+- `RefreshToken = 1 -> Levee.Http.OAuthGrant`: Each connection's refresh token (§6), handed in once its owner consented (`ProviderGrants`) and kept where every node reads it, so one node refreshes it and the rest send what it got.
 
 **`Levee.Http.ProviderActionAttribute`**: On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once, so what an action does is something a repeat does nothing twice to: there's no kind to hold to one send. The method that sends is the action it sends as: no call restates it.
 
@@ -858,7 +893,22 @@ there to write it with.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `static OAuth(string! connection) -> Levee.Http.ProviderCredential!`: The connection's OAuth grant, where its provider authenticates by each connection's (`AddLeveeOAuth`, `OAuthGrant.RefreshToken`): Levee has, keeps and refreshes its token, and sends it as `Authorization: Bearer`. The grant is the one `ProviderGrants` connected under this id, in the sending operation's scope.
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
+
+**`Levee.Http.ProviderGrants<TClient>`**: The connections of `TClient`'s provider, where it authenticates by each connection's OAuth grant (`OAuthGrant.RefreshToken`): what the app hands Levee once a connection's owner consented, and takes back when they disconnect. Consent itself (the redirect to the vendor, its `state`, a PKCE verifier) is the Host's: its callback's operation hands the code in here, through the app's port. Each grant is kept under the operation's scope and committed on its own, whatever the operation comes to, since the vendor spent the code either way.
+
+- `ConnectAsync(string! connection, string! code, System.Uri! redirectUri, string? codeVerifier, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Exchanges the authorization code the vendor answered a connection's consent with (RFC 6749 §4.1.3) at the provider's token endpoint, and keeps the grant it answers as `connection`'s, in this operation's scope.
+- `ConnectWithRefreshTokenAsync(string! connection, string! refreshToken, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Keeps a refresh token the app holds already (moved from a table of its own) as `connection`'s grant, in this operation's scope: its first send refreshes it.
+- `DisconnectAsync(string! connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets `connection`'s grant: its sends answer `LeveeErrors.ProviderNotConnected` until it's connected again.
+
+**`Levee.Http.ProviderOAuthOptions`**: How a provider's calls are authenticated by OAuth 2.0 (RFC 6749), as the app's code decides it: the grant its tokens are had by, the scope, how the client authenticates and the skew. Where the token endpoint is and who the client is are the deployment's, an `OAuthClient` made from the app's settings record. Levee exchanges, keeps and refreshes each token; the app's code names only the connection a request is sent with.
+
+- `ClientAuthentication { get; set; } -> Levee.Http.OAuthClientAuthentication`: How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise.
+- `ExpirySkew { get; set; } -> System.TimeSpan`: How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter.
+- `Grant { get; set; } -> Levee.Http.OAuthGrant`: The grant the provider's tokens are had by: the client's own, or each connection's refresh token.
+- `ProviderOAuthOptions() -> void`
+- `Scope { get; set; } -> string?`: The scope a client's own token is asked for, space-separated, where the vendor takes one; none when unset.
 
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
@@ -977,6 +1027,21 @@ there to write it with.
 - `Role { get; init; } -> string!`: The role the app connects as: no superuser, no bypassing row-level security, owning nothing.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
+
+**`Levee.Testing.ProviderGrantStoreConformance`**: What every `IProviderGrantStore` holds, checked against a store as Levee.Http uses it: run it in the tests of a store of the app's. It throws, naming the guarantee, at the first one the store breaks.
+
+- `static CheckAsync(Levee.IProviderGrantStore! store, Levee.IProviderGrantStore! another, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Checks `store` and `another`, a second instance over the same storage, constructed as another node constructs its own: two keys never see each other's grant; a lease re-reads what the one before it wrote, on either; a write forgets as well as keeps; however many refresh a stale grant at once, on both, one exchange is made and every one of them answers its grant; and a lease that ran out writes nothing over the newer grant of the lease had after it on the other. Each run uses keys of its own, so it's run against a store that's in use.
+- `static CheckAsync(Levee.IProviderGrantStore! store, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Checks `store` as one node uses it; `ProviderGrantStoreConformance.CheckAsync` checks it as two do, which is what a store shared between nodes is for.
+
+**`Levee.Testing.ProviderGrantsInMemory`**: Vendors' OAuth grants kept in memory, for a test of an adapter alone: leased, re-read and fenced as a durable store is, and not durable, so a Host that refreshes connections' grants doesn't start on it.
+
+- `Durable { get; } -> bool`
+- `LeaseAsync(Levee.ProviderGrantKey! key, System.TimeSpan hold, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.IProviderGrantLease!>!`
+- `ReadAsync(Levee.ProviderGrantKey! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<byte[]?>!`
+
+**`Levee.Testing.ProviderGrantsInMemoryServiceCollectionExtensions`**
+
+- `static AddLeveeProviderGrantsInMemory(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.ProviderGrantsInMemory!`: Keeps vendors' OAuth grants of what `services` composes in memory, in place of the database's, and returns the store: for a test of an adapter alone, which hands its grant in through `ProviderGrants<TClient>` as the app does.
 
 **`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 

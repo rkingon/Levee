@@ -40,6 +40,23 @@ internal sealed class LedgerApi(ProviderClient<LedgerApi> ledger)
 
 internal sealed record LedgerBalance(decimal Balance);
 
+/// <summary>The ledger's client and token endpoint as a deployment sets them: registered by hand here, bound from its section in an app.</summary>
+internal sealed record LedgerSettings(Uri TokenUrl, string ClientId, string ClientSecret)
+{
+    public override string ToString() => $"LedgerSettings {{ TokenUrl = {TokenUrl}, ClientId = {ClientId} }}";
+}
+
+internal static class LedgerOAuth
+{
+    /// <summary>The ledger's OAuth, its client from <see cref="LedgerSettings"/>, as an adapter's setup registers it.</summary>
+    public static IHttpClientBuilder AddLedgerOAuth(this IHttpClientBuilder ledger, Action<ProviderOAuthOptions>? oauth = null,
+        string endpoint = "https://auth.ledger.test/oauth2/token")
+    {
+        ledger.Services.TryAddSingleton(new LedgerSettings(new Uri(endpoint), "ledger-client", "client-secret-value"));
+        return ledger.AddLeveeOAuth<LedgerSettings>(settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret), oauth);
+    }
+}
+
 internal sealed record LedgerEntry(string Account, decimal Amount);
 
 /// <summary>Another vendor's client that names itself as the ledger does.</summary>
@@ -229,22 +246,18 @@ public sealed class ProviderOAuthTests : IDisposable
 
     private ServiceProvider Build(OAuthGrant grant, IProviderGrantStore? store = null, Action<IServiceCollection>? more = null,
         Action<ProviderOAuthOptions>? oauth = null, string api = "https://api.ledger.test/", Action<IHttpClientBuilder>? client = null,
-        Action<IServiceCollection>? after = null)
+        Action<IServiceCollection>? after = null, string endpoint = "https://auth.ledger.test/oauth2/token")
     {
         var services = new ServiceCollection();
         services.AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
         var registered = services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri(api), o => o.RetryDelay = TimeSpan.Zero);
         client?.Invoke(registered);
-        registered
-            .AddLeveeOAuth(o =>
-            {
-                o.TokenEndpoint = new Uri("https://auth.ledger.test/oauth2/token");
-                o.Grant = grant;
-                o.ClientId = "ledger-client";
-                o.ClientSecret = "client-secret-value";
-                oauth?.Invoke(o);
-            });
+        registered.AddLedgerOAuth(o =>
+        {
+            o.Grant = grant;
+            oauth?.Invoke(o);
+        }, endpoint);
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _wire));
         if (store is not null)
         {
@@ -569,12 +582,7 @@ public sealed class ProviderOAuthTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
-            .AddLeveeOAuth(o =>
-            {
-                o.TokenEndpoint = new Uri("https://auth.ledger.test/oauth2/token");
-                o.ClientId = "ledger-client";
-                o.ClientSecret = "client-secret-value";
-            })
+            .AddLedgerOAuth()
             .AddHttpMessageHandler(() => new OwnAuthorization());
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _wire));
         await using var built = services.BuildServiceProvider();
@@ -586,28 +594,16 @@ public sealed class ProviderOAuthTests : IDisposable
     }
 
     [Fact]
-    public void OAuth_is_registered_with_its_endpoint_and_client_once()
+    public void OAuth_is_registered_once_and_its_client_never_prints_its_secret()
     {
-        var services = new ServiceCollection();
-        var provider = services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"));
+        var provider = new ServiceCollection().AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"));
+        provider.AddLedgerOAuth();
 
-        var unaddressed = Assert.Throws<InvalidOperationException>(() => provider.AddLeveeOAuth(o => o.ClientId = "c"));
-        provider.AddLeveeOAuth(o => (o.TokenEndpoint, o.ClientId, o.ClientSecret) = (new Uri("https://auth.ledger.test/token"), "c", "s"));
-        var twice = Assert.Throws<InvalidOperationException>(() => provider.AddLeveeOAuth(o => (o.TokenEndpoint, o.ClientId, o.ClientSecret) = (new Uri("https://auth.ledger.test/token"), "c", "s")));
+        var twice = Assert.Throws<InvalidOperationException>(() => provider.AddLedgerOAuth());
 
-        Assert.StartsWith("ledger's OAuth token endpoint is none, and the client's secret and every grant are sent to it", unaddressed.Message, StringComparison.Ordinal);
         Assert.Equal("ledger's OAuth is registered twice. Fix: call AddLeveeOAuth once, where its typed client is registered.", twice.Message);
-    }
-
-    [Fact]
-    public async Task A_client_with_no_secret_composes_and_exchanges_nothing()
-    {
-        await using var services = Build(OAuthGrant.ClientCredentials, oauth: o => o.ClientSecret = null);
-
-        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct));
-
-        Assert.StartsWith("ledger's OAuth client id and secret aren't both set, so no token is exchanged", thrown.Message, StringComparison.Ordinal);
-        Assert.Empty(_wire.Sent);
+        Assert.DoesNotContain("client-secret-value", new OAuthClient(new Uri("https://auth.ledger.test/token"), "ledger-client", "client-secret-value").ToString(),
+            StringComparison.Ordinal);
     }
 
     /// <summary>What follows runs as a platform operation's handler: its scope every tenant's.</summary>
@@ -627,7 +623,7 @@ public sealed class ProviderOAuthTests : IDisposable
         var other = new ServiceCollection();
         other.AddLeveeProvider<LedgerOAuthNamesakeApi>(http => http.BaseAddress = new Uri("https://namesake.test/"));
         var endpoint = Assert.Throws<InvalidOperationException>(() => other.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
-            .AddLeveeOAuth(o => o.TokenEndpoint = new Uri("https://auth.ledger.test/token")));
+            .AddLedgerOAuth());
 
         Assert.StartsWith("LedgerTwinApi is registered as provider ledger, and LedgerApi is provider ledger already", twin.Message, StringComparison.Ordinal);
         Assert.StartsWith("ledger's OAuth token endpoint is registered as provider ledger_oauth, and LedgerOAuthNamesakeApi is provider ledger_oauth already",
@@ -843,11 +839,10 @@ public sealed class ProviderOAuthTests : IDisposable
     [Fact]
     public async Task No_token_or_client_secret_is_sent_in_the_clear()
     {
-        var registering = new ServiceCollection().AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"));
-        var endpoint = Assert.Throws<InvalidOperationException>(() => registering.AddLeveeOAuth(o => o.TokenEndpoint = new Uri("http://auth.ledger.test/token")));
-        var loopback = Assert.Throws<InvalidOperationException>(() => new ServiceCollection()
-            .AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
-            .AddLeveeOAuth(o => o.TokenEndpoint = new Uri("http://localhost:8080/token")));
+        await using var cleartext = Build(OAuthGrant.ClientCredentials, endpoint: "http://auth.ledger.test/token");
+        await using var local = Build(OAuthGrant.ClientCredentials, endpoint: "http://localhost:8080/token");
+        var endpoint = Assert.Throws<InvalidOperationException>(() => cleartext.GetRequiredService<LedgerApi>());
+        var loopback = Assert.Throws<InvalidOperationException>(() => local.GetRequiredService<LedgerApi>());
         await using var services = Build(OAuthGrant.ClientCredentials, api: "http://api.ledger.test/");
 
         var bearer = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct));
@@ -874,7 +869,7 @@ public sealed class ProviderOAuthTests : IDisposable
     [Fact]
     public async Task A_token_endpoint_at_its_origins_root_is_sent_there()
     {
-        await using var services = Build(OAuthGrant.ClientCredentials, oauth: o => o.TokenEndpoint = new Uri("https://auth.ledger.test"));
+        await using var services = Build(OAuthGrant.ClientCredentials, endpoint: "https://auth.ledger.test");
 
         var balance = await services.GetRequiredService<LedgerApi>().OwnBalanceAsync(Ct);
 
@@ -904,7 +899,7 @@ public sealed class ProviderOAuthTests : IDisposable
     {
         var services = new ServiceCollection().AddLogging();
         services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"))
-            .AddLeveeOAuth(o => (o.TokenEndpoint, o.ClientId, o.ClientSecret) = (new Uri("https://auth.ledger.test/oauth2/token"), "ledger-client", "client-secret-value"));
+            .AddLedgerOAuth();
         var endpoint = services.AddLeveeVendorWire("ledger_oauth");
         var ledger = services.AddLeveeVendorWire("ledger");
         endpoint.AnswersJson(HttpStatusCode.OK, """{"access_token":"token-1","token_type":"Bearer","expires_in":3600}""");

@@ -10,7 +10,7 @@ namespace Levee.Http;
 /// committed on its own, whatever the operation comes to, since the vendor spent the code either way.
 /// </summary>
 [Brief("A vendor that authenticates each tenant's calls by OAuth, once the tenant consented",
-    Shape = "AddLeveeOAuth(oauth => { oauth.TokenEndpoint = ...; oauth.Grant = OAuthGrant.RefreshToken; oauth.ClientId = ...; oauth.ClientSecret = ...; }) on what AddLeveeProvider<TClient> returns; each request names its connection, .WithCredential(ProviderCredential.OAuth(connectionId)), and Levee sends its token, refreshes it on one node, and sends again once on a 401. The Host's consent callback dispatches an operation whose adapter calls ProviderGrants<TClient>.ConnectAsync(connection, code, redirectUri, codeVerifier, ct). No token cache, refresh or token endpoint client of the app's own.",
+    Shape = "A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeOAuth<TSettings>(settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret), oauth => oauth.Grant = OAuthGrant.RefreshToken) on what AddLeveeProvider<TClient, TSettings> returns; each request names its connection, .WithCredential(ProviderCredential.OAuth(connectionId)), and Levee sends its token, refreshes it on one node, and sends again once on a 401. The Host's consent callback dispatches an operation whose adapter calls ProviderGrants<TClient>.ConnectAsync(connection, code, redirectUri, codeVerifier, ct). No token cache, refresh or token endpoint client of the app's own.",
     Index = "`AddLeveeOAuth(...)` on the provider, `.WithCredential(ProviderCredential.OAuth(id))` on each request, `ProviderGrants<TClient>.ConnectAsync` from the consent's operation",
     Doc = "docs/providers.md#OAuth")]
 public sealed class ProviderGrants<TClient>
@@ -86,7 +86,7 @@ internal static class OAuthChecks
 
     public static readonly StartupCheck EndpointCleartext = new("Vendor calls",
         "{0}'s OAuth token endpoint is {1}, and the client's secret and every grant are sent to it: it's an absolute https address. "
-        + "Fix: set TokenEndpoint to the vendor's https address, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri(\"https://<your-vendor>/<your-token-path>\")).");
+        + "Fix: set the setting the OAuthClient's token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.");
 
     public static readonly RunTimeCheck SpentHandedTwice = new("Vendor calls",
         "{0} {1} spends what it sends (a refresh token, an authorization code), and a handler of the provider's sent one attempt of it to the vendor twice: the second is a reuse, which the vendor may answer by revoking the grant. "
@@ -94,7 +94,7 @@ internal static class OAuthChecks
 
     public static readonly RunTimeCheck EndpointMoved = new("Vendor calls",
         "{0}'s OAuth token endpoint is registered at {1}, and its client would send to {2}: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. "
-        + "Fix: set the token endpoint once, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri(\"https://<your-vendor>/<your-token-path>\")), and configure no base address of its client.");
+        + "Fix: set the token endpoint once, in the settings the OAuthClient is made from, and configure no base address of its client.");
 
     public static readonly RunTimeCheck BearerCleartext = new("Vendor calls",
         "{0} {1} would carry its OAuth token to {2}, which isn't https: a bearer token on the network in the clear is anyone's who reads it. "
@@ -120,6 +120,32 @@ internal static class OAuthChecks
     public static readonly StartupCheck StoreMissing = new("Vendor calls",
         "{0} by each connection's OAuth grant, and no IProviderGrantStore is registered to keep them. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which keeps them in Levee's schema, or register a durable store of the app's.");
+}
+
+/// <summary>
+/// Each provider's OAuth as a Host starts: its client read from the app's settings record and its token endpoint held to
+/// https, so a deployment that would send a secret in the clear stops at the start, not at its first call.
+/// </summary>
+internal sealed class OAuthAtStart : IStartCheck
+{
+    public static readonly OAuthAtStart Instance = new();
+
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var registered in services.GetServices<ProviderOAuthRegistration>())
+        {
+            try
+            {
+                _ = services.GetRequiredKeyedService<ProviderOAuth>(registered.ClientName);
+            }
+            catch (InvalidOperationException e)
+            {
+                problems.Add(e.Message);
+            }
+        }
+        return Task.FromResult<IReadOnlyList<string>>(problems);
+    }
 }
 
 /// <summary>The grant store as a Host starts: one is registered wherever a provider refreshes connections' grants, and it's durable.</summary>

@@ -7,8 +7,9 @@ supersedes: oauth-refresh-is-two-sends
 
 # A vendor's OAuth tokens (exchanged, cached per connection, refreshed across nodes) written by every app
 
-Built: `AddLeveeOAuth(...)` on a provider's registration: its token endpoint, its grant (the client's own,
-`OAuthGrant.ClientCredentials`, or each connection's refresh token, `OAuthGrant.RefreshToken`) and the app's client. Levee
+Built: `AddLeveeOAuth<TSettings>(...)` on a provider's registration: the app's client (its token endpoint, id and secret,
+read from a settings record, the secret `[Secret]`) and its grant (the client's own, `OAuthGrant.ClientCredentials`, or
+each connection's refresh token, `OAuthGrant.RefreshToken`). Levee
 exchanges each token through a typed client of its own (a form, [`PostForm`](form-encoded-vendor-body.md)), keyed by a
 type of its own (the provider's registration, the connection the request names, `ProviderCredential.OAuth(connection)`,
 and the operation's scope), had again a skew before it expires, by one exchange per key however many sends wait on it,

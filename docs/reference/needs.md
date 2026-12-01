@@ -194,7 +194,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A vendor that authenticates each tenant's calls by OAuth, once the tenant consented
 
-- `ProviderGrants<TClient>`: AddLeveeOAuth(oauth => { oauth.TokenEndpoint = ...; oauth.Grant = OAuthGrant.RefreshToken; oauth.ClientId = ...; oauth.ClientSecret = ...; }) on what AddLeveeProvider&lt;TClient> returns; each request names its connection, .WithCredential(ProviderCredential.OAuth(connectionId)), and Levee sends its token, refreshes it on one node, and sends again once on a 401. The Host's consent callback dispatches an operation whose adapter calls ProviderGrants&lt;TClient>.ConnectAsync(connection, code, redirectUri, codeVerifier, ct). No token cache, refresh or token endpoint client of the app's own. ([Vendor calls: OAuth](../providers.md#oauth))
+- `ProviderGrants<TClient>`: A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeOAuth&lt;TSettings>(settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret), oauth => oauth.Grant = OAuthGrant.RefreshToken) on what AddLeveeProvider&lt;TClient, TSettings> returns; each request names its connection, .WithCredential(ProviderCredential.OAuth(connectionId)), and Levee sends its token, refreshes it on one node, and sends again once on a 401. The Host's consent callback dispatches an operation whose adapter calls ProviderGrants&lt;TClient>.ConnectAsync(connection, code, redirectUri, codeVerifier, ct). No token cache, refresh or token endpoint client of the app's own. ([Vendor calls: OAuth](../providers.md#oauth))
 
 ### A vendor's API over HTTP
 

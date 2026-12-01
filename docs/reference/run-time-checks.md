@@ -394,7 +394,7 @@ A vendor's OAuth grant would be kept somewhere else (…) than the app's operati
 ### Endpoint moved
 
 ```text wrap
-…'s OAuth token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. Fix: set the token endpoint once, AddLeveeOAuth(oauth => oauth.TokenEndpoint = new Uri("https://<your-vendor>/<your-token-path>")), and configure no base address of its client.
+…'s OAuth token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeOAuth moved it, and the client's secret and every grant would go there. Fix: set the token endpoint once, in the settings the OAuthClient is made from, and configure no base address of its client.
 ```
 
 ### Grant without o auth

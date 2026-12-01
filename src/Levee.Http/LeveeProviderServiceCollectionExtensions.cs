@@ -44,7 +44,7 @@ public static class LeveeProviderServiceCollectionExtensions
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>(), s.GetServices<ProviderOAuth>().FirstOrDefault(o => o.ClientName == provider.ClientName));
+                s.GetService<IBilledSendLedger>(), s.GetKeyedService<ProviderOAuth>(provider.ClientName));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -68,44 +68,52 @@ public static class LeveeProviderServiceCollectionExtensions
     }
 
     /// <summary>
-    /// The provider's calls authenticated by OAuth 2.0: Levee exchanges each token at <see cref="ProviderOAuthOptions.TokenEndpoint"/>
-    /// through a typed client of its own (its calls traced as <c>{provider}_oauth</c>), sends it as a bearer token on every
-    /// attempt, keeps it until a skew before it expires, has it once per grant however many sends wait on it, and, when the
-    /// vendor answers a send 401, has it again and sends once more: two sends, each recorded where the action is billed. For
-    /// <see cref="OAuthGrant.RefreshToken"/>, each request names its connection (<c>ProviderCredential.OAuth</c>), whose grant is
-    /// handed in through <see cref="ProviderGrants{TClient}"/> and kept in the <see cref="IProviderGrantStore"/>, where one node
-    /// refreshes it at a time. Call it on what <c>AddLeveeProvider</c> returns, in place of an authentication handler.
+    /// The provider's calls authenticated by OAuth 2.0, its client read from the app's <typeparamref name="TSettings"/> record
+    /// (<see cref="SettingsAttribute"/>): <c>AddLeveeOAuth&lt;AcmeSettings&gt;(settings =&gt; new OAuthClient(settings.TokenUrl,
+    /// settings.ClientId, settings.ClientSecret))</c>, the secret marked <c>[property: Secret]</c> there. Levee exchanges each
+    /// token at the client's token endpoint through a typed client of its own (its calls traced as <c>{provider}_oauth</c>),
+    /// sends it as a bearer token on every attempt, has it again a skew before it expires, once per grant however many sends
+    /// wait on it, and, when the vendor answers a send 401, has it again and sends once more: two sends, each recorded where
+    /// the action is billed. For <see cref="OAuthGrant.RefreshToken"/>, each request names its connection
+    /// (<c>ProviderCredential.OAuth</c>), whose grant is handed in through <see cref="ProviderGrants{TClient}"/> and kept in the
+    /// <see cref="IProviderGrantStore"/>, where one node refreshes it at a time. Call it on what <c>AddLeveeProvider</c>
+    /// returns, in place of an authentication handler. The client is read, and its endpoint held to https, as the Host starts.
     /// </summary>
-    public static IHttpClientBuilder AddLeveeOAuth(this IHttpClientBuilder builder, Action<ProviderOAuthOptions> configure)
+    public static IHttpClientBuilder AddLeveeOAuth<TSettings>(this IHttpClientBuilder builder, Func<TSettings, OAuthClient> client,
+        Action<ProviderOAuthOptions>? configure = null)
+        where TSettings : class
     {
         ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(configure);
+        ArgumentNullException.ThrowIfNull(client);
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeOAuth is called on what AddLeveeProvider<TClient> returns, and {builder.Name} isn't a typed provider client's: services.AddLeveeProvider<<YourApi>>(...).AddLeveeOAuth(...).");
+                $"AddLeveeOAuth is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeOAuth<<YourSettings>>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is ProviderOAuthRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException($"{provider.Name}'s OAuth is registered twice. Fix: call AddLeveeOAuth once, where its typed client is registered.");
         }
         var options = new ProviderOAuthOptions();
-        configure(options);
+        configure?.Invoke(options);
         options.Checked(provider.Name);
         var endpoint = new ProviderRegistration(typeof(OAuthTokenEndpoint), $"{provider.Name}_oauth", $"{provider.ClientName}:oauth", provider.Options,
             OAuthTokenEndpoint.Wire());
         NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s OAuth token endpoint");
-        var origin = new Uri(options.TokenEndpoint!.GetLeftPart(UriPartial.Authority) + "/");
+        OAuthClient Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
         builder.Services.AddSingleton(endpoint);
         builder.Services.AddSingleton(new ProviderOAuthRegistration(provider.ClientName));
-        builder.Services.AddSingleton(s => new ProviderOAuth(provider, options, endpoint, s));
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderOAuth(provider, options, endpoint, Client(s), s));
         builder.Services.AddTransient(typeof(ProviderGrants<>).MakeGenericType(provider.Client), s =>
             Activator.CreateInstance(typeof(ProviderGrants<>).MakeGenericType(provider.Client), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
-                null, [s.GetServices<ProviderOAuth>().First(o => o.ClientName == provider.ClientName)], null)!);
+                null, [s.GetRequiredKeyedService<ProviderOAuth>(provider.ClientName)], null)!);
         if (options.Grant == OAuthGrant.RefreshToken)
         {
             builder.Services.AddSingleton(new ProviderGrantUse(provider.Name));
             StartChecks.Add(builder.Services, GrantStoreAtStart.Instance);
         }
-        builder.Services.AddHttpClient(endpoint.ClientName, http => http.BaseAddress = origin).RemoveAllLoggers();
+        StartChecks.Add(builder.Services, OAuthAtStart.Instance);
+        builder.Services.AddHttpClient(endpoint.ClientName)
+            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderOAuth.OriginOf(Client(services).TokenEndpoint))
+            .RemoveAllLoggers();
         return builder;
     }
 

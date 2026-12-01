@@ -72,9 +72,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   `.AddHttpMessageHandler<T>()`).
 - `ProviderCredential.OAuth(connection)`: a request sent with a connection's OAuth grant, naming the connection as any
   per-call credential does, with no value of its own: Levee sends the token.
-- **`AddLeveeOAuth(...)` on a provider's registration: OAuth 2.0 is Levee's.** Its token endpoint (https), its grant
-  (`OAuthGrant.ClientCredentials`, the provider's own, or `OAuthGrant.RefreshToken`, each connection's), the app's client
-  (HTTP Basic, or `OAuthClientAuthentication.Body`), its scope and `ExpirySkew` (`ProviderOAuthOptions`). Levee exchanges
+- **`AddLeveeOAuth<TSettings>(settings => new OAuthClient(...), oauth => ...)` on a provider's registration: OAuth 2.0 is
+  Levee's.** The app's client (its token endpoint, https, its id and its secret) is read from the adapter's settings
+  record and checked as the Host starts; its grant (`OAuthGrant.ClientCredentials`, the provider's own, or
+  `OAuthGrant.RefreshToken`, each connection's), how the client authenticates (HTTP Basic, or
+  `OAuthClientAuthentication.Body`), its scope and `ExpirySkew` are `ProviderOAuthOptions`. Levee exchanges
   each token through a typed client of its own (`<provider>_oauth`, RFC 6749's wire whatever the provider's `Naming`),
   keyed by the provider's registration, the request's `ProviderCredential.OAuth(connection)` and the operation's scope;
   has it again a skew before it expires, by one exchange however many sends wait; and sends it as the request's one

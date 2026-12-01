@@ -40,7 +40,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             .UseSetting("ConnectionStrings:Postgres", _postgres.App)
             .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs)
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            .UseSetting("AcmePay:Key", "test-key"));
+            .UseSetting("AcmePay:Key", "test-key")
+            .UseSetting("AcmeLedger:ClientSecret", "test-secret"));
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;

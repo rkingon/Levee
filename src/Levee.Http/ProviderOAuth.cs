@@ -20,6 +20,7 @@ internal sealed partial class ProviderOAuth
 {
     private readonly ProviderRegistration _endpoint;
     private readonly Uri _origin;
+    private readonly OAuthClient _client;
     private readonly IHttpClientFactory _http;
     private readonly IServiceProvider _services;
     private readonly ILogger _log;
@@ -27,9 +28,14 @@ internal sealed partial class ProviderOAuth
     private readonly ConcurrentDictionary<ProviderGrantKey, Token> _tokens = new();
     private readonly ConcurrentDictionary<Exchanging, Task<Result<Token>>> _exchanges = new();
 
-    public ProviderOAuth(ProviderRegistration provider, ProviderOAuthOptions options, ProviderRegistration endpoint, IServiceProvider services)
+    public ProviderOAuth(ProviderRegistration provider, ProviderOAuthOptions options, ProviderRegistration endpoint, OAuthClient client, IServiceProvider services)
     {
-        _origin = new Uri(options.TokenEndpoint!.GetLeftPart(UriPartial.Authority) + "/");
+        if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || !ProviderOAuthOptions.Encrypted(address))
+        {
+            throw new InvalidOperationException(OAuthChecks.EndpointCleartext.Format(provider.Name, client.TokenEndpoint.OriginalString));
+        }
+        _client = client;
+        _origin = OriginOf(client.TokenEndpoint);
         Provider = provider.Name;
         ClientName = provider.ClientName;
         Options = options;
@@ -39,6 +45,9 @@ internal sealed partial class ProviderOAuth
         _log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http");
         _time = services.GetRequiredService<TimeProvider>();
     }
+
+    /// <summary>The origin a token endpoint's client is addressed at, and held to: its scheme, host and port.</summary>
+    public static Uri OriginOf(Uri endpoint) => new(endpoint.GetLeftPart(UriPartial.Authority) + "/");
 
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
     public string Provider { get; }
@@ -292,7 +301,7 @@ internal sealed partial class ProviderOAuth
         Error.Conflict(LeveeErrors.ProviderNotConnected, $"{Provider} has no grant for connection {key.Connection}: it's connected once its owner consents.");
 
     private OAuthTokenForm Form(string grant) => Options.ClientAuthentication == OAuthClientAuthentication.Body
-        ? new(grant, Options.Client(Provider).Id, Options.Client(Provider).Secret)
+        ? new(grant, _client.Id, _client.Secret)
         : new(grant, null, null);
 
     /// <param name="spends">The exchange spends what it sends (a rotating refresh token, an authorization code), so it's never
@@ -311,11 +320,11 @@ internal sealed partial class ProviderOAuth
         }
         var client = new ProviderClient<OAuthTokenEndpoint>(http, _endpoint, _log, _time);
         // An endpoint at its origin's root is the base address itself.
-        var path = Options.TokenEndpoint!.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".";
+        var path = _client.TokenEndpoint.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".";
         var request = ProviderRequest.PostForm(path, form);
         if (Options.ClientAuthentication == OAuthClientAuthentication.Basic)
         {
-            var (id, secret) = Options.Client(Provider);
+            var (id, secret) = (_client.Id, _client.Secret);
             // RFC 6749 §2.3.1: each form-encoded before they're joined, so a colon in either is the client's own.
             var basic = $"Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{FormEncoded(id)}:{FormEncoded(secret)}"))}";
             // A connection's refresh names it on the exchange's span, as its sends do.

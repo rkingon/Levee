@@ -33,19 +33,18 @@ internal sealed class AcmeLedgers(AcmeLedgerApi acme, ProviderGrants<AcmeLedgerA
 }
 // end-snippet
 
+// begin-snippet: provider-oauth-setup
+// The vendor's addresses and the app's client there, as settings: the secret never printed or committed (LEVEE037).
+[Settings("AcmeLedger")]
+internal sealed partial record AcmeLedgerSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret);
+
 internal static class AcmeLedgerSetup
 {
-    // begin-snippet: provider-oauth-setup
     // Each connection's OAuth grant, in place of an authentication handler: Levee exchanges, keeps and refreshes its tokens.
     [AdapterSetup]
     internal static void AddAcmeLedger(IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeProvider<AcmeLedgerApi>(http => http.BaseAddress = new Uri(configuration["AcmeLedger:Url"] ?? "https://ledger.acme.example/"))
-            .AddLeveeOAuth(oauth =>
-            {
-                oauth.TokenEndpoint = new Uri(configuration["AcmeLedger:TokenUrl"] ?? "https://auth.acme.example/oauth/token");
-                oauth.Grant = OAuthGrant.RefreshToken;
-                oauth.ClientId = configuration["AcmeLedger:ClientId"];
-                oauth.ClientSecret = configuration["AcmeLedger:ClientSecret"];
-            });
-    // end-snippet
+        services.AddLeveeProvider<AcmeLedgerApi, AcmeLedgerSettings>(settings => settings.Url)
+            .AddLeveeOAuth<AcmeLedgerSettings>(settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret),
+                oauth => oauth.Grant = OAuthGrant.RefreshToken);
 }
+// end-snippet

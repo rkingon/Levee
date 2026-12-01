@@ -20,10 +20,6 @@ Levee.Http.ProviderGrants<TClient>.DisconnectAsync(string! connection, System.Th
 Levee.Http.ProviderOAuthOptions
 Levee.Http.ProviderOAuthOptions.ClientAuthentication.get -> Levee.Http.OAuthClientAuthentication
 Levee.Http.ProviderOAuthOptions.ClientAuthentication.set -> void
-Levee.Http.ProviderOAuthOptions.ClientId.get -> string?
-Levee.Http.ProviderOAuthOptions.ClientId.set -> void
-Levee.Http.ProviderOAuthOptions.ClientSecret.get -> string?
-Levee.Http.ProviderOAuthOptions.ClientSecret.set -> void
 Levee.Http.ProviderOAuthOptions.ExpirySkew.get -> System.TimeSpan
 Levee.Http.ProviderOAuthOptions.ExpirySkew.set -> void
 Levee.Http.ProviderOAuthOptions.Grant.get -> Levee.Http.OAuthGrant
@@ -31,7 +27,10 @@ Levee.Http.ProviderOAuthOptions.Grant.set -> void
 Levee.Http.ProviderOAuthOptions.ProviderOAuthOptions() -> void
 Levee.Http.ProviderOAuthOptions.Scope.get -> string?
 Levee.Http.ProviderOAuthOptions.Scope.set -> void
-Levee.Http.ProviderOAuthOptions.TokenEndpoint.get -> System.Uri?
-Levee.Http.ProviderOAuthOptions.TokenEndpoint.set -> void
-static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeOAuth(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Action<Levee.Http.ProviderOAuthOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Levee.Http.ProviderCredential.OAuth(string! connection) -> Levee.Http.ProviderCredential!
+Levee.Http.OAuthClient
+Levee.Http.OAuthClient.Id.get -> string!
+Levee.Http.OAuthClient.OAuthClient(System.Uri! tokenEndpoint, string! id, string! secret) -> void
+Levee.Http.OAuthClient.TokenEndpoint.get -> System.Uri!
+override Levee.Http.OAuthClient.ToString() -> string!
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeOAuth<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.OAuthClient!>! client, System.Action<Levee.Http.ProviderOAuthOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!

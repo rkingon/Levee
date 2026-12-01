@@ -94,13 +94,7 @@ public sealed class ProviderGrantStoreTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddLeveeOxbow(jobs ?? postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         builder.Services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
-            .AddLeveeOAuth(o =>
-            {
-                o.TokenEndpoint = new Uri("https://auth.ledger.test/oauth2/token");
-                o.Grant = grant;
-                o.ClientId = "ledger-client";
-                o.ClientSecret = "client-secret-value";
-            });
+            .AddLedgerOAuth(o => o.Grant = grant);
         builder.Services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _wire));
         more?.Invoke(builder.Services);
         return builder.Build();

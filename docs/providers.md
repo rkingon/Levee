@@ -418,23 +418,28 @@ from its provider's origin, or changes its key, is thrown at the wire.
 
 ### OAuth
 
-A vendor that authenticates by OAuth 2.0 is registered with `AddLeveeOAuth` in place of a handler: its token endpoint,
-the grant its tokens are had by, and the app's client at the vendor. Levee exchanges, keeps and refreshes the tokens, and
-no adapter writes a token endpoint's client, a cache or a refresh of its own:
+A vendor that authenticates by OAuth 2.0 is registered with `AddLeveeOAuth<TSettings>` in place of a handler: the app's
+client at the vendor (its token endpoint, its id and its secret) as an `OAuthClient` made from the adapter's settings
+record, the secret marked `[property: Secret]` there, and the grant its tokens are had by (`ProviderOAuthOptions`).
+The record is checked with every setting as the Host starts, and the token endpoint held to https then. Levee
+exchanges, keeps and refreshes the tokens, and no adapter writes a token endpoint's client, a cache or a refresh of its
+own:
 
 <!-- snippet: provider-oauth-setup -->
 ```csharp
-// Each connection's OAuth grant, in place of an authentication handler: Levee exchanges, keeps and refreshes its tokens.
-[AdapterSetup]
-internal static void AddAcmeLedger(IServiceCollection services, IConfiguration configuration) =>
-    services.AddLeveeProvider<AcmeLedgerApi>(http => http.BaseAddress = new Uri(configuration["AcmeLedger:Url"] ?? "https://ledger.acme.example/"))
-        .AddLeveeOAuth(oauth =>
-        {
-            oauth.TokenEndpoint = new Uri(configuration["AcmeLedger:TokenUrl"] ?? "https://auth.acme.example/oauth/token");
-            oauth.Grant = OAuthGrant.RefreshToken;
-            oauth.ClientId = configuration["AcmeLedger:ClientId"];
-            oauth.ClientSecret = configuration["AcmeLedger:ClientSecret"];
-        });
+// The vendor's addresses and the app's client there, as settings: the secret never printed or committed (LEVEE037).
+[Settings("AcmeLedger")]
+internal sealed partial record AcmeLedgerSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret);
+
+internal static class AcmeLedgerSetup
+{
+    // Each connection's OAuth grant, in place of an authentication handler: Levee exchanges, keeps and refreshes its tokens.
+    [AdapterSetup]
+    internal static void AddAcmeLedger(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeLedgerApi, AcmeLedgerSettings>(settings => settings.Url)
+            .AddLeveeOAuth<AcmeLedgerSettings>(settings => new OAuthClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret),
+                oauth => oauth.Grant = OAuthGrant.RefreshToken);
+}
 ```
 <!-- end-snippet -->
 
@@ -782,7 +787,7 @@ its refusal is the rule's message rather than a startup check.
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
 `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
-handler or `ProviderOAuthOptions` (the token endpoint, the grant, the client, its scope and skew), and which adapter serves the port (its setting). Where
+handler or OAuth (its client from a settings record, and `ProviderOAuthOptions`: the grant, its scope, how the client authenticates, the skew), and which adapter serves the port (its setting). Where
 connections' grants are kept is `IProviderGrantStore`, Postgres's unless the app registers its own. How the calls are
 sent again, failed and logged, and how a token is had, kept and refreshed, is Levee's.
 
