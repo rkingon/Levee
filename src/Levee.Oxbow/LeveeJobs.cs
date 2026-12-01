@@ -30,12 +30,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
-        // Without one of its own, it's the app's role's, which the app's context is held by.
-        if (jobs is not null)
-        {
-            HeldConnection.Add(services, new HeldConnection("Oxbow's data source, the jobs role's",
-                sp => sp.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource).ConnectionString));
-        }
+        // Whichever it resolves to: without one of its own, the unkeyed data source, which needn't be the app's context's.
+        HeldConnection.Add(services, new HeldConnection(LeveeOxbow.JobsDataSource, jobs is null ? "Oxbow's data source, the app's role's" : "Oxbow's data source, the jobs role's",
+            sp => sp.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource) is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton(sp => OxbowTables(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());

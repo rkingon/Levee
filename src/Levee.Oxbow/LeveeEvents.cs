@@ -118,7 +118,8 @@ public static class LeveeEventsOxbowBuilderExtensions
                 sp.GetRequiredService<LeveeOptions>().AppVersion));
         }
         services.AddSingleton(registration);
-        HeldConnection.Add(services, new HeldConnection($"the drain {drain}'s data source", sp => sp.GetRequiredService<DrainSources>()[drain].ConnectionString));
+        HeldConnection.Add(services, new HeldConnection($"drain:{drain}", $"the drain {drain}'s data source",
+            sp => sp.GetRequiredService<DrainSources>()[drain] is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
             sp.GetRequiredService<ILogger<ObservedDelivery>>()));
         services.Configure<OxbowOptions>(o => o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(options.Interval), () => new DrainEvents(drain),

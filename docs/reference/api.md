@@ -729,7 +729,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeDataSourceOptions`**: How `LeveeDataSource.Create` builds a data source beyond its settings.
 
-- `Builder { get; set; } -> System.Action<Npgsql.NpgsqlDataSourceBuilder!>?`: What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way.
+- `Builder { get; set; } -> System.Action<Npgsql.NpgsqlDataSourceBuilder!>?`: What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way. A callback that verifies the server itself (an SSL options callback's validation, its target host) is the app's to get right: Levee judges the mode, not the code.
 - `LeveeDataSourceOptions() -> void`
 - `VerifiedElsewhere { get; set; } -> string?`: Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead.
 

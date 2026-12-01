@@ -266,17 +266,21 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
   read from the process, so a test's host and its data sources agree.
 - **What's refused, and where.** A Host's start, outside Development, holds every data source Levee is handed (the app's
   context, a separate context, Oxbow's, each drain's) to VerifyFull with a root certificate that can be read, and
-  refuses with one message naming each that isn't, before anything connects; a server certificate the root doesn't sign
-  is refused by the start's first connection, naming what it was checked against. A Tool has no start, so its data
+  refuses with one message naming each that isn't, before any of its checks connects. A context whose connection the
+  start didn't reach (one chosen per call) is held the same way before its first operation connects. A server
+  certificate the root doesn't sign is refused by the start's first connection on the app's context and Oxbow's, naming
+  what it was checked against; on a separate context or a drain, by its own first connection. A Tool has no start, so its data
   source is refused as it's made. `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified and
   that `LeveeDataSource` didn't make. A data source from a connection string doesn't build (LEVEE040).
 - **What a connection string can't carry** (a root certificate callback, a client certificate, a periodic password
   provider, a type mapping, `EnableDynamicJson`) goes in `o => o.Builder = b => ...`, after the settings. A mode it
-  weakens is refused as the settings' would be. The connection Levee writes beside an operation's (a billed send's
+  weakens is refused as the settings' would be; a callback that does its own verification (an SSL options callback's
+  validation or target host) is the app's to get right, since Levee judges the mode, not the code. The connection Levee writes beside an operation's (a billed send's
   record) is a pool of its own built the same way.
 - **Verified elsewhere.** Where something else verifies the server (a proxy beside the process that holds TLS itself,
   Cloud SQL's Auth Proxy), the data source says so, `o => o.VerifiedElsewhere = "<why>"`: the Host starts, and says it
-  connects unverified, with the reason, every time it starts. A Unix socket's host (`/var/run/postgresql`) has no
+  connects unverified, with the reason, every time it starts. The reason is that data source's alone, never another's
+  made with the same settings. A Unix socket's host (`/var/run/postgresql`) has no
   network to verify, and passes.
 - **Tests** connect as production does: `LeveePostgres` serves verified TLS from a CA of its own, and
   `LeveePostgres.Settings` are the settings above for each of its logins ([Testing](testing.md)).

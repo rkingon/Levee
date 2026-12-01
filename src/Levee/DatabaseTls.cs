@@ -5,21 +5,26 @@ namespace Levee;
 
 /// <summary>
 /// A connection to the database Levee is handed, held to verified TLS as a Host starts: the app's context, a separate
-/// context, Oxbow's jobs role, a drain. Registered by the package that's handed it; the unit of work's package checks them all.
+/// context, Oxbow's, a drain. Registered by the package that's handed it; the unit of work's package checks them all.
 /// </summary>
+/// <param name="Identity">What it's registered once by: the context's type, never its name, which another namespace may share.</param>
 /// <param name="Name">How the refusal names it.</param>
-/// <param name="ConnectionString">Its connection string, as the process resolves it.</param>
-internal sealed record HeldConnection(string Name, Func<IServiceProvider, string?> ConnectionString)
+/// <param name="Resolve">Its data source, where it has one (what an exemption is held by), and its connection string, as the process resolves them.</param>
+internal sealed record HeldConnection(object Identity, string Name, Func<IServiceProvider, HeldDatabase?> Resolve)
 {
     public static IServiceCollection Add(IServiceCollection services, HeldConnection connection)
     {
-        if (!services.Any(d => d.ImplementationInstance is HeldConnection held && held.Name == connection.Name))
+        if (!services.Any(d => d.ImplementationInstance is HeldConnection held && held.Identity.Equals(connection.Identity)))
         {
             services.AddSingleton(connection);
         }
         return services;
     }
 }
+
+/// <param name="Source">Null for a context given a connection string rather than a data source.</param>
+/// <param name="ConnectionString">What it connects with, without its password.</param>
+internal sealed record HeldDatabase(System.Data.Common.DbDataSource? Source, string ConnectionString);
 
 internal static class DatabaseTlsChecks
 {

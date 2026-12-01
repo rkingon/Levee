@@ -11,8 +11,8 @@ what every login shares under `Postgres` (`Host`, `Port`, `Database`, `RootCerti
 under `Postgres:Logins:<login>` (`Username`, `Password`), names every setting missing at once, and makes
 `SSL Mode=VerifyFull` outside Development (Prefer in it, unless `Postgres:SslMode` says), with `GssEncryptionMode=Disable`.
 A Host's start, outside Development, holds every data source Levee is handed (the app's context, a separate context,
-Oxbow's jobs role, a drain's) to `VerifyFull` with a root certificate that can be read, and refuses with one message
-naming each that isn't, before anything connects. A server certificate the root doesn't sign is refused by the start's
+Oxbow's, a drain's) to `VerifyFull` with a root certificate that can be read, and refuses with one message naming each
+that isn't, before any of its checks connects; a connection the start didn't reach is held before its first operation. A server certificate the root doesn't sign is refused by the start's
 first connection, saying what it was checked against. A Tool, which has no start, is refused as its data source is made,
 and `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified and that `LeveeDataSource` didn't
 make. LEVEE040 refuses a data source or connection made from a connection string by hand where the app composes or

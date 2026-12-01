@@ -1540,9 +1540,10 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     {
         const string Table = "create table twin_things (id uuid primary key, tenant text not null);";
         await postgres.ExecuteAsync(Table + LeveeSchema.Isolation("twin_things", "tenant") + "grant select on twin_things to app;");
-        await using var twin = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        using var tls = PostgresTls.Make();
+        await using var twin = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")).Build();
         await twin.StartAsync(Ct);
-        await using (var owner = new NpgsqlConnection(twin.GetConnectionString()))
+        await using (var owner = new NpgsqlConnection(tls.Verified(twin.GetConnectionString())))
         {
             await owner.OpenAsync(Ct);
             // The same database, role and search path as the fixture's; the table without its policy.
@@ -1550,7 +1551,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
                 + LeveeSchema.Grants("app"), owner);
             await create.ExecuteNonQueryAsync(Ct);
         }
-        var twinApp = new NpgsqlConnectionStringBuilder(twin.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString;
+        var twinApp = new NpgsqlConnectionStringBuilder(tls.Verified(twin.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
 
         Assert.Null(await RefusalOrNull<TwinDb>(postgres.App));
         Assert.Contains("twin_things: no forced row-level security", await Refusal<TwinDb>(twinApp), StringComparison.Ordinal);

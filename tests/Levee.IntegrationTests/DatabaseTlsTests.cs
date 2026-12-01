@@ -23,8 +23,10 @@ public sealed class DatabaseTlsTests(PostgresFixture postgres) : IClassFixture<P
     private static string With(string connectionString, SslMode mode, string? root = null) =>
         new NpgsqlConnectionStringBuilder(connectionString) { SslMode = mode, RootCertificate = root }.ConnectionString;
 
+    /// <param name="jobs">Oxbow's jobs role's connection string; empty for none of its own (<c>AddLeveeOxbow(jobs: null)</c>).</param>
+    /// <param name="context">The context's own data source, where it isn't the one the container holds.</param>
     private IHost Composed(string environment, string app, string? jobs = null, string? drain = null, Logs? logs = null,
-        Func<IServiceProvider, NpgsqlDataSource>? appSource = null)
+        Func<IServiceProvider, NpgsqlDataSource>? appSource = null, NpgsqlDataSource? context = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment });
         // Development validates every registration as it builds, which this assembly's test handlers don't all hold to.
@@ -35,11 +37,11 @@ public sealed class DatabaseTlsTests(PostgresFixture postgres) : IClassFixture<P
             builder.Logging.AddProvider(logs);
         }
         builder.Services.AddSingleton(appSource ?? (_ => NpgsqlDataSource.Create(app)));
-        builder.Services.AddDbContext<SampleDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddDbContext<SampleDbContext>((provider, options) => options.UseNpgsql(context ?? provider.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         // The fixture's database has Oxbow's tables, which a Host that doesn't register Oxbow refuses.
-        var oxbow = builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs ?? postgres.Jobs)).AddLeveeJobs();
+        var oxbow = builder.Services.AddLeveeOxbow(jobs == "" ? null : _ => NpgsqlDataSource.Create(jobs ?? postgres.Jobs)).AddLeveeJobs();
         if (drain is not null)
         {
             oxbow.AddLeveeEvents("warehouse", EventsFrom.Now, _ => new RecordingDrain(), o => o.ConnectionString = drain);
@@ -78,10 +80,111 @@ public sealed class DatabaseTlsTests(PostgresFixture postgres) : IClassFixture<P
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
         Assert.StartsWith("Outside Development every connection to the database is verified TLS, and these aren't", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("\n  SampleDbContext, the app's role: SSL Mode=Prefer, which encrypts, if the server offers it, but never verifies who answered", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("\n  SampleDbContext, the app's role: SSL Mode=Prefer, which encrypts if the server offers it, and never verifies who answered", refused.Message, StringComparison.Ordinal);
         Assert.Contains("\n  Oxbow's data source, the jobs role's: SSL Mode=Require", refused.Message, StringComparison.Ordinal);
         Assert.Contains("\n  the drain warehouse's data source: SSL Mode=Disable, which sends everything in the clear", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Each is refused before anything connects. Fix: build each with LeveeDataSource.Create(configuration, environment, \"<YourLogin>\")", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Refused before any check that connects runs: an unverified connection would otherwise have logged in, handed the role's
+    /// password, before the start threw. Nothing listens at this one, so a check that tried would say it couldn't reach it.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_start_connects_to_nothing()
+    {
+        var nowhere = new NpgsqlConnectionStringBuilder(postgres.App) { Host = "127.0.0.1", Port = 1, SslMode = SslMode.Prefer, RootCertificate = null }.ConnectionString;
+        using var host = Composed(Environments.Production, nowhere, nowhere);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.StartsWith("Outside Development every connection to the database is verified TLS", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("couldn't be checked", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to connect", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Oxbow with no jobs role of its own works on the container's data source, which needn't be the one the context was
+    /// given: it's held as itself.
+    /// </summary>
+    [Fact]
+    public async Task Oxbows_data_source_is_held_when_its_the_containers_and_not_the_contexts()
+    {
+        await using var verified = NpgsqlDataSource.Create(postgres.App);
+        using var host = Composed(Environments.Production, With(postgres.App, SslMode.Prefer), jobs: "", context: verified);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("\n  Oxbow's data source, the app's role's: SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SampleDbContext, the app's role", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A context whose connection the start didn't reach (one chosen per call) is held before its first operation connects: the
+    /// operation fails as an unexpected one does, its exception logged.
+    /// </summary>
+    [Fact]
+    public async Task An_operation_on_a_connection_the_start_didnt_reach_is_refused_before_it_connects()
+    {
+        var logs = new Logs();
+        using var host = Composed(Environments.Production, With(postgres.App, SslMode.Prefer), logs: logs);
+
+        var sent = await host.Services.GetRequiredService<Dispatcher>().SendAsync(
+            new Sample.Contracts.CreateNote(Guid.CreateVersion7(), "tls", "unverified"), new Member("ada@tls", "tls"), Ct);
+
+        Assert.False(sent.IsSuccess);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.Contains("SampleDbContext, the app's role: SSL Mode=Prefer", StringComparison.Ordinal) == true);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where text = 'unverified'"));
+    }
+
+    /// <summary>An exemption is the data source's that says it, never another's with the same settings.</summary>
+    [Fact]
+    public async Task Verified_elsewhere_is_held_by_the_data_source_never_by_its_settings()
+    {
+        var weak = Settings(("Postgres:SslMode", "Disable"));
+        await using var exempt = LeveeDataSource.Create(weak, Environment(Environments.Production), "app", o => o.VerifiedElsewhere = "a proxy beside the process");
+        using var host = Composed(Environments.Production, "", appSource: _ => LeveeDataSource.Create(weak, Environment(Environments.Production), "app"));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Equal(exempt.ConnectionString, host.Services.GetRequiredService<NpgsqlDataSource>().ConnectionString);
+        Assert.Contains("SampleDbContext, the app's role: SSL Mode=Disable", refused.Message, StringComparison.Ordinal);
+    }
+
+    // Two contexts of one name, as two libraries' namespaces would have them.
+    private static class Acme
+    {
+        public sealed class IdentityDb;
+    }
+
+    private static class Globex
+    {
+        public sealed class IdentityDb;
+    }
+
+    [Fact]
+    public void Connections_are_held_once_by_what_they_are_never_by_their_name()
+    {
+        var services = new ServiceCollection();
+        HeldConnection.Add(services, new HeldConnection(typeof(Acme.IdentityDb), "IdentityDb", _ => null));
+        HeldConnection.Add(services, new HeldConnection(typeof(Globex.IdentityDb), "IdentityDb", _ => null));
+        HeldConnection.Add(services, new HeldConnection(typeof(Acme.IdentityDb), "IdentityDb", _ => null));
+
+        Assert.Equal([typeof(Acme.IdentityDb), typeof(Globex.IdentityDb)], services.Select(d => ((HeldConnection)d.ImplementationInstance!).Identity));
+    }
+
+    /// <summary>The pool beside an operation's is built by the callback again, and held to what the first build was.</summary>
+    [Fact]
+    public async Task A_callback_that_weakens_the_pool_beside_an_operations_is_refused_as_its_built()
+    {
+        var built = 0;
+        await using var source = LeveeDataSource.Create(Settings(), Environment(Environments.Production), "app",
+            o => o.Builder = b => { if (built++ > 0) { b.ConnectionStringBuilder.SslMode = SslMode.Prefer; } });
+        await using var db = new SampleDbContext(new DbContextOptionsBuilder<SampleDbContext>().UseNpgsql(source).Options);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => PostgresUnitOfWork.BesideConnectionAsync(db, Ct));
+
+        Assert.Contains("the app login's data source, as built again beside an operation: SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>VerifyCA checks the CA, never that the certificate is this server's: RDS's bundle signs every instance in the region.</summary>
@@ -281,7 +384,7 @@ public sealed class DatabaseTlsTests(PostgresFixture postgres) : IClassFixture<P
             o => o.Builder = b => b.UseRootCertificateCallback(() => root));
         await using var db = new SampleDbContext(new DbContextOptionsBuilder<SampleDbContext>().UseNpgsql(source).Options);
 
-        await using var beside = await PostgresUnitOfWork.BesideConnectionAsync((NpgsqlConnection)db.Database.GetDbConnection(), Ct);
+        await using var beside = await PostgresUnitOfWork.BesideConnectionAsync(db, Ct);
         await beside.OpenAsync(Ct);
 
         await using var ssl = new NpgsqlCommand("select ssl from pg_stat_ssl where pid = pg_backend_pid()", beside);

@@ -129,10 +129,12 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
   `GssEncryptionMode=Disable` (Kerberos loads `libgssapi_krb5`, which a chiseled image lacks). `o.Builder` adds what a
   connection string can't carry (a root certificate callback, a client certificate, a password provider, a type mapping);
   `o.VerifiedElsewhere = "<why>"` lets a data source something else verifies (a proxy beside the process) connect
-  unverified, said with its reason at every start.
+  unverified, said with its reason at every start; the exemption is held by that data source, never by its settings.
 - **Verified TLS at a Host's start, outside Development:** every data source Levee is handed (the app's context, each
   separate context, Oxbow's jobs role, each drain) is `SSL Mode=VerifyFull`, with a root certificate that can be read
-  where one is named, or the Host doesn't start, one message naming each, before anything connects. VerifyCA is refused
+  where one is named, or the Host doesn't start, one message naming each, before any of its checks connects (start checks
+  may now gate the rest). A context whose connection the start didn't reach (one chosen per call) is held the same way
+  before its first operation connects. VerifyCA is refused
   too: a cloud's bundle (RDS's) signs every instance in the region. A Unix socket passes. A server certificate the root
   doesn't sign is refused by the start's first connection, naming what it was verified against (a Root Certificate, or
   the OS's trust store) and the setting to set. Development alone connects unverified; the environment is the host's.

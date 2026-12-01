@@ -110,16 +110,29 @@ public static class LeveeDataSource
             return builder;
         }
         var source = Builder(beside: false).Build();
-        // The connection beside an operation's is a pool of its own built the same way: a clone of a connection keeps the
-        // data source's client certificate and SSL options callbacks, but not a root certificate callback.
-        DatabaseTls.Made[DatabaseTls.Key(source.ConnectionString)] = new MadeDataSource(options.VerifiedElsewhere,
-            new Lazy<NpgsqlDataSource>(() => Builder(beside: true).Build()));
+        var weak = DatabaseTls.Weakness(source.ConnectionString);
         // A Host's start refuses every unverified data source at once; a Tool has no start, so it's refused as it's made.
-        if (!development && options.VerifiedElsewhere is null && LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly())
-            && DatabaseTls.Weakness(source.ConnectionString) is { } weak)
+        if (!development && options.VerifiedElsewhere is null && weak is not null && LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
         {
             source.Dispose();
             throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  the {login} login's data source: {weak}"));
+        }
+        // The connection beside an operation's is a pool of its own built the same way: a clone of a connection keeps the
+        // data source's client certificate and SSL options callbacks, but not a root certificate callback. Built later, by the
+        // callback again, so it's held to what this one was.
+        DatabaseTls.Made.AddOrUpdate(source, new MadeDataSource(options.VerifiedElsewhere, new Lazy<NpgsqlDataSource>(() =>
+        {
+            var beside = Builder(beside: true).Build();
+            if (weak is null && DatabaseTls.Weakness(beside.ConnectionString) is { } weaker)
+            {
+                beside.Dispose();
+                throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  the {login} login's data source, as built again beside an operation: {weaker}"));
+            }
+            return beside;
+        })));
+        if (weak is not null)
+        {
+            DatabaseTls.Relaxed.TryAdd(DatabaseTls.Key(source.ConnectionString), 0);
         }
         return source;
     }
@@ -133,7 +146,9 @@ public sealed class LeveeDataSourceOptions
     /// <summary>
     /// What else the data source is built with (a type mapping, <c>EnableDynamicJson</c>, a root certificate callback, a periodic
     /// password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the
-    /// pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way.
+    /// pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way. A
+    /// callback that verifies the server itself (an SSL options callback's validation, its target host) is the app's to get
+    /// right: Levee judges the mode, not the code.
     /// </summary>
     public Action<NpgsqlDataSourceBuilder>? Builder { get; set; }
 
@@ -154,8 +169,15 @@ internal sealed record MadeDataSource(string? VerifiedElsewhere, Lazy<NpgsqlData
 /// <summary>What verified TLS to the database is, for a connection string, and the data sources Levee made.</summary>
 internal static class DatabaseTls
 {
-    /// <summary>By the connection string, without its password, of every data source <see cref="LeveeDataSource.Create"/> made.</summary>
-    public static ConcurrentDictionary<string, MadeDataSource> Made { get; } = new(StringComparer.Ordinal);
+    /// <summary>Each data source <see cref="LeveeDataSource.Create"/> made, for as long as it's held: by the instance, never its settings.</summary>
+    public static System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, MadeDataSource> Made { get; } = new();
+
+    /// <summary>
+    /// The settings of each data source <see cref="LeveeDataSource.Create"/> made unverified, its environment or its reason
+    /// allowing it: what an owner's transaction, which carries neither its data source nor its password, is known by. Settings,
+    /// not a source: what's allowed is reaching that server that way, in this process.
+    /// </summary>
+    public static ConcurrentDictionary<string, byte> Relaxed { get; } = new(StringComparer.Ordinal);
 
     public static string Key(string connectionString)
     {
@@ -163,6 +185,33 @@ internal static class DatabaseTls
         settings.Remove("Password");
         settings.Remove("Persist Security Info");
         return settings.ConnectionString;
+    }
+
+    /// <summary>The data source a context's connections come from (null where it was given a connection string), and that connection string.</summary>
+    public static HeldDatabase Of(DbContext db) => new(
+#pragma warning disable EF1001 // The data source a context was given is read nowhere else.
+        Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions>(db)
+            .FindExtension<Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.Internal.NpgsqlOptionsExtension>()?.DataSource,
+#pragma warning restore EF1001
+        db.Database.GetDbConnection().ConnectionString);
+
+    /// <summary>
+    /// Why <paramref name="held"/> may not connect here, or null: verified TLS, a socket, or a data source Levee made that says
+    /// what verifies it instead (its reason, in <paramref name="elsewhere"/>).
+    /// </summary>
+    public static string? Problem(HeldDatabase held, out string? elsewhere)
+    {
+        elsewhere = null;
+        if (Weakness(held.ConnectionString) is not { } weak)
+        {
+            return null;
+        }
+        if (held.Source is { } source && Made.TryGetValue(source, out var made) && made.VerifiedElsewhere is { } reason)
+        {
+            elsewhere = reason;
+            return null;
+        }
+        return weak;
     }
 
     /// <summary>A Unix-domain socket's path (or an abstract one's): no network, so nothing for TLS to verify.</summary>
@@ -180,7 +229,12 @@ internal static class DatabaseTls
         {
             return settings.SslMode == SslMode.VerifyCA
                 ? "SSL Mode=VerifyCA, which takes any certificate its CA signed (RDS's bundle signs every instance in the region), never checking it's this server's"
-                : $"SSL Mode={settings.SslMode}, which {(settings.SslMode is SslMode.Disable ? "sends everything in the clear" : "encrypts, if the server offers it, but never verifies who answered")}";
+                : $"SSL Mode={settings.SslMode}, which {settings.SslMode switch
+                {
+                    SslMode.Disable => "sends everything in the clear",
+                    SslMode.Require => "encrypts, refusing a server that doesn't, but never verifies who answered",
+                    _ => "encrypts if the server offers it, and never verifies who answered",
+                }}";
         }
         return Unreadable(settings.RootCertificate);
     }
@@ -206,44 +260,88 @@ internal static class DatabaseTls
 
 /// <summary>
 /// Every data source Levee is handed, as a Host starts outside Development: each one that isn't verified TLS (and doesn't say
-/// what verifies it instead) named in one refusal, before anything connects.
+/// what verifies it instead) named in one refusal. It gates the start's other checks, which connect.
 /// </summary>
 internal sealed class TlsAtStart : IStartCheck
 {
+    public bool Gates => true;
+
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
-        // Fail closed: a process with no host environment isn't Development.
-        if (services.GetService<IHostEnvironment>()?.IsDevelopment() == true)
+        var tls = services.GetRequiredService<TlsChecked>();
+        if (tls.Relaxed)
         {
             return Task.FromResult<IReadOnlyList<string>>([]);
         }
-        var log = services.GetService<ILoggerFactory>()?.CreateLogger("Levee.EntityFrameworkCore")
-            ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var lines = new List<string>();
         foreach (var held in services.GetServices<HeldConnection>())
         {
-            string? connectionString;
+            HeldDatabase? database;
             try
             {
-                connectionString = held.ConnectionString(services);
+                database = held.Resolve(services);
             }
             // What it lacks (a setting, a connection string) is the other checks' to name, as they reach it.
             catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
                 continue;
             }
-            if (string.IsNullOrWhiteSpace(connectionString) || DatabaseTls.Weakness(connectionString) is not { } weak)
+            if (database is not null && tls.Problem(held.Name, database) is { } weak)
             {
-                continue;
+                lines.Add($"\n  {held.Name}: {weak}");
             }
-            if (DatabaseTls.Made.TryGetValue(DatabaseTls.Key(connectionString), out var made) && made.VerifiedElsewhere is { } reason)
-            {
-                DataSourceLog.VerifiedElsewhere(log, held.Name, weak, reason);
-                continue;
-            }
-            lines.Add($"\n  {held.Name}: {weak}");
         }
         return Task.FromResult<IReadOnlyList<string>>(lines.Count == 0 ? [] : [DataSourceChecks.Unverified.Format(string.Concat(lines))]);
+    }
+}
+
+/// <summary>
+/// Whether this process connects unverified (Development, or no host environment at all: fail closed), and each data source
+/// already judged, so one a later scope chooses (a connection chosen per call) is held before its first operation connects.
+/// </summary>
+internal sealed class TlsChecked(IHostEnvironment? environment, ILoggerFactory? logs)
+{
+    private readonly ILogger _log = logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> _passed = new();
+
+    private readonly ConcurrentDictionary<string, byte> _passedStrings = new(StringComparer.Ordinal);
+
+    public bool Relaxed { get; } = environment?.IsDevelopment() == true;
+
+    /// <summary>Why <paramref name="database"/> may not connect, or null; a verified-elsewhere one said, once per data source.</summary>
+    public string? Problem(string name, HeldDatabase database)
+    {
+        if (Relaxed || (database.Source is { } passed ? _passed.TryGetValue(passed, out _) : _passedStrings.ContainsKey(database.ConnectionString)))
+        {
+            return null;
+        }
+        if (DatabaseTls.Problem(database, out var elsewhere) is { } weak)
+        {
+            return weak;
+        }
+        if (elsewhere is not null)
+        {
+            DataSourceLog.VerifiedElsewhere(_log, name, DatabaseTls.Weakness(database.ConnectionString)!, elsewhere);
+        }
+        if (database.Source is { } source)
+        {
+            _passed.TryAdd(source, source);
+        }
+        else
+        {
+            _passedStrings.TryAdd(database.ConnectionString, 0);
+        }
+        return null;
+    }
+
+    /// <summary>Refuses an operation's context whose connection isn't verified TLS, before it connects.</summary>
+    public void Verify(DbContext db)
+    {
+        if (!Relaxed && Problem($"{db.GetType().Name}, the app's role", DatabaseTls.Of(db)) is { } weak)
+        {
+            throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  {db.GetType().Name}, the app's role: {weak}"));
+        }
     }
 }
 
