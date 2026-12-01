@@ -201,6 +201,7 @@ public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<Pos
 
         await Until(() => postgres.CountAsync("select count(*) from notes where tenant = $1", acme), 1);
         var job = await Eventually(() => _traced.LinkedTo(root.TraceId).SingleOrDefault(s => s.DisplayName == "notes.create"));
+        Assert.Null(Assert.Single(job.Links).Context.TraceState);
         Assert.Empty(job.Baggage);
         Assert.Null(job.TraceStateString);
         Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job j where j::text like '%' || $1 || '%'", acme));

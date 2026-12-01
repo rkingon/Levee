@@ -15,25 +15,35 @@ Open: an exception of Oxbow's own (its enqueue's, its store's) still writes its 
 Levee makes as Oxbow is registered takes it off as the span stops, which an exporter whose listener was made before it
 has already read. Holding it whatever the order is Oxbow's to change at the source.
 
-Built: a vendor is sent no trace context. .NET's own handler writes the current trace into every request an `HttpClient`
-sends (`traceparent`, `tracestate` and each baggage item, a caller's among them, as ASP.NET Core read them from its
-request), with no OpenTelemetry SDK in the process, and OpenTelemetry's HttpClient instrumentation writes them from the
-same handler's events, even under a propagator that writes nothing. So a provider's primary `SocketsHttpHandler` has
-none (`ActivityHeadersPropagator = null`), set after the app's own configuration of it, and a primary
-`HttpClientHandler`, whose propagation is the process's alone, is refused. The call is told by Levee's span, in the
-caller's trace; .NET's own span of each attempt isn't made for it, as the factory's logs aren't. There's no opt-in: a
-call is found at the vendor by its id or its key, which Levee's log of each attempt and the vendor's own both hold. A
-call made under a caller's trace and baggage, to a vendor over a socket, with each primary handler and with the
-instrumentation, fails a test on any trace header the vendor received.
+Built: a vendor is sent no trace context: no `traceparent`, `tracestate` or baggage item, a caller's or the app's.
+.NET's own handler writes them into every request an `HttpClient` sends, with no OpenTelemetry SDK in the process;
+OpenTelemetry's HttpClient instrumentation writes them from the same handler's events, even under a propagator that
+writes nothing; and ASP.NET Core's header propagation copies a caller's onto each request. So the transport a provider's
+call goes out on is held as the call first goes out on it, whatever a factory filter put there after Levee's: a
+`SocketsHttpHandler` has no such handler (`ActivityHeadersPropagator = null`), an `HttpClientHandler`, whose propagation
+is the process's alone, is refused before anything is sent, and the headers are taken off every attempt just before it,
+whoever added them. The call is told by Levee's span, in the caller's trace; .NET's own span of each attempt isn't made
+for it, as the factory's logs aren't. A transport of the app's own making (a test's fake, a vendor SDK's handler) is
+handed the request without them, and what it writes itself is the app's: refusing a transport Levee doesn't know would
+refuse the fake an adapter's test sends through. A call under a caller's trace and baggage, to a vendor over a socket,
+with each primary handler, a filter that replaces it, OpenTelemetry's instrumentation, and header propagation on an
+attempt and its retry, fails a test on any trace header the vendor received.
+
+There's no opt-in, as there's none for a client's address on a request's span: the trace's id would join a third party's
+logs, kept under its retention, to the platform's traces. A keyed send carries its key and a billed one its send id,
+which the vendor keeps; a lookup carries no id the vendor shares, so a vendor that correlates by a request id of its own
+is sent one by a handler of the provider's, as its authentication is.
 
 Held: what an exporter ships of the app's own spans and logs (an exception processor that strips messages), and whether
-the app's own code and `HttpClient`s read and pass on a caller's baggage, are .NET's propagator for the whole process
-(`DistributedContextPropagator.Current`) and the OpenTelemetry SDK's configuration, which the app composes
-([through .NET's own APIs](telemetry-through-dotnets-own-apis.md)). Levee reads no baggage and carries none onward: a job
-keeps its enqueuer's `traceparent` alone, and a vendor is sent nothing.
+the app's own code reads a caller's baggage and its own `HttpClient`s pass it on. ASP.NET Core reads a caller's trace
+and baggage through the `DistributedContextPropagator` in the host's container, which an app replaces for its requests
+alone (one that extracts no baggage), apart from what its `HttpClient`s write by .NET's propagator for the whole process
+(`DistributedContextPropagator.Current`) and the OpenTelemetry SDK's configuration, which the app composes ([through
+.NET's own APIs](telemetry-through-dotnets-own-apis.md)). Levee reads no baggage and carries none onward: a job keeps
+its enqueuer's W3C `traceparent` alone, and a vendor is sent nothing.
 
 **Why:** what Levee starts, hands to what it enlists, or sends, it answers for, whatever exporter the app picks. A
-vendor is a third party: the trace's id joins its logs to the platform's, and baggage is whatever a caller or the app put
-there. A caller's trace and baggage arrive through the one propagator every `HttpClient` of the app's uses too, so
-dropping them there would choose for the app's own calls; Levee cuts them where its own calls leave, and an adapter's
-calls are all a provider's ([LEVEE023](../rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
+vendor is a third party: the trace's id joins its logs to the platform's, and baggage is whatever a caller or the app
+put there. What a caller's baggage means to the app's own code is the app's to decide, and nothing of Levee's reads it;
+Levee cuts the trace where its own calls leave, and an adapter's calls are all a provider's
+([LEVEE023](../rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
@@ -12,9 +13,7 @@ namespace Levee.Http;
 /// inside, so they run for every attempt, and the wire's handler innermost, which holds where a request goes. A
 /// resilience handler of anyone else's (one added to the builder, or to every client by <c>ConfigureHttpClientDefaults</c>)
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
-/// the call's total timeout on retries of its own. A primary <c>SocketsHttpHandler</c>, however it's configured, follows no
-/// redirect and sends the vendor no trace context; a primary <c>HttpClientHandler</c>, which can't be held to either, is
-/// refused.
+/// the call's total timeout on retries of its own.
 /// </summary>
 internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
 {
@@ -36,24 +35,6 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options)));
         builder.AdditionalHandlers.Add(new ProviderWire());
-        for (var handler = builder.PrimaryHandler; handler is not null; handler = (handler as DelegatingHandler)?.InnerHandler)
-        {
-            switch (handler)
-            {
-                case SocketsHttpHandler sockets:
-                    // A redirect followed would take the request's body and every header but Authorization (a vendor's API key
-                    // among them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API
-                    // redirects no call it documents, so a redirect is an answer its action doesn't read: unexpected.
-                    sockets.AllowAutoRedirect = false;
-                    // .NET's DiagnosticsHandler writes the current trace into every request (traceparent, tracestate and each
-                    // baggage item, a caller's among them), exporter or none, and OpenTelemetry's HttpClient instrumentation
-                    // writes it from that handler's events even under a no-output propagator. With no handler, nothing does.
-                    sockets.ActivityHeadersPropagator = null;
-                    break;
-                case HttpClientHandler:
-                    throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(provider.Name));
-            }
-        }
     };
 
     private ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options)
@@ -161,12 +142,26 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 /// with its key as it was taken, the one value of its header, since a key a handler changed is a new act at the vendor on
 /// the attempt it changed. An answer the action will read is read whole within the attempt, so an attempt's timeout and its
 /// retry cover a body that stalls or breaks off.
+/// <para>
+/// The transport is held as it's first sent through, since that's the one the call goes out on, whatever a factory filter
+/// that ran after Levee's put there: a <see cref="SocketsHttpHandler"/> follows no redirect and writes no trace, an
+/// <see cref="HttpClientHandler"/>, which can't be told not to, is refused, and the trace's headers are taken off every
+/// attempt just before it, whatever a handler of the app's or a primary's own wrapper added. A transport of the app's own
+/// making (a test's fake) is sent the request without them; what it writes itself is its own.
+/// </para>
 /// </summary>
 internal sealed class ProviderWire : DelegatingHandler
 {
+    private readonly Lock _holding = new();
+    private volatile bool _held;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
+        if (!_held)
+        {
+            HoldTransport(call);
+        }
         if (!call.Request.OnOrigin(request.RequestUri))
         {
             throw new InvalidOperationException(
@@ -217,5 +212,66 @@ internal sealed class ProviderWire : DelegatingHandler
             response?.Dispose();
             throw;
         }
+    }
+
+    private void HoldTransport(ProviderCall call)
+    {
+        lock (_holding)
+        {
+            if (_held)
+            {
+                return;
+            }
+            DelegatingHandler edge = this;
+            while (edge.InnerHandler is DelegatingHandler inner)
+            {
+                edge = inner;
+            }
+            // The factory gives every pipeline its primary handler.
+            var transport = edge.InnerHandler!;
+            switch (transport)
+            {
+                // Set only where it differs: a transport the app shares between clients refuses a change once it has sent.
+                case SocketsHttpHandler sockets:
+                    // A redirect followed would take the request's body and every header but Authorization (a vendor's API key
+                    // among them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API
+                    // redirects no call it documents, so a redirect is an answer its action doesn't read: unexpected.
+                    if (sockets.AllowAutoRedirect)
+                    {
+                        sockets.AllowAutoRedirect = false;
+                    }
+                    // .NET's DiagnosticsHandler writes the current trace into every request (traceparent, tracestate and each
+                    // baggage item, a caller's among them), exporter or none, and OpenTelemetry's HttpClient instrumentation
+                    // writes it from that handler's events even under a no-output propagator. With no handler, nothing does.
+                    if (sockets.ActivityHeadersPropagator is not null)
+                    {
+                        sockets.ActivityHeadersPropagator = null;
+                    }
+                    break;
+                case HttpClientHandler:
+                    throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(call.Provider.Name));
+            }
+            edge.InnerHandler = new TraceRemoved { InnerHandler = transport };
+            _held = true;
+        }
+    }
+}
+
+/// <summary>
+/// Directly before the transport: each attempt leaves without the headers .NET's own propagator writes, whoever set them
+/// (ASP.NET Core's header propagation copying a caller's, a handler of the app's). A vendor is a third party: the trace's id
+/// would join its logs to the platform's, and baggage is whatever a caller or the app put there.
+/// </summary>
+internal sealed class TraceRemoved : DelegatingHandler
+{
+    private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        foreach (var field in Fields)
+        {
+            request.Headers.Remove(field);
+        }
+        return base.SendAsync(request, cancellationToken);
     }
 }

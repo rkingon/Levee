@@ -457,13 +457,17 @@ To see what a vendor was sent, read its own request log, by the call's id or the
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
 no bug, so the span's status stays unset ([Telemetry](telemetry.md)).
 
-The vendor is sent none of the trace. .NET's own handler writes the current one into every request an `HttpClient`
-sends (`traceparent`, `tracestate` and each baggage item, a caller's among them), with or without an exporter, and
-OpenTelemetry's HttpClient instrumentation writes it through the same handler; a provider's primary `SocketsHttpHandler`
-has none, set after the app configures it, so neither does. .NET's own span of each attempt isn't made for it (the call's
-span is Levee's, as its logs are), and its `http.client.*` metrics are. A primary `HttpClientHandler`, whose propagation
-is the process's, is refused as the client is made: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`,
-a proxy in its `Proxy`. There's no opt-in for the trace: a call is found at the vendor by its id or its key.
+The vendor is sent none of the trace: no `traceparent`, `tracestate` or baggage item, a caller's or the app's. .NET's
+own handler writes them into every request an `HttpClient` sends, with or without an exporter, OpenTelemetry's
+HttpClient instrumentation writes them through the same handler, and ASP.NET Core's header propagation copies a caller's
+onto each request. So the transport a call goes out on is held as the call first goes out on it, whatever a factory
+filter put there: a `SocketsHttpHandler` has no such handler, and the headers are taken off every attempt just before
+it, whatever added them. .NET's own span of each attempt isn't made (the call's span is Levee's, as its logs are), and
+its `http.client.*` metrics are. A primary `HttpClientHandler`, whose propagation is the process's, is refused before
+anything is sent: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`, a proxy in its `Proxy`. A
+transport of the app's own making (a test's fake, a vendor SDK's handler) is handed the request without them; what it
+writes itself is the app's to hold. There's no opt-in: a vendor that correlates by a request id of its own is sent one
+by a handler of the provider's, as its authentication is, and a keyed or billed send's key or send id is one already.
 
 ## Testing an adapter
 

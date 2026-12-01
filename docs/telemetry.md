@@ -65,8 +65,8 @@ The allowlist is of names: a value the app writes under one of them (an enrichme
 exception's message) is kept as written. What the listener doesn't take back: an exception event (the instrumentation's
 `RecordException`, off unless asked for), since .NET can't remove an event; baggage, which no exporter ships unless told
 to; and the caller's `tracestate`, the trace's propagation context, which OTLP exports with every span of the trace.
-Neither, nor the trace's id, reaches a vendor ([Vendor calls](providers.md#logs-and-events)), and a job keeps the trace's
-id alone.
+Neither, nor the trace's id, reaches a vendor ([Vendor calls](providers.md#logs-and-events)), and a job keeps W3C's
+`traceparent` alone (the trace's id, the enqueuing span's and its flags).
 
 The cut is a listener of the process, made as `AddLeveeOperations` registers Levee. Listeners are told a span stopped in
 the order they were registered, and an exporter reads the span as it's told, so Levee's is registered before the
@@ -219,8 +219,9 @@ record, and every other call's is observed, from the same observation its span a
   status of a refusal and of a bug, and a metric tagged only with declared codes; in `Levee.IntegrationTests`, the
   transaction's outcome as Postgres answers COMMIT, a job's and a process's links, a job that keeps none of its
   enqueuer's baggage or `tracestate`, the demo above, and that no failed job's text reaches a span of Levee's or Oxbow's.
-  `VendorTraceTests` sends a vendor over a socket a call under a caller's trace and baggage, from `/ops` and with each
-  primary handler and OpenTelemetry's HttpClient instrumentation, and fails on any trace header it received.
+  `VendorTraceTests` sends a vendor over a socket a call under a caller's trace and baggage, from `/ops` with header
+  propagation on an attempt and its retry, with each primary handler, a factory filter that replaces it, and
+  OpenTelemetry's HttpClient instrumentation, and fails on any trace header it received.
 
 ## Your choice
 
