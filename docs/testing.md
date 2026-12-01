@@ -185,10 +185,11 @@ Every setting is in [Options](reference/options.md#leveepostgresoptions).
 
 ## Testing an adapter
 
-An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked: a fake
-primary handler for every client, and everything above it (the typed client, its retries, its reading of the answer,
-the adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches
-an adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
+An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked:
+`services.AddLeveeVendorWire("acme")`, its provider's primary handler alone, answering each send as the test queued and
+keeping what it was sent, and everything above it (the typed client, its retries, its reading of the answer, the
+adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches an
+adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
 pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
 
 A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`) is sent only from an External
@@ -201,8 +202,8 @@ production. A billed send there is recorded by `services.AddLeveeBilledSendRecor
 [Fact]
 public async Task A_charge_is_sent_once_under_its_send_id()
 {
-    await using var services = Compose();
-    var payments = services.GetRequiredService<IPayments>();
+    _acme.AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
+    var payments = _services.GetRequiredService<IPayments>();
 
     // Sent as production sends it: from an External operation's handler, the key held to the send id.
     using (AdapterOperation.Enter())
@@ -211,7 +212,8 @@ public async Task A_charge_is_sent_once_under_its_send_id()
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
-    Assert.Equal(("https://pay.acme.test/charges", "sub-1:2026-11"), Assert.Single(_acme.Sent));
+    var sent = Assert.Single(_acme.Sent);
+    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
 }
 ```
 <!-- end-snippet -->

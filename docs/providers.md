@@ -471,14 +471,75 @@ by a handler of the provider's, as its authentication is, and a keyed or billed 
 
 ## Testing an adapter
 
-The vendor's wire is the one thing faked: compose as the app does (`AddLeveeOperations(configuration)`), and give every
-client a fake primary handler,
-`services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => fake))`. Everything above it
-(the typed client, its retries, its reading, the adapter's mapping) is what runs in production; set `RetryDelay` to zero
-in the test's configuration and the retries don't wait. A billed action's send, outside any operation there, is recorded
-by `services.AddLeveeBilledSendRecorder()` (`Levee.Testing`), which returns the recorder: assert its `Sends`, the
-record the app's database keeps in production (`generate adapter --billed` writes it so).
-`tests/Sample/Sample.Tests/TranslationTests.cs` is a test of an adapter.
+The vendor's wire is the one thing faked, and only its provider's: compose as the app does
+(`AddLeveeOperations(configuration)`), and fake the wire of the provider its typed client names,
+`services.AddLeveeVendorWire("acme_pay")` (`Levee.Testing`), which returns it to queue answers on and assert what it was
+sent. It's that provider's primary handler alone, set after every configuration of its client (a
+`ConfigurePrimaryHttpMessageHandler` of the app's never displaces it), so everything above it (the typed client, Levee's
+timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping) is what runs in
+production, and every other client (another vendor's, a token endpoint's) keeps its own. A provider no typed client
+names, or two do, is refused before anything is sent. Set `RetryDelay` to zero in the test's configuration and the
+retries don't wait.
+
+<!-- snippet: vendor-wire -->
+```csharp
+public AcmePaymentsTests()
+{
+    var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["Providers:HomePrices"] = "embedded",
+        ["Providers:Payments"] = "acme",
+        ["AcmePay:Url"] = "https://pay.acme.test/",
+        ["AcmePay:Key"] = "key-1",
+        ["AcmePay:Calls:RetryDelay"] = "00:00:00",
+    }).Build();
+    var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
+    _acme = services.AddLeveeVendorWire("acme_pay");
+    _services = services.BuildServiceProvider();
+}
+```
+<!-- end-snippet -->
+
+Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
+provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
+test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
+connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short). A
+retry is a send, and a send with no answer left is thrown, naming it: an answer that repeated unasked would stand in for
+a send nobody meant, a retry the test didn't count or a billed action sent twice. One that's meant to repeat says so,
+`.EveryTime()` on the last answer queued: a vendor down for the whole call is
+`Answers(HttpStatusCode.ServiceUnavailable).EveryTime()`, however many attempts `Retries` makes. So [the
+failures](#failures) and [the retries](#timeouts-and-retries) above are an app's to test: a 429's wait answered and
+never waited out, a 5xx sent again, a billed send that may have reached the vendor never sent again within its call.
+
+<!-- snippet: vendor-wire-retry -->
+```csharp
+[Fact]
+public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
+{
+    _acme.Answers(HttpStatusCode.ServiceUnavailable).AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
+
+    using (AdapterOperation.Enter())
+    {
+        var charged = await _services.GetRequiredService<IPayments>().ChargeAsync(Guid.NewGuid(), 30m, "sub-1:2026-11", Ct);
+
+        Assert.True(charged.IsSuccess, charged.Error?.Message);
+    }
+    Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
+    Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
+}
+```
+<!-- end-snippet -->
+
+`Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
+arrived, `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`,
+its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
+What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
+authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
+`Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
+prints, holds a credential. A billed action's send, outside any operation there, is recorded by
+`services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
+keeps in production (`generate adapter --billed` writes it so). `tests/Sample/Sample.Tests/TranslationTests.cs` is a
+test of an adapter.
 
 ## Scaffolding an adapter
 
@@ -492,7 +553,8 @@ dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --a
 It builds the Application project and reads the port from it, then writes in the Adapter project the typed client (an
 action per port method, each answered by a vendor's record), the adapter, and its setup (the base address from
 `AcmePrices:Url`, a bearer key from `AcmePrices:Key`, options from `AcmePrices:Calls`); in the Test project, a test of
-the port as the app composes it over a fake of the vendor's wire. It adds `Levee.Http` and the project references, and the
+the port as the app composes it over the vendor's wire, faked ([above](#testing-an-adapter)). It adds `Levee.Http`,
+`Levee.Testing` to the Test project, and the project references, and the
 port's setting to the Host's `appsettings.json` when nothing of it is there and the port has no default.
 
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten

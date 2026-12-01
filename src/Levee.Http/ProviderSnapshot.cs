@@ -10,6 +10,15 @@ namespace Levee.Http;
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential)
 {
+    /// <summary>The address as its action made it, its credential's query included, before any handler of the provider's.</summary>
+    public Uri Target => target;
+
+    /// <summary>The provider's base address, which an action's path is under.</summary>
+    public Uri Base => origin;
+
+    /// <summary>The credential chosen for the call, or null for the provider's own, which its handlers add.</summary>
+    public ProviderCredential? Credential => credential;
+
     /// <summary>The connection the request is authenticated with, as the app names it, or null for the provider's own.</summary>
     public string? Connection => credential?.Connection;
 

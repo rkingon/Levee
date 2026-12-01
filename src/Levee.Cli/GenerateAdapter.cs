@@ -77,8 +77,8 @@ internal static partial class GenerateAdapter
             plan.Create(testFile!, scaffold.Test());
             plan.Edit(tests, text => References(text, adapters) ? text
                 : AddItem(text, "ProjectReference", $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(tests)!, adapters)}" />"""));
-            // A billed action's test asserts what Levee recorded of its send, which Levee.Testing records for it in memory.
-            if (args.Flag("billed") && !File.ReadAllText(tests).Contains("\"Levee.Testing\"", StringComparison.Ordinal))
+            // The test fakes the vendor's wire with Levee.Testing's, and a billed action's asserts what Levee.Testing recorded of its send.
+            if (!ReferencesTesting(File.ReadAllText(tests)))
             {
                 var packages = Central(tests, root);
                 plan.Edit(tests, text => AddItem(text, "PackageReference", packages is null
@@ -470,7 +470,7 @@ internal static partial class GenerateAdapter
         private static readonly string[] AdapterUsings = ["Levee", "Levee.Http", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
 
         private static readonly string[] TestUsings =
-            ["System.Collections.Concurrent", "System.Net", "System.Text", "Levee.Generated", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
+            ["System.Net", "Levee.Generated", "Levee.Testing", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
 
         public string Namespace => adaptersNamespace;
 
@@ -497,11 +497,12 @@ internal static partial class GenerateAdapter
         [
             "Levee.Result", "Levee.Error", "Levee.LeveeErrors", "Levee.AdapterAttribute", "Levee.AdapterSetupAttribute", "Levee.IAdapters",
             "Levee.Http.ProviderAttribute", "Levee.Http.ProviderActionAttribute", "Levee.Http.Acts", "Levee.Http.ProviderClient", "Levee.Http.ProviderRequest",
-            "System.Threading.Tasks.Task", "System.Threading.CancellationToken", "System.Uri", "System.InvalidOperationException", "System.IDisposable", "System.Func",
-            "System.Net.Http.DelegatingHandler", "System.Net.Http.HttpMessageHandler", "System.Net.Http.HttpRequestMessage", "System.Net.Http.HttpResponseMessage",
-            "System.Net.Http.StringContent", "System.Net.HttpStatusCode", "System.Text.Encoding", "System.Collections.Concurrent.ConcurrentQueue",
-            "System.Collections.Generic.Dictionary", "Microsoft.Extensions.DependencyInjection.IServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceCollection",
-            "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder",
+            "System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask", "System.Threading.CancellationToken", "System.Uri", "System.InvalidOperationException",
+            "System.IAsyncDisposable", "System.Func", "System.Net.Http.DelegatingHandler", "System.Net.Http.HttpRequestMessage", "System.Net.Http.HttpResponseMessage",
+            "System.Net.Http.HttpMethod", "System.Net.HttpStatusCode", "System.Collections.Generic.Dictionary", "Microsoft.Extensions.DependencyInjection.IServiceCollection",
+            "Microsoft.Extensions.DependencyInjection.ServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceProvider",
+            "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder", "Levee.Testing.VendorWire",
+            "Levee.Testing.BilledSendRecorder",
         ];
 
         /// <summary>A type of <see cref="Named"/> as the files write it: by its simple name (an attribute's without its suffix), unless it's shadowed.</summary>
@@ -599,11 +600,8 @@ internal static partial class GenerateAdapter
 
         public string Test()
         {
-            var fake = $"Fake{name}";
-            var faked = "_" + Field;
             var usings = TestUsings
                 .Concat(port.Many || billed ? ["Levee"] : [])
-                .Concat(billed ? ["Levee.Testing"] : [])
                 .Concat(xunitImported ? [] : ["Xunit"])
                 .Concat(port.Namespaces)
                 .Append(adaptersNamespace)
@@ -614,10 +612,8 @@ internal static partial class GenerateAdapter
                 ? $"GetRequiredService<{Q("Levee.IAdapters")}<{port.Name}>>().Get({Literal(AdapterName)})"
                 : $"GetRequiredService<{port.Name}>()";
             var selection = port.SelectedBy is { } setting ? $"\n            [{Literal(setting)}] = {Literal(AdapterName)}," : "";
-            var (task, ct, status, queue) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("System.Net.HttpStatusCode"),
-                Q("System.Collections.Concurrent.ConcurrentQueue"));
-            var (request, response) = (Q("System.Net.Http.HttpRequestMessage"), Q("System.Net.Http.HttpResponseMessage"));
-            var url = $"https://{AdapterName.Replace('_', '-')}.test/";
+            var (task, ct, status, provider) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("System.Net.HttpStatusCode"),
+                Q("Microsoft.Extensions.DependencyInjection.ServiceProvider"));
             var text = new StringBuilder();
             foreach (var u in usings)
             {
@@ -627,52 +623,37 @@ internal static partial class GenerateAdapter
 
                 namespace {{testsNamespace}};
 
-                /// <summary>{{name}} over the wire, faked: it answers in turn, the last answer repeating, and keeps what it was sent.</summary>
-                internal sealed class {{fake}} : {{Q("System.Net.Http.HttpMessageHandler")}}
-                {
-                    private readonly {{queue}}<({{status}} Status, string Body)> _answers = new();
-                    private ({{status}} Status, string Body) _last = ({{status}}.OK, "{}");
-
-                    public {{queue}}<(string Uri, string? Authorization)> Sent { get; } = new();
-
-                    public {{fake}} Answers({{status}} status, string body)
-                    {
-                        _answers.Enqueue((status, body));
-                        return this;
-                    }
-
-                    protected override {{task}}<{{response}}> SendAsync({{request}} request, {{ct}} cancellationToken)
-                    {
-                        Sent.Enqueue((request.RequestUri!.ToString(), request.Headers.Authorization?.ToString()));
-                        var (status, body) = _answers.TryDequeue(out var next) ? _last = next : _last;
-                        return {{task}}.FromResult(new {{response}}(status) { Content = new {{Q("System.Net.Http.StringContent")}}(body, {{Q("System.Text.Encoding")}}.UTF8, "application/json") });
-                    }
-                }
-
                 /// <summary>
                 /// {{port.Name}} through its {{name}} adapter, as the app composes it, over a fake of {{name}}'s wire: everything above the
                 /// wire (the typed client, its retries, its reading of {{name}}'s answers, the adapter's mapping) is what runs in production.
                 /// </summary>
-                public sealed class {{name}}Tests : {{Q("System.IDisposable")}}
+                public sealed class {{name}}Tests : {{Q("System.IAsyncDisposable")}}
                 {
-                    private readonly {{fake}} {{faked}} = new();
-                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private BilledSendRecorder? _billed;\n" : "")}}
-                    private static {{ct}} Ct => TestContext.Current.CancellationToken;
+                    private readonly {{provider}} _services;
 
-                    public void Dispose() => {{faked}}.Dispose();
-
-                    private async {{task}}<T> AskAsync<T>({{Q("System.Func")}}<{{port.Name}}, {{task}}<T>> ask)
+                    // Each send takes the next answer queued here, in order, and is kept to assert; a send with none left is thrown.
+                    private readonly {{Q("Levee.Testing.VendorWire")}} _wire;
+                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private readonly {Q("Levee.Testing.BilledSendRecorder")} _billed;\n" : "")}}
+                    public {{name}}Tests()
                     {
                         var configuration = new {{Q("Microsoft.Extensions.Configuration.ConfigurationBuilder")}}().AddInMemoryCollection(new {{Q("System.Collections.Generic.Dictionary")}}<string, string?>
                         {{{selection}}
-                            ["{{name}}:Url"] = "{{url}}",
+                            ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
                             ["{{name}}:Key"] = "key-1",
                             ["{{name}}:Calls:RetryDelay"] = "00:00:00",
                         }).Build();
-                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);{{(billed ? "\n            _billed = services.AddLeveeBilledSendRecorder();" : "")}}
-                        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => {{faked}}));
-                        await using var provider = services.BuildServiceProvider();
-                        await using var scope = provider.CreateAsyncScope();
+                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);
+                        _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
+                        _services = services.BuildServiceProvider();
+                    }
+
+                    private static {{ct}} Ct => TestContext.Current.CancellationToken;
+
+                    public {{Q("System.Threading.Tasks.ValueTask")}} DisposeAsync() => _services.DisposeAsync();
+
+                    private async {{task}}<T> AskAsync<T>({{Q("System.Func")}}<{{port.Name}}, {{task}}<T>> ask)
+                    {
+                        await using var scope = _services.CreateAsyncScope();
                         return await ask(scope.ServiceProvider.{{resolve}});
                     }
 
@@ -689,14 +670,16 @@ internal static partial class GenerateAdapter
                         {
                             // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
                             // red until both are written and the adapter maps the one to the other.
-                            {{faked}}.Answers({{status}}.OK, "{}");
+                            _wire.AnswersJson({{status}}.OK, "{}");
                             {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});
 
                             var answered = await AskAsync(port => port.{{m.Name}}({{arguments}}){{(m.ValueTask ? ".AsTask()" : "")}});
 
                             Assert.True(answered.IsSuccess, answered.Error?.Message);
                             Assert.Equal(expected, answered.Value);
-                            Assert.Equal(("{{url}}{{Action(m)}}", "Bearer key-1"), Assert.Single({{faked}}.Sent));{{(billed ? $"\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed!.Sends).Outcome);" : "")}}
+                            var sent = Assert.Single(_wire.Sent);
+                            Assert.Equal(({{Q("System.Net.Http.HttpMethod")}}.Get, {{Literal(Action(m))}}), (sent.Method, sent.Path));
+                            Assert.True(sent.Carries("Authorization", "Bearer key-1"));{{(billed ? "\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")}}
                         }
 
                     """;
@@ -865,6 +848,8 @@ internal static partial class GenerateAdapter
 
     private static bool ReferencesHttp(string text) => HttpReference().IsMatch(text);
 
+    private static bool ReferencesTesting(string text) => TestingReference().IsMatch(text);
+
     private static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace(Path.DirectorySeparatorChar, '/');
 
     /// <summary>The Directory.Packages.props the project's versions come from, if they're central.</summary>
@@ -891,9 +876,17 @@ internal static partial class GenerateAdapter
         {
             return text;
         }
-        return LeveePackageVersion().Match(text) is { Success: true } levee
-            ? text.Insert(levee.Index + levee.Length, $"{levee.Groups["indent"].Value}<PackageVersion Include=\"{package}\" Version=\"{levee.Groups["version"].Value}\" />\n")
-            : AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{Cli.Version}" />""");
+        if (LeveePackageVersion().Match(text) is not { Success: true } levee)
+        {
+            return AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{Cli.Version}" />""");
+        }
+        // Among the Levee packages listed right after Levee's own, in order, so two a run adds read as one list.
+        var at = levee.Index + levee.Length;
+        while (LeveePackageVersionAt().Match(text, at) is { Success: true } next && next.Index == at && string.CompareOrdinal(next.Groups["package"].Value, package) < 0)
+        {
+            at += next.Length;
+        }
+        return text.Insert(at, $"{levee.Groups["indent"].Value}<PackageVersion Include=\"{package}\" Version=\"{levee.Groups["version"].Value}\" />\n");
     }
 
     internal static string LeveeVersion(string csproj) => LeveePackageReference().Match(csproj) is { Success: true } m ? m.Groups[1].Value : Cli.Version;
@@ -1251,11 +1244,17 @@ internal static partial class GenerateAdapter
     [GeneratedRegex("""<ProjectReference\s+Include="([^"]+)"[^>]*>""")]
     private static partial Regex ProjectReference();
 
-    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\s+Include="(?:[^"]*[/\\])?Levee\.Http(?:\.csproj)?"[^>]*>""")]
+    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\b[^>]*?\sInclude="(?:[^"]*[/\\])?Levee\.Http(?:\.csproj)?"[^>]*>""")]
     private static partial Regex HttpReference();
+
+    [GeneratedRegex("""<(?:PackageReference|ProjectReference)\b[^>]*?\sInclude="(?:[^"]*[/\\])?Levee\.Testing(?:\.csproj)?"[^>]*>""")]
+    private static partial Regex TestingReference();
 
     [GeneratedRegex("""^(?<indent>[ \t]*)<PackageVersion\s+Include="Levee"\s+Version="(?<version>[^"]+)"\s*/>[ \t]*\n""", RegexOptions.Multiline)]
     private static partial Regex LeveePackageVersion();
+
+    [GeneratedRegex("""\G[ \t]*<PackageVersion\s+Include="(?<package>Levee\.[^"]+)"[^>]*/>[ \t]*\r?\n""")]
+    private static partial Regex LeveePackageVersionAt();
 
     [GeneratedRegex("""<PackageReference\s+Include="Levee"\s+Version="([^"]+)"[^>]*>""")]
     private static partial Regex LeveePackageReference();

@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.Analyzers.Tests" />
+    <!-- The vendor's wire, faked, answers as the provider's wire writes and reads its records. -->
+    <InternalsVisibleTo Include="Levee.Testing" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />

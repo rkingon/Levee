@@ -1,0 +1,487 @@
+using System.Net;
+using System.Text.Json.Serialization;
+using Levee.Http;
+using Levee.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.IntegrationTests;
+
+[Provider("parts", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class PartsApi(ProviderClient<PartsApi> parts)
+{
+    [ProviderAction("parts.find", Acts.Reads)]
+    public Task<Result<PartRecord>> FindAsync(string number, CancellationToken ct, ProviderCredential? credential = null) =>
+        parts.SendAsync<PartRecord>(credential is null
+            ? ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}").WithQuery("currency", "usd & eur").WithHeader("X-Api-Version", "2")
+            : ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}").WithQuery("currency", "usd & eur").WithHeader("X-Api-Version", "2").WithCredential(credential), ct);
+
+    [ProviderAction("parts.reserve", Acts.ByKey)]
+    public Task<Result<PartRecord>> ReserveAsync(PartReservation reservation, string key, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("reservations", reservation).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("parts.stock", Acts.Reads)]
+    public Task<Result<PartRecord>> StockAsync(CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Get("parts/p-1/stock").WithQuery("currency", "usd").WithHeader("X-Api-Key", "{key}"), ct);
+
+    [ProviderAction("parts.touch", Acts.Reads)]
+    public Task<Result<string>> TouchAsync(CancellationToken ct) =>
+        parts.SendAsync(ProviderRequest.Get("touch"), reply => Result<string>.Success(reply.Header("Content-Type") ?? "none"), ct);
+
+    [ProviderAction("parts.priced", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
+    public Task<Result<PartRecord>> PricedAsync(ProviderCredential credential, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Get("prices/p-1").WithCredential(credential), ct);
+
+    [ProviderAction("parts.quote", Acts.Reads, Billed = true)]
+    public Task<Result<PartRecord>> QuoteAsync(string number, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(number)}"), ct);
+}
+
+internal sealed record PartRecord(string PartNumber, decimal UnitPrice);
+
+internal sealed record PartReservation(string PartNumber, int Quantity);
+
+[Provider("rates")]
+internal sealed class RatesApi(ProviderClient<RatesApi> rates)
+{
+    [ProviderAction("rate", Acts.Reads)]
+    public Task<Result<RateRecord>> RateAsync(CancellationToken ct) => rates.SendAsync<RateRecord>(ProviderRequest.Get("rate"), ct);
+}
+
+internal sealed record RateRecord(decimal Rate);
+
+/// <summary>A second typed client naming the parts provider: a fake of "parts" can't tell which of the two it's for.</summary>
+[Provider("parts")]
+internal sealed class PartsAgainApi(ProviderClient<PartsAgainApi> parts)
+{
+    [ProviderAction("again", Acts.Reads)]
+    public Task<Result<RateRecord>> AgainAsync(CancellationToken ct) => parts.SendAsync<RateRecord>(ProviderRequest.Get("again"), ct);
+}
+
+internal sealed class PartsKey(string key) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", key);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A transport of the app's own: what a wire faked for one provider never displaces elsewhere, nor is displaced by.</summary>
+internal sealed class RatesTransport : HttpMessageHandler
+{
+    public int Sent { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Sent++;
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"rate":0.05}""") });
+    }
+}
+
+/// <summary>
+/// Levee.Testing's fake of a vendor's wire: beneath the provider's own pipeline (its retries, its timeouts, its handlers, its
+/// billed record, its key), one provider's alone, answering each send as queued and keeping what it was sent, credentials
+/// compared and never printed.
+/// </summary>
+public sealed class VendorWireTests
+{
+    private const string Secret = "sk_live_secret";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static (ServiceProvider Services, VendorWire Wire) Compose(Action<ProviderOptions>? options = null, Action<IServiceCollection>? more = null,
+        Action<IHttpClientBuilder>? client = null, Action<IHttpClientBuilder>? afterWire = null)
+    {
+        var services = new ServiceCollection().AddLogging();
+        var parts = services.AddLeveeProvider<PartsApi>(http => http.BaseAddress = new Uri("https://parts.test/v2/"), o =>
+        {
+            o.RetryDelay = TimeSpan.Zero;
+            options?.Invoke(o);
+        }).AddHttpMessageHandler(() => new PartsKey(Secret));
+        client?.Invoke(parts);
+        more?.Invoke(services);
+        var wire = services.AddLeveeVendorWire("parts");
+        afterWire?.Invoke(parts);
+        return (services.BuildServiceProvider(), wire);
+    }
+
+    /// <summary>What an authentication handler may do on the way to the wire: fill a key in, add to a header, move the path, sign the query.</summary>
+    private sealed class Meddling : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Remove("X-Api-Key");
+            request.Headers.Add("X-Api-Key", Secret);
+            request.Headers.Accept.Add(new("text/plain"));
+            request.RequestUri = new UriBuilder(request.RequestUri!) { Path = "/v2/items/p-1/stock", Query = $"sig={Secret}" }.Uri;
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task A_header_a_handler_filled_in_or_added_to_is_compared_never_read()
+    {
+        var (services, wire) = Compose(client: b => b.AddHttpMessageHandler(() => new Meddling()));
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        await services.GetRequiredService<PartsApi>().StockAsync(Ct);
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.True(sent.Carries("X-Api-Key", Secret));
+        var filled = Assert.Throws<InvalidOperationException>(() => sent.Header("X-Api-Key"));
+        var added = Assert.Throws<InvalidOperationException>(() => sent.Header("Accept"));
+        Assert.DoesNotContain(Secret, filled.Message + added.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_path_and_query_are_what_arrived_and_a_handlers_signature_is_never_read()
+    {
+        var (services, wire) = Compose(client: b => b.AddHttpMessageHandler(() => new Meddling()));
+        await using var _ = services;
+
+        var unanswered = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<PartsApi>().StockAsync(Ct));
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.Equal(("items/p-1/stock", null), (sent.Path, sent.Query("currency")));
+        var signed = Assert.Throws<InvalidOperationException>(() => sent.Query("sig"));
+        Assert.DoesNotContain(Secret, unanswered.Message + signed.Message + sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_send_takes_the_next_answer_and_is_kept_as_its_action_sent_it()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.BadGateway).Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        var found = await services.GetRequiredService<PartsApi>().FindAsync("p 1", Ct);
+
+        Assert.Equal(new PartRecord("p-1", 4.5m), found.Value);
+        Assert.Equal([1, 2], wire.Sent.Select(s => s.Attempt));
+        var sent = wire.Sent[1];
+        Assert.Equal(("parts.find", "(none)", HttpMethod.Get, "parts/p%201"), (sent.Action, sent.Operation, sent.Method, sent.Path));
+        Assert.Equal(("usd & eur", "2", null, null), (sent.Query("currency"), sent.Header("X-Api-Version"), sent.Query("missing"), sent.Header("X-Missing")));
+        Assert.Equal("application/json", sent.Header("Accept"));
+        Assert.Equal("parts.find (GET parts/p%201, attempt 2)", sent.ToString());
+    }
+
+    [Fact]
+    public async Task A_record_sent_is_read_back_as_the_vendor_names_it()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.AnswersJson(HttpStatusCode.OK, """{"part_number":"p-1","unit_price":4.5}""");
+
+        using (AdapterOperation.Enter())
+        {
+            await services.GetRequiredService<PartsApi>().ReserveAsync(new PartReservation("p-1", 3), "order-7:p-1", Ct);
+        }
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.Equal("""{"part_number":"p-1","quantity":3}""", sent.Body);
+        Assert.Equal(new PartReservation("p-1", 3), sent.Read<PartReservation>());
+        Assert.Equal(("order-7:p-1", "order-7:p-1", AdapterOperation.Name), (sent.Key, sent.Header("Idempotency-Key"), sent.Operation));
+    }
+
+    [Fact]
+    public async Task A_keyed_action_carries_its_one_key_on_every_attempt()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Unreachable().Answers(HttpStatusCode.ServiceUnavailable).Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        using (AdapterOperation.Enter())
+        {
+            var reserved = await services.GetRequiredService<PartsApi>().ReserveAsync(new PartReservation("p-1", 3), "order-7:p-1", Ct);
+
+            Assert.True(reserved.IsSuccess, reserved.Error?.Message);
+        }
+        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-7:p-1"], wire.Sent.Select(s => s.Key));
+    }
+
+    [Fact]
+    public async Task A_send_with_no_answer_left_is_thrown_naming_the_send_and_never_its_credential()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.InternalServerError);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct));
+
+        Assert.Contains("parts's wire was sent parts.find (GET parts/p-1, attempt 2) with no answer left for it", thrown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(2, wire.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Authentication_is_compared_never_read()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+        var tenants = ProviderCredential.Query("tenant-7", "api_key", Secret);
+
+        await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct, tenants);
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.True(sent.Carries("Authorization", $"Bearer {Secret}"));
+        Assert.False(sent.Carries("Authorization", "Bearer another"));
+        Assert.True(sent.Carries(tenants));
+        Assert.False(sent.Carries(ProviderCredential.Query("tenant-7", "api_key", "another")));
+        Assert.Equal("tenant-7", sent.Connection);
+        var header = Assert.Throws<InvalidOperationException>(() => sent.Header("Authorization"));
+        Assert.Contains("Fix: compare it, Assert.True(sent.Carries(\"Authorization\", expected))", header.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => sent.Query("api_key"));
+        Assert.DoesNotContain(Secret, $"{sent} {string.Join(", ", wire.Sent)}", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_credential_in_a_header_is_compared_never_read()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+        var tenants = ProviderCredential.Header("tenant-7", "X-Tenant-Key", Secret);
+
+        await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct, tenants);
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.True(sent.Carries(tenants));
+        Assert.Throws<InvalidOperationException>(() => sent.Header("X-Tenant-Key"));
+    }
+
+    [Fact]
+    public async Task A_rate_limit_is_answered_with_its_wait_and_never_waited_out()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.FromSeconds(30));
+
+        var limited = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderRateLimited, TimeSpan.FromSeconds(30)), (limited.Error!.Code, limited.Error.RetryAfter));
+        Assert.Single(wire.Sent);
+    }
+
+    [Fact]
+    public async Task Each_attempt_takes_the_next_answer_and_the_call_is_unavailable_after_the_last()
+    {
+        var (services, wire) = Compose(o => o.Retries = 2);
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.ServiceUnavailable).Unreachable().Answers(HttpStatusCode.BadGateway);
+
+        var failed = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (failed.Error!.Code, failed.Error.Transient));
+        Assert.Equal(3, wire.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_vendor_down_for_every_attempt_is_answered_so_without_the_test_counting_them()
+    {
+        var (services, wire) = Compose(o => o.Retries = 5);
+        await using var _ = services;
+        wire.Unreachable().Answers(HttpStatusCode.ServiceUnavailable).EveryTime();
+
+        var failed = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, failed.Error!.Code);
+        Assert.Equal([1, 2, 3, 4, 5, 6], wire.Sent.Select(s => s.Attempt));
+    }
+
+    [Fact]
+    public void Every_time_is_said_of_an_answer_queued_and_nothing_is_queued_after_it()
+    {
+        var wire = new ServiceCollection().AddLeveeVendorWire("parts");
+
+        var nothing = Assert.Throws<InvalidOperationException>(() => wire.EveryTime());
+        var after = Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.BadGateway).EveryTime().Unreachable());
+
+        Assert.Contains("has none queued", nothing.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: queue every other answer first, and EveryTime() on the last.", after.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_send_that_times_out_is_ended_by_its_attempts_timeout()
+    {
+        var (services, wire) = Compose(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 0));
+        await using var _ = services;
+        wire.TimesOut();
+
+        var late = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, late.Error!.Code);
+        Assert.Contains("didn't answer in time", late.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_billed_send_that_may_have_reached_the_vendor_is_recorded_and_never_sent_again()
+    {
+        BilledSendRecorder? billed = null;
+        var (services, wire) = Compose(more: s => billed = s.AddLeveeBilledSendRecorder());
+        await using var _ = services;
+        wire.Unreachable();
+
+        var failed = await services.GetRequiredService<PartsApi>().QuoteAsync("p-1", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, failed.Error!.Code);
+        Assert.Single(wire.Sent);
+        var send = Assert.Single(billed!.Sends);
+        Assert.Equal((BilledOutcome.Failed, true), (send.Outcome, send.MayHaveReached));
+    }
+
+    [Fact]
+    public async Task Only_its_providers_client_is_faked()
+    {
+        var rates = new RatesTransport();
+        var plain = new RatesTransport();
+        var (services, wire) = Compose(more: s =>
+        {
+            s.AddLeveeProvider<RatesApi>(http => http.BaseAddress = new Uri("https://rates.test/")).ConfigurePrimaryHttpMessageHandler(() => rates);
+            s.AddHttpClient("plain").ConfigurePrimaryHttpMessageHandler(() => plain);
+        });
+        await using var _ = services;
+
+        var rate = await services.GetRequiredService<RatesApi>().RateAsync(Ct);
+        using var answered = await services.GetRequiredService<IHttpClientFactory>().CreateClient("plain").GetAsync(new Uri("https://plain.test/"), Ct);
+
+        Assert.Equal(0.05m, rate.Value.Rate);
+        Assert.Equal((1, 1), (rates.Sent, plain.Sent));
+        Assert.Empty(wire.Sent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_primary_handler_the_app_configures_before_or_after_never_displaces_the_wire(bool after)
+    {
+        var transport = new RatesTransport();
+        Action<IHttpClientBuilder> configured = b => b.ConfigurePrimaryHttpMessageHandler(() => transport);
+        var (services, wire) = after ? Compose(afterWire: configured) : Compose(client: configured);
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        var found = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.True(found.IsSuccess, found.Error?.Message);
+        Assert.Single(wire.Sent);
+        Assert.Equal(0, transport.Sent);
+    }
+
+    [Fact]
+    public async Task Two_typed_clients_of_one_provider_name_are_refused_before_either_sends()
+    {
+        var again = new RatesTransport();
+        var (services, wire) = Compose(more: s => s.AddLeveeProvider<PartsAgainApi>(http => http.BaseAddress = new Uri("https://parts.test/v2/"))
+            .ConfigurePrimaryHttpMessageHandler(() => again));
+        await using var _ = services;
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<PartsAgainApi>().AgainAsync(Ct));
+
+        Assert.Contains($"'parts', whose wire is faked, is the provider of {typeof(PartsApi).FullName} and {typeof(PartsAgainApi).FullName}", refused.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(0, again.Sent);
+        Assert.Empty(wire.Sent);
+    }
+
+    [Fact]
+    public async Task Every_time_never_revives_an_answer_already_given()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+        await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Throws<InvalidOperationException>(() => wire.EveryTime());
+    }
+
+    [Fact]
+    public async Task An_answer_without_a_body_carries_no_content_type()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK).AnswersJson(HttpStatusCode.OK, "{}");
+        var parts = services.GetRequiredService<PartsApi>();
+
+        Assert.Equal("none", (await parts.TouchAsync(Ct)).Value);
+        Assert.Equal("application/json; charset=utf-8", (await parts.TouchAsync(Ct)).Value);
+    }
+
+    [Fact]
+    public async Task A_failure_that_names_its_wait_is_answered_with_it_and_not_sent_again()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(10));
+
+        var failed = await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, TimeSpan.FromSeconds(10)), (failed.Error!.Code, failed.Error.RetryAfter));
+        Assert.Single(wire.Sent);
+    }
+
+    [Fact]
+    public async Task The_callers_cancellation_ends_a_send_that_times_out_and_is_thrown()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.TimesOut();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        caller.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => services.GetRequiredService<PartsApi>().FindAsync("p-1", caller.Token));
+
+        Assert.Single(wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_billed_send_with_a_credential_chosen_per_call_is_recorded_under_its_connection_and_the_id_the_wire_saw()
+    {
+        BilledSendRecorder? billed = null;
+        var (services, wire) = Compose(more: s => billed = s.AddLeveeBilledSendRecorder());
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        await services.GetRequiredService<PartsApi>().PricedAsync(ProviderCredential.Bearer("tenant-7", Secret), Ct);
+
+        var (send, sent) = (Assert.Single(billed!.Sends), Assert.Single(wire.Sent));
+        Assert.Equal(("tenant-7", "tenant-7", send.Id.ToString()), (send.Connection, sent.Connection, sent.Header("X-Request-Id")));
+        Assert.True(sent.Carries(ProviderCredential.Bearer("tenant-7", Secret)));
+    }
+
+    [Fact]
+    public async Task A_provider_no_client_names_is_refused_before_anything_is_sent()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<PartsApi>(http => http.BaseAddress = new Uri("https://parts.test/v2/"));
+        services.AddLeveeVendorWire("part");
+        await using var provider = services.BuildServiceProvider();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetRequiredService<PartsApi>().FindAsync("p-1", Ct));
+
+        Assert.Contains("No typed provider client names 'part', whose wire is faked; those registered are 'parts'.", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_wire_faked_twice_is_refused()
+    {
+        var services = new ServiceCollection();
+        services.AddLeveeVendorWire("parts");
+
+        var twice = Assert.Throws<InvalidOperationException>(() => services.AddLeveeVendorWire("parts"));
+
+        Assert.Contains("parts's wire is faked twice", twice.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_answer_that_isnt_a_vendors_record_JSON_text_included_is_refused_as_its_queued()
+    {
+        var wire = new ServiceCollection().AddLeveeVendorWire("parts");
+
+        Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.OK, new List<PartRecord>()));
+        Assert.Throws<InvalidOperationException>(() => wire.Answers(HttpStatusCode.OK, """{"part_number":"p-1"}"""));
+        Assert.Throws<ArgumentOutOfRangeException>(() => wire.Answers(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.FromMilliseconds(1500)));
+        Assert.Empty(wire.Sent);
+    }
+}
