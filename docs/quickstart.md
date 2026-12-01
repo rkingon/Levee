@@ -99,7 +99,7 @@ When you need them:
   previews it, and `--write` writes it.
 - **A web** (a site, an admin): `dotnet levee generate web Site` writes one, reaching the platform only through its typed
   client, with its Vite project, its pages and their tests (`--public` for a site no one signs in to); then
-  `dotnet levee dev` runs every Host and web at once under `dotnet watch` ([Webs](web.md)).
+  `dotnet levee dev` runs every Host and web under `dotnet watch` ([Webs](web.md)).
 - **A live page** follows a subscription: `dotnet levee generate live Notes --from WatchNotes` writes the list, the stream
   pushing it as the subscription says it changed, the page and its test, in the app's web
   ([Live pages](web.md#live-pages)).

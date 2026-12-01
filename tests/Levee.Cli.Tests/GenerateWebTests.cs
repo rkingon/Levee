@@ -551,7 +551,7 @@ public sealed class DevTests : IDisposable
         using var output = new StringWriter();
         var pids = Path.Combine(_dir, "pids");
         // Outliving the test, so only the kill ends it.
-        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 300 & echo $! >> {pids}; echo {name} started; wait"]);
+        ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 300 & echo $! >> {pids}; echo {name} started; echo 'Now listening on: http://localhost:5200'; wait"]);
 
         var running = Dev.RunAllAsync([("Host", Started("host")), ("Site", Started("site"))], output, stop.Token);
         while (Count(output, "started") < 2)
@@ -594,6 +594,40 @@ public sealed class DevTests : IDisposable
     }
 
     private static ProcessStartInfo Shell(string script) => new("sh", ["-c", script]);
+
+    [Fact(Timeout = 60_000)]
+    public async Task Each_watch_starts_once_the_one_before_it_listens_so_no_two_build_what_they_share_together()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var built = Path.Combine(_dir, "built");
+        var site = $"levee-dev-site-{Guid.NewGuid():N}";
+
+        var running = Dev.RunAllAsync([
+            ("Host", Shell($"echo building; while [ ! -e {built} ]; do sleep 0.05; done; echo 'Now listening on: http://localhost:5200'; sleep 300")),
+            ("Site", Shell($": {site}; echo 'Now listening on: http://localhost:5100'; sleep 300"))], output, stop.Token);
+        while (Count(output, "Host | building") < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(Running(site), "Site started while Host's watch was still building.");
+        await File.WriteAllTextAsync(built, "", TestContext.Current.CancellationToken);
+        while (Count(output, "Site | Now listening") < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await stop.CancelAsync();
+        Assert.Equal(0, await running);
+    }
+
+    private static bool Running(string marker)
+    {
+        using var pgrep = Process.Start(new ProcessStartInfo("pgrep", ["-f", marker]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        pgrep.WaitForExit();
+        return pgrep.ExitCode == 0;
+    }
 
     [Fact(Timeout = 60_000)]
     public async Task A_watch_that_ends_before_it_listened_is_reported_with_its_last_lines_and_stops_the_rest()

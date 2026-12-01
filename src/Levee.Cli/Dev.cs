@@ -8,9 +8,9 @@ using Levee.Web.Vite;
 namespace Levee.Cli;
 
 /// <summary>
-/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c> at once, after one build of the solution,
-/// so no two watches build the same project together, and one install of the webs' packages, so no two hosts install the
-/// same workspace together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
+/// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
+/// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
+/// before it listens, so no two build the projects they share together. Each listens on the port <see cref="DevPorts"/> gives it, and each web is given the Host's URL
 /// as its <see cref="PlatformSetting"/>; once all of them listen, it says where. Each web's host runs its own Vite on a port
 /// it picks. Every line is prefixed with its project; Ctrl+C stops them all, each with everything it started.
 /// </summary>
@@ -272,7 +272,9 @@ internal static partial class Dev
 
     /// <summary>
     /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name,
-    /// and calls <paramref name="listening"/> once every one has listened. A failure before a process is up is reported at
+    /// and calls <paramref name="listening"/> once every one has listened. Each starts once the one before it has listened,
+    /// failed or ended: a watch builds everything its project references before it starts the app, and two started together
+    /// build what they share at once, one failing on a file the other holds. A failure before a process is up is reported at
     /// once with its last lines: the app under a watch exiting before it listened, or its build failing, leaves the rest
     /// running, since the watch starts it again on the save that fixes it; a watch itself ending before it listened stops
     /// them all, since nothing would start it again. One that ends after it listened is said, and the rest go on. Stopped,
@@ -284,8 +286,9 @@ internal static partial class Dev
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var width = processes.Max(p => p.Name.Length);
         var listened = new HashSet<string>(StringComparer.Ordinal);
+        var up = processes.Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
         int? ended = null;
-        var codes = await Task.WhenAll(processes.Select(async p =>
+        var codes = await Task.WhenAll(processes.Select(async (p, i) =>
         {
             var prefix = $"{p.Name.PadRight(width)} | ";
             var recent = new Queue<string>();
@@ -329,14 +332,23 @@ internal static partial class Dev
                     {
                         listening?.Invoke();
                     }
+                    up[i].TrySetResult();
                 }
-                else if (!stopping.IsCancellationRequested && Watched(line) is { } failure && (failure.Build || !Listened()))
+                else if (!stopping.IsCancellationRequested && Watched(line) is { } failure)
                 {
-                    Say(output, Report(p.Name, failure, Last()));
+                    if (failure.Build || !Listened())
+                    {
+                        Say(output, Report(p.Name, failure, Last()));
+                    }
+                    up[i].TrySetResult();
                 }
             }
             try
             {
+                if (i > 0)
+                {
+                    await up[i - 1].Task.WaitAsync(stopping.Token);
+                }
                 var ran = await Child.RunAsync(p.Start, Timeout.InfiniteTimeSpan, stopping.Token, Line, Line);
                 if (stopping.IsCancellationRequested)
                 {
@@ -358,6 +370,10 @@ internal static partial class Dev
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
                 return 0;
+            }
+            finally
+            {
+                up[i].TrySetResult();
             }
         }));
         return ct.IsCancellationRequested ? 0 : ended ?? codes.FirstOrDefault(c => c != 0);
