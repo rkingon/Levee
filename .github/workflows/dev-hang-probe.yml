@@ -13,16 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        idle: [0, 660]
-        suite: ["FullyQualifiedName~ScaffoldDevTests", "FullyQualifiedName~Levee"]
-        n: [1, 2]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: sleep ${{ matrix.idle }}
-      - run: ps -eo pid,ppid,etime,args | grep -E "MSBuild|VBCS" | grep -v grep || true
-      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --filter "${{ matrix.suite }}" --logger "console;verbosity=normal"
+      - run: dotnet test tests/Levee.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --logger "console;verbosity=normal"
         timeout-minutes: 40
