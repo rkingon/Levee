@@ -368,10 +368,12 @@ public static class LeveeJson
                                     ? WireSchema(memberType, skipped, memberType != member.PropertyType || member.IsGetNullable)
                                     : null) is JsonObject filled)
                         {
-                            if (member.AttributeProvider?.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true)
-                                is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } memberText }, ..])
+                            if ((member.AttributeProvider?.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true)
+                                is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } memberText }, ..]
+                                    ? memberText
+                                    : Vocabularies.Describe(member.DeclaringType, member.Name)) is { } describedBy)
                             {
-                                filled["description"] = memberText;
+                                filled["description"] = describedBy;
                             }
                             foreach (var (key, value) in written.ToList())
                             {
@@ -382,10 +384,12 @@ public static class LeveeJson
                     }
                 }
                 if (node is JsonObject described
-                    && (context.PropertyInfo?.AttributeProvider ?? (context.PropertyInfo is null ? context.TypeInfo.Type : null))?
-                        .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true) is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } text }, ..])
+                    && ((context.PropertyInfo?.AttributeProvider ?? (context.PropertyInfo is null ? context.TypeInfo.Type : null))?
+                        .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: true) is [System.ComponentModel.DescriptionAttribute { Description: { Length: > 0 } text }, ..]
+                        ? text
+                        : context.PropertyInfo is { } property ? Vocabularies.Describe(property.DeclaringType, property.Name) : null) is { } description)
                 {
-                    described["description"] = text;
+                    described["description"] = description;
                 }
                 if (Marked(context.PropertyInfo?.AttributeProvider, context.PropertyInfo?.DeclaringType, typeof(SecretAttribute)) && node is JsonObject obj)
                 {

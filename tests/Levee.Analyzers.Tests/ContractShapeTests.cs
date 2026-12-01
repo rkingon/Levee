@@ -88,6 +88,37 @@ public sealed class ContractShapeTests
     }
 
     [Fact]
+    public async Task A_members_description_is_its_own_else_its_wire_names_term_in_its_assemblys_vocabulary()
+    {
+        var output = await Probe.CompileAsync("Contracts", """
+            using System.ComponentModel;
+            using System.Text.Json.Serialization;
+            using Levee;
+            [assembly: Vocabulary(typeof(App.Terms))]
+            namespace App;
+            public static class Terms
+            {
+                [Description("Given name, e.g. 'Avery'.")] public const string FirstName = "firstName";
+                [Description("Family name.")] public const string LastName = "lastName";
+                [Description("The ZIP the person lives at.")] public const string Zip = "zip_code";
+                public const string Undescribed = "nickname";
+            }
+            [Operation("people.find", "member", Platform = true)]
+            public sealed record FindPerson(string FirstName, [property: Description("Surname as on record.")] string LastName,
+                [property: JsonPropertyName("zip_code")] string Zip, string Nickname, string Unlisted) : IOperation<int>;
+            """, "App", GeneratorTests.Levee);
+
+        Assert.Empty(output.Errors);
+        Assert.Contains(Compact("""
+            [{ "name": "firstName", "type": "string", "description": "Given name, e.g. 'Avery'." },
+             { "name": "lastName", "type": "string", "description": "Surname as on record." },
+             { "name": "zip_code", "type": "string", "description": "The ZIP the person lives at." },
+             { "name": "nickname", "type": "string" },
+             { "name": "unlisted", "type": "string" }]
+            """), Contract(output, "App.FindPerson"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_byte_array_is_named_as_the_base64_string_the_wire_writes_and_any_other_array_as_a_list()
     {
         var output = await Probe.CompileAsync("Contracts", """

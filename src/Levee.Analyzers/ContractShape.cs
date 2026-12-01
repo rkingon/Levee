@@ -13,6 +13,7 @@ namespace Levee.Analyzers;
 internal sealed class ContractShape
 {
     private readonly SortedDictionary<string, string> _types = new(StringComparer.Ordinal);
+    private readonly Dictionary<IAssemblySymbol, Dictionary<string, string>> _vocabularies = new(SymbolEqualityComparer.Default);
 
     /// <summary>
     /// The contract as JSON: its input's type, its result's, whether a key's retry is answered what was kept
@@ -126,11 +127,45 @@ internal sealed class ContractShape
         var members = Positional(type).Select(p =>
         {
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
-            return $"{{\"name\":{Json(WireName(type, p))},\"type\":{Json(Member(p))}{fallback}}}";
+            var wire = WireName(type, p);
+            var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault())
+                ?? (Vocabulary(type.ContainingAssembly).TryGetValue(wire, out var term) ? term : null);
+            var description = said is null ? "" : $",\"description\":{Json(said)}";
+            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}}}";
         });
         var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
         return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]{history}}}";
+    }
+
+    /// <summary>A symbol's own <c>[Description]</c>, as the schemas read it: an empty one says nothing.</summary>
+    private static string? Described(ISymbol? symbol) =>
+        symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")?.ConstructorArguments
+            .FirstOrDefault().Value is string { Length: > 0 } text ? text : null;
+
+    /// <summary>
+    /// The terms of the vocabulary <paramref name="assembly"/> names (<c>[assembly: Vocabulary(typeof(...))]</c>), by wire name:
+    /// each <c>const string</c> of it with a <c>[Description]</c>, the first of a wire name kept.
+    /// </summary>
+    private Dictionary<string, string> Vocabulary(IAssemblySymbol assembly)
+    {
+        if (_vocabularies.TryGetValue(assembly, out var known))
+        {
+            return known;
+        }
+        var terms = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.VocabularyAttribute")?.ConstructorArguments
+            .FirstOrDefault().Value is INamedTypeSymbol holder)
+        {
+            foreach (var field in holder.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst))
+            {
+                if (field.ConstantValue is string wire && Described(field) is { } text && !terms.ContainsKey(wire))
+                {
+                    terms[wire] = text;
+                }
+            }
+        }
+        return _vocabularies[assembly] = terms;
     }
 
     /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>

@@ -5,3 +5,6 @@ const Levee.WorkScope.PartitionSeparator = ':' -> char
 Levee.WorkScope.Partition.get -> string?
 Levee.WorkScope.Subscope.get -> string?
 static Levee.WorkScope.Partitioned(string! partition, string! subscope) -> string!
+Levee.VocabularyAttribute
+Levee.VocabularyAttribute.Terms.get -> System.Type!
+Levee.VocabularyAttribute.VocabularyAttribute(System.Type! terms) -> void

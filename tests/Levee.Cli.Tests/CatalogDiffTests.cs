@@ -95,6 +95,7 @@ public sealed class CatalogDiffTests
         ["safer to repeat"] = o => o with { Idempotency = Idempotency.Idempotent },
         ["now held to the version its caller saw"] = o => o with { Versioned = true },
         ["its summary"] = o => o with { Summary = "Places one order." },
+        ["an input member, now described"] = o => o with { Types = With("App.Place", Place(m => Replace(m, "tenant", M("tenant", "string") with { Description = "Who it's for." }))) },
         ["an error, no longer declared"] = o => o with { Errors = [] },
         ["an error, newly declared"] = o => o with { Errors = ["orders.closed", "orders.empty"] },
     };
@@ -144,6 +145,7 @@ public sealed class CatalogDiffTests
         { "safer to repeat", false, true, "declares write (idempotent), was write (conflicts): a repeat is at least as safe" },
         { "now held to the version its caller saw", false, true, "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale" },
         { "its summary", false, false, "its summary changed." },
+        { "an input member, now described", false, false, "input.tenant's description is new." },
         { "an error, no longer declared", true, false, "no longer declares orders.closed" },
         { "an error, newly declared", false, true, "declares orders.empty" },
     };
