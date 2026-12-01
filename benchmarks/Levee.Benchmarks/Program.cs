@@ -5,6 +5,7 @@ using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -37,26 +38,37 @@ namespace Levee.Benchmarks
         public async Task SetUp()
         {
             await _postgres.StartAsync();
-            var owner = _postgres.GetConnectionString();
+            var owner = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString());
             var sql = new StringBuilder()
                 .AppendLine("create role app login password 'app' nosuperuser nobypassrls nocreaterole nocreatedb;")
                 .AppendLine("revoke create on schema public from public;")
                 .AppendLine(LeveeSchema.Sql)
                 .AppendLine(SampleDbContext.Sql)
                 .AppendLine(LeveeSchema.Grants("app"));
-            await using (var connection = new NpgsqlConnection(owner))
+
+            // Development: the container speaks no TLS, and what's measured is the pipeline, not the handshake.
+            var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                await connection.OpenAsync();
+                ["Postgres:Host"] = owner.Host,
+                ["Postgres:Port"] = owner.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["Postgres:Database"] = owner.Database,
+                ["Postgres:SslMode"] = "Disable",
+                ["Postgres:Logins:owner:Username"] = owner.Username,
+                ["Postgres:Logins:owner:Password"] = owner.Password,
+                ["Postgres:Logins:app:Username"] = "app",
+                ["Postgres:Logins:app:Password"] = "app",
+            });
+            await using (var owning = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner"))
+            await using (var connection = await owning.OpenConnectionAsync())
+            {
                 await using var command = new NpgsqlCommand(sql.ToString(), connection);
                 await command.ExecuteNonQueryAsync();
             }
-            var app = new NpgsqlConnectionStringBuilder(owner) { Username = "app", Password = "app" }.ConnectionString;
-
-            var builder = Host.CreateApplicationBuilder();
             // EF logs every command at Information: writing those to the console would be measured too.
             builder.Logging.ClearProviders();
             builder.Configuration["Sample:BannedWords"] = "none";
-            builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+            builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
             builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
             builder.Services.AddLeveeOperations(builder.Configuration);
             builder.Services.AddLeveePostgres<SampleDbContext>();

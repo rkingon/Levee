@@ -142,7 +142,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### Across scopes not owner
 
 ```text wrap
-LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
+LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
 ```
 
 ### Not an identifier

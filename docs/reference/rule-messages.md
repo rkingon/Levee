@@ -455,6 +455,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … reads … by name …, where nothing declares it and nothing checks it's set before the app starts. Fix: declare it as a settings record, …, in Application if a handler takes it or in the Adapter project if an adapter does ([property: Secret] on a key, the record then partial), and take the record by constructor: the Host's start checks every one
 ```
 
+## LEVEE040: The database is reached through LeveeDataSource
+
+```text wrap
+… connects to the database from a connection string of its own, so nothing holds it to verified TLS: outside Development it can take whoever answers at the database's address for it. Fix: …
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap

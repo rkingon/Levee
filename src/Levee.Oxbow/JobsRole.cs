@@ -20,18 +20,19 @@ internal static partial class JobsRoleChecks
 
     public static readonly StartupCheck WorkerIsApp = new(Area,
         "Oxbow works the queue as {0}, the app's role, which only enqueues: its worker can't claim or finish a job. Fix: give "
-        + "AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration"
-        + ".GetConnectionString(\"Jobs\")!), ...)), a login of its own granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.");
+        + "AddLeveeOxbow a data source of the jobs role's own (AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, "
+        + "builder.Environment, \"jobs\"), ...)), a login of its own (Postgres:Logins:jobs) granted by dotnet levee db grants <app_role> --jobs-role <jobs_role>.");
 
     public static readonly StartupCheck WorksWithoutJobsRole = new(Area,
         "This process works Oxbow's queue or periodic jobs ({0}) but was given no jobs role's data source: the app's role only "
-        + "enqueues. Fix: AddLeveeOxbow(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString(\"Jobs\")!), o => ...) "
+        + "enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, \"jobs\"), o => ...) "
         + "where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.");
 
     public static readonly StartupCheck NoConnection = new(Area,
         "Oxbow's data source, {0}, has no database to connect to: its connection string is unset or names no server ({1}), so the "
         + "Host doesn't start. Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as "
-        + "the owner and sets ConnectionStrings:Postgres and ConnectionStrings:Jobs for each Host it runs; elsewhere, set {2}, a login "
+        + "the owner and sets the Postgres settings (Postgres:Host, Postgres:Logins:app, Postgres:Logins:jobs) for each Host it runs; "
+        + "elsewhere, set {2}, a login "
         + "granted by what dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role> prints.");
 
     public static readonly StartupCheck NoJobsRole = new(Area,
@@ -240,8 +241,16 @@ internal sealed class JobsRoleAtStart : IStartCheck
                 ? []
                 : [JobsRoleChecks.WorksWithoutJobsRole.Format(string.Join(", ", options.Queues.Keys.Concat(options.PeriodicJobs.Select(p => p.Name ?? "a periodic job")).Order(StringComparer.Ordinal)))];
         }
-        return await JobsRoleChecks.JobsAsync(services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource), options,
-            services.GetRequiredService<OwnedRelations>().Names, ct);
+        var jobs = services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
+        try
+        {
+            return await JobsRoleChecks.JobsAsync(jobs, options, services.GetRequiredService<OwnedRelations>().Names, ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && DatabaseTlsChecks.Handshake(e) is { } untrusted)
+        {
+            return [DatabaseTlsChecks.Untrusted.Format("Oxbow's data source, the jobs role's,",
+                DatabaseTlsChecks.Against(new NpgsqlConnectionStringBuilder(jobs.ConnectionString).RootCertificate), untrusted.Message)];
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 using Examples.Contracts;
 using Levee;
+using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
-using Npgsql;
 using Oxbow;
 
 namespace Examples.Host;
@@ -14,8 +14,8 @@ internal static class Processes
         services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
 
     // The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
-    public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+    public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
+        services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
                 o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
@@ -27,8 +27,9 @@ internal static class Processes
     // Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
     // "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
     // midnight still works the same day.
-    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
-        services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+    public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment,
+        TimeProvider time) =>
+        services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
                 o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),

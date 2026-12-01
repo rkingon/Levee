@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Oxbow.LeveeEventOptions.DataSource.get -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?
+Levee.Oxbow.LeveeEventOptions.DataSource.set -> void

@@ -723,6 +723,16 @@ there to write it with.
 
 - `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; and every child row a root holds loads with it. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
 
+**`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
+
+- `static Create(Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, string! login, System.Action<Levee.EntityFrameworkCore.LeveeDataSourceOptions!>? configure = null) -> Npgsql.NpgsqlDataSource!`: The data source `login` connects as: `Postgres:Host`, `Postgres:Port` (5432 unset), `Postgres:Database`, `Postgres:RootCertificate` (the CA's path, where the server's certificate doesn't chain to the OS's trust store) and `Postgres:SslMode`, shared; `Postgres:Logins:<login>:Username` and `:Password`, the login's own. Outside Development its SSL Mode is VerifyFull, and anything weaker is refused: by a Host's start, naming every data source at once, and by a Tool here. Every setting missing is named at once.
+
+**`Levee.EntityFrameworkCore.LeveeDataSourceOptions`**: How `LeveeDataSource.Create` builds a data source beyond its settings.
+
+- `Builder { get; set; } -> System.Action<Npgsql.NpgsqlDataSourceBuilder!>?`: What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way.
+- `LeveeDataSourceOptions() -> void`
+- `VerifiedElsewhere { get; set; } -> string?`: Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead.
+
 **`Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions`**
 
 - `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
@@ -767,6 +777,7 @@ there to write it with.
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
 - `static AddLeveeSeparateContext<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
+- `static AddLeveeSeparateContext<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.IServiceProvider!, Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
 
 **`Levee.EntityFrameworkCore.SeparateContextAttribute`**: A DbContext of a separate bounded context: a generic subdomain the app doesn't model (identity: OpenIddict's stores), its tables apart from the app's, used by the library it serves and never by the app's own code (LEVEE018). Levee's unit of work, guard and row-level security check are the app's context's alone; this one is outside every operation. It names the library it serves, and maps that library's entities alone (or the app's subclasses of them): startup refuses it if it maps anything else, or a table the app's context maps, since the app's own data is the app's context's.
 
@@ -796,7 +807,8 @@ there to write it with.
 **`Levee.Oxbow.LeveeEventOptions`**: How one drain reads the audit and its share of what's observed.
 
 - `BatchSize { get; set; } -> int`: How many audit records one read takes.
-- `ConnectionString { get; set; } -> string?`: The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time.
+- `ConnectionString { get; set; } -> string?`: The drain role's connection string, verified TLS outside Development as every data source is; `LeveeEventOptions.DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time.
+- `DataSource { get; set; } -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?`: The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `LeveeEventOptions.ConnectionString`, never both.
 - `Filter { get; } -> Levee.DrainFilter!`: What this drain takes: everything, unless narrowed.
 - `Interval { get; set; } -> System.TimeSpan`: How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows.
 - `LeveeEventOptions() -> void`
@@ -977,8 +989,10 @@ there to write it with.
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`
 - `Drain { get; } -> string?`: The drains' connection string, as `LeveePostgresOptions.DrainRole`; null without one.
 - `ExecuteAsync(string! sql, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!`: Runs `sql` as the owner.
-- `Jobs { get; } -> string?`: With `LeveePostgresOptions.Jobs`, the jobs role's connection string, for `AddLeveeOxbow`'s data source (`ConnectionStrings:Jobs`); otherwise null.
-- `Owner { get; } -> string!`: The owner's connection string: schema, seeds, and reading past row-level security.
+- `Jobs { get; } -> string?`: With `LeveePostgresOptions.Jobs`, the jobs role's connection string, the login `AddLeveeOxbow`'s data source connects as (`Postgres:Logins:jobs` in `LeveePostgres.Settings`); otherwise null.
+- `Owner { get; } -> string!`: The owner's connection string: schema, seeds, and reading past row-level security. Every connection string here is verified TLS, as production's is: the container serves a certificate its own CA (`LeveePostgres.RootCertificate`) signed.
+- `RootCertificate { get; } -> string!`: The path of the CA the container's certificate is signed by: each connection string's Root Certificate.
+- `Settings { get; } -> System.Collections.Generic.IReadOnlyDictionary<string!, string?>!`: The settings `LeveeDataSource.Create` reads, for every login here: `Postgres:Host`, `Postgres:Port`, `Postgres:Database`, `Postgres:RootCertificate` and `Postgres:SslMode` (VerifyFull, in Development too), and `Postgres:Logins:<login>` for `owner`, `app`, and `jobs` and `drain` where there are those roles. A test sets them where its Host reads its configuration (`UseSetting`, an in-memory source), as a deployment's environment does.
 - `static StartAsync(Levee.Testing.LeveePostgresOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Testing.LeveePostgres!>!`
 
 **`Levee.Testing.LeveePostgresOptions`**: What `LeveePostgres.StartAsync` sets up, beyond Levee's own schema and grants.

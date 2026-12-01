@@ -12,12 +12,20 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres =
-        new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")
+    // Verified TLS, as production connects: a Host here starts outside Development, where Levee refuses anything less.
+    private readonly PostgresTls _tls = PostgresTls.Make();
+
+    private readonly PostgreSqlContainer _postgres;
+
+    public PostgresFixture() =>
+        _postgres = _tls.Serve(new PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine"))
             // A prepared transaction holds back a drain as a running one does: the events tests prepare one.
             .WithCommand("-c", "max_prepared_transactions=10").Build();
 
-    public string Owner => _postgres.GetConnectionString();
+    public string Owner => _tls.Verified(_postgres.GetConnectionString());
+
+    /// <summary>The CA the container's certificate is signed by.</summary>
+    public string RootCertificate => _tls.RootCertificate;
 
     public string App { get; private set; } = "";
 
@@ -55,7 +63,11 @@ public sealed class PostgresFixture : IAsyncLifetime
     /// <summary>What `dotnet levee db grants app --jobs-role jobs` prints: the shipped grants, held as the real roles.</summary>
     public static string Grants { get; } = LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"));
 
-    public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _postgres.DisposeAsync();
+        _tls.Dispose();
+    }
 
     /// <summary>A database of its own beside the fixture's, set up as the fixture's is: the app's connection string to it.</summary>
     public async Task<string> DatabaseAsync(string name)

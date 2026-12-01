@@ -58,8 +58,8 @@ public static IOxbowBuilder AddApiJobs(this IServiceCollection services) =>
     services.AddLeveeOxbow(jobs: null).AddLeveeJobs();
 
 // The worker: works every queue the app's jobs name, "default" for one that names none, as the jobs role.
-public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration) =>
-    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
+    services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
@@ -279,8 +279,9 @@ history survives a change of schedule.
 // Composed where the worker works its queue, as the jobs role: Oxbow's elected node enqueues each run under the name it persists, onto
 // "default", which this process works. The run's day is taken as it's enqueued and stored with it, so a retry after
 // midnight still works the same day.
-public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, TimeProvider time) =>
-    services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Jobs")!), o =>
+public static IOxbowBuilder AddNightlyDigests(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment,
+    TimeProvider time) =>
+    services.AddLeveeOxbow(_ => LeveeDataSource.Create(configuration, environment, "jobs"), o =>
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.AddPeriodicJob("nightly-digests", PeriodicSchedule.Cron("0 2 * * *"),
@@ -352,14 +353,14 @@ queue, as the API's do above.
 An app with one process works `default` and every queue it names, or its jobs sit in `oxbow_job` and never run.
 
 A process that works no queue and no periodic job holds no jobs role: `AddLeveeOxbow(jobs: null)`, and no
-`ConnectionStrings:Jobs`. It enqueues as the app's role, and Oxbow reads its schema's version on the same. So the
+`Postgres:Logins:jobs`. It enqueues as the app's role, and Oxbow reads its schema's version on the same. So the
 stronger split is a worker of its own: the Host that serves requests enqueues only, holding no credential that reaches
 the queue, and the Host that works the queues holds the jobs role's.
 
 ## The jobs role
 
 Oxbow works the queue as a role of its own, never the app's: the jobs role, a login on its own data source
-(`ConnectionStrings:Jobs`), handed to `AddLeveeOxbow`. It claims, runs and finishes jobs and records a process's steps,
+(`LeveeDataSource.Create(configuration, environment, "jobs")`, from `Postgres:Logins:jobs`), handed to `AddLeveeOxbow`. It claims, runs and finishes jobs and records a process's steps,
 and reaches none of the app's tables: the operation a job runs goes through the pipeline as the app's role, in its scope,
 as any operation does. The app's role only enqueues, in its operation's transaction: it inserts one of Levee's jobs,
 which names the caller that operation runs as (subject, whether it's the system, and its scope), through the columns

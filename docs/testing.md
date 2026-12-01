@@ -41,12 +41,16 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
-        Host = _app.WithWebHostBuilder(host => host
-            .UseSetting("ConnectionStrings:Postgres", _postgres.App)
-            .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs)
+        Host = _app.WithWebHostBuilder(host =>
+        {
+            // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
+            foreach (var (key, value) in _postgres.Settings)
+            {
+                host.UseSetting(key, value);
+            }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            .UseSetting("AcmePay:Key", "test-key")
-            .UseSetting("AcmeLedger:ClientSecret", "test-secret"));
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+        });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
@@ -164,8 +168,14 @@ domain method or a helper. Production keeps the code and logs it ([Failures](fai
 ## What the database holds
 
 `LeveePostgres.Owner` connects as the owner, past row-level security: the place to assert what was written, or wasn't
-(a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, and the only
-connection string the Host is given.
+(a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, the login the
+Host connects as.
+
+It connects as production does, over verified TLS: the container serves a certificate a CA of its own signed
+(`LeveePostgres.RootCertificate`), and every connection string here is `SSL Mode=VerifyFull` against it. The Host is
+given `LeveePostgres.Settings`, the Postgres settings `LeveeDataSource.Create` reads (the server, the root, `SslMode`
+VerifyFull, and each login: `owner`, `app`, `jobs`, `drain`), so it starts in any environment, and its data sources verify
+the server as a deployment's do ([TLS to Postgres](postgres.md#tls-to-postgres)).
 
 `LeveePostgres` makes the database from the definitions `dotnet levee db schema` and `db grants` print, so a fixture of
 the app's own (its own container, roles, migrations and grants) adds nothing but a copy that drifts. `LeveePostgresOptions`
@@ -175,9 +185,9 @@ says how it's made, in the order it's made:
   migrations add it (`migrationBuilder.AddLeveeSchema()`).
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
-  does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, the Host's
-  `ConnectionStrings:Jobs`. A Host that works a queue (the scaffold's, unless it's made without jobs) doesn't start
-  without them.
+  does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and
+  `LeveePostgres.Settings` holds its login, `Postgres:Logins:jobs`, for the Host. A Host that works a queue (the
+  scaffold's, unless it's made without jobs) doesn't start without them.
 - `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.

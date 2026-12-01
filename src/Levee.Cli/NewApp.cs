@@ -43,7 +43,7 @@ internal static partial class NewApp
               cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
               dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
               dotnet test                        # the pipeline test, on Postgres in Docker
-              dotnet run --project src/{name}.Host   # with ConnectionStrings__Postgres set to the app's role{(choices.Shape.Jobs ? ", ConnectionStrings__Jobs to the jobs role" : "")}
+              dotnet run --project src/{name}.Host   # with Postgres__Host, Postgres__Database and Postgres__RootCertificate set, and Postgres__Logins__app__Username/Password{(choices.Shape.Jobs ? " (and __jobs__)" : "")}
               {(webs.Count > 0
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
                   : "dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
@@ -165,6 +165,7 @@ internal static partial class NewApp
                     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
                     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+                    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 
                     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
                     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
@@ -313,8 +314,10 @@ internal static partial class NewApp
             [$"src/{name}.Host/{CatalogFile.Name}"] = Placeholders[^1](name),
             [$"src/{name}.Host/appsettings.json"] = $$"""
                 {
-                  "ConnectionStrings": {
-                    "Postgres": ""{{(shape.Jobs ? ",\n    \"Jobs\": \"\"" : "")}}
+                  "Postgres": {
+                    "Host": "",
+                    "Database": "",
+                    "RootCertificate": ""
                   },
                   "Logging": {
                     "LogLevel": {
@@ -365,7 +368,14 @@ internal static partial class NewApp
                                 await db.Database.MigrateAsync(ct);
                             },{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
-                        Host = _app.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Postgres", _postgres.App){{(shape.Jobs ? ".UseSetting(\"ConnectionStrings:Jobs\", _postgres.Jobs)" : "")}});
+                        // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
+                        Host = _app.WithWebHostBuilder(host =>
+                        {
+                            foreach (var (key, value) in _postgres.Settings)
+                            {
+                                host.UseSetting(key, value);
+                            }
+                        });
                         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
                         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
                         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;

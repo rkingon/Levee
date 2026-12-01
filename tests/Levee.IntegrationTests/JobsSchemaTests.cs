@@ -17,11 +17,12 @@ public sealed class JobsSchemaTests
     public async Task A_database_set_up_through_the_public_schemas_starts_a_Host_that_enqueues()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        using var tls = PostgresTls.Make();
+        await using var container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")).Build();
         await container.StartAsync(ct);
         async Task AsOwner(string sql)
         {
-            await using var connection = new NpgsqlConnection(container.GetConnectionString());
+            await using var connection = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
             await connection.OpenAsync(ct);
             await using var command = new NpgsqlCommand(sql, connection);
             await command.ExecuteNonQueryAsync(ct);
@@ -32,8 +33,8 @@ public sealed class JobsSchemaTests
         // An upgrade runs again over what's there, then the grants: Levee's first, which reset the app's role, Oxbow's after.
         await AsOwner(LeveeSchema.Upgrade() + "\n" + LeveeJobsSchema.Upgrade());
         await AsOwner($"begin;\n{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}\ncommit;");
-        var (app, jobs) = (new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "app", Password = "app" }.ConnectionString,
-            new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Username = "jobs", Password = "jobs" }.ConnectionString);
+        var (app, jobs) = (new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString,
+            new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString);
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(app));
@@ -48,7 +49,7 @@ public sealed class JobsSchemaTests
         await host.StopAsync(ct);
 
         Assert.True(queued.IsSuccess, queued.Error?.Message);
-        await using var owner = new NpgsqlConnection(container.GetConnectionString());
+        await using var owner = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
         await owner.OpenAsync(ct);
         await using var count = new NpgsqlCommand("select count(*) from oxbow_job", owner);
         Assert.Equal(1L, await count.ExecuteScalarAsync(ct));
@@ -58,9 +59,10 @@ public sealed class JobsSchemaTests
     public async Task Grants_refuse_a_role_that_isnt_a_login_of_its_own_before_granting_anything()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        using var tls = PostgresTls.Make();
+        await using var container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine")).Build();
         await container.StartAsync(ct);
-        await using var connection = new NpgsqlConnection(container.GetConnectionString());
+        await using var connection = new NpgsqlConnection(tls.Verified(container.GetConnectionString()));
         await connection.OpenAsync(ct);
         await using (var setup = new NpgsqlCommand("create role app login password 'app'; create role queue_group nologin;\n" + LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create(), connection))
         {

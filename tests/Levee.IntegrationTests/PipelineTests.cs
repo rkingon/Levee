@@ -1800,7 +1800,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.StartsWith("SampleDbContext has no database to connect to: its connection string is unset or names no server", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: in Development, run dotnet levee dev", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("set ConnectionStrings:Postgres to the app's role", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("elsewhere, set Postgres:Host, Postgres:Database and Postgres:Logins:app", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1812,7 +1812,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
 
         Assert.StartsWith("Oxbow's data source, the jobs role's, has no database to connect to", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: in Development, run dotnet levee dev", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("elsewhere, set ConnectionStrings:Jobs", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("elsewhere, set Postgres:Logins:jobs", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

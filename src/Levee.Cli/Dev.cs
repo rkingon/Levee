@@ -86,14 +86,15 @@ internal static partial class Dev
                 connections[host.Project] = DevDatabase.Variables(settings, names, database.Port);
                 if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable) is { Count: > 0 } others)
                 {
-                    output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"ConnectionStrings:{o}"))} {(others.Count == 1 ? "is" : "are")} empty, and dev "
-                        + "provisions only the app's role and the jobs role. Fix: set each to the role it names, in the Host's appsettings.Development.json or its user secrets.");
+                    output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"Postgres:Logins:{o}"))} {(others.Count == 1 ? "is" : "are")} unset, and dev "
+                        + "provisions only the app's role and the jobs role. Fix: set each login's Username and Password to the role it names, in the Host's "
+                        + "appsettings.Development.json or its user secrets.");
                 }
             }
         }
         else if (database is not null)
         {
-            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs has a ConnectionStrings:Postgres of its own.");
+            output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
         return await RunAllAsync([.. Commands(ports, root, Variables(Environment.GetEnvironmentVariable), connections).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token,

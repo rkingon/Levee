@@ -442,7 +442,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.ConnectionString = <the drain role's>; o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation.",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation.",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
@@ -787,8 +787,13 @@ internal static class EventChecks
         + "Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {1}(...) in Contracts).");
 
     public static readonly StartupCheck NoConnection = new(Area,
-        "The drain {0} has no connection string, so it can't read the audit. Fix: set o.ConnectionString to the drain role's, a role of its "
+        "The drain {0} has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => "
+        + "LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\"), the drain role's (Postgres:Logins:drain), a role of its "
         + "own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).");
+
+    public static readonly StartupCheck TwoConnections = new(Area,
+        "The drain {0} is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep "
+        + "o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\")) and remove o.ConnectionString.");
 
     public static readonly StartupCheck IntervalUnderASecond = new(Area,
         "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");

@@ -545,6 +545,10 @@ internal static class Descriptors
         "LEVEE039", "A setting is read from its record, never by name",
         "{0} reads {1} by name {2}, where nothing declares it and nothing checks it's set before the app starts. Fix: declare it as a settings record, {3}, in Application if a handler takes it or in the Adapter project if an adapter does ([property: Secret] on a key, the record then partial), and take the record by constructor: the Host's start checks every one");
 
+    public static readonly DiagnosticDescriptor DataSourceByHand = Rule(
+        "LEVEE040", "The database is reached through LeveeDataSource",
+        "{0} connects to the database from a connection string of its own, so nothing holds it to verified TLS: outside Development it can take whoever answers at the database's address for it. Fix: {1}");
+
     public static readonly DiagnosticDescriptor MalformedSettings = Rule(
         "LEVEE120", "Settings are a record the app's composition binds",
         "{0} is marked [Settings], but {1}");
@@ -559,7 +563,7 @@ internal static class Descriptors
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE039",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE039", "LEVEE040",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120",
     ];

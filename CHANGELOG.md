@@ -4,7 +4,7 @@
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
 app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,
-and dev's fixes.
+the database reached over verified TLS from settings, and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
@@ -15,6 +15,16 @@ registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its mes
 `catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
 `levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
 refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below).
+
+**Upgrading, the database's settings and TLS:** a data source is made by `LeveeDataSource.Create(configuration,
+environment, "<login>")`, from `Postgres:Host`, `Postgres:Port`, `Postgres:Database`, `Postgres:RootCertificate` and
+`Postgres:Logins:<login>:Username`/`Password`, where `ConnectionStrings:Postgres` and `ConnectionStrings:Jobs` were read;
+a data source from a connection string no longer builds where the app composes (LEVEE040). Outside Development, a Host
+whose data sources aren't `SSL Mode=VerifyFull` (Npgsql's default is `Prefer`, which never checks who answered) doesn't
+start, naming each; on RDS, set `Postgres:RootCertificate` to the global bundle's path. A Composition's registration takes
+the host's environment (`AddApp(configuration, environment)`), and a Tool composes on a host
+(`Host.CreateApplicationBuilder(args)`) to have one. A test's Host is given `LeveePostgres.Settings`, where it was given
+`LeveePostgres.App` and `Jobs` as connection strings.
 
 ### Levee
 - `WorkScope.Partition` and `WorkScope.Subscope` read a scope key of two parts, `partition:subscope` (a tenant and its
@@ -90,6 +100,11 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   the other's.
 
 ### Levee.Oxbow
+- `LeveeEventOptions.DataSource` (`Func<IServiceProvider, NpgsqlDataSource>`): a drain's data source, built
+  (`LeveeDataSource.Create(configuration, environment, "drain")`) rather than given as a connection string; made once per
+  process and disposed with it. Exactly one of it and `ConnectionString` is set, or the drain's registration is refused.
+- The jobs role's data source and each drain's are held to verified TLS by the Host's start, outside Development, with
+  the app's; a jobs role whose server certificate the root doesn't sign is refused naming the root, not as a failed connection.
 - A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
   trace alone, never its message, which Oxbow writes into its span's status while the span runs. An exception of Oxbow's
   own has its message taken off the status as the span stops, by a listener made as `AddLeveeOxbow` registers Oxbow,
@@ -107,6 +122,29 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   six-argument one forwards no connection, and is granted beside it.
 - A Host's start checks the app's settings records with its ports' settings, as one refusal
   (`OptionsValidationException`), before any hosted service starts.
+- **`LeveeDataSource.Create(configuration, environment, login, o => ...)`**, the one way a data source is made: the
+  server, database, root certificate and SSL Mode every login shares under `Postgres`, the login's own username and
+  password under `Postgres:Logins:<login>`, every setting missing or not converting named at once (never a password's
+  value). `SSL Mode=VerifyFull` outside Development, Prefer in it unless `Postgres:SslMode` says, and
+  `GssEncryptionMode=Disable` (Kerberos loads `libgssapi_krb5`, which a chiseled image lacks). `o.Builder` adds what a
+  connection string can't carry (a root certificate callback, a client certificate, a password provider, a type mapping);
+  `o.VerifiedElsewhere = "<why>"` lets a data source something else verifies (a proxy beside the process) connect
+  unverified, said with its reason at every start.
+- **Verified TLS at a Host's start, outside Development:** every data source Levee is handed (the app's context, each
+  separate context, Oxbow's jobs role, each drain) is `SSL Mode=VerifyFull`, with a root certificate that can be read
+  where one is named, or the Host doesn't start, one message naming each, before anything connects. VerifyCA is refused
+  too: a cloud's bundle (RDS's) signs every instance in the region. A Unix socket passes. A server certificate the root
+  doesn't sign is refused by the start's first connection, naming what it was verified against (a Root Certificate, or
+  the OS's trust store) and the setting to set. Development alone connects unverified; the environment is the host's.
+  A Tool, which has no start, is refused as its data source is made.
+- `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified TLS and that `LeveeDataSource` didn't make.
+- `AddLeveeSeparateContext<T>((provider, options) => ...)`: a separate context configured with the container's services,
+  so its role's data source is registered once rather than made for each context.
+- **The connection beside an operation's verifies the server as the operation's does.** A billed send's record is
+  written on a pool of its own; it was a clone of the operation's connection, which keeps the data source's SSL options
+  and client certificate callbacks but not a root certificate callback (`UseRootCertificateCallback`), so with one and no
+  Root Certificate in the connection string its TLS handshake failed. For a data source `LeveeDataSource` made, it's now a
+  twin built the same way.
 
 ### Levee.Analyzers
 - LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
@@ -133,6 +171,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   collection, never a request's callback; a provider's `TryGet` and method groups included)
   fails the build, its fix the `[Settings]` record the key would be a parameter of. A Web, a Client, a Projection and
   tests aren't held to it.
+- LEVEE040: Npgsql handed a connection string by hand (`NpgsqlDataSource.Create`, a data source builder,
+  `AddNpgsqlDataSource`, `UseNpgsql(connectionString)`, and in a Tool `new NpgsqlConnection`) in an Adapter,
+  Infrastructure, Composition, Host or Tool fails the build, its fix `LeveeDataSource.Create`, shaped for a Tool's host
+  where it's a Tool. EF's design-time factory is left out.
 - LEVEE037: a `[Secret]` setting with a value in one of the project's `appsettings*.json`, Development's and a test's too, fails
   the build at that value, its message naming the environment variable and `dotnet user-secrets` instead. An empty
   value or `null` sets nothing. `Levee`'s build gives the analyzers each `appsettings*.json` in a roled project's
@@ -155,6 +197,15 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
 - The Cli tests: a dev that never says its processes listen fails with what it said, the step it was in and every
   process with the pipes it holds; a killed process is waited for until it's gone or a zombie, since a grandchild's new
   parent reaps it when it gets to it.
+- `dotnet levee dev` gives each Host it provisions for the Postgres settings `LeveeDataSource.Create` reads
+  (`Postgres__Host`, `Port`, `Database`, `SslMode=Disable`, and `Postgres__Logins__app__*` and, with jobs, `__jobs__*`),
+  and its Tool the owner's (`Postgres__Logins__owner__*`), where it gave `ConnectionStrings__*`. A Host with a
+  `Postgres:Host` of its own keeps its database; a login its appsettings.json names that dev doesn't make is named for
+  the developer to set.
+- `dotnet levee new` composes with `LeveeDataSource.Create(configuration, environment, "app")` (and `"jobs"`), its
+  Composition's registration taking the host's environment; its Tool composes on `Host.CreateApplicationBuilder(args)` and
+  migrates on the owner's data source; its appsettings.json names the `Postgres` settings; its pipeline fixture gives the
+  Host `LeveePostgres.Settings`.
 - `dotnet levee db roles <role> [--jobs-role JOBS]` prints `LeveeSchema.Roles`; `dotnet levee db isolate ... --partition`
   prints `LeveeSchema.PartitionIsolation`.
 - `catalog.json` carries each member's `description`; `levee diff` lists a description new, changed or gone as never
@@ -171,6 +222,10 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   at the first call.
 
 ### Levee.Testing
+- `LeveePostgres` serves verified TLS: a CA of the container's own (`LeveePostgres.RootCertificate`) signs the server's
+  certificate, and every connection string it gives is `SSL Mode=VerifyFull` against it, so a test's Host connects as
+  production's does, in any environment. `LeveePostgres.Settings` are the Postgres settings `LeveeDataSource.Create`
+  reads, for each of its logins (`owner`, `app`, and `jobs` and `drain` where there are those roles), `SslMode` VerifyFull.
 - `BilledSendRecorder` keeps each send's `Connection`.
 - `services.AddLeveeVendorWire("provider")` fakes one provider's wire, by its typed client's `[Provider]` name, and
   returns the `VendorWire`: that provider's primary handler alone, under Levee's pipeline (its timeouts, retries,
@@ -196,7 +251,9 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
   [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
   [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md),
-  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md).
+  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md),
+  [the database reached over verified TLS outside Development, from settings](docs/decisions/database-reached-over-verified-tls.md),
+  declined earlier in this release as the connection string's.
 - Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
   one internal operation that answers every refusal alike and in the same time;
   [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), Levee's for client credentials;
@@ -208,8 +265,6 @@ refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below)
   what the wire accepts today.
 - Open: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
   with what three reviews found a grant kept between nodes must hold.
-- Declined: [refusing unverified TLS to the database at start](docs/decisions/database-tls-is-the-connection-strings.md),
-  the connection string's.
 
 ## 0.0.1-alpha.6 (2026-11-30)
 

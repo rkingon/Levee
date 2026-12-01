@@ -9,18 +9,17 @@ namespace Examples.Tool;
 /// <summary>The owner's work, before the app runs: the database's migrations, Oxbow's side, then each role's grants, every deploy.</summary>
 public static class OwnerWork
 {
-    /// <param name="owner">The schema owner's connection: the Tool runs as the owner, never the app's role.</param>
+    /// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
-    public static async Task RunAsync(string owner, string app, string jobs, string[] args, CancellationToken ct)
+    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string[] args, CancellationToken ct)
     {
         using (LeveeOwner.Run())
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
             await db.Database.MigrateAsync(ct);
         }
-        await using var connection = new NpgsqlConnection(owner);
-        await connection.OpenAsync(ct);
+        await using var connection = await owner.OpenConnectionAsync(ct);
 
         // begin-snippet: tool-jobs-schema
         // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
