@@ -190,7 +190,9 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(2, owner.Ran.Count);
         var before = owner.Ran[0];
         Assert.True(before.IndexOf("create role app", StringComparison.Ordinal) < before.IndexOf("create role jobs", StringComparison.Ordinal), before);
-        Assert.Contains("alter role app login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;", before, StringComparison.Ordinal);
+        // Made by production's definition (LeveeSchema.Roles), then given the development password.
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.Roles("app", "jobs"), before, StringComparison.Ordinal);
+        Assert.Contains("alter role app password 'levee';", before, StringComparison.Ordinal);
         Assert.Contains("revoke create on schema public from public;", before, StringComparison.Ordinal);
         Assert.Contains("create table if not exists public.levee_audit", before, StringComparison.Ordinal);
         Assert.Contains("-- Oxbow schema version 1", before, StringComparison.Ordinal);

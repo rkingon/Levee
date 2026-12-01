@@ -877,8 +877,11 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         Assert.Null(grantedStart);
     }
 
-    [Fact]
-    public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records()
+    /// <summary>From alpha.5, with no record at all; from alpha.6, with a record whose writer keeps no connection.</summary>
+    [Theory]
+    [InlineData("alpha.5")]
+    [InlineData("alpha.6")]
+    public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records(string release)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
@@ -890,7 +893,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
             await using var command = new NpgsqlCommand(sql, connection);
             await command.ExecuteNonQueryAsync(ct);
         }
-        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.5");
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql);
@@ -913,7 +916,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
             builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
             return builder.Build();
         }
-        const string refusal = "meter reading is billed, and public's Levee schema has no levee_billed_send or its writers (an installation from before 0.0.1-alpha.5.1)";
+        const string refusal = "meter reading is billed, and public's Levee schema has no levee_billed_send or its writers as this release writes them (an installation from before 0.0.1-alpha.6.1)";
         var ada = new Member("ada@acme", "acme");
 
         using (var starting = Build())
@@ -926,7 +929,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
         await AsOwner(LeveeSchema.Upgrade());
         await AsOwner(PostgresFixture.Grants);
-        var after = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
+        var after = await dispatcher.SendAsync(new ReadMeter("acme", "p-1", Connection: "conn-1"), ada, ct);
 
         Assert.Equal(LeveeErrors.Internal, before.Error?.Code);
         Assert.Contains(logs.Entries, e => e.Exception?.Message.Contains(refusal, StringComparison.Ordinal) == true);
@@ -935,7 +938,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         Assert.Single(wire.Sent);
         await using var owner = new NpgsqlConnection(container.GetConnectionString());
         await owner.OpenAsync(ct);
-        await using var recorded = new NpgsqlCommand("select count(*) from levee_billed_send where outcome = 'answered'", owner);
+        await using var recorded = new NpgsqlCommand("select count(*) from levee_billed_send where outcome = 'answered' and connection = 'conn-1'", owner);
         Assert.Equal(1L, await recorded.ExecuteScalarAsync(ct));
     }
 }

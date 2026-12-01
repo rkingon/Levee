@@ -599,15 +599,28 @@ public static class LeveeSchema
         {
             Identifier(role, nameof(roles));
         }
+        // Each attribute changed only where it's wrong: naming one at all (nosuperuser, nobypassrls, noreplication) takes a
+        // superuser on Postgres 15 and before, which a managed database's owner isn't, so a role already right is left alone.
         return string.Concat(roles.Distinct(StringComparer.Ordinal).Select(role => $"""
-            do $levee$ begin
+            do $levee$
+            declare r record;
+            begin
               if '{role}' = current_user then
                 raise exception 'The owner runs Levee''s roles, and {role} is the owner: the app''s roles own nothing.'
                   using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
               end if;
-              if not exists (select from pg_catalog.pg_roles where rolname = '{role}') then create role {role} login; end if;
+              select * into r from pg_catalog.pg_roles where rolname = '{role}';
+              if not found then
+                create role {role} login;
+                return;
+              end if;
+              if not r.rolcanlogin then alter role {role} login; end if;
+              if r.rolsuper then alter role {role} nosuperuser; end if;
+              if r.rolbypassrls then alter role {role} nobypassrls; end if;
+              if r.rolcreaterole then alter role {role} nocreaterole; end if;
+              if r.rolcreatedb then alter role {role} nocreatedb; end if;
+              if r.rolreplication then alter role {role} noreplication; end if;
             end $levee$;
-            alter role {role} login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;
 
             """)) + """
             revoke create on schema public from public;

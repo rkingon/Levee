@@ -1115,8 +1115,8 @@ public sealed class CliTests : IDisposable
         Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
         // The app's roles, made or held to what the grants accept, never with a password of Levee's.
         var roles = (await Run(_dir, "db", "roles", "app", "--jobs-role", "jobs")).Output;
-        Assert.Contains("alter role app login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;", roles, StringComparison.Ordinal);
-        Assert.Contains("alter role jobs login nosuperuser nobypassrls nocreaterole nocreatedb noreplication;", roles, StringComparison.Ordinal);
+        Assert.Contains("create role app login;", roles, StringComparison.Ordinal);
+        Assert.Contains("if r.rolbypassrls then alter role jobs nobypassrls; end if;", roles, StringComparison.Ordinal);
         Assert.Contains("revoke create on schema public from public;", roles, StringComparison.Ordinal);
         Assert.DoesNotContain("password", roles, StringComparison.Ordinal);
     }

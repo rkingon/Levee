@@ -56,6 +56,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
+- [Field descriptions kept in one data dictionary, not on each member](#field-descriptions-kept-in-one-data-dictionary-not-on-each-member) → `[assembly: Vocabulary(typeof(<YourTerms>))]` in Contracts: each term a const wire name with its `[Description]`
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
@@ -221,6 +222,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Data that belongs to one tenant (a team, a household, an account)
 
 - `IScopedOperation`: An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+
+### Field descriptions kept in one data dictionary, not on each member
+
+- `[Vocabulary]`: [assembly: Vocabulary(typeof(&lt;YourTerms>))] in Contracts, naming a static class whose const strings are wire names, each [Description("...")]: a member with no [Description] of its own is described by its wire name's term in catalog.json, MCP's tool schemas and /ops. A description's change is never breaking. ([Clients, catalog & MCP: Field descriptions](../clients.md#field-descriptions))
 
 ### One of several adapters, chosen at run time by name (a launcher per workbench)
 

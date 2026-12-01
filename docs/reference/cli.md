@@ -134,13 +134,21 @@ dotnet levee db jobs-guard [--schema S]
 
 What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.
 
+## db roles
+
+```sh
+dotnet levee db roles <role> [--jobs-role JOBS]
+```
+
+The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked: before the grants, every deploy.
+
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--type TYPE] [--schema S]
+dotnet levee db isolate <table> <column> [--type TYPE] [--partition] [--schema S]
 ```
 
-A table's row-level security policy.
+A table's row-level security policy: one scope's rows, or with --partition every scope of one partition's (the key's part before its first ':').
 
 ## db share
 
