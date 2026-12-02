@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -52,10 +53,24 @@ public sealed class VocabularySchemaTests
         Assert.Null(find["nickname"]!["description"]);
     }
 
+    /// <summary>A vocabulary is its own assembly's: another's member under the same wire name isn't described by it.</summary>
     [Fact]
     public void A_type_of_an_assembly_with_no_vocabulary_is_described_by_its_own_alone()
     {
-        Assert.Null(LeveeJson.Schema(typeof(FindHomes))["properties"]!["text"]!["description"]);
+        var unlisted = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Unlisted"), AssemblyBuilderAccess.Run).DefineDynamicModule("Unlisted")
+            .DefineType("Unlisted.Person", TypeAttributes.Public | TypeAttributes.Sealed);
+        var surname = unlisted.DefineField("_surname", typeof(string), FieldAttributes.Private);
+        var getter = unlisted.DefineMethod("get_Surname", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, typeof(string), Type.EmptyTypes);
+        var il = getter.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldfld, surname);
+        il.Emit(OpCodes.Ret);
+        unlisted.DefineProperty("Surname", PropertyAttributes.None, typeof(string), null).SetGetMethod(getter);
+
+        var properties = LeveeJson.Schema(unlisted.CreateType())["properties"]!;
+
+        Assert.NotNull(properties["surname"]);
+        Assert.Null(properties["surname"]!["description"]);
     }
 
     [Fact]

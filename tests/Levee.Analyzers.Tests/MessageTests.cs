@@ -244,6 +244,23 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
+    /// <summary>A member named by a keyword, or written under a name with a quote in it, still pastes as C#.</summary>
+    [Theory]
+    [InlineData("string @event", @"(?<code>public const string @event = ""<YourDescription>"");")]
+    [InlineData("[property: System.Text.Json.Serialization.JsonPropertyName(\"say\\\"when\")] string Said",
+        @"(?<code>\[JsonPropertyName\(""say\\""when""\)\] public const string Said = ""<YourDescription>"");")]
+    public async Task A_missing_terms_fix_is_CSharp_whatever_the_member_is_named(string member, string pattern)
+    {
+        const string Contracts = "using System.Text.Json.Serialization;\n[assembly: Vocabulary(typeof(App.Contracts.Words), Required = true)]\nnamespace App.Contracts;\n"
+            + "public static class Words\n{{\n    {0}\n}}\n[Operation(\"people.find\", \"member\", Platform = true)]\npublic sealed record FindPerson({1}) : IOperation<int>;";
+        var refused = await Compile("Contracts", string.Format(CultureInfo.InvariantCulture, Contracts, "", member));
+
+        var term = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE122")), pattern, ("<YourDescription>", "What it says."));
+        var output = await Compile("Contracts", string.Format(CultureInfo.InvariantCulture, Contracts, term + ";", member));
+
+        Assert.Empty(output.Errors);
+    }
+
     [Fact]
     public void An_events_name_compared_by_hand_is_told_to_ask_by_type()
     {

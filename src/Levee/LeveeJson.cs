@@ -400,11 +400,14 @@ public static class LeveeJson
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Dictionary<string, string>?> Vocabulary = new();
 
-    /// <summary>The terms an assembly's vocabulary declares, each named as a member is on the wire, or null when it declares none.</summary>
+    /// <summary>
+    /// The terms an assembly's vocabulary declares, each named as a member is on the wire, or null when it declares none or
+    /// names another assembly's (LEVEE122), whose build may not be the one the catalog was written from.
+    /// </summary>
     private static Dictionary<string, string>? Terms(System.Reflection.Assembly assembly) => Vocabulary.GetOrAdd(assembly, a =>
-        a.GetCustomAttributes(typeof(VocabularyAttribute), inherit: false) is [VocabularyAttribute { Terms: { } terms }]
+        a.GetCustomAttributes(typeof(VocabularyAttribute), inherit: false) is [VocabularyAttribute { Terms: { } terms }] && terms.Assembly == a
             ? Vocabularies.Terms(terms.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
-                .Select(f => (f.GetCustomAttributes(typeof(JsonPropertyNameAttribute), inherit: false) is [JsonPropertyNameAttribute named] ? named.Name : JsonNamingPolicy.CamelCase.ConvertName(f.Name),
+                .Select(f => (f.GetCustomAttributes(typeof(JsonPropertyNameAttribute), inherit: false) is [JsonPropertyNameAttribute named] ? (string?)named.Name : JsonNamingPolicy.CamelCase.ConvertName(f.Name),
                     f.IsLiteral ? f.GetRawConstantValue() as string : null)))
             : null);
 

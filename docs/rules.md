@@ -2197,9 +2197,11 @@ and every schema, so no member repeats its description. A wire name then means o
   of its own.
 - **`Required = true` closes the vocabulary:** every member the contract reaches (an operation's input and result, at any
   depth, and each product event) is written under one of its terms, so a new member names its term or adds one.
-- **A vocabulary is a static class of `const string`s,** each named as the member it describes is (its name camel
-  cased, or its `[JsonPropertyName]`), each saying something, one per wire name whatever its case. A field that isn't a
-  `const string` would read as a term and be none.
+- **A vocabulary is a static class of `const string`s, in the project it describes,** each named as the member it
+  describes is (its name camel cased, or its `[JsonPropertyName]`), each saying something, one per wire name whatever
+  its case. A field that isn't a `const string` would read as a term and be none. Another project's class would be read
+  from its metadata, which has none of its private terms, and the running app may load a later build of it than the
+  catalog was written from.
 
 The schemas read the same terms from the assembly as the generator reads them from the source, so `catalog.json`, MCP's
 tools and `/ops` say the same of each member. A term changed is a description changed: `levee diff` lists it, never as

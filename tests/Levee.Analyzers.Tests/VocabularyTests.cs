@@ -133,6 +133,8 @@ public sealed class VocabularyTests
     [InlineData("public static class Terms { public const string LastName = \" \"; }", "has LastName, which says nothing, though every member written as lastName would show it")]
     [InlineData("public static class Terms { public const string LastName = \"Surname.\"; [System.Text.Json.Serialization.JsonPropertyName(\"LASTNAME\")] public const string Surname = \"Surname.\"; }",
         "has LastName and Surname, each a term for lastName, which the wire reads whatever its case. Fix: keep one term for lastName")]
+    [InlineData("public static class Terms { [System.Text.Json.Serialization.JsonPropertyName(null!)] public const string LastName = \"Surname.\"; }",
+        "has LastName, whose [JsonPropertyName] names no wire name. Fix: ")]
     public async Task A_vocabulary_is_a_static_class_of_const_strings_that_say_something_one_per_wire_name(string terms, string problem)
     {
         var output = await Compile("""
@@ -144,5 +146,68 @@ public sealed class VocabularyTests
         Assert.StartsWith("App.Terms, this assembly's [assembly: Vocabulary], ", refused, StringComparison.Ordinal);
         Assert.Contains(problem, refused, StringComparison.Ordinal);
         Assert.Contains("Fix: ", refused, StringComparison.Ordinal);
+    }
+
+    /// <summary>A registration that names no class is refused, never read as no vocabulary, so Required isn't dropped with it.</summary>
+    [Theory]
+    [InlineData("[assembly: Vocabulary(typeof(string[]), Required = true)]", "string[], this assembly's [assembly: Vocabulary], names no class of terms. Fix: ")]
+    [InlineData("[assembly: Vocabulary(null!, Required = true)]", "null, this assembly's [assembly: Vocabulary], names no class of terms. Fix: ")]
+    public async Task A_vocabulary_that_names_no_class_is_refused(string vocabulary, string refusal)
+    {
+        var output = await Compile("""
+            [Operation("people.find", "member", Platform = true)]
+            public sealed record FindPerson(string Nickname) : IOperation<int>;
+            """, vocabulary: vocabulary);
+
+        Assert.StartsWith(refusal, Assert.Single(output.Errors, e => e.Id == "LEVEE122").GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Another assembly's terms are read from its metadata, which has no private ones, and the running app may load a later
+    /// build of it: the registration is refused, and neither the catalog nor the schemas take its terms.
+    /// </summary>
+    [Fact]
+    public async Task Another_assemblys_vocabulary_is_refused_and_describes_nothing()
+    {
+        var kernel = (await Probe.CompileAsync("Kernel", """
+            namespace Shared;
+            public static class Terms
+            {
+                public const string LastName = "Surname as on record.";
+                private const string Nickname = "What friends call them.";
+            }
+            """, "Shared", GeneratorTests.Levee)).Reference();
+        var output = await Probe.CompileAsync("Contracts", """
+            using Levee;
+            [assembly: Vocabulary(typeof(Shared.Terms))]
+            namespace App;
+            [Operation("people.find", "member", Platform = true)]
+            public sealed record FindPerson(string LastName, string Nickname) : IOperation<int>;
+            """, "App", GeneratorTests.Levee, kernel);
+
+        Assert.StartsWith("Shared.Terms, this assembly's [assembly: Vocabulary], is Shared's", Assert.Single(output.Errors, e => e.Id == "LEVEE122").GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        Assert.Contains("""[{"name":"lastName","type":"string"},{"name":"nickname","type":"string"}]""", Contract(output, "App.FindPerson"), StringComparison.Ordinal);
+    }
+
+    /// <summary>Required holds every record the contract reaches, however: a generic one closed, a map's values, one that holds itself, a choice's cases.</summary>
+    [Theory]
+    [InlineData("public sealed record Page<T>(IReadOnlyList<T> LastName); public sealed record Row(string Shade);", "Page<Row>", "Row.Shade")]
+    [InlineData("public sealed record Row(string Shade);", "Dictionary<string, Row>", "Row.Shade")]
+    [InlineData("public sealed record Node(string LastName, Node? Shade);", "Node", "Node.Shade")]
+    [InlineData("""
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(Circle), "circle")] public abstract record Shape;
+        public sealed record Circle(int Shade) : Shape;
+        """, "Shape", "Circle.Shade")]
+    public async Task A_required_vocabulary_reaches_every_record_its_contract_does(string types, string result, string member)
+    {
+        var output = await Compile(types + $$"""
+
+            [Operation("people.find", "member", Platform = true)]
+            public sealed record FindPerson(string LastName) : IOperation<{{result}}>;
+            """, vocabulary: "[assembly: Vocabulary(typeof(App.Terms), Required = true)]");
+
+        Assert.Equal([$"{member} is written as shade"], output.Errors.Where(e => e.Id == "LEVEE122")
+            .Select(e => e.GetMessage(CultureInfo.InvariantCulture)[..$"{member} is written as shade".Length]));
     }
 }
