@@ -483,13 +483,16 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
     /// <summary>Whether the port's setting chose the adapter, as the registration asks it; null for an adapter no setting chooses.</summary>
     private static string? Chosen(AdapterModel a) =>
-        a.Name is not null && Known.IsMany(a.Port)
-            ? Known.OfferedBy(a.Port) is { Length: > 0 } offeredBy ? $"global::Levee.PortSelection.Offers(configuration, {Literal(offeredBy)}, {Literal(a.Name)})" : null
+        a.Name is not null && Known.IsMany(a.Port) ? Offered(a)
         : a.Name is not null && Known.SelectedBy(a.Port) is { Length: > 0 } setting
             ? Known.DefaultAdapter(a.Port) is { } fallback
                 ? $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)}, {Literal(fallback)})"
                 : $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)})"
             : null;
+
+    /// <summary>Whether a set's setting offers the adapter, as its registration and its settings ask it; null for a set no setting offers.</summary>
+    private static string? Offered(AdapterModel a) =>
+        a.Name is { } name && Known.OfferedBy(a.Port) is { Length: > 0 } offeredBy ? $"global::Levee.PortSelection.Offers(configuration, {Literal(offeredBy)}, {Literal(name)})" : null;
 
     private const string AdapterSetupAttribute = "Levee.AdapterSetupAttribute";
 

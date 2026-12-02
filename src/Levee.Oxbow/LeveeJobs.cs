@@ -94,7 +94,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     /// With <paramref name="sealSecrets"/>, an operation with <see cref="SecretAttribute"/> inputs may be enqueued too, its
     /// whole input encrypted at rest by Oxbow's args encryption (<c>AddArgsEncryption</c>, Oxbow.DataProtection), which the app
     /// registers with a key ring every node shares and a <c>UniqueKeySecret</c> (a unique job's key is a keyed hash of its
-    /// sealed input; every process is sealed then, and a process is unique by its input), both checked as the Host starts.
+    /// sealed input; every process is sealed then, so a process started <c>Unique</c> is keyed by it), both checked as the Host starts.
     /// Without it, such an operation is refused.
     /// </summary>
     public static IOxbowBuilder AddLeveeJobs(this IOxbowBuilder oxbow, bool sealSecrets = false)
