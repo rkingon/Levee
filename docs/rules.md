@@ -2016,8 +2016,9 @@ public static IServiceCollection AddAcme(this IServiceCollection services, IConf
 
 Every operation is a product event already: its call, committed with the audit or observed, under its catalog name.
 `[ProductEvent("Invoice Issued")]` on the operation renames it, `[ProductEvent(Ignore = true)]` leaves it out (a
-poll, a history read). A fact the operation doesn't say (a first invoice sent, a trial converted) is an event of the
-app's own, and it's a type: a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
+poll, a history read). A fact the operation doesn't say (a trial converted, a quota crossed) is an event of the
+app's own, and it's a type (a first, a subject's first invoice sent, is no fact of its own: the warehouse reads it as the
+earliest event of that kind): a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
 type is what the catalog names and `dotnet levee diff` holds across a deploy (a report downstream is keyed by its name
 and reads its members), what the audit redacts by (`[Secret]`, `[Personal]`), and what a drain selects by. A name and a
 bag of properties would compile with a typo, change shape unseen, and leak what nothing marks.
