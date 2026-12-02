@@ -10,19 +10,12 @@ namespace Levee.Cli.Tests;
 /// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, on Levee's packages
 /// packed from this build. Skipped without Docker.
 /// </summary>
-[Collection(ScaffoldBuilds.Name)]
 public sealed partial class ScaffoldDevTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-scaffold-").FullName;
 
     // Its own app name, so its container and volume are no other run's.
     private readonly string _name = $"Acme.Dev{Guid.NewGuid().ToString("N")[..8]}";
-
-#if DEBUG
-    private const string Configuration = "Debug";
-#else
-    private const string Configuration = "Release";
-#endif
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -50,16 +43,6 @@ public sealed partial class ScaffoldDevTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private static string RepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
-        {
-            dir = dir.Parent;
-        }
-        return dir.FullName;
-    }
-
     private static async Task Edit(string path, string from, string to)
     {
         var text = await File.ReadAllTextAsync(path, Ct);
@@ -80,10 +63,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         {
             Assert.Skip($"dev provisions the app's database in Docker: {why}.");
         }
-        var version = $"0.0.0-dev-{Guid.NewGuid():N}";
-        var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
-        Assert.True(pack.Code == 0, pack.Output);
+        var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
 
         await Levee(_dir, "new", _name, "--web", "Portal", "--web", "Admin", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);

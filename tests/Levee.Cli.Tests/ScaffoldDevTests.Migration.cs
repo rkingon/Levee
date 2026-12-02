@@ -22,10 +22,7 @@ public sealed partial class ScaffoldDevTests
             Assert.Skip($"dev provisions the app's database in Docker: {why}.");
         }
         var steps = MigrationPlan();
-        var version = $"0.0.0-dev-{Guid.NewGuid():N}";
-        var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], steps.Next("pack"), Ct);
-        Assert.True(pack.Code == 0, pack.Output);
+        var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
         // A Tool, which dev runs as the owner to migrate: the scaffold's way to apply a migration without dotnet ef.
         await Levee(_dir, "new", _name, "--tool", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);

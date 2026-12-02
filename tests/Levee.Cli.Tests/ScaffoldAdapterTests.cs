@@ -5,7 +5,6 @@ namespace Levee.Cli.Tests;
 /// Levee's generator and analyzers, and the scaffold's own <c>.editorconfig</c> under warnings as errors. It builds, its
 /// behaviour test runs red until the vendor's answer is mapped, and a rerun keeps the mapping.
 /// </summary>
-[Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldAdapterTests : IDisposable
 {
     // Its real path: MSBuild resolves the stand-in's absolute references to Levee's projects across a linked temp folder (macOS's /var) one way, and relative paths another.
@@ -51,11 +50,11 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
     private string Read(string path) => File.ReadAllText(Path.Combine(_dir, path));
 
-    internal const int Timeout = 30 * 60_000;
+    internal const int Timeout = 35 * 60_000;
 
     // The CLI's calls (each builds the Application and Adapter projects, Debug, and evaluates the Test project), four red
     // runs then the green one (each a build and a test run). The first of each configuration compiles what the rest reuse.
-    internal static Steps Plan() => new(Timeout,
+    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)),
         ("levee", TimeSpan.FromMinutes(4)), ("levee", TimeSpan.FromMinutes(1.5)), ("levee", TimeSpan.FromMinutes(1.5)),
         ("build", TimeSpan.FromMinutes(4)), ("test", TimeSpan.FromMinutes(1)), ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)),
         ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)),
@@ -217,6 +216,8 @@ public sealed class ScaffoldAdapterTests : IDisposable
     [Fact(Timeout = Timeout)]
     public async Task The_scaffold_builds_and_its_behaviour_test_is_red_until_the_mapping_is_written()
     {
+        // Its builds write Levee's projects' outputs, which the other scaffold tests' pack reads.
+        await LeveePackages.PackedAsync(_steps.Next("pack"), TestContext.Current.CancellationToken);
         App();
         var program = Read("src/App.Host/Program.cs");
         string[] generate = ["generate", "adapter", "AcmePrices", "--port", "IHomePrices", "--transport", "http", "--acts", "reads"];
