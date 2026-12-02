@@ -202,6 +202,30 @@ public sealed class HttpTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_catalog_lists_a_caller_what_the_policy_lists_them_and_no_shared_cache_keeps_it()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, ListingAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration);
+        await using var app = builder.Build();
+        app.MapLeveeOperations(_ => new Granted("agent", "probe.echo"));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        using var http = app.GetTestClient();
+
+        using var listed = await http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var hidden = await http.PostAsync(new Uri("/ops/platform.reset", UriKind.Relative), null, TestContext.Current.CancellationToken);
+        var operations = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+
+        Assert.Equal(["probe.echo"], operations.EnumerateArray().Select(o => o.GetProperty("name").GetString()));
+        Assert.True(listed.Headers.CacheControl?.Private);
+        Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+    }
+
+    [Fact]
     public async Task A_stream_that_fails_ends_with_an_error_event()
     {
         using var response = await _http.GetAsync(new Uri("/ops/probe.crashing_ticks/events", UriKind.Relative), TestContext.Current.CancellationToken);
