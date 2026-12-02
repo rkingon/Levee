@@ -18,7 +18,7 @@ public sealed class MessageTests
         .Single(a => a.Key == "LeveeDocs").Value!;
 
     // Whose fix depends on what was found, supplied at the call site.
-    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119", "LEVEE120"];
+    private static readonly string[] FixFromCallSite = ["LEVEE008", "LEVEE011", "LEVEE104", "LEVEE108", "LEVEE115", "LEVEE119", "LEVEE120", "LEVEE122"];
 
     public static TheoryData<string> Ids() => [.. Rules.Select(r => r.Id).Distinct()];
 
@@ -226,6 +226,20 @@ public sealed class MessageTests
 
         var partial = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE120")), @"Fix: declare it partial, (?<code>internal sealed partial record AcmeSettings)");
         var output = await Compile("Adapter", Record.Replace("{0}", partial, StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_missing_terms_fix_pastes_into_the_vocabulary_and_describes_the_member()
+    {
+        const string Contracts = "[assembly: Vocabulary(typeof(App.Contracts.Words), Required = true)]\nnamespace App.Contracts;\n"
+            + "public static class Words\n{{\n    {0}\n}}\n[Operation(\"people.find\", \"member\", Platform = true)]\npublic sealed record FindPerson(string Nickname) : IOperation<int>;";
+        var refused = await Compile("Contracts", string.Format(CultureInfo.InvariantCulture, Contracts, ""));
+
+        var term = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE122")), @"Fix: add the term to Words, (?<code>public const string Nickname = ""<YourDescription>"");",
+            ("<YourDescription>", "What friends call them."));
+        var output = await Compile("Contracts", string.Format(CultureInfo.InvariantCulture, Contracts, term + ";"));
 
         Assert.Empty(output.Errors);
     }
