@@ -74,7 +74,7 @@ public static class LeveePostgresServiceCollectionExtensions
 /// <param name="library">The library whose store it is, as its assemblies are named: <c>OpenIddict</c>.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A library that keeps tables of its own (OpenIddict, an identity store)",
-    Shape = "A context of its own marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>: outside every operation, mapping that library's entities alone.",
+    Shape = "A context of its own marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>: outside every operation, mapping that library's entities alone, so two libraries (OpenIddict's applications and tokens, ASP.NET Core Identity's users) are two contexts. The app's own code never holds one: what it needs of the store is a port, and signing people in is an identity provider's (Signing people in, in production).",
     Index = "`[SeparateContext(\"Library\")]`, registered with `AddLeveeSeparateContext<T>`",
     Doc = "docs/postgres.md#Outside an operation")]
 public sealed class SeparateContextAttribute(string library) : Attribute

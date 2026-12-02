@@ -65,6 +65,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
 - [Signing in while developing, before the app's identity provider is wired](#signing-in-while-developing-before-the-apps-identity-provider-is-wired) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only
+- [Signing people in, in production (staff, members, customers: a password, single sign-on)](#signing-people-in-in-production-staff-members-customers-a-password-single-sign-on) → an identity provider: a web's cookie over OpenID Connect, the Host's bearer validation, the principal from its claims in `MapLeveeOperations`'s delegate
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS](#the-apps-database-the-apps-role-the-jobs-role-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
@@ -128,7 +129,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A library that keeps tables of its own (OpenIddict, an identity store)
 
-- `[SeparateContext]`: A context of its own marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping that library's entities alone. ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
+- `[SeparateContext]`: A context of its own marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping that library's entities alone, so two libraries (OpenIddict's applications and tokens, ASP.NET Core Identity's users) are two contexts. The app's own code never holds one: what it needs of the store is a port, and signing people in is an identity provider's (Signing people in, in production). ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
 
 ### A live screen
 
@@ -260,7 +261,11 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Signing in while developing, before the app's identity provider is wired
 
-- `LeveeDevelopmentAuthentication`: In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant")) with app.MapLeveeDevelopmentSignIn(), its fields the app's (the claims its identity provider's tokens carry); /_levee/sign-in asks for them, no password, the web holds the token in its cookie and ForwardCredentials forwards it, only for a caller who signed in, as a bearer token. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim of its name, so the one delegate MapLeveeOperations takes makes the principal in Development and in production alike. Either refuses to start outside Development; there the web's cookie with OpenID Connect (SaveTokens) and the Host's JwtBearer (MapInboundClaims = false) take the same places. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentAuthentication`: In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant")) with app.MapLeveeDevelopmentSignIn(), its fields the app's (the claims its identity provider's tokens carry); /_levee/sign-in asks for them, no password, the web holds the token in its cookie and ForwardCredentials forwards it, only for a caller who signed in, as a bearer token. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim of its name, so the one delegate MapLeveeOperations takes makes the principal in Development and in production alike. Either refuses to start outside Development; there the identity provider's take the same places, and nothing between them changes (Signing people in, in production). ([Webs: Signing in](../web.md#signing-in))
+
+### Signing people in, in production (staff, members, customers: a password, single sign-on)
+
+- `LeveeEndpointRouteBuilderExtensions`: An identity provider, never one the app writes: an external one, or the app's own, ASP.NET Core Identity's users and OpenIddict's server in the Host, each library's tables a [SeparateContext] of its own. Each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer token; the Host validates it with AddJwtBearer (MapInboundClaims = false), or OpenIddict's validation when the provider is its own, and the delegate MapLeveeOperations takes makes the app's Principal from its claims. Never a credential table of the app's, a token hashed by hand, an operation that verifies a credential, or a cookie a web writes itself. ([Sign-in](../sign-in.md))
 
 ### Something from outside the application (data, a vendor, a store)
 

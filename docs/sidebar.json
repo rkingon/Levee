@@ -23,6 +23,7 @@
         "clients",
         "web",
         "failures",
+        "sign-in",
         "security",
         "telemetry",
         "events",

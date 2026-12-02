@@ -1056,7 +1056,8 @@ project, sends it with each platform call as a bearer token (`await http.GetToke
 caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
 `Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
-platform a credential of its own.
+platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
+the app's own.
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1094,7 +1095,7 @@ builder.Services.AddAuthentication(options =>
         options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
     })
-    .AddCookie()
+    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
     .AddOpenIdConnect(options =>
     {
         options.Authority = builder.Configuration["Identity:Authority"];
@@ -1103,6 +1104,7 @@ builder.Services.AddAuthentication(options =>
         options.ResponseType = "code";
         options.SaveTokens = true;
         options.MapInboundClaims = false;
+        options.UseTokenLifetime = true;
     });
 ```
 <!-- end-snippet -->

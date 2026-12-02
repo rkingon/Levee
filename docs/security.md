@@ -242,7 +242,8 @@ A denial's log names the operation and the reason, never the caller.
   the identity provider is wired, Development's sign-in is Levee's mechanism carrying the app's shape: the claims a web's
   `AddLeveeDevelopmentSignIn` asks for are the app's to name, and the Host's same delegate makes the principal from them
   as from its provider's token. It's unsigned, so the Host and the web each refuse to start with it outside Development
-  ([Webs](web.md#signing-in)).
+  ([Webs](web.md#signing-in)). In production it's an identity provider's, never a scheme of the app's own
+  ([Sign-in](sign-in.md)).
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. No rule knows the app's tenancy,
   so the policy's own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an
@@ -259,6 +260,8 @@ How each decision is enforced (once, before the handler; isolation by the databa
 
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.
+- [Production sign-in the app writes itself](decisions/production-sign-in-through-an-identity-provider.md): an identity
+  provider, the principal made from its claims ([Sign-in](sign-in.md)).
 - [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-token-endpoint.md): in the
   Host, reading its clients through one internal operation that answers every refusal alike, in the same time.
 - Open: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
