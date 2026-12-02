@@ -4,8 +4,8 @@
 
 ### Levee.Web
 - The web tests: a build they run leaves no MSBuild node or compiler server behind. A node the sample web's build
-  started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner,
-  where the solution build's nodes didn't cover it, the suite took 15 minutes instead of under one.
+  started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner
+  the suite took 15 minutes instead of under one.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 
