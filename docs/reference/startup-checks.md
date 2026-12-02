@@ -183,6 +183,14 @@ since) is checked by its first operation, which fails with the same message.
 …'s version, …, is mapped to the column "…", not xmin, Postgres's own row version, so no write moves it and two operations changing it at once would both commit. Fix: leave the version on xmin, where configurationBuilder.AddLeveeConventions() maps it: skip … in a naming pass, or map it ….HasColumnName("xmin").
 ```
 
+## Caching
+
+### Uncacheable
+
+```text wrap
+… is [Cached], but …. Fix: …
+```
+
 ## Clients, catalog & MCP
 
 ### Default changed

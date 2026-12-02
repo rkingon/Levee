@@ -1320,6 +1320,52 @@ repository; .NET's hosts read it in Development once the project has a `UserSecr
 deployment sets it in the environment, or in the secret store its configuration reads (Azure Key Vault's provider, AWS
 Secrets Manager's): Levee reads none of them itself, and the record doesn't change with where its values come from.
 
+## LEVEE038: A read is cached by the dispatcher
+
+A cache a handler or an adapter keeps itself (`IMemoryCache`, `IDistributedCache`, `HybridCache`) is keyed by a string,
+and the string holds whatever the code that formats it remembered. Under row-level security the handler read one
+tenant's rows, so a key without the tenant answers that tenant's result to the next caller whose code makes the same
+string; a key formatted at two call sites is two keys; and nothing a write commits drops it, so the only invalidation is
+the expiry, or an `Invalidate` call every write must remember and a rolled-back write still made. Every app writes this
+cache once, and gets one of those wrong.
+
+A read is cached by declaring it: `[Cached(Seconds = n)]` on its `[Operation]` record. The dispatcher keeps its result
+after the access policy and admissions allow each call, keyed by its input, the database it read, its caller (unless
+`Shared`) and its scope's partition, and drops it as soon as a write in that partition commits
+([caching](caching.md)). What an adapter fetches from a vendor and a handler needs again is a read of its own, cached so.
+
+Held in Kernel, Contracts, Domain, Application and Adapter projects: a cache declared there (a parameter, a field, a
+property, a local), made there, or reached through what another type holds. What composes registers the app's
+`IDistributedCache`, which kept results are stored in, and Infrastructure, which no scope's read runs in, may keep a
+cache of its own (a token, a key set).
+
+Wrong: an adapter that keeps a vendor's answer by a string.
+
+<!-- snippet: levee038-wrong -->
+```csharp
+internal sealed class AcmeHomePrices(AcmeApi acme, IMemoryCache cache)
+{
+    public Task<decimal> PriceAsync(string postcode, CancellationToken ct) =>
+        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.PriceAsync(postcode, ct))!;
+}
+```
+<!-- end-snippet -->
+
+Right: the read declared cached, its handler knowing nothing of it.
+
+<!-- snippet: cached-read -->
+```csharp
+// Every dashboard asks for it as it opens: kept a minute, dropped as soon as a write in the tenant commits, and one result
+// for whoever in the tenant asks.
+[Operation("notes.summary", "member", Summary = "How many notes the tenant has, as its dashboard shows it.")]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE039: A setting is read from its record, never by name
 
 A setting read by name (`configuration["Acme:Key"]`, `GetValue<int>("Trials:Days")`, `GetSection("Acme").Bind(...)`,
@@ -1435,6 +1481,43 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
 What a connection string can't carry (a root certificate callback, a periodic password provider, a type mapping) goes
 in `o => o.Builder = b => ...`, after the settings; what verifies the server where TLS doesn't (a proxy beside the
 process) is `o.VerifiedElsewhere = "<why>"`, said every time the Host starts.
+
+## LEVEE041: A shared cached read reads nothing of its caller
+
+`[Cached(Shared = true)]` keeps one result for every caller in the read's scope, where the result is the same whoever
+asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`) answers something of
+theirs (their own notes, what they may see), and the first caller's result would then be every caller's, past the access
+policy that let each of them call. So the build refuses `context.Principal` or `context.PrincipalAs<T>()` read in the
+method that handles a shared cached read, its lambdas and local functions included, or in a helper of a class that
+handles nothing else. A class that also handles a per-caller read may read the caller in that read's method.
+
+Fix it by keeping each caller's result their own (take `Shared = true` off: the key holds the caller), or by answering
+the same whoever asks. What the handler hands its context to (a helper, a port) is out of the build's sight: a helper
+that reads the caller makes the read per caller, so it isn't shared.
+
+Wrong: a shared read that counts the caller's own notes.
+
+<!-- snippet: levee041-wrong -->
+```csharp
+internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView(await counts.CountWrittenByAsync(context.Principal.Subject, ct));
+}
+```
+<!-- end-snippet -->
+
+Right: the tenant's count, the same for every caller in it.
+
+<!-- snippet: cached-read-handler -->
+```csharp
+internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView(await counts.CountAsync(ct));
+}
+```
+<!-- end-snippet -->
 
 ## LEVEE101: Every operation has a handler
 
@@ -2063,3 +2146,41 @@ one that reuses the app's composition needn't set what it never uses. A record r
 well as bound is refused, since that one would be taken unchecked: before its binding as the app composes, after it as
 the app starts. Text is bound as written;
 everything else is trimmed, and an enum is one of its names. A record is bound once: a changed value takes a restart.
+
+## LEVEE121: Only a scope's read is cached
+
+A kept result is right until a write changes what it read. Levee knows when that is for a read of one scope's rows (a
+write that commits in its partition) or of what every scope shares (a write of no tenant's), so `[Cached]` is on a read
+of those alone, kept from 1 second to a day (86400):
+
+- **Not a write:** its result is what it did, once; cache the read that answers what it wrote.
+- **Not a subscription:** a stream holds no one result, and its items already follow what changes.
+- **Not a platform read:** it reads every scope's rows, so any write anywhere would drop it, each write contending to say
+  so. Make it a read of one scope's (`CallerScoped`, `IScopedOperation`) or of what every scope shares (`Unscoped`).
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge.
+
+Wrong: every tenant, cached.
+
+<!-- snippet: levee121-wrong -->
+```csharp
+[Operation("tenants.list", "platform-admin", Summary = "Every tenant.", Platform = true)]
+[Cached(Seconds = 300)]
+public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
+```
+<!-- end-snippet -->
+
+Right: one tenant's read, cached.
+
+<!-- snippet: cached-read -->
+```csharp
+// Every dashboard asks for it as it opens: kept a minute, dropped as soon as a write in the tenant commits, and one result
+// for whoever in the tenant asks.
+[Operation("notes.summary", "member", Summary = "How many notes the tenant has, as its dashboard shows it.")]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->

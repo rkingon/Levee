@@ -77,6 +77,18 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         return new Guid(bytes, bigEndian: true);
     }
 
+    /// <summary>
+    /// Whether it sent a read whose rows its own scope's generation doesn't cover (another partition's, every scope's): its
+    /// result, if it's [Cached], isn't kept. Set by the call it sent, which may run on another task.
+    /// </summary>
+    internal bool ReadsBeyondItsPartition
+    {
+        get => Volatile.Read(ref _readsBeyond);
+        set => Volatile.Write(ref _readsBeyond, value);
+    }
+
+    private bool _readsBeyond;
+
     /// <summary>The caller as the app's own principal type.</summary>
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>
@@ -480,6 +492,13 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// role or search path an initializer of the app's set on the operation's own).
     /// </summary>
     Task<Beside> BesideAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Where this read-only transaction reads, and the generation of its scope's partition and of what every scope shares,
+    /// read before the handler: a result read after it is at least as new as the generation, so it's kept under it. Null where
+    /// nothing keeps generations (a platform scope, a store without them).
+    /// </summary>
+    Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct);
 
     /// <summary>
     /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,

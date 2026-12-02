@@ -39,6 +39,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A part of a page htmx fetches, posts to or refreshes](#a-part-of-a-page-htmx-fetches-posts-to-or-refreshes) → `[Fragment("/{tenant}/notes/list")]` on a component; `<HxRegion Get="@NoteList.For(tenant)">`
 - [A part of a page that shows what the platform answers](#a-part-of-a-page-that-shows-what-the-platform-answers) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
+- [A read that's costly to answer and asked again (a dashboard, a price list, a report)](#a-read-thats-costly-to-answer-and-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
 - [A record that outlives the operation's rollback (an attempt kept when what it tried fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
@@ -154,6 +155,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A public API of the app's own design (routes, versions)
 
 - `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+
+### A read that's costly to answer and asked again (a dashboard, a price list, a report)
+
+- `[Cached]`: [Cached(Seconds = 60)] on the read's [Operation] record: the dispatcher keeps its result per caller, in the scope's partition, until a write there commits or the seconds pass; Shared = true where the result doesn't depend on who asks. No cache, key or invalidation in the handler. ([Caching: You write](../caching.md#you-write))
 
 ### A record of each billed vendor call, to reconcile against the vendor's invoice
 

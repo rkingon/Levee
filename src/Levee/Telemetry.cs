@@ -164,6 +164,14 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public void Ran() => HandlerRan = true;
 
+    /// <summary>The handler that sent it, if one did: told when this reads beyond what that handler's kept result is under.</summary>
+    public OperationContext? SentBy { get; set; }
+
+    /// <summary>A [Cached] read's: whether a kept result answered it. Null for a read nothing keeps.</summary>
+    public bool? CacheHit { get; private set; }
+
+    public void ReadCache(bool hit) => CacheHit = hit;
+
     /// <summary>
     /// How the call ended: null when it succeeded. Told once, after every decision the call makes on it; the span stays open
     /// until the observation is disposed.
@@ -286,6 +294,7 @@ internal static partial class Telemetry
         internal const string ErrorCode = "levee.error.code";
         internal const string ErrorType = "error.type";
         internal const string Process = "levee.process";
+        internal const string ReadCache = "levee.read_cache";
     }
 
     /// <summary>
@@ -386,6 +395,10 @@ internal static partial class Telemetry
                 IdempotencyClaim.Mismatch => "mismatch",
                 _ => "claimed",
             });
+        }
+        if (observed.CacheHit is { } hit)
+        {
+            activity.SetTag(Tag.ReadCache, hit ? "hit" : "miss");
         }
         if (observed.Transaction is { } outcome)
         {

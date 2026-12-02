@@ -4,7 +4,7 @@
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
 app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,
-the database reached over verified TLS from settings, and dev's fixes.
+the database reached over verified TLS from settings, a read's result cached by declaring it, and dev's fixes.
 
 **Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
 (`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
@@ -15,6 +15,11 @@ registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its mes
 `catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
 `levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
 refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below).
+
+**Upgrading, cached reads:** `LeveeSchema.Upgrade` also adds `levee_read_generation`, the trigger on the audit that adds
+to it as each write commits, and `levee_read_generations()`, which Levee's grants give the runtime role. Until both have
+run, a `[Cached]` read runs its handler every time and the Host logs once that nothing is kept; once they have, every
+write counts in its partition's generation, whichever release audits it.
 
 **Upgrading, the database's settings and TLS:** a data source is made by `LeveeDataSource.Create(configuration,
 environment, "<login>")`, from `Postgres:Host`, `Postgres:Port`, `Postgres:Database`, `Postgres:RootCertificate` and
@@ -46,6 +51,17 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
   `Adapter = typeof(...)` names the adapter a record is for, which is then bound and checked only where its port's
   setting names that adapter (`PortSelection.Chooses`): unset, it names none. Text is bound as written, an enum only by
   one of its names. A record registered by hand as well as bound is refused: before its binding as the app composes, after it as the app starts.
+
+- **A read's result cached by declaring it:** `[Cached(Seconds = n)]` on a read's `[Operation]` record. The dispatcher
+  answers a kept result after the access policy and admissions allow the call, without running the handler, and keeps a
+  result once its read-only transaction ends, keyed by its input (canonically), its caller as the whole principal (unless
+  `Shared = true`, one result for every caller in the scope), its scope, the database its transaction read (server,
+  database, role, search path), the build that answered it (the app's assemblies the process runs, `LeveeOptions.AppVersion`)
+  and its partition's generation with the one every scope shares, read before the admissions; hashed, so no input or
+  subject is in a key. A read that sends another beyond its partition keeps nothing. A result holding
+  `[Personal]` data is kept in the process alone. A store that fails is logged and answered as a miss; the read stands.
+  The span says `levee.read_cache` (`hit`, `miss`). The catalog refuses `[Cached]` on a write, a subscription, a platform
+  read, or for under a second or over a day, as LEVEE121 does.
 
 ### Levee.Http
 - `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
@@ -142,6 +158,16 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
   the OS's trust store) and the setting to set. Development alone connects unverified; the environment is the host's.
   A Tool, which has no start, is refused as its data source is made.
 - `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified TLS and that `LeveeDataSource` didn't make.
+- **What a cached read is kept under:** `levee_read_generation`, the writes committed in each partition (what's before a
+  scope key's first `:`, `''` for a write of no tenant's), a row added by a trigger on `levee_audit` in each write's own
+  transaction, so it counts exactly when a write commits and never when one rolls back, and no write waits on another's;
+  every sixteenth transaction folds the rows no other holds into one (`for update skip locked`). A billed send's record
+  and its outcome count too, as `IBilledSends` reads them. The generation is
+  their sum, as the reading transaction sees them. The runtime role reads only its own transaction's, through
+  `levee_read_generations()`, and reaches the table not at all. `LeveeOwner.AcrossScopesAsync` counts in the shared
+  generation, so the owner's work drops every kept read as it commits. `AddLeveePostgres` stores kept results in .NET's
+  `HybridCache` (`AddHybridCache()`), in each process and the app's `IDistributedCache` where it registers one. Where the
+  generations aren't installed or granted, nothing is kept, logged once.
 - `AddLeveeSeparateContext<T>((provider, options) => ...)`: a separate context configured with the container's services,
   so its role's data source is registered once rather than made for each context.
 - **The connection beside an operation's verifies the server as the operation's does.** A billed send's record is
@@ -183,6 +209,13 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
   the build at that value, its message naming the environment variable and `dotnet user-secrets` instead. An empty
   value or `null` sets nothing. `Levee`'s build gives the analyzers each `appsettings*.json` in a roled project's
   directory.
+
+- LEVEE038: a cache keyed by a string alone (`IMemoryCache`, `IDistributedCache`, `HybridCache`, `ObjectCache`)
+  declared, made or reached in Kernel, Contracts, Domain, Application or an Adapter fails the build, its fix `[Cached]`
+  on the read.
+- LEVEE041: `context.Principal` or `context.PrincipalAs<T>()` read in the method handling a `[Cached(Shared = true)]`
+  read, its lambdas and local functions included, fails the build: the first caller's result would be every caller's.
+- LEVEE121: `[Cached]` on a write, a subscription or a platform read, or for under a second or over a day (86400).
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
@@ -246,7 +279,8 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
   twice, is refused before anything is sent, each a run-time check of its own.
 
 ### Decisions
-- Built: [a vendor's OAuth 2.0 client credentials](docs/decisions/provider-client-credentials.md), superseding the
+- Built: [a read's result cached, and dropped when a write commits](docs/decisions/reads-cached-by-the-dispatcher.md),
+  [a vendor's OAuth 2.0 client credentials](docs/decisions/provider-client-credentials.md), superseding the
   adapter's token cache of [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md),
   [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
   [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),

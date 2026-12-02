@@ -20,3 +20,9 @@ Levee.SettingsRecord
 Levee.SettingsRecord.SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void
 static Levee.SettingsBinding.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, params Levee.SettingsRecord![]! records) -> void
 static Levee.PortSelection.Chooses(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool
+Levee.CachedAttribute
+Levee.CachedAttribute.CachedAttribute() -> void
+Levee.CachedAttribute.Seconds.get -> int
+Levee.CachedAttribute.Seconds.set -> void
+Levee.CachedAttribute.Shared.get -> bool
+Levee.CachedAttribute.Shared.set -> void

@@ -155,6 +155,30 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 public sealed class OperationMetadataAttribute : Attribute;
 
 /// <summary>
+/// A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed
+/// by its input, the database it reads, its scope's partition and the caller (unless <see cref="Shared"/>), and dropped by any
+/// write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still
+/// authorized as it's answered. A read only, never a subscription or a platform one (LEVEE121).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[OperationMetadata]
+[Brief("A read that's costly to answer and asked again (a dashboard, a price list, a report)",
+    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: the dispatcher keeps its result per caller, in the scope's partition, until a write there commits or the seconds pass; Shared = true where the result doesn't depend on who asks. No cache, key or invalidation in the handler.",
+    Index = "`[Cached(Seconds = n)]` on the read's operation",
+    Doc = "docs/caching.md#You write")]
+public sealed class CachedAttribute : Attribute
+{
+    /// <summary>How long a result is kept at most, from 1 second to a day: a write in the partition drops it sooner.</summary>
+    public int Seconds { get; set; }
+
+    /// <summary>
+    /// One result for every caller in the scope, where the handler reads nothing of who asks (LEVEE041); otherwise each caller's
+    /// is their own.
+    /// </summary>
+    public bool Shared { get; set; }
+}
+
+/// <summary>
 /// Shown once. On an input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input
 /// only sealed. On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that
 /// write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is

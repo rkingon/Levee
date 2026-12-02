@@ -46,6 +46,12 @@ internal sealed class Store
 
     /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
     public bool LoseCommits { get; set; }
+
+    /// <summary>Each partition's generation, '' every scope's, moved as Postgres's audit trigger moves it.</summary>
+    public Dictionary<string, long> Generations { get; } = [];
+
+    /// <summary>Where every transaction reads: another target is another database.</summary>
+    public string Target { get; set; } = "fake";
 }
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
@@ -105,6 +111,9 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public void Audit(AuditEntry entry) => _pending.Add(entry);
 
+    public Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct) => Task.FromResult(scope.Platform ? null
+        : new ReadGeneration(store.Target, $"{store.Generations.GetValueOrDefault(scope.Partition ?? "")}:{store.Generations.GetValueOrDefault("")}"));
+
     public Task CommitAsync(CancellationToken ct)
     {
         if (store.LoseCommits)
@@ -117,6 +126,11 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
             store.Keys[key] = (hash, result);
         }
         store.Audited.AddRange(_pending);
+        foreach (var audited in _pending)
+        {
+            var partition = new WorkScope(audited.Scope, ReadOnly: false).Partition ?? "";
+            store.Generations[partition] = store.Generations.GetValueOrDefault(partition) + 1;
+        }
         store.Commits++;
         witness.TransactionEnded(TransactionOutcome.Committed);
         return Task.CompletedTask;

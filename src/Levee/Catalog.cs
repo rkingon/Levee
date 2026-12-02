@@ -176,6 +176,12 @@ public abstract class OperationDescriptor
     /// <summary>The handler, resolved with its dependencies from the call's scope: resolving can fail before any of it runs.</summary>
     internal virtual HandleOperation HandlerOf(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
 
+    /// <summary>The handler <see cref="HandlerOf"/> resolves, by its type: what a kept result's build is told by.</summary>
+    internal virtual Type HandlerType(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
+
+    /// <summary>How its result is kept (<see cref="CachedAttribute"/>), or null where it isn't.</summary>
+    internal CachedAttribute? Cached => Get<CachedAttribute>();
+
     internal virtual IAsyncEnumerable<object?> SubscribeAsync(IServiceProvider services, IOperation operation, SubscriptionContext context,
         CancellationToken ct) =>
         throw new InvalidOperationException($"{Name} answers once: send it.");
@@ -216,6 +222,8 @@ internal sealed class OperationDescriptor<TOperation, TResult>(string name, stri
             return result.IsSuccess ? Result<object?>.Success(result.Value) : result.Error;
         };
     }
+
+    internal override Type HandlerType(IServiceProvider services) => services.GetRequiredService<IOperationHandler<TOperation, TResult>>().GetType();
 }
 
 /// <summary>A resolved handler, run for the operation it was resolved for.</summary>
@@ -251,6 +259,7 @@ public sealed class OperationCatalog
             .Concat(list.Select(o => (o.Name, o.ResultType, false, o.InputType.Assembly))));
         RefuseReadSecrets(list);
         RefuseUnheldExternal(list);
+        RefuseUncacheable(list);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -291,6 +300,18 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.ExternalUnheld.Format(o.Name, o.Idempotency))));
+        }
+    }
+
+    /// <summary>LEVEE121 again, for an assembly the build didn't judge: what's kept is a read's result, never the platform's.</summary>
+    private static void RefuseUncacheable(IEnumerable<OperationDescriptor> operations)
+    {
+        var refused = operations.Where(o => o.Cached is not null)
+            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds)))
+            .Where(o => o.Why is not null).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ReadCacheChecks.Uncacheable.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
         }
     }
 

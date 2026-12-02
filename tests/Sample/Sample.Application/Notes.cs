@@ -85,6 +85,11 @@ internal sealed class ListNotesHandler(INotes notes, NoteSettings settings) : IO
         (await notes.ListAsync(ct)).Take(settings.Listed).Select(CreateNoteHandler.View).ToList();
 }
 
+internal sealed class CountNotesHandler(INotes notes) : IOperationHandler<CountNotes, int>
+{
+    public async Task<Result<int>> HandleAsync(CountNotes operation, OperationContext context, CancellationToken ct) => (await notes.ListAsync(ct)).Count;
+}
+
 internal sealed class NoteHistoryHandler(IAggregateHistory history) : IOperationHandler<NoteHistory, IReadOnlyList<NoteChangeView>>
 {
     public async Task<Result<IReadOnlyList<NoteChangeView>>> HandleAsync(NoteHistory operation, OperationContext context, CancellationToken ct) =>

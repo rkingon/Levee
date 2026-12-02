@@ -736,6 +736,12 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadSecret, location, name, streams ? "item" : "result", shown));
         }
+        if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
+            && Uncacheable.Of(streams, (effects & ~1) != 0, platform, cached.NamedArguments.FirstOrDefault(a => a.Key == "Seconds").Value.Value as int? ?? 0) is { } uncacheable)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.Uncacheable, cached.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location, name,
+                uncacheable.Why, uncacheable.Fix));
+        }
         // External (4) is held to Idempotent (1): no rollback undoes it, and everything that runs an operation runs it again.
         if ((effects & 4) != 0 && idempotency != 1)
         {

@@ -32,6 +32,9 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
+        services.AddHybridCache();
+        services.TryAddSingleton<IReadCache, HybridReadCache>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // The guard is on TContext alone: a second context would reach the database around every operation.
@@ -163,6 +166,18 @@ public static class LeveeOwner
         {
             throw new InvalidOperationException(PostgresChecks.AcrossScopesNotOwner.Format(schema));
         }
+        // What the owner writes across scopes is no operation's, so no audit record moves a partition's generation: the one
+        // every kept read is under moves instead, as this transaction commits.
+        await using var moved = connection.CreateCommand();
+        moved.Transaction = transaction;
+        moved.CommandText = $"""
+            do $levee$ begin
+              if to_regprocedure('{schema}.levee_read_generation_count(text)') is not null then
+                perform {schema}.levee_read_generation_count(null);
+              end if;
+            end $levee$
+            """;
+        await moved.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>Lets the context run commands outside an operation until disposed.</summary>
@@ -569,7 +584,7 @@ internal sealed class IsolationChecked
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, Microsoft.Extensions.Logging.ILoggerFactory? logs = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -931,7 +946,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             await IsolatedAsync(target, ct);
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target);
+            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
         }
         catch
         {
@@ -943,8 +958,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 }
 
 // target: where the transaction resolves names (server, database, role, search path), as the factory read it.
-internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness,
-    IsolationTarget target) : IUnitOfWork
+internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx, WorkScope scope, AmbientTransaction ambient, ITransactionWitness witness,
+    IsolationTarget target, Microsoft.Extensions.Logging.ILoggerFactory? logs) : IUnitOfWork
 {
     private bool _committed;
 
@@ -988,6 +1003,37 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
     public void Keep(IdempotencyKey key, string? result) => _kept = (key, result);
 
     public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
+
+    // Installations whose runtime role reads generations, by where the transaction resolves names: once it does, it does.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Generations = new(StringComparer.Ordinal);
+
+    // Each installation said once to keep nothing, so its log isn't a line per read.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Unkept = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Null, so nothing is kept, where the installation keeps no generations (one from before 0.0.1-alpha.6.1, or a role not
+    /// granted their reader): a read answered again from its handler is always right, so it's said and the read runs.
+    /// </summary>
+    public async Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct)
+    {
+        var installation = $"{target}|{Schema}";
+        if (!Generations.ContainsKey(installation))
+        {
+            if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_read_generations()'), 'execute'), false) as \"Value\"")).SingleAsync(ct))
+            {
+                if (Unkept.TryAdd(installation, true))
+                {
+                    LogUnkept(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Schema);
+                }
+                return null;
+            }
+            Generations.TryAdd(installation, true);
+        }
+        var generation = await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select {Schema}.levee_read_generations() as \"Value\"")).SingleAsync(ct);
+        return generation is null ? null : new ReadGeneration(target.ToString(), generation);
+    }
 
     /// <summary>
     /// A connection of its own pool: the same server, database, role and search path as the context's, never enlisted in
@@ -1135,6 +1181,10 @@ internal sealed class PostgresUnitOfWork(DbContext db, IDbContextTransaction tx,
             return (TransactionOutcome.Unknown, other);
         }
     }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "[Cached] reads aren't kept: {Schema}'s Levee schema keeps no read generations the runtime role reads. Run LeveeSchema.Upgrade as the owner, then Levee's grants")]
+    private static partial void LogUnkept(Microsoft.Extensions.Logging.ILogger logger, string schema);
 
     public async ValueTask DisposeAsync()
     {

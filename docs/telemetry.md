@@ -90,6 +90,7 @@ its contract is found: input refused as it's read, or a scope that can't be read
 | `levee.access_policy`, `levee.admission` | The type that refused it: which admission, of every one registered. |
 | `levee.handler.ran` | A send's: false for a refusal, a scope or key that didn't hold, a handler that couldn't be built, and a repeat answered from its key. |
 | `levee.idempotency.claim` | `claimed`, `kept` (answered with the first result), `replayed` or `mismatch`, for a write sent with a key. |
+| `levee.read_cache` | A `[Cached]` read's: `hit` (answered what was kept, its handler not run) or `miss`; absent for a read nothing keeps. |
 | `levee.transaction.outcome` | `committed`, `rolled_back` or `unknown`, as the store confirmed it; absent when no transaction opened. Admissions that read in a transaction of their own as a subscription opens or rechecks report `rolled_back`. |
 | `levee.error.kind`, `levee.error.code` | A failure's kind (as the problem names it: `forbidden`, `notFound`) and code. |
 | `error.type` | `internal`, for a bug alone. |
