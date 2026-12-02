@@ -2,9 +2,6 @@ using System.Net;
 using Examples.Contracts;
 using Examples.Host;
 using Levee;
-using Levee.Testing;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests;
@@ -18,14 +15,13 @@ public sealed class DigestResumeTests(PipelineFixture pipeline)
     [Fact]
     public async Task A_digest_interrupted_at_its_mail_resumes_there_and_sends_it_once()
     {
-        VendorWire? wire = null;
-        await using var host = pipeline.Host.WithWebHostBuilder(h => h.ConfigureTestServices(s => wire = s.AddLeveeVendorWire("acme_mail")));
-        var dispatcher = host.Services.GetRequiredService<Dispatcher>(); // the Host made, its queue worked, its wire faked
-        // The vendor is down for the first run's mail and names its wait, so the run stops there and is run again after it:
-        // the interruption is the test's, never assumed.
-        wire!.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(1)).Answers(HttpStatusCode.Accepted);
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
         var day = new DateOnly(2026, 11, 29);
+        var key = $"digest:{ada.Tenant}:2026-11-29";
+        // The vendor is down for the first run's mail and names its wait, so the run stops there and runs again after it:
+        // the interruption is the test's own, never assumed.
+        pipeline.Mail.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(1)).Answers(HttpStatusCode.Accepted);
+        var dispatcher = pipeline.Host.Services.GetRequiredService<Dispatcher>();
 
         Assert.True((await dispatcher.SendAsync(new RerunDigest(ada.Tenant, day), ada, Ct)).IsSuccess);
         var deadline = DateTime.UtcNow.AddSeconds(30);
@@ -35,8 +31,8 @@ public sealed class DigestResumeTests(PipelineFixture pipeline)
         }
 
         Assert.True((await dispatcher.SendAsync(new DigestSent(ada.Tenant, day), ada, Ct)).Value);
-        // Two runs, one mail: the second run resumed at the step that failed, under the key the first sent.
-        Assert.Equal([$"digest:{ada.Tenant}:2026-11-29", $"digest:{ada.Tenant}:2026-11-29"], wire.Sent.Select(s => s.Key));
+        // Two runs, one mail: the second resumed at the step that failed, under the key the first sent it with.
+        Assert.Equal([key, key], pipeline.Mail.Sent.Where(s => s.Key == key).Select(s => s.Key));
     }
     // end-snippet
 }

@@ -27,6 +27,12 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>
+    /// The mail vendor's wire, faked in this Host: the one that works the queue, so a job's or a process's mail reaches it,
+    /// where a Host of a test's own would leave the queue to this one and its real vendor.
+    /// </summary>
+    public VendorWire Mail { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -53,6 +59,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
+            host.ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"));
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
@@ -254,6 +261,42 @@ The fixture's Host works its queues as production's does, so a job an operation 
 Host's own worker afterward, as a `JobPrincipal` for whoever enqueued it, through the same pipeline. It runs on its own schedule, not inside the send, so
 a test waits for what the job did (a row, a vendor's fake having been sent something), with a deadline. A process runs as a job, each step an operation it sends, and is tested the same way: start it, then
 wait for the state its operations commit.
+
+A vendor a job or a process calls is faked in the fixture's own Host, the one that works the queue
+(`ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"))`): a Host a test makes for itself
+works the same queue beside it, so the fixture's would take the job and send it to the real vendor.
+
+A process's test that never interrupts it proves only that it runs, not that it resumes. Interrupt it on purpose,
+where it matters (a vendor down for one step, answering with the wait it names, so the run stops there and is run again
+after it), then assert what resuming promises: the run completes, what the earlier steps did isn't done again, and the
+step that failed is sent again under the key it was first sent with:
+
+<!-- snippet: process-resume-test -->
+```csharp
+[Fact]
+public async Task A_digest_interrupted_at_its_mail_resumes_there_and_sends_it_once()
+{
+    var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+    var day = new DateOnly(2026, 11, 29);
+    var key = $"digest:{ada.Tenant}:2026-11-29";
+    // The vendor is down for the first run's mail and names its wait, so the run stops there and runs again after it:
+    // the interruption is the test's own, never assumed.
+    pipeline.Mail.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(1)).Answers(HttpStatusCode.Accepted);
+    var dispatcher = pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    Assert.True((await dispatcher.SendAsync(new RerunDigest(ada.Tenant, day), ada, Ct)).IsSuccess);
+    var deadline = DateTime.UtcNow.AddSeconds(30);
+    while (!(await dispatcher.SendAsync(new DigestSent(ada.Tenant, day), ada, Ct)).Value && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(200, Ct);
+    }
+
+    Assert.True((await dispatcher.SendAsync(new DigestSent(ada.Tenant, day), ada, Ct)).Value);
+    // Two runs, one mail: the second resumed at the step that failed, under the key the first sent it with.
+    Assert.Equal([key, key], pipeline.Mail.Sent.Where(s => s.Key == key).Select(s => s.Key));
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

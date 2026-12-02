@@ -1,6 +1,6 @@
-using Examples.Kernel;
 using Examples.Contracts;
 using Examples.Domain;
+using Examples.Kernel;
 using Levee;
 
 namespace Examples.Application;
