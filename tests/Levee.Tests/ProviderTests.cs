@@ -1229,13 +1229,12 @@ public sealed class ProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task A_credential_exchange_beside_a_credential_is_refused_as_a_second_one()
+    public void A_credential_exchange_beside_a_credential_is_refused_as_a_second_one()
     {
         var both = Assert.Throws<InvalidOperationException>(() => ProviderRequest.Get("a").WithCredential(ProviderCredential.Bearer("conn-acme", "t"))
             .WithCredential((_, _) => Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Bearer("conn-acme", "u")))));
 
         Assert.Contains("A request was given an exchange's credential after conn-acme's", both.Message, StringComparison.Ordinal);
-        await Task.CompletedTask;
     }
 
     [Fact]

@@ -208,7 +208,7 @@ public sealed class ProviderRequest
         var body = written ?? Written(wire);
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
         return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer,
-            _credential is { Place: CredentialPlace.Path } ? new Uri(baseAddress, Addressed(_path)) : target);
+            _credential is { Place: CredentialPlace.Path } ? new Uri(baseAddress, Addressed(_path)) : null);
     }
 
     /// <summary>
