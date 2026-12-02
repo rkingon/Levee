@@ -19,6 +19,10 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     Idempotency Idempotency, bool ReadOnly, bool Streams,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
+[Brief("Signing people in, in production (staff, members, customers: a password, single sign-on)",
+    Shape = "An identity provider, never one the app writes: an external one, or the app's own, ASP.NET Core Identity's users and OpenIddict's server in the Host, each library's tables a [SeparateContext] of its own. Each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer token; the Host validates it with AddJwtBearer (MapInboundClaims = false), or OpenIddict's validation when the provider is its own, and the delegate MapLeveeOperations takes makes the app's Principal from its claims. Never a credential table of the app's, a token hashed by hand, an operation that verifies a credential, or a cookie a web writes itself.",
+    Index = "an identity provider: a web's cookie over OpenID Connect, the Host's bearer validation, the principal from its claims in `MapLeveeOperations`'s delegate",
+    Doc = "docs/sign-in.md")]
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
