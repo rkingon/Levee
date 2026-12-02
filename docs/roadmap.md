@@ -44,9 +44,21 @@ Fixes from the alpha.5 published trial.
 
 ## 0.0.1-alpha.7
 
+### Web
+
 - **A component's images are the component's.** An image beside a `.razor` component (`Features/Tickets/TicketCard.razor`,
   `empty-state.png`) is built by Vite like a script (hashed, compressed, a few widths in modern formats, in the manifest),
   and the component gains a typed member for it (`TicketCard.Images.EmptyState`, carrying its URL, variants and intrinsic
   size), so a renamed or deleted image fails the build wherever it's used. `<Picture>` renders it (`<picture>`, `srcset`,
   `sizes`, `width` and `height`, so nothing shifts as it loads); an `<img src>` naming a co-located file by hand is
   refused with a LEVEE id and its `Fix:`. A shared Web project's images reach every web, as its elements do.
+
+### Housekeeping
+
+- **Every open decision decided.** Each decision still `open` is slotted into a release, held or declined, with why.
+- **The roadmap is what's next.** A shipped release's section leaves it; what shipped is in the changelog and the
+  decisions.
+- **The changelog by release.** `CHANGELOG.md` keeps the current release and the one before; earlier ones move to a
+  file per release under `docs/changelog/`.
+- **The repository's sample apps under `tests/Fixtures`.** `tests/Sample`, the sample web and the identity stand-in move
+  out from among the test suites; the brief and the guides that point an agent at `tests/Sample` follow it.
