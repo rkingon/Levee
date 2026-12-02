@@ -65,12 +65,12 @@ public sealed class PortTests
     [Fact]
     public async Task An_optional_port_falls_back_to_its_default_when_its_setting_is_unset()
     {
-        var host = await Host("""[Port(SelectedBy = "Grackle:Mail", Default = "none")] public interface IMail;""",
+        var host = await Host("""[Port(SelectedBy = "App:Mail", Default = "none")] public interface IMail;""",
             """[Adapter("ses")] internal sealed class SesMail : IMail;""",
             """[Adapter("none")] internal sealed class NoMail : IMail;""");
 
         Assert.Empty(host.Errors);
-        Assert.Contains("""global::Levee.PortSelection.Bind<global::App.IMail>(services, configuration, "Grackle:Mail", "App.IMail", """
+        Assert.Contains("""global::Levee.PortSelection.Bind<global::App.IMail>(services, configuration, "App:Mail", "App.IMail", """
             + """new global::System.Collections.Generic.Dictionary<string, global::Levee.AdapterLifetime> { ["none"] = (global::Levee.AdapterLifetime)0, ["ses"] = (global::Levee.AdapterLifetime)0 }, "none");""",
             host.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
     }
