@@ -5,7 +5,8 @@
 What a trial's two apps, built on alpha.6.1 from its packages and its site, had to find out the hard way: sealed jobs'
 unique key, a test's failure behind `internal`, a web's request spans, production sign-in, the development token, a
 set's adapters a deployment doesn't offer, firsts, flushing, a Tool under test, what a keyed answer keeps, and how to
-prove a billed send was recorded.
+prove a billed send was recorded. The brief is now an agent's one read, each need's depth a `dotnet levee docs` section,
+and `llms-full.txt`, too large for any agent's context, is gone.
 
 **Upgrading:** a Host with `AddLeveeJobs(sealSecrets: true)` doesn't start without `AddArgsEncryption` and its
 `UniqueKeySecret`: set it (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`,
@@ -38,22 +39,6 @@ one is refused at start until it's marked.
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
 
-### Levee.Cli
-- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
-  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
-  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
-- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
-  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
-  `dotnet levee docs <page>#<heading>` rather than a page of the site
-  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
-
-### Docs
-- `llms-full.txt` and `llms-small.txt` are gone: at about 400,000 and 150,000 tokens, neither fit in an agent's context.
-  An agent reads the brief, then `dotnet levee docs`; `llms.txt` still indexes every page. A release's archived docs
-  keep the files it shipped.
-- The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
-  web guide's examples.
-
 ### Levee.Web
 - A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
   Web project's ASP.NET Core spans no longer export the client's address, its user agent or a query.
@@ -83,6 +68,13 @@ one is refused at start until it's marked.
 - `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
   job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
 - `levee diff` holds an internal read that's no product event now as breaking no report.
+- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
+  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
+  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
+- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
+  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
+  `dotnet levee docs <page>#<heading>` rather than a page of the site
+  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
 
 ### Documentation
 - [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
@@ -100,6 +92,11 @@ one is refused at start until it's marked.
   `[Personal]` values included, for the key's lifetime and until the owner's `SweepExpiredKeys`.
 - The aggregates page: when a handler flushes, compiled (`versioned-edit-flush`). The examples' `TeamId` is in Kernel,
   so a versioned contract names its root by it.
+- `llms-full.txt` and `llms-small.txt` are gone: at about 400,000 and 150,000 tokens, neither fit in an agent's context.
+  An agent reads the brief, then `dotnet levee docs`; `llms.txt` still indexes every page. A release's archived docs
+  keep the files it shipped.
+- The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
+  web guide's examples.
 
 ### Decisions
 - Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
@@ -108,6 +105,8 @@ one is refused at start until it's marked.
 - Held: [a keyed write's answer kept in the clear](docs/decisions/a-keyed-answer-kept-as-answered.md), `[Personal]`
   values included: a replay is the first answer, and sealing it would need a key ring every node shares, which a Host
   isn't required to have; a write whose answer needn't carry a personal value answers its id.
+- Built: [the brief is an agent's one read](docs/decisions/brief-is-the-agents-one-read.md), its depth
+  `dotnet levee docs`, superseding `llms-full.txt`.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 

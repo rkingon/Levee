@@ -26,6 +26,7 @@ which adapter serves a port, your public API, and your domain. [Why Levee](docs/
 dnx levee.cli --prerelease new Acme.Billing   # a project per role, one operation end to end, restored and built
 cd Acme.Billing
 dotnet levee brief                            # what an agent reads before designing anything
+dotnet levee docs                             # every page and section, as markdown, from the version the app pins
 ```
 
 Or, if `dnx` isn't on your PATH: `dotnet tool exec levee.cli --prerelease new Acme.Billing`. `dnx` is

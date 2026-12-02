@@ -53,6 +53,8 @@ internal static class Quickstart
         ["dnx", ..] => TimeSpan.FromMinutes(10),
         ["dotnet", "test", ..] or ["dotnet", "levee", "check", ..] => TimeSpan.FromMinutes(10),
         ["dotnet", "levee", "catalog" or "diff", ..] => TimeSpan.FromMinutes(4),
+        // Read from the tool itself, building nothing.
+        ["dotnet", "levee", "brief" or "docs" or "explain", ..] => TimeSpan.FromMinutes(1),
         _ => TimeSpan.FromMinutes(2),
     };
 
