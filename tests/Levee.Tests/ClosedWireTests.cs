@@ -84,4 +84,15 @@ public sealed class ClosedWireTests
         Assert.Contains("is a value object written as the enum ParcelSize", refused, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => JsonSerializer.SerializeToElement(new Size(ParcelSize.Small), LeveeJson.Options));
     }
+
+    [Fact]
+    public void A_member_left_off_the_wire_is_refused_on_a_contract()
+    {
+        Assert.Throws<InvalidOperationException>(() => OperationCatalog.Prove([("probe.unwritten", typeof(Unwritten))]));
+    }
+
+    public sealed record Unwritten(string Name)
+    {
+        [Secret, System.Text.Json.Serialization.JsonIgnore] public string? Kept { get; init; }
+    }
 }

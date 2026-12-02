@@ -8,12 +8,15 @@ namespace Levee.Tests;
 public sealed class WirePathTests
 {
     private static readonly Member Ada = new("ada", "acme");
+    private static readonly Member Admin = new("ada", "acme", Admin: true);
     private readonly Store _store = new();
     private readonly Dispatcher _dispatcher;
 
     public WirePathTests() => _dispatcher = DispatcherTests.Services(_store, new Outcomes()).GetRequiredService<Dispatcher>();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static System.Text.Json.JsonElement Json(string json) => System.Text.Json.JsonDocument.Parse(json).RootElement.Clone();
 
     [Fact]
     public async Task A_keyed_request_sent_again_as_it_was_is_its_repeat_whatever_its_converters_write()
@@ -142,6 +145,49 @@ public sealed class WirePathTests
         Assert.Equal(["one"], read);
         Assert.Equal(ErrorKind.Internal, failed.Error.Kind);
     }
+
+    [Fact]
+    public async Task Input_its_own_type_refuses_is_invalid_input()
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.strict", Json("""{"text":""}"""), Admin, CancellationToken.None);
+
+        Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task An_input_that_cant_be_written_is_refused_as_the_client_refuses_it_and_is_still_told()
+    {
+        var outcomes = new Outcomes();
+        var dispatcher = DispatcherTests.Services(new Store(), outcomes).GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendAsync(new Computed(new Mailbox("no-at-sign")), Admin, CancellationToken.None);
+
+        Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
+        Assert.Contains(outcomes.Seen, o => o.Operation.Name == "probe.computed");
+    }
+
+    [Fact]
+    public async Task Any_exception_from_an_inputs_own_type_is_invalid_input()
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.validated", Json("""{"email":"nope"}"""), Admin, CancellationToken.None);
+
+        Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
+    }
+
+    [Fact]
+    public async Task An_inputs_own_exception_tells_the_client_only_that_it_was_refused()
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendFromClientAsync(Entry.Http, "probe.leaky", System.Text.Json.JsonDocument.Parse("""{"value":""}""").RootElement.Clone(), Admin, CancellationToken.None);
+
+        Assert.Equal(LeveeErrors.InvalidInput, result.Error!.Code);
+        Assert.DoesNotContain("hunter2", result.Error.Message, StringComparison.Ordinal);
+    }
 }
 
 [Operation("probe.stamp_input", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
@@ -269,4 +315,93 @@ public sealed record MaybeSaid : IOperation<string?>;
 internal sealed class MaybeSaidHandler : IOperationHandler<MaybeSaid, string?>
 {
     public Task<Result<string?>> HandleAsync(MaybeSaid operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<string?>>((string?)null);
+}
+
+/// <summary>A value object whose own rules refuse, or fail, as its own check.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(RequiredTextJson))]
+[ValueObject(typeof(string))]
+public sealed record RequiredText(string Value);
+
+public sealed class RequiredTextJson : System.Text.Json.Serialization.JsonConverter<RequiredText>
+{
+    public override RequiredText Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        reader.GetString() is { Length: > 0 } text ? new(text) : throw new ArgumentException("Text is required.");
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, RequiredText value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Value);
+}
+
+[Operation("probe.strict", "member", Platform = true)]
+public sealed record Strict(RequiredText Text) : IOperation<Unit>;
+
+internal sealed class StrictHandler : IOperationHandler<Strict, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Strict operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>Written by a converter that throws on a value it can't write.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(MailboxJson))]
+[ValueObject(typeof(string))]
+public sealed record Mailbox(string Address);
+
+public sealed class MailboxJson : System.Text.Json.Serialization.JsonConverter<Mailbox>
+{
+    public override Mailbox Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) => new(reader.GetString()!);
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, Mailbox value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Address.Split('@')[1]);
+}
+
+[Operation("probe.computed", "member", Platform = true)]
+public sealed record Computed(Mailbox Email) : IOperation<Unit>;
+
+internal sealed class ComputedHandler : IOperationHandler<Computed, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Computed operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+public sealed class ValueObjectValidationException(string message) : Exception(message);
+
+/// <summary>A value object whose own rules refuse, or fail, as its own validation.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(EmailJson))]
+[ValueObject(typeof(string))]
+public sealed record Email(string Value);
+
+public sealed class EmailJson : System.Text.Json.Serialization.JsonConverter<Email>
+{
+    public override Email Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        reader.GetString() is { } text && text.Contains('@', StringComparison.Ordinal) ? new(text) : throw new ValueObjectValidationException("Not an email.");
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, Email value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Value);
+}
+
+[Operation("probe.validated", "member", Platform = true)]
+public sealed record Validated(Email Email) : IOperation<Unit>;
+
+internal sealed class ValidatedHandler : IOperationHandler<Validated, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Validated operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>A value object whose own rules refuse, or fail, as a leaky failure.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(LeakyJson))]
+[ValueObject(typeof(string))]
+public sealed record Leaky(string Value);
+
+public sealed class LeakyJson : System.Text.Json.Serialization.JsonConverter<Leaky>
+{
+    public override Leaky Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        reader.GetString() is { Length: > 0 } text ? new(text) : throw new InvalidOperationException("connection=Host=db;Password=hunter2");
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, Leaky value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Value);
+}
+
+[Operation("probe.leaky", "member", Platform = true)]
+public sealed record LeakyInput(Leaky Value) : IOperation<Unit>;
+
+internal sealed class LeakyInputHandler : IOperationHandler<LeakyInput, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(LeakyInput operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }

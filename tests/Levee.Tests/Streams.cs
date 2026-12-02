@@ -75,3 +75,72 @@ internal sealed class Chat : IListening, ITyping
 {
     public Guid Id { get; } = Guid.NewGuid();
 }
+
+[Operation("probe.forever", "member", Platform = true)]
+public sealed record Forever : ISubscription<Tick>;
+
+internal sealed class ForeverHandler : ISubscriptionHandler<Forever, Tick>
+{
+    public async IAsyncEnumerable<Tick> SubscribeAsync(Forever subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return new Tick(1);
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+}
+
+[Operation("probe.firehose", "member", Platform = true)]
+public sealed record Firehose : ISubscription<Tick>;
+
+internal sealed class FirehoseHandler : ISubscriptionHandler<Firehose, Tick>
+{
+    public async IAsyncEnumerable<Tick> SubscribeAsync(Firehose subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        for (var i = 0; ; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Large and fast: the channel is never empty while the client reads.
+            yield return new Tick(i);
+            if (i % 1000 == 0)
+            {
+                await Task.Yield();
+            }
+        }
+    }
+}
+
+[Operation("probe.quiet", "member", Platform = true)]
+public sealed record Quiet : ISubscription<Tick>;
+
+internal sealed class QuietHandler : ISubscriptionHandler<Quiet, Tick>
+{
+    public async IAsyncEnumerable<Tick> SubscribeAsync(Quiet subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        yield break;
+    }
+}
+
+/// <summary>Streams until its reader stops, and says when it did.</summary>
+[Operation("probe.watched", "member", Platform = true)]
+public sealed record Watched : ISubscription<Tick>;
+
+internal sealed class WatchedHandler : ISubscriptionHandler<Watched, Tick>
+{
+    public static readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async IAsyncEnumerable<Tick> SubscribeAsync(Watched subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        try
+        {
+            for (var i = 1; ; i++)
+            {
+                yield return new Tick(i);
+                await Task.Delay(10, ct);
+            }
+        }
+        finally
+        {
+            Stopped.TrySetResult();
+        }
+    }
+}

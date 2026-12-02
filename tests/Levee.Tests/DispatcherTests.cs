@@ -9,6 +9,7 @@ namespace Levee.Tests;
 public sealed class DispatcherTests
 {
     private static readonly Member Ada = new("ada", "acme");
+    private static readonly Member Admin = new("ada", "acme", Admin: true);
     private readonly Store _store = new();
 
     private readonly Outcomes _outcomes = new();
@@ -288,4 +289,30 @@ public sealed class DispatcherTests
     }
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement;
+
+    [Fact]
+    public async Task A_subscription_is_admitted_like_any_operation()
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddScoped<IAdmission, RefuseEverything>()).GetRequiredService<Dispatcher>();
+
+        var opened = await dispatcher.SubscribeAsync(new Ticks(2), Admin, CancellationToken.None);
+
+        Assert.Equal("admission.closed", opened.Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_reader_that_stops_stops_the_handler()
+    {
+        var dispatcher = DispatcherTests.Services(new Store(), new Outcomes()).GetRequiredService<Dispatcher>();
+        var opened = await dispatcher.SubscribeFromClientAsync(Entry.Http, "probe.watched", default, Admin, CancellationToken.None);
+        using var reading = new CancellationTokenSource();
+
+        await foreach (var _ in opened.Value.WithCancellation(reading.Token))
+        {
+            await reading.CancelAsync();
+            break;
+        }
+
+        await WatchedHandler.Stopped.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
 }
