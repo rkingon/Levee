@@ -1,3 +1,4 @@
+using Examples.Kernel;
 using Examples.Application;
 using Examples.Contracts;
 using Examples.Domain;

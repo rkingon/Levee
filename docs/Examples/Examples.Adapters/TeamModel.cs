@@ -1,3 +1,4 @@
+using Examples.Kernel;
 using Examples.Domain;
 using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;

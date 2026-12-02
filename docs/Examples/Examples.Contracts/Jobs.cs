@@ -23,6 +23,13 @@ public sealed record NotifyFollowers(Guid NoteId, string Tenant, string SendId) 
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record StartNightlyDigests(DateOnly Day) : IOperation<int>;
 
+[Operation("digests.rerun", "member", Summary = "Sends a tenant's digest for a day again, if it didn't go out.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RerunDigest(string Tenant, DateOnly Day) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("digests.sent", "member", Summary = "Whether a tenant's digest for a day went out.", Internal = true)]
 public sealed record DigestSent(string Tenant, DateOnly Day) : IOperation<bool>, IScopedOperation
 {

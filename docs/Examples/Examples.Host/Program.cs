@@ -32,6 +32,7 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 
 builder.Services.AddRestoreLog(); // a record that outlives its operation's rollback
 builder.Services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
+builder.Services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs as that member
 
 // begin-snippet: host-sign-in
 // The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
