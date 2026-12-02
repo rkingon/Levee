@@ -13,7 +13,10 @@ and `llms-full.txt`, too large for any agent's context, is gone.
 32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
 is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
 diff` holds its going as breaking no report; `dotnet levee catalog --write` records it. A drain filtered `On<T>()` to
-one is refused at start until it's marked.
+one is refused at start until it's marked. A keyed write or a process's step whose input carries a `[Secret]` is hashed
+with the secret as its marker: a retry across the upgrade of a keyed write sent before it is refused
+`idempotency.mismatch`, and a step's write sent before it, in a process resumed after it, is sent again. A `[Cached]` read
+whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[Cached]` off.
 
 ### Levee
 - `[Port(Many = true, OfferedBy = "Texting:Offered")]`: the setting listing the adapters of a set a deployment offers
@@ -31,6 +34,16 @@ one is refused at start until it's marked.
 - `IFlush`'s brief: taken by a handler too, which flushes when its answer carries what the save writes (a versioned
   edit's new `Version`), or it answers the version the edit started from and its caller's next edit is refused
   `store.stale`. It read "taken by the adapter".
+- **A `[Secret]` input is kept in no hash.** A key's comparison (`levee_idempotency.input_hash`) and a process step's key
+  take each secret as its marker; both were a plain SHA-256 of the input, so a secret of few values (a nine-digit tax id)
+  was found from the kept digest by trying each, the input's other members read from the audit. A repeat under a key
+  that differs only in a secret is now the same request. A `[Cached]` read whose input holds one is refused as the
+  catalog is made, and one whose value's own type declares one at run time isn't kept.
+- `[Secret]`'s brief and summary: on an input of any type, a value object written by its own converter included, it's
+  the shape for an identifier only the handler reads (a tax id for a credit pull): read as sent, write-only in every
+  schema, `[secret]` in the audit, outcomes and events, sealed in a job, its marker in every kept hash, never answered.
+  The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
+  ([held](docs/decisions/an-input-only-the-handler-reads.md)).
 
 ### Levee.Oxbow
 - **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
@@ -38,6 +51,16 @@ one is refused at start until it's marked.
   the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
+
+### Levee.EntityFrameworkCore
+- `LeveeSchema.Roles` revokes PUBLIC's `create` and `usage` on `public` as `public`'s owner, and `temporary` as the
+  database's, so a managed database's master that makes the roles but doesn't own `public` (RDS's, the app's owner
+  owning it) runs it: as that owner, a member inheriting it, or one that can `set role` to it (`grant <owner> to
+  <master> with inherit false, set true`), for that revoke alone. Run by the master, it was refused outright once PUBLIC's
+  `usage` on `public` was gone, and before that only warned and revoked nothing. Where PUBLIC holds nothing it revokes
+  nothing; where it does and the role can't act as the owner, it's refused naming the grant. A role that owns `public`
+  or the database is refused as one of the app's, as the role running it was
+  ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
 
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
@@ -57,6 +80,8 @@ one is refused at start until it's marked.
   CS0436 beside its own). The assembly's own code is unchanged unless it names `Levee.Generated.LeveeComposition` fully
   qualified.
 - LEVEE108: `OfferedBy` on a port that isn't a set, empty, or on a set whose adapters aren't named.
+- LEVEE121: a `[Cached]` read whose input holds a `[Secret]`, whose kept key would hold the secret's digest or, hashed
+  as its marker, answer one secret's read to another's.
 
 ### Levee.Testing
 - `TestOutputLogs`, an `ILoggerProvider` writing a Host's logs, exceptions and stacks included, to the running test's
@@ -79,6 +104,8 @@ one is refused at start until it's marked.
   every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
   `dotnet levee docs <page>#<heading>` rather than a page of the site
   ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
+- `dotnet levee db roles` says who runs it: a role that makes roles, the owner or a managed database's master, and the
+  grant a master that isn't the owner of `public` needs.
 
 ### Documentation
 - [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
@@ -101,6 +128,10 @@ one is refused at start until it's marked.
   keep the files it shipped.
 - The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
   web guide's examples.
+- The Postgres page: a master that isn't the owner, the managed database's shape, who runs `Roles` and the grant it
+  takes.
+- The security page: an input only the handler reads, compiled (`secret-input`, a `TaxId` value object in Kernel); its
+  table lists the hashes kept and a cached read's key. The value-objects page points a secret value there.
 
 ### Decisions
 - Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
@@ -111,6 +142,11 @@ one is refused at start until it's marked.
   isn't required to have; a write whose answer needn't carry a personal value answers its id.
 - Built: [the brief is an agent's one read](docs/decisions/brief-is-the-agents-one-read.md), its depth
   `dotnet levee docs`, superseding `llms-full.txt`.
+- Built: [the app's roles made by a managed database's master](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md),
+  which doesn't own `public`: each revoke from PUBLIC as its object's owner.
+- Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
+  `[property: Secret]` on the member, no input-only marker; built with it, no kept hash holds a secret; declined, a rule
+  refusing a value object whose converter refuses to write.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 
