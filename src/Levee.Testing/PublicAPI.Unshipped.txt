@@ -1,1 +1,5 @@
 #nullable enable
+Levee.Testing.TestOutputLogs
+Levee.Testing.TestOutputLogs.CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!
+Levee.Testing.TestOutputLogs.Dispose() -> void
+Levee.Testing.TestOutputLogs.TestOutputLogs(System.Action<string!>! write) -> void

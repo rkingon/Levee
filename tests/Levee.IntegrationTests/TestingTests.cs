@@ -3,6 +3,7 @@ using Levee.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -11,6 +12,28 @@ namespace Levee.IntegrationTests;
 public sealed class TestingTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void A_hosts_log_reaches_the_test_with_what_threw()
+    {
+        List<string> lines = [];
+        using (var logs = LoggerFactory.Create(l => l.AddProvider(new TestOutputLogs(lines.Add))))
+        {
+            logs.CreateLogger("Levee.Dispatcher").Log(LogLevel.Error, default, "notes.create failed unexpectedly", new InvalidOperationException("The clock is unset."), (said, _) => said);
+        }
+
+        Assert.StartsWith("fail: Levee.Dispatcher: notes.create failed unexpectedly\nSystem.InvalidOperationException: The clock is unset.", Assert.Single(lines),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_line_logged_after_its_test_ended_fails_none_of_the_hosts_work()
+    {
+        // As xunit refuses a write once its test has ended.
+        using var logs = LoggerFactory.Create(l => l.AddProvider(new TestOutputLogs(_ => throw new InvalidOperationException("There is no currently active test."))));
+
+        logs.CreateLogger("Levee.Dispatcher").Log(LogLevel.Error, default, "Late.", null, (said, _) => said);
+    }
 
     [Fact]
     public async Task An_app_whose_migrations_add_Levees_schema_runs_them_alone()
