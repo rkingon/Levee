@@ -474,8 +474,8 @@ public static class LeveeJson
 
     /// <summary>
     /// <paramref name="value"/> written canonically (<see cref="Canonical"/>) with each <see cref="SecretAttribute"/> value as
-    /// its marker, or null where it carries none: what a hash that's kept (an idempotency key's, a process step's) is taken
-    /// of, since a secret of few values (a tax id, a PIN) is found from its digest by trying each.
+    /// its marker, or null where it carries none: where a key's kept hash takes a secret's place from, since a secret of few
+    /// values (a tax id, a PIN) is found from its digest by trying each.
     /// </summary>
     internal static JsonElement? WithoutSecrets(object value, Type type)
     {

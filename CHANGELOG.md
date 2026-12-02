@@ -13,9 +13,10 @@ and `llms-full.txt`, too large for any agent's context, is gone.
 32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
 is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
 diff` holds its going as breaking no report; `dotnet levee catalog --write` records it. A drain filtered `On<T>()` to
-one is refused at start until it's marked. A keyed write or a process's step whose input carries a `[Secret]` is hashed
-with the secret as its marker: a retry across the upgrade of a keyed write sent before it is refused
-`idempotency.mismatch`, and a step's write sent before it, in a process resumed after it, is sent again. A `[Cached]` read
+one is refused at start until it's marked. A keyed write whose input carries a `[Secret]` is hashed with the secret as
+its marker: a retry across the upgrade of one sent before it is refused `idempotency.mismatch`. A step's write carrying
+one is keyed by the seal's keyed hash: sent before the upgrade, in a process resumed after it, it's sent again; and an
+unsealed process sending one from a step is refused (seal jobs: `AddLeveeJobs(sealSecrets: true)`). A `[Cached]` read
 whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[Cached]` off.
 
 ### Levee
@@ -34,14 +35,17 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - `IFlush`'s brief: taken by a handler too, which flushes when its answer carries what the save writes (a versioned
   edit's new `Version`), or it answers the version the edit started from and its caller's next edit is refused
   `store.stale`. It read "taken by the adapter".
-- **A `[Secret]` input is kept in no hash.** A key's comparison (`levee_idempotency.input_hash`) and a process step's key
-  take each secret as its marker; both were a plain SHA-256 of the input, so a secret of few values (a nine-digit tax id)
-  was found from the kept digest by trying each, the input's other members read from the audit. A repeat under a key
-  that differs only in a secret is now the same request. A `[Cached]` read whose input holds one is refused as the
-  catalog is made, and one whose value's own type declares one at run time isn't kept.
+- **No kept hash is an unkeyed digest of a `[Secret]` input.** A key's comparison (`levee_idempotency.input_hash`) and a
+  process step's write's key were a plain SHA-256 of the input, so a secret of few values (a nine-digit tax id) was found
+  from the kept digest by trying each, the input's other members read from the audit. A key's now hashes the wire as
+  received with each secret as its marker, so a repeat under the key that differs only in a secret is the same request.
+  A step's write carrying one is keyed by the seal's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ
+  only in it stay two; an unsealed process sending one from a step is refused before its handler runs. A `[Cached]` read
+  whose input holds one is refused as the catalog is made, and one whose value's own type declares one at run time isn't
+  kept.
 - `[Secret]`'s brief and summary: on an input of any type, a value object written by its own converter included, it's
   the shape for an identifier only the handler reads (a tax id for a credit pull): read as sent, write-only in every
-  schema, `[secret]` in the audit, outcomes and events, sealed in a job, its marker in every kept hash, never answered.
+  schema, `[secret]` in the audit, outcomes and events, sealed in a job, no unkeyed digest of it kept, never answered.
   The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
   ([held](docs/decisions/an-input-only-the-handler-reads.md)).
 
@@ -53,13 +57,13 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
   start too. The jobs and security pages name it.
 
 ### Levee.EntityFrameworkCore
-- `LeveeSchema.Roles` revokes PUBLIC's `create` and `usage` on `public` as `public`'s owner, and `temporary` as the
-  database's, so a managed database's master that makes the roles but doesn't own `public` (RDS's, the app's owner
-  owning it) runs it: as that owner, a member inheriting it, or one that can `set role` to it (`grant <owner> to
-  <master> with inherit false, set true`), for that revoke alone. Run by the master, it was refused outright once PUBLIC's
-  `usage` on `public` was gone, and before that only warned and revoked nothing. Where PUBLIC holds nothing it revokes
-  nothing; where it does and the role can't act as the owner, it's refused naming the grant. A role that owns `public`
-  or the database is refused as one of the app's, as the role running it was
+- `LeveeSchema.Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database
+  as the role that made it (the owner's as the owner), so a managed database's master that makes the roles but doesn't
+  own `public` (RDS's, the app's owner owning it) runs it: as that role, a member inheriting it, or one that can `set
+  role` to it (`grant <owner> to <master> with inherit false, set true`), for that revoke alone. Run by the master, it was
+  refused outright once PUBLIC's `usage` on `public` was gone, and before that only warned and revoked nothing. Where
+  PUBLIC holds nothing it revokes nothing; what PUBLIC still holds after is refused, naming who granted it. A role that
+  owns `public` or the database is refused as one of the app's, as the role running it was
   ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
 
 ### Levee.Cli
@@ -143,9 +147,9 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - Built: [the brief is an agent's one read](docs/decisions/brief-is-the-agents-one-read.md), its depth
   `dotnet levee docs`, superseding `llms-full.txt`.
 - Built: [the app's roles made by a managed database's master](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md),
-  which doesn't own `public`: each revoke from PUBLIC as its object's owner.
+  which doesn't own `public`: each of PUBLIC's grants revoked as the role that made it, what's left refused.
 - Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
-  `[property: Secret]` on the member, no input-only marker; built with it, no kept hash holds a secret; declined, a rule
+  `[property: Secret]` on the member, no input-only marker; built with it, no kept hash is an unkeyed digest of a secret; declined, a rule
   refusing a value object whose converter refuses to write.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)

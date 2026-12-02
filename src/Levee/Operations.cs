@@ -181,8 +181,9 @@ public sealed class CachedAttribute : Attribute
 
 /// <summary>
 /// Shown once. On an input, of any type (a value object written by its own converter included): read by the handler as it
-/// was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in every hash that's
-/// kept (a key's, a process step's), and in a job's stored input only sealed; a read found by one isn't cached (LEVEE121).
+/// was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in a key's kept hash,
+/// keyed by the seal in a process step's (an unsealed process refuses to send it from a step), and in a job's stored input
+/// only sealed; a read found by one isn't cached (LEVEE121).
 /// On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't
 /// replayed and a read never answers one (LEVEE116). Personal data that's shown every time is
 /// <see cref="PersonalAttribute"/>. Property-only, so on a positional record it must be <c>[property: Secret]</c>: a bare
@@ -190,7 +191,7 @@ public sealed class CachedAttribute : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("A key, a password, a token, or an identifier only the handler reads (a tax id)",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record), an input's of any type, a value object's included: the handler reads it as sent, write-only in every schema, [secret] in the audit, outcomes and events, its marker in every hash kept, a job carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. Its value object's converter writes it as any other; the mark is the member's.",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), an input's of any type, a value object's included: the handler reads it as sent, write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest of it kept, a job or process step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. Its value object's converter writes it as any other; the mark is the member's.",
     Index = "`[Secret]` on the property",
     Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;

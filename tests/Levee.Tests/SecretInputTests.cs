@@ -55,6 +55,35 @@ internal sealed class PullCreditHandler : IOperationHandler<PullCredit, CreditFi
     }
 }
 
+/// <summary>A value whose converter writes something new each time: a received request written again would differ from itself.</summary>
+[JsonConverter(typeof(DriftingJson))]
+[ValueObject(typeof(string))]
+public readonly record struct Drifting(string Value);
+
+internal sealed class DriftingJson : JsonConverter<Drifting>
+{
+    private static int _written;
+
+    public override Drifting Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetString()!.Split('~')[0]);
+
+    public override void Write(Utf8JsonWriter writer, Drifting value, JsonSerializerOptions options) =>
+        writer.WriteStringValue($"{value.Value}~{Interlocked.Increment(ref _written)}");
+}
+
+[Operation("probe.pull_credit_noted", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PullCreditNoted(string Tenant, Drifting Note, [property: Secret] TaxId TaxId) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PullCreditNotedHandler : IOperationHandler<PullCreditNoted, int>
+{
+    private static int _runs;
+
+    public Task<Result<int>> HandleAsync(PullCreditNoted operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<int>>(Interlocked.Increment(ref _runs));
+}
+
 /// <summary>
 /// An input the handler reads and nothing else keeps, a value object's own converter writing it: <c>[property: Secret]</c>
 /// on the member, so the value object needn't refuse to be written.
@@ -138,17 +167,22 @@ public sealed class SecretInputTests : IAsyncDisposable
         Assert.False(kept.AsSpan().SequenceEqual(Dispatcher.Hash(new WorkScope("acme", false), secret, byValue: true)));
     }
 
-    [Fact]
-    public void A_process_steps_key_holds_nothing_of_it()
+    [Theory]
+    [InlineData("taxId")]
+    [InlineData("TaxId")]
+    public async Task A_keyed_repeat_of_the_same_json_is_the_same_request_whatever_a_converter_writes_anew(string member)
     {
-        var scope = new WorkScope("acme", false);
+        var dispatcher = Build();
+        const string tenant = "acme";
+        var wire = JsonDocument.Parse($$"""{"tenant":"{{tenant}}","note":"call back","{{member}}":"123-45-6789"}""").RootElement;
 
-        Assert.Equal(
-            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit)),
-            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("111223333")), typeof(PullCredit)));
-        Assert.NotEqual(
-            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit)),
-            Dispatcher.StepHash(scope, new PullCredit("acme", "y", TaxId.Parse("123456789")), typeof(PullCredit)));
+        var first = await dispatcher.SendFromClientAsync(Entry.Http, "probe.pull_credit_noted", wire, Ada, "key-1", Ct);
+        var again = await dispatcher.SendFromClientAsync(Entry.Http, "probe.pull_credit_noted", wire, Ada, "key-1", Ct);
+
+        Assert.Equal(first.Value.GetInt32(), again.Value.GetInt32());
+        // The wire as received, the secret's place, however it was spelled, as its marker.
+        var masked = JsonDocument.Parse($$"""{"tenant":"{{tenant}}","note":"call back","{{member}}":"[secret]"}""").RootElement;
+        Assert.Equal(Dispatcher.Hash(new WorkScope(tenant, false), masked), Assert.Single(_store.Keys).Value.Hash);
     }
 
     [Fact]

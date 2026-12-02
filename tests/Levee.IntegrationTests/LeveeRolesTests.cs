@@ -90,8 +90,9 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
 
             await OwnerSetup.ExecuteAsync(superuser, $"set role {owner}; grant usage on schema public to public;", Ct);
             var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerSetup.ExecuteAsync(asMaster, LeveeSchema.Roles(app, jobs), Ct));
-            Assert.Contains($"as its owner, {owner}, and {master} is neither it nor can set role to it", refused.MessageText, StringComparison.Ordinal);
-            Assert.Equal($"Fix: grant {owner} to {master} with inherit false, set true (the role that made {owner} may), or run LeveeSchema.Roles as {owner}.", refused.Hint);
+            Assert.Contains($"granted by {owner}, and Postgres takes a grant back only as the role that made it, which {master} neither is nor can set role to",
+                refused.MessageText, StringComparison.Ordinal);
+            Assert.Equal($"Fix: grant {owner} to {master} with inherit false, set true (the role that made each may), or revoke it as {owner}.", refused.Hint);
 
             // The master made the owner, so it may grant itself the owner to set role to, holding none of its privileges outside it.
             await OwnerSetup.ExecuteAsync(asMaster, $"grant {owner} to {master} with inherit false, set true;", Ct);
@@ -110,6 +111,119 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
         {
             NpgsqlConnection.ClearAllPools();
             await postgres.ExecuteAsync($"drop database {database} with (force); drop role if exists {app}; drop role if exists {jobs}; drop role {owner}; drop role {master};");
+        }
+    }
+
+    /// <summary>A database as RDS has one: its master, which owns it and made its owner, which owns public, and a deputy the master made.</summary>
+    private sealed record Rds(string Master, string Owner, string Deputy, string App, string Jobs, string Database, string AsMaster, string Superuser);
+
+    private async Task<Rds> RdsAsync()
+    {
+        var suffix = $"{Guid.CreateVersion7():N}"[..12];
+        var (master, database) = ($"master_{suffix}", $"rds_{suffix}");
+        await postgres.ExecuteAsync($"create role {master} login password 'master' createrole createdb;");
+        var asMaster = new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = master, Password = "master" }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(asMaster, $"create database {database}", Ct);
+        var rds = new Rds(master, $"owner_{suffix}", $"deputy_{suffix}", $"app_{suffix}", $"jobs_{suffix}", database,
+            new NpgsqlConnectionStringBuilder(asMaster) { Database = database }.ConnectionString,
+            new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = database }.ConnectionString);
+        await OwnerSetup.ExecuteAsync(rds.AsMaster, $"""
+            create role {rds.Owner} login;
+            create role {rds.Deputy} createrole;
+            grant {rds.Owner} to {master} with inherit false, set true;
+            grant {rds.Deputy} to {master} with inherit false, set true;
+            """, Ct);
+        await OwnerSetup.ExecuteAsync(rds.Superuser, $"alter schema public owner to {rds.Owner}", Ct);
+        return rds;
+    }
+
+    private async Task DropAsync(Rds rds)
+    {
+        NpgsqlConnection.ClearAllPools();
+        await postgres.ExecuteAsync($"""
+            drop database {rds.Database} with (force);
+            drop role if exists {rds.App}; drop role if exists {rds.Jobs}; drop role {rds.Deputy}; drop role {rds.Owner}; drop role {rds.Master};
+            """);
+    }
+
+    private static Task<string?> PublicHoldsAsync(Rds rds) => ScalarAsync(rds.Superuser, """
+        select coalesce(string_agg(a.privilege_type || ' by ' || pg_get_userbyid(a.grantor), ', ' order by pg_get_userbyid(a.grantor)::text), '')
+        from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a where n.nspname = 'public' and a.grantee = 0
+        """);
+
+    [Fact]
+    public async Task PUBLICs_grants_by_roles_besides_the_owner_are_each_revoked_as_the_role_that_made_them()
+    {
+        var rds = await RdsAsync();
+        try
+        {
+            // The owner's own grant to PUBLIC, the master's (by the grant option the owner gave it), and the deputy's.
+            await OwnerSetup.ExecuteAsync(rds.Superuser, $"""
+                set role {rds.Owner};
+                grant usage on schema public to {rds.Master}, {rds.Deputy} with grant option;
+                grant usage on schema public to public;
+                set role {rds.Master};
+                grant usage on schema public to public;
+                set role {rds.Deputy};
+                grant usage on schema public to public;
+                """, Ct);
+            await OwnerSetup.ExecuteAsync(rds.AsMaster, $"revoke {rds.Deputy} from {rds.Master}", Ct);
+            Assert.Equal($"USAGE by {rds.Deputy}, USAGE by {rds.Master}, USAGE by {rds.Owner}", await PublicHoldsAsync(rds));
+
+            // The deputy's is one the master can't take back: refused, naming it, and nothing changed.
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerSetup.ExecuteAsync(rds.AsMaster, LeveeSchema.Roles(rds.App), Ct));
+            Assert.Contains($"PUBLIC still holds create and usage on schema public, granted by {rds.Deputy}", refused.MessageText, StringComparison.Ordinal);
+            Assert.StartsWith($"Fix: grant {rds.Deputy} to {rds.Master} with inherit false, set true", refused.Hint, StringComparison.Ordinal);
+            Assert.Equal($"USAGE by {rds.Deputy}, USAGE by {rds.Master}, USAGE by {rds.Owner}", await PublicHoldsAsync(rds));
+
+            await OwnerSetup.ExecuteAsync(rds.AsMaster, $"grant {rds.Deputy} to {rds.Master} with inherit false, set true", Ct);
+            await OwnerSetup.ExecuteAsync(rds.AsMaster, LeveeSchema.Roles(rds.App), Ct);
+
+            Assert.Equal("", await PublicHoldsAsync(rds));
+        }
+        finally
+        {
+            await DropAsync(rds);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task The_role_a_revoke_sets_is_the_one_its_caller_had_after_it(bool transaction, bool deputy)
+    {
+        var rds = await RdsAsync();
+        try
+        {
+            await OwnerSetup.ExecuteAsync(rds.Superuser, $"set role {rds.Owner}; grant usage on schema public to public;", Ct);
+            await using var connection = new NpgsqlConnection(rds.AsMaster);
+            await connection.OpenAsync(Ct);
+            await using var tx = transaction ? await connection.BeginTransactionAsync(Ct) : null;
+            async Task<string?> RunAsync(string sql)
+            {
+                await using var command = new NpgsqlCommand(sql, connection, tx);
+                return (await command.ExecuteScalarAsync(Ct))?.ToString();
+            }
+            if (deputy)
+            {
+                await RunAsync($"set {(transaction ? "local " : "")}role {rds.Deputy}");
+            }
+
+            await RunAsync(LeveeSchema.Roles(rds.App));
+
+            var expected = deputy ? rds.Deputy : rds.Master;
+            Assert.Equal($"{expected}|{(deputy ? rds.Deputy : "none")}", await RunAsync("select current_user || '|' || current_setting('role')"));
+            if (tx is not null)
+            {
+                await tx.CommitAsync(Ct);
+            }
+            Assert.Equal("", await PublicHoldsAsync(rds));
+        }
+        finally
+        {
+            await DropAsync(rds);
         }
     }
 

@@ -186,7 +186,8 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
-| A hash that's kept: a key's input (`levee_idempotency`), a process step's key | Hashed as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |
+| A key's input hash (`levee_idempotency`) | The wire as received, hashed with the secret as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |
+| A process step's write's key | Hashed with the run's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ only in it stay two; an unsealed process refuses to send one from a step | As it is |
 | A kept read's key (`[Cached]`) | Refused: a read whose input holds one isn't cached (LEVEE121) | Hashed as it is |
 | A keyed write's kept answer (`levee_idempotency`), so a retry with the key gets it back | Never kept: a keyed repeat is 409 `idempotency.replayed` | Kept as answered, in its scope and for its subject alone, for the key's lifetime (`IdempotencyKeyLifetime`, 24 hours), until the key is claimed afresh or the owner's `LeveeSchema.SweepExpiredKeys()` runs ([held](decisions/a-keyed-answer-kept-as-answered.md)) |
 | A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
@@ -221,7 +222,7 @@ public sealed record CreditPulled(Guid Applicant, string LastFour);
 <!-- end-snippet -->
 
 The handler reads it as it was sent, through `LeveeClient`, HTTP, MCP or a job. Every schema shows it write-only; the
-audit, outcomes and product events keep `[secret]`; a job carrying it is sealed; every hash that's kept holds its marker;
+audit, outcomes and product events keep `[secret]`; a job carrying it is sealed; no hash that's kept is an unkeyed digest of it;
 and no read answers it (LEVEE116). Its value object is written by its own converter as any other is: the mark is the
 member's, so the converter needn't refuse to write it, and one that does can't be sent by `LeveeClient`, enqueued or
 retried. What it prints is the value object's own (`ToString`), for a log line of the app's.

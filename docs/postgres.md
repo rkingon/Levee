@@ -196,17 +196,18 @@ On a managed database (RDS and the like) the role that makes roles is the master
 the database it was given but not `public` once the app's owner does, while the owner, which runs the migrations and the
 grants, makes no roles. There the master runs `LeveeSchema.Roles`, and the owner everything after it. Postgres takes a
 privilege back only as the role that granted it, and refuses a revoke outright from a role holding nothing on the object,
-so `Roles` revokes PUBLIC's `create` and `usage` on `public` as `public`'s owner, and `temporary` as the database's: the
-role running it is that owner, inherits its privileges, or sets role to it for that revoke alone and back. A master that
-made the owner may grant itself the owner to set role to, without holding the owner's privileges outside it:
+so `Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database as the role
+that made it: the owner's as `public`'s owner (or the database's), a grant the master made as the master. The role
+running it is that role, inherits its privileges, or sets role to it for that revoke alone and back. A master that made
+the owner may grant itself the owner to set role to, without holding the owner's privileges outside it:
 
 ```sql
 grant app_owner to master_role with inherit false, set true;
 ```
 
-Without it, where PUBLIC still holds what `Roles` revokes, `Roles` is refused naming that grant; where PUBLIC holds
-nothing there (a rerun, or an owner that revoked it itself) there's nothing to revoke, and making roles is all it needs. A
-role that owns `public` or the database, or the one running `Roles`, is never one of the app's: `Roles` refuses to name it.
+What PUBLIC still holds after is refused, naming who granted it and that grant; where PUBLIC holds nothing there (a
+rerun, or an owner that revoked it itself) there's nothing to revoke, and making roles is all it needs. A role that owns
+`public` or the database, or the one running `Roles`, is never one of the app's: `Roles` refuses to name it.
 
 ## In development
 
@@ -347,7 +348,7 @@ The app connects as a role that is no superuser, owns nothing and doesn't bypass
 `LeveeSchema.Grants(role)` prints. `LeveeSchema.Roles(app, jobs)` (`dotnet levee db roles`) makes each such role where
 it isn't, a login with no password, and holds one that is to what the grants accept (no superuser, `bypassrls`,
 `createrole`, `createdb` or `replication`), refusing the owner itself; it also revokes what every role gets by default,
-as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, each as its owner
+as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, each as the role that granted it
 ([a master that isn't the owner](#a-master-that-isnt-the-owner)), so a login Levee's grants don't name can't use `public`
 through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
 same definition, so a database the app's tests passed against and production's are made one way. Each role's

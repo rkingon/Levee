@@ -93,6 +93,12 @@ Step …'s result … is a secret, and a step's result is stored. Fix: return a 
 Step … sent … twice with the same input in one run: a step's write is kept under a key made of what it is, so the second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the item's id, the line it's about), or send the repeat from a step of its own.
 ```
 
+### Step write secret input unsealed
+
+```text wrap
+…, sent in step …, carries …, a secret, in its input, and a step's write is kept under a key made of what it is, but this process isn't sealed, so the key would hold the secret's digest. Fix: seal it: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), whose key hashes the write; or send the secret in a write of its own, outside the process.
+```
+
 ### Step write secret unsealed
 
 ```text wrap

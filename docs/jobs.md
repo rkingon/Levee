@@ -255,7 +255,9 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
 - **Results travel on the contract wire**, kept with the job, and are never null (LEVEE115). A result whose type declares
-  a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too.
+  a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too. A write a
+  step sends whose input carries one is keyed by the seal's keyed hash, so two that differ only in the secret stay two
+  and its key is no digest to try values against; unsealed, it's refused before its handler runs.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
   Every write a process sends takes its attempt's lock first, in the write's own transaction (through a function of the
   owner's, which holds it to the process's own caller and scope, so the app's role reads no job), so a run the rescuer
@@ -419,7 +421,7 @@ internal sealed class Charge : IProcess<ChargeDue>
   ([Startup checks](reference/startup-checks.md#jobs)).
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
-  streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that
+  streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
   a process sending what may not run again.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and

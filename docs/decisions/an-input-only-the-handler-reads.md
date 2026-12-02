@@ -11,9 +11,11 @@ sent, through `LeveeClient`, HTTP, MCP or a sealed job; every schema shows it wr
 events keep `[secret]`; a job carrying it is sealed; and no read answers it. A value object carried so is written by its
 own converter as any other, so it needn't refuse to be written, which kept it out of the client and the queue.
 
-Built with it: no hash Levee keeps holds a secret's digest. A key's input hash and a process step's key take each secret
-as its marker, so a repeat under a key that differs only in it is the same request; a `[Cached]` read whose input holds
-one is refused (LEVEE121), since its key would hold it or answer one secret's read to another's.
+Built with it: no hash Levee keeps is an unkeyed digest of a secret. A key's input hash takes the wire as received with
+each secret as its marker, so a repeat under a key that differs only in it is the same request; a process step's write
+carrying one is keyed by the run's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ only in it stay two,
+and an unsealed process refuses to send one from a step. A `[Cached]` read whose input holds one is refused (LEVEE121),
+since its key would hold it.
 
 Declined: a rule refusing a contract's value object whose converter refuses to write. Its body is seen only where the
 converter is compiled, and one that refuses on a condition or through a helper can't be told from one that writes, while
