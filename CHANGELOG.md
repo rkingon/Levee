@@ -8,6 +8,10 @@
 - CI and Publish run the same suites from one workflow (`test.yml`): a suite added there gates both. Publish now tests
   against Postgres 16 and 17, as CI does.
 - `RELEASING.md` has the steps that cut a release, not only its gate.
+- The largest sources split by concern: `Dispatcher`, `OperationGenerator`, `CodeRules` and `GenerateAdapter` into
+  partials; `Aggregates`, `LeveeSchema` and `PostgresUnitOfWork` into partials and a file per type.
+- The tests are named for what they test, not the audit, review or trial that found them: every test of a rule or an
+  area is in its class, and the largest classes are partials by concern.
 
 ## 0.0.1-alpha.6.2 (2026-12-02)
 
