@@ -7,6 +7,7 @@
 - `Brief.cs` and `PackageManager.cs`, each compiled into more than one package, live in `src/Shared/` with the rest.
 - CI and Publish run the same suites from one workflow (`test.yml`): a suite added there gates both. Publish now tests
   against Postgres 16 and 17, as CI does.
+- `RELEASING.md` has the steps that cut a release, not only its gate.
 
 ## 0.0.1-alpha.6.2 (2026-12-02)
 
