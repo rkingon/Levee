@@ -302,6 +302,33 @@ flush is held to it. An `xmin` is opaque, compared for equality and never ordere
 leave the same one. A root whose type holds no child collection runs none of this (an empty team still does): EF's own
 concurrency check on its row is all it needs.
 
+A handler flushes when what it answers is what the save writes: a versioned edit answers the root's new `Version` (the
+`xmin` the save returns), which its caller's next edit is held to. Until a save, the root still carries the version the
+edit started from, so a handler that answers it unflushed hands its caller a version that's already stale, and that
+caller's next edit is refused 409 `store.stale`. So the handler takes `IFlush` and flushes before it reads the version;
+the dispatcher still commits once. A handler whose answer holds nothing the database writes (an id it made, the text it
+was given) needn't flush.
+
+<!-- snippet: versioned-edit-flush -->
+```csharp
+internal sealed class RenameTeamHandler(ITeams teams, IFlush flush) : IOperationHandler<RenameTeam, TeamView>
+{
+    public async Task<Result<TeamView>> HandleAsync(RenameTeam operation, OperationContext context, CancellationToken ct)
+    {
+        if (await teams.FindAsync(new TeamId(operation.Id), ct) is not { } team)
+        {
+            return Error.NotFound("team.missing", "There's no such team.");
+        }
+        team.Rename(operation.Name);
+        // The version is the database's, written by the save: flushed first, the answer carries the one this edit made, which
+        // the caller's next edit is held to. Unflushed, it would carry the version the edit started from.
+        await flush.FlushAsync(ct);
+        return new TeamView(team.Id.Value, team.Name, team.Version);
+    }
+}
+```
+<!-- end-snippet -->
+
 ## Concurrency, case by case
 
 `store.stale` is a 409 conflict, not transient: the aggregate changed under the operation, so the caller reads it again

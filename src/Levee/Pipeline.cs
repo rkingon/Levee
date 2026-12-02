@@ -300,12 +300,12 @@ public interface IOperationOutcome
 
 /// <summary>
 /// Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after
-/// them sees them. It never commits: the dispatcher commits once, and outside an operation this refuses. What an adapter
-/// calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
+/// them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the
+/// dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
-[Brief("A later query in the same operation must see its own pending writes",
-    Shape = "Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges.",
+[Brief("A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)",
+    Shape = "IFlush, taken by the handler or the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. A handler whose answer carries what the database writes (a versioned edit answering the root's new Version, which the caller's next edit is held to) flushes before it reads it: unflushed, it answers the version the edit started from, and the caller's next edit is refused store.stale. Never SaveChanges.",
     Index = "`IFlush.FlushAsync`, never `SaveChanges`",
     Doc = "LEVEE004")]
 public interface IFlush
