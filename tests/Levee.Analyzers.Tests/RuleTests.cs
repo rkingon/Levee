@@ -36,6 +36,10 @@ public sealed partial class RuleTests
         Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\n" + source,
             assembly, [Levee, Di, Configuration, .. more]);
 
+    private static Task<Probe.Output> CompileWithCollections(string role, string source, string assembly, params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing System.Collections.Generic;\nusing Levee;\n" + source,
+            assembly, [Levee, Di, Configuration, .. more]);
+
     private static string Message(Probe.Output output, string id) =>
         output.Errors.First(e => e.Id == id).GetMessage(CultureInfo.InvariantCulture);
 
@@ -767,5 +771,16 @@ public sealed partial class RuleTests
             }
             """, "Third.Adapter", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
         Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task Hosting_is_compositions()
+    {
+        var hosting = await Probe.CompileAsync(new Probe.Settings(""), "namespace Microsoft.Extensions.Hosting { public interface IHostApplicationLifetime; }",
+            "Microsoft.Extensions.Hosting.Abstractions");
+        var output = await CompileWithCollections("Application", "public static class Loop;", "App", hosting.Reference());
+
+        var hit = Assert.Single(output.Errors, e => e.Id == "LEVEE008");
+        Assert.Contains("hosting is composition's", hit.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 }

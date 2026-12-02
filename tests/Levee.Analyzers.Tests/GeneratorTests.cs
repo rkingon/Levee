@@ -54,6 +54,10 @@ public sealed partial class GeneratorTests
         Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\n" + source,
             assembly, [Levee, Di, Configuration, .. more]);
 
+    private static Task<Probe.Output> CompileWithCollections(string role, string source, string assembly, params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing System.Collections.Generic;\nusing Levee;\n" + source,
+            assembly, [Levee, Di, Configuration, .. more]);
+
     [Fact]
     public async Task A_host_catalogs_operations_and_handlers_from_the_assemblies_it_references()
     {
@@ -481,5 +485,39 @@ public sealed partial class GeneratorTests
         {
             Assert.DoesNotContain(output.Compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Id is "CS1591" or "CS1573");
         }
+    }
+
+    [Fact]
+    public async Task A_result_may_be_nullable()
+    {
+        var output = await CompileWithCollections("Test", """
+            namespace App;
+            public sealed record View(string Text);
+            [Operation("views.find", "member", Platform = true)] public sealed record Find : IOperation<View?>;
+            [Operation("views.all", "member", Platform = true)] public sealed record All : IOperation<IReadOnlyList<View>?>;
+            internal sealed class FindHandler : IOperationHandler<Find, View?>
+            {
+                public Task<Result<View?>> HandleAsync(Find operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<View?>.Success(null));
+            }
+            internal sealed class AllHandler : IOperationHandler<All, IReadOnlyList<View>?>
+            {
+                public Task<Result<IReadOnlyList<View>?>> HandleAsync(All operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<IReadOnlyList<View>?>.Success(null));
+            }
+            """, "App.Tests");
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_host_that_only_calls_the_api_composes_nothing()
+    {
+        var contracts = await CompileWithCollections("Contracts", """
+            namespace App;
+            [Operation("notes.list", "member", Platform = true)] public sealed record ListNotes : IOperation<int>;
+            """, "App.Contracts");
+        var host = await CompileWithCollections("Host", "public static class Program;", "App.Web", contracts.Reference());
+
+        Assert.Empty(host.Errors);
+        Assert.DoesNotContain(host.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Composition.g.cs", StringComparison.Ordinal));
     }
 }

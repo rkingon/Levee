@@ -204,4 +204,17 @@ public sealed partial class RuleTests
 
         Assert.DoesNotContain("LEVEE016", application.Ids);
     }
+
+    [Theory]
+    [InlineData("public sealed class Live { }", true)]
+    [InlineData("public static class Wiring { public static int Count => 1; }", true)]
+    [InlineData("public static class Wiring { public static void Run() { } }", true)]
+    [InlineData("public static class Wiring { public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddApp(this Microsoft.Extensions.DependencyInjection.IServiceCollection s) => s; }", false)]
+    [InlineData("internal sealed class Live { }", false)]
+    public async Task Composition_exposes_only_registration(string declaration, bool refused)
+    {
+        var output = await CompileWithCollections("Composition", declaration, "App.Composition");
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE014"));
+    }
 }

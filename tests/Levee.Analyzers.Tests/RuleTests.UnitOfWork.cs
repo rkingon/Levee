@@ -435,4 +435,15 @@ public sealed partial class RuleTests
         Assert.Equal(refused ? ["LEVEE022"] : [], output.Ids.Distinct());
         Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Oxbow's channels", StringComparison.Ordinal)));
     }
+
+    [Theory]
+    [InlineData("Adapter", "public sealed class Own : IUnitOfWorkFactory;")]
+    [InlineData("Host", "public static class Bridge { public static Task Commit(IUnitOfWork unit) => unit.CommitAsync(CancellationToken.None); }")]
+    [InlineData("Test", "public static class Bridge { public static Task<IUnitOfWork> Open(IUnitOfWorkFactory factory) => factory.BeginAsync(new WorkScope(null, false), CancellationToken.None); }")]
+    public async Task The_unit_of_work_is_Levees_alone(string role, string declaration)
+    {
+        var output = await CompileWithCollections(role, declaration, "App");
+
+        Assert.Contains("CS0122", output.Ids);
+    }
 }

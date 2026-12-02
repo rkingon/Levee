@@ -450,4 +450,31 @@ public sealed partial class GeneratorTests
 
         Assert.Contains(output.Errors, e => e.Id == "LEVEE115" && e.GetMessage(CultureInfo.InvariantCulture).Contains("names Free and Basic the one value", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("""[Operation("activity.watch", "member", Platform = true)]""", false)]
+    [InlineData("""[Operation("activity.watch", "member", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]""", true)]
+    public async Task A_subscription_only_reads(string attribute, bool refused)
+    {
+        var output = await CompileWithCollections("Test", $$"""
+            namespace App;
+            public sealed record Signal(string Kind);
+            {{attribute}} public sealed record Watch : ISubscription<Signal>;
+            internal sealed class WatchHandler : ISubscriptionHandler<Watch, Signal>
+            {
+                public async IAsyncEnumerable<Signal> SubscribeAsync(Watch subscription, SubscriptionContext context, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+                {
+                    await Task.Yield();
+                    yield return new Signal("turn");
+                }
+            }
+            """, "App.Tests");
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE104"));
+        if (!refused)
+        {
+            Assert.Empty(output.Errors);
+            Assert.Contains("CreateSubscription<global::App.Watch, global::App.Signal>", output.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
+        }
+    }
 }
