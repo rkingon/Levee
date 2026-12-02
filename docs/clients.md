@@ -319,10 +319,15 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   writes), and reaches outside the platform.
 - **Through the dispatcher's client path**, as the principal `Principal` resolves: authorized, scoped, audited, never an
   internal operation. A failure answers as a tool error holding the problem body HTTP sends.
+- **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
+  them, so an agent holding one narrow grant isn't handed every tool it can never call. It only hides: a hidden tool
+  called anyway is refused as before ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
+  the catalog a developer reads whole is the published `catalog.json`.
 
 ### Options
 
-- **`Include`** narrows the tools (by an operation's effects, or its `[OperationMetadata]`: `d.Get<T>()`).
+- **`Include`** narrows the tools for every caller (by an operation's effects, or its `[OperationMetadata]`:
+  `d.Get<T>()`); what each caller is shown of them is the policy's.
 - **`BoundInputs` and `Bind`**: inputs the server supplies rather than the model (a turn's id), taken out of every schema;
   anything the model sends for them, in any casing, is dropped, and `Bind` supplies each, or the call fails.
 - **`Render`**: a result as content other than its JSON, such as an image the model should see.
@@ -352,9 +357,9 @@ LEVEE104's message, not startup checks of their own.
 
 ## Your choice
 
-Which operations a client and an agent see (`Internal`, MCP's `Include`), the client's retries and window
-(`LeveeClientOptions`), the authentication on each surface, and when to strand a client: recording a breaking change is
-the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
+Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's `ListsAsync`), the
+client's retries and window (`LeveeClientOptions`), the authentication on each surface, and when to strand a client:
+recording a breaking change is the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
 
 ## Not here
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -10,7 +11,11 @@ namespace Levee.Mcp;
 /// <summary>How the catalog is projected as MCP tools.</summary>
 public sealed class LeveeMcpOptions
 {
-    /// <summary>Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless <see cref="Send"/> is set.</summary>
+    /// <summary>
+    /// Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless <see cref="Send"/>
+    /// is set. Where the access policy answers <see cref="IAccessPolicy.ListsAsync"/>, it's who a <c>tools/list</c> is for too,
+    /// asked with that request and no <see cref="RequestContext{TParams}.Params"/>.
+    /// </summary>
     public Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>? Principal { get; set; }
 
     /// <summary>Narrows the tools further, by an operation's metadata, say.</summary>
@@ -39,14 +44,15 @@ public sealed class LeveeMcpOptions
 }
 
 [Brief("Agents calling the platform's operations as tools",
-    Shape = "WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves.",
+    Shape = "WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves; tools/list shows a caller what the app's IAccessPolicy.ListsAsync lists to them, and a tool it hides, called anyway, is refused as before.",
     Index = "`.WithLeveeOperations()` on the app's MCP server builder",
     Doc = "docs/clients.md#MCP")]
 public static class LeveeMcpBuilderExtensions
 {
     /// <summary>
     /// A tool for every operation a client may call (not internal, answering once), through the dispatcher's client path:
-    /// authorized, scoped and audited like any call. A tool's name is its operation's with each dot an underscore
+    /// authorized, scoped and audited like any call; listed to each caller as the access policy lists it
+    /// (<see cref="IAccessPolicy.ListsAsync"/>). A tool's name is its operation's with each dot an underscore
     /// (<c>notes.create</c> is <c>notes_create</c>); two operations that would share one fail at startup.
     /// </summary>
     public static IMcpServerBuilder WithLeveeOperations(this IMcpServerBuilder builder,
@@ -80,9 +86,18 @@ public static class LeveeMcpBuilderExtensions
             var catalog = mcp.Catalog ?? services.GetService<OperationCatalog>()
                 ?? throw new InvalidOperationException("No catalog to project: register Levee (AddLeveeOperations), or set LeveeMcpOptions.Catalog.");
             options.ToolCollection ??= [];
-            foreach (var tool in OperationTool.For(catalog, mcp))
+            var tools = OperationTool.For(catalog, mcp);
+            foreach (var tool in tools)
             {
                 options.ToolCollection.Add(tool);
+            }
+            // The collection stays whole, the same for every session: a hidden tool is still called through the dispatcher,
+            // refused as it always was, and no session's listing changes another's or notifies it.
+            if (mcp.Send is null)
+            {
+                var named = tools.ToDictionary(t => t.ProtocolTool.Name, StringComparer.Ordinal);
+                options.Filters.Request.ListToolsFilters.Add(next => async (request, ct) =>
+                    await OperationTool.ListAsync(await next(request, ct), request, named, mcp, services, ct));
             }
         });
         return builder;
@@ -186,6 +201,59 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
         return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log);
     }
+
+    /// <summary>
+    /// <paramref name="listed"/> as the access policy lists it to the caller, when the policy answers
+    /// <see cref="IAccessPolicy.ListsAsync"/>; as it is otherwise, asking no one. Only this projection's tools are judged.
+    /// </summary>
+    internal static async ValueTask<ListToolsResult> ListAsync(ListToolsResult listed, RequestContext<ListToolsRequestParams> request,
+        IReadOnlyDictionary<string, OperationTool> tools, LeveeMcpOptions mcp, IServiceProvider root, CancellationToken ct)
+    {
+        var services = request.Services ?? root;
+        var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
+        if (ours.Count == 0 || services.GetService<Dispatcher>() is not { ListsByCaller: true } dispatcher)
+        {
+            return listed;
+        }
+        var log = services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
+        Principal? caller;
+        try
+        {
+            // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
+            caller = await mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services });
+        }
+        catch (BlankSubjectException e)
+        {
+            var answer = BlankSubjectException.Answer(out var trace);
+            if (log is not null)
+            {
+                PrincipalRefusedMessage(log, trace, e);
+            }
+            throw Refused(answer);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            if (log is not null)
+            {
+                IdentifyFailedMessage(log, RequestMethods.ToolsList, e);
+            }
+            throw Refused(Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
+        }
+        HashSet<OperationDescriptor> shown = [];
+        // Without a caller none of them is shown: each call would answer unauthenticated.
+        if (caller is not null)
+        {
+            var result = await dispatcher.ListedAsync(caller, ours, ct);
+            shown = result.IsSuccess ? [.. result.Value] : throw Refused(result.Error);
+        }
+        listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];
+        // Absent, a scope reads as public, which a shared gateway may answer to every caller.
+        listed.CacheScope = CacheScope.Private;
+        return listed;
+    }
+
+    private static McpException Refused(Error error) =>
+        new(JsonSerializer.Serialize(ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options));
 
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> RenderFailedMessage =
         Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Error, new(1, "RenderFailed"),

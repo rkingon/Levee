@@ -35,6 +35,10 @@ one is refused at start until it's marked.
   member it describes (its name camel cased, or its `[JsonPropertyName]`), describes every member of that project's
   contract written under its wire name, with no `[Description]` on each. The schemas `/ops` and MCP show read the terms
   from the assembly as the generator reads them for `catalog.json`. `Required = true` refuses a member with no term.
+- `IAccessPolicy.ListsAsync(principal, operation)`: whether a listing shows the caller an operation, asked by the
+  principal and the operation alone, since a listing has no input or scope for `AuthorizeAsync` to judge. A default
+  member answering true, so a policy that doesn't answer it lists every operation, as before. It only hides: every call
+  is still `AuthorizeAsync`'s, and an operation hidden and called anyway is refused exactly as it would be listed.
 
 ### Levee.Oxbow
 - **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
@@ -42,6 +46,20 @@ one is refused at start until it's marked.
   the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
+
+### Levee.Mcp
+- `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to them: an agent holding one narrow
+  grant was handed every public operation as a tool it could never call, spending its tool budget and context, and
+  seeing the platform's whole surface. The `Principal` delegate is asked on each listing (with no tool's parameters)
+  only where the policy answers `ListsAsync`; a caller it answers null for is shown none of the catalog's tools, and a
+  lookup or policy that fails answers an error, never every tool. The listing answers `cacheScope: private`, and the
+  server's tools stay the same for every session, so no listing is kept for, or notifies, another caller. A server with
+  no dispatcher (`Send`) lists as before.
+
+### Levee.AspNetCore
+- `GET /ops` lists what the access policy's `ListsAsync` lists to the caller, the same as MCP's `tools/list`, and answers
+  `Cache-Control: private`, keeping what the host already set against caching (`no-store`) and dropping `public` and
+  `s-maxage`. The catalog a developer reads whole is the published `catalog.json`.
 
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
@@ -112,6 +130,9 @@ one is refused at start until it's marked.
   keep the files it shipped.
 - The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
   web guide's examples.
+- The security page's [What a caller is shown](docs/security.md#what-a-caller-is-shown): a listing by the caller's
+  grants, what it hides and what it never grants; the examples' access policy answers `ListsAsync`, and the brief names
+  it as a need of its own.
 
 ### Decisions
 - Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
@@ -128,6 +149,8 @@ one is refused at start until it's marked.
 - Held: [an error code an operation stops declaring, recorded as replaced by another](docs/decisions/removed-error-code-replaced-by.md):
   the change stays breaking for every client built on the old code, and a `Projection` that keeps it maps the new one
   back in its own code.
+- Built: [MCP's tools/list shows every operation, whatever the caller's grants](docs/decisions/tools-listed-by-the-callers-grants.md):
+  the policy's `ListsAsync`, asked by principal and operation, which hides and never grants; `GET /ops` follows it.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 

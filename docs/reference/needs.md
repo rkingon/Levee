@@ -53,6 +53,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
+- [An agent's tools, or a client's list of operations, showing only what its caller may call](#an-agents-tools-or-a-clients-list-of-operations-showing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
 - [An edit two people may make at once](#an-edit-two-people-may-make-at-once) → `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
 - [An event a response raises in the browser, which an element listens for](#an-event-a-response-raises-in-the-browser-which-an-element-listens-for) → `HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
@@ -211,11 +212,15 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Agents calling the platform's operations as tools
 
-- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
+- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves; tools/list shows a caller what the app's IAccessPolicy.ListsAsync lists to them, and a tool it hides, called anyway, is refused as before. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
 
 ### An adapter's own setup (a provider's typed client, its options, a vendor's SDK)
 
 - `[AdapterSetup]`: An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand. ([LEVEE118](../rules.md#levee118-an-adapters-setup-is-its-registrations-to-call))
+
+### An agent's tools, or a client's list of operations, showing only what its caller may call
+
+- `IAccessPolicy`: ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the operation to the principal, by the same access words, with no input or scope to judge. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants, since every call is still AuthorizeAsync's, refused as before. ([Security: What a caller is shown](../security.md#what-a-caller-is-shown))
 
 ### An edit two people may make at once
 

@@ -49,5 +49,14 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
+
+    // What a caller's tools/list and GET /ops show: what some scope grants them, by the same words. It only hides; each call
+    // is still AuthorizeAsync's.
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
+        ValueTask.FromResult((operation.Access, principal) switch
+        {
+            ("member", Member) or ("platform-admin", Operator) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            _ => false,
+        });
 }
 // end-snippet
