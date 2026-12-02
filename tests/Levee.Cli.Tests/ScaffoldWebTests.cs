@@ -13,7 +13,6 @@ namespace Levee.Cli.Tests;
 /// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked, and a listener
 /// misspelling what its event carries failing the build and the publish.
 /// </summary>
-[Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldWebTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("levee-web-scaffold-").FullName;
@@ -38,16 +37,6 @@ public sealed class ScaffoldWebTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private static string RepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
-        {
-            dir = dir.Parent;
-        }
-        return dir.FullName;
-    }
-
     private static async Task Edit(string path, string from, string to)
     {
         var text = await File.ReadAllTextAsync(path, Ct);
@@ -66,10 +55,7 @@ public sealed class ScaffoldWebTests : IDisposable
     [Fact(Timeout = Timeout)]
     public async Task Webs_written_by_new_and_generate_build_clean_and_their_pages_tests_pass()
     {
-        var version = $"0.0.0-web-{Guid.NewGuid():N}";
-        var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
-        Assert.True(pack.Code == 0, pack.Output);
+        var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
 
         await Levee(_dir, "new", "Acme.Billing", "--web", "Site", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, "Acme.Billing");
