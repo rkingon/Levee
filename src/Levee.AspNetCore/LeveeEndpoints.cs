@@ -27,10 +27,10 @@ public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
     /// <c>GET {prefix}</c> lists the catalog, as the access policy lists it to the caller (<see cref="IAccessPolicy.ListsAsync"/>);
-    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write
-    /// sent again with the same <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and
-    /// kept no key, so a retry runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to
-    /// repeat, as it declares (<see cref="Idempotency.Idempotent"/>, LEVEE105).
+    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write sent again with the same
+    /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
+    /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
+    /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
     /// Internal operations are neither listed nor run.
     /// </summary>

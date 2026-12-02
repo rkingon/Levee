@@ -286,9 +286,9 @@ one as unknown would protect nothing, and would make the listing a second policy
   ([Sign-in](sign-in.md)).
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
-  same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy,
-  so the policy's own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an
-  anonymous caller each refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
+  same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
+  own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
+  refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **What's personal and what's secret:** `[Personal]` and `[Secret]`, on the contract.
 
