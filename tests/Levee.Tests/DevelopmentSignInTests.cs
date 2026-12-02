@@ -293,19 +293,19 @@ public sealed class DevelopmentSignInTests : IAsyncDisposable
     [Fact]
     public void The_token_carries_the_apps_values_in_order_and_nothing_else_reads_as_one()
     {
-        var token = DevelopmentCredential.Make([new("user", "u_7"), new("org", "acme"), new("workspace", "design")]);
+        var token = DevelopmentToken.Make([new("user", "u_7"), new("org", "acme"), new("workspace", "design")]);
 
         Assert.StartsWith("levee-dev.", token, StringComparison.Ordinal);
-        Assert.Equal([new("user", "u_7"), new("org", "acme"), new("workspace", "design")], DevelopmentCredential.Read(token));
-        Assert.Equal([new KeyValuePair<string, string>("sub", "ada")], DevelopmentCredential.Read(DevelopmentCredential.Make([new("sub", "ada")])));
-        Assert.Null(DevelopmentCredential.Read("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.sig"));
-        Assert.Null(DevelopmentCredential.Read("levee-dev.not base64"));
-        Assert.Null(DevelopmentCredential.Read(Dev("{}")));
-        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":"ada","admin":true}""")));
-        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":"ada","sub":"bob"}""")));
-        Assert.Null(DevelopmentCredential.Read(Dev("""{"sub":" "}""")));
-        Assert.Null(DevelopmentCredential.Read(Dev("""["ada"]""")));
-        Assert.Throws<ArgumentException>(() => DevelopmentCredential.Make([]));
+        Assert.Equal([new("user", "u_7"), new("org", "acme"), new("workspace", "design")], DevelopmentToken.Read(token));
+        Assert.Equal([new KeyValuePair<string, string>("sub", "ada")], DevelopmentToken.Read(DevelopmentToken.Make([new("sub", "ada")])));
+        Assert.Null(DevelopmentToken.Read("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.sig"));
+        Assert.Null(DevelopmentToken.Read("levee-dev.not base64"));
+        Assert.Null(DevelopmentToken.Read(Dev("{}")));
+        Assert.Null(DevelopmentToken.Read(Dev("""{"sub":"ada","admin":true}""")));
+        Assert.Null(DevelopmentToken.Read(Dev("""{"sub":"ada","sub":"bob"}""")));
+        Assert.Null(DevelopmentToken.Read(Dev("""{"sub":" "}""")));
+        Assert.Null(DevelopmentToken.Read(Dev("""["ada"]""")));
+        Assert.Throws<ArgumentException>(() => DevelopmentToken.Make([]));
 
         static string Dev(string json) => "levee-dev." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }

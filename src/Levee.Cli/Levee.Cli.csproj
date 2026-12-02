@@ -28,6 +28,7 @@
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
     <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
+    <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
     <!-- A need whose shape is a workflow is briefed on the command that runs it, as a type's is on the type. -->
     <Compile Include="../Levee/Brief.cs" Link="BriefAttribute.cs" />
     <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->

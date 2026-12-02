@@ -1119,6 +1119,23 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```
 <!-- end-snippet -->
 
+- **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
+  `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
+  the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
+  sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
+
+<!-- snippet: development-token -->
+```csharp
+using var http = host.GetTestClient();
+// Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
+http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")));
+```
+<!-- end-snippet -->
+
+```shell
+curl -H "Authorization: Bearer $(dotnet levee token sub=ada tenant=acme)" http://localhost:5100/ops/health.ping
+```
+
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.
 

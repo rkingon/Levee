@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Testing.LeveeDevelopmentToken
+static Levee.Testing.LeveeDevelopmentToken.For(params (string! Claim, string! Value)[]! claims) -> string!

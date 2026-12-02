@@ -93,7 +93,7 @@ public static class LeveeDevelopmentSignIn
             }
             var user = new ClaimsPrincipal(new ClaimsIdentity(given.Select(v => new Claim(v.Key, v.Value)), Scheme, given[0].Key, "role"));
             var properties = new AuthenticationProperties();
-            properties.StoreTokens([new AuthenticationToken { Name = AccessToken, Value = DevelopmentCredential.Make(given) }]);
+            properties.StoreTokens([new AuthenticationToken { Name = AccessToken, Value = DevelopmentToken.Make(given) }]);
             await http.SignInAsync(Scheme, user, properties);
             return Results.LocalRedirect(Local(returnUrl));
         });

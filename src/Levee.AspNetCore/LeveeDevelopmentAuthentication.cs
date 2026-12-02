@@ -37,11 +37,11 @@ public static class LeveeDevelopmentAuthentication
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var authorization = Request.Headers.Authorization.ToString();
-            if (!authorization.StartsWith("Bearer " + DevelopmentCredential.Prefix, StringComparison.Ordinal))
+            if (!authorization.StartsWith("Bearer " + DevelopmentToken.Prefix, StringComparison.Ordinal))
             {
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
-            if (DevelopmentCredential.Read(authorization["Bearer ".Length..]) is not { } values)
+            if (DevelopmentToken.Read(authorization["Bearer ".Length..]) is not { } values)
             {
                 return Task.FromResult(AuthenticateResult.Fail("The Development token isn't one a web's Development sign-in makes."));
             }

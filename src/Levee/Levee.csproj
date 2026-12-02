@@ -47,5 +47,6 @@
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/Uncacheable.cs" Link="Uncacheable.cs" />
+    <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
   </ItemGroup>
 </Project>
