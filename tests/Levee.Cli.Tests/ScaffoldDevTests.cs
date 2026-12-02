@@ -10,7 +10,6 @@ namespace Levee.Cli.Tests;
 /// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, on Levee's packages
 /// packed from this build. Skipped without Docker.
 /// </summary>
-[Collection(ScaffoldBuilds.Name)]
 public sealed partial class ScaffoldDevTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("levee-dev-scaffold-").FullName;
@@ -18,13 +17,22 @@ public sealed partial class ScaffoldDevTests : IDisposable
     // Its own app name, so its container and volume are no other run's.
     private readonly string _name = $"Acme.Dev{Guid.NewGuid().ToString("N")[..8]}";
 
-#if DEBUG
-    private const string Configuration = "Debug";
-#else
-    private const string Configuration = "Release";
-#endif
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// Every restore of the app, the watches' included, into the run's own folder, everything else from the machine's. A
+    /// property, not nuget.config's globalPackagesFolder: dev runs in this process, so its builds inherit any NUGET_PACKAGES,
+    /// which outranks the config and would put Levee's packages, at the version every scaffold test shares, in the machine's.
+    /// </summary>
+    private async Task RestoreApart(string app)
+    {
+        await Edit(Path.Combine(app, "Directory.Build.props"), "<TargetFramework>", $"<RestorePackagesPath>{Path.Combine(_dir, "restored")}</RestorePackagesPath>\n    <TargetFramework>");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+    }
 
     internal const int Timeout = 35 * 60_000;
 
@@ -50,16 +58,6 @@ public sealed partial class ScaffoldDevTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private static string RepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(dir!.FullName, "Levee.slnx")))
-        {
-            dir = dir.Parent;
-        }
-        return dir.FullName;
-    }
-
     private static async Task Edit(string path, string from, string to)
     {
         var text = await File.ReadAllTextAsync(path, Ct);
@@ -80,22 +78,13 @@ public sealed partial class ScaffoldDevTests : IDisposable
         {
             Assert.Skip($"dev provisions the app's database in Docker: {why}.");
         }
-        var version = $"0.0.0-dev-{Guid.NewGuid():N}";
-        var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("pack"), Ct);
-        Assert.True(pack.Code == 0, pack.Output);
+        var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
 
         await Levee(_dir, "new", _name, "--web", "Portal", "--web", "Admin", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
-        // Every restore of the app, the watches' included, into the run's own folder, everything else from the machine's.
-        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
-            <config><add key="globalPackagesFolder" value="{Path.Combine(_dir, "restored")}" /></config>
-              <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
-              <packageSources>
-            """);
+        await RestoreApart(app);
         // A member's operation, scoped to their tenant, answering from its transaction on the database.
         await File.WriteAllTextAsync(Path.Combine(app, "src", $"{_name}.Contracts", "Health", "Greeting.cs"),
             $"namespace {_name}.Contracts.Health;\n\npublic sealed record Greeting(string Text, DateTimeOffset At);\n", Ct);

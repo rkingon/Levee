@@ -39,6 +39,10 @@ one is refused at start until it's marked.
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
 
+### Levee.Cli
+- The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
+  side. Each packed the whole solution, one after another, which with their builds was most of the suite's time.
+
 ### Levee.Web
 - A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
   Web project's ASP.NET Core spans no longer export the client's address, its user agent or a query.
