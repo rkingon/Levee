@@ -972,7 +972,7 @@ public sealed class CodeRules : DiagnosticAnalyzer
         if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateSubscription")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name == "AddLeveePart")
             || generatedRegistration
-            || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Bind"))
+            || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Offers" or "Offer" or "Bind"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.CatalogByHand, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;

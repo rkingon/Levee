@@ -1,1 +1,5 @@
 #nullable enable
+Levee.PortAttribute.OfferedBy.get -> string?
+Levee.PortAttribute.OfferedBy.set -> void
+static Levee.PortSelection.Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!
+static Levee.PortSelection.Offers(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool

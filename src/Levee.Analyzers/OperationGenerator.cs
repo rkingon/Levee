@@ -465,9 +465,15 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         foreach (var (port, names, singleton) in routed)
         {
             var type = port.ToDisplayString(Global);
+            var all = $"new[] {{ {string.Join(", ", names.Select(Literal))} }}";
+            // Those the deployment offers, where the set says which setting lists them: the others aren't registered.
+            var offered = Known.OfferedBy(port) is { Length: > 0 } offeredBy
+                ? $"global::Levee.PortSelection.Offer<{type}>(services, configuration, {Literal(offeredBy)}, {Literal(port.ToDisplayString())}, {all})"
+                : all;
             // As long-lived as its adapters allow: a singleton router may take a set of singletons.
-            source.AppendLine($"            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.Add{(singleton ? "Singleton" : "Scoped")}<global::Levee.IAdapters<{type}>>(services, "
-                + $"provider => new global::Levee.Adapters<{type}>(provider, new[] {{ {string.Join(", ", names.Select(Literal))} }}));");
+            source.AppendLine("            {").AppendLine($"                var offered = {offered};")
+                .AppendLine($"                global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.Add{(singleton ? "Singleton" : "Scoped")}<global::Levee.IAdapters<{type}>>(services, "
+                + $"provider => new global::Levee.Adapters<{type}>(provider, offered));").AppendLine("            }");
         }
         source.AppendLine("            return services;").AppendLine("        }").AppendLine("    }").AppendLine("}");
         context.AddSource("Levee.Composition.g.cs", source.ToString());
@@ -475,7 +481,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
     /// <summary>Whether the port's setting chose the adapter, as the registration asks it; null for an adapter no setting chooses.</summary>
     private static string? Chosen(AdapterModel a) =>
-        a.Name is not null && !Known.IsMany(a.Port) && Known.SelectedBy(a.Port) is { Length: > 0 } setting
+        a.Name is not null && Known.IsMany(a.Port)
+            ? Known.OfferedBy(a.Port) is { Length: > 0 } offeredBy ? $"global::Levee.PortSelection.Offers(configuration, {Literal(offeredBy)}, {Literal(a.Name)})" : null
+        : a.Name is not null && Known.SelectedBy(a.Port) is { Length: > 0 } setting
             ? Known.DefaultAdapter(a.Port) is { } fallback
                 ? $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)}, {Literal(fallback)})"
                 : $"global::Levee.PortSelection.Wants(configuration, {Literal(setting)}, {Literal(a.Name)})"
@@ -805,7 +813,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             if (Known.IsMany(port))
             {
                 var named = mine.Where(a => a.Name is not null).ToList();
-                problem = setting is not null ? "a set (Many) is served by every adapter, so no setting chooses one. Fix: remove SelectedBy, or drop Many if one adapter serves at a time"
+                problem = setting is not null ? "a set (Many) is served by every adapter, so no setting chooses one. Fix: remove SelectedBy, or drop Many if one adapter serves at a time; a deployment that offers only some lists them in OfferedBy's setting"
+                    : Known.OfferedBy(port) is { } offeredBy && (string.IsNullOrWhiteSpace(offeredBy) || named.Count == 0)
+                        ? string.IsNullOrWhiteSpace(offeredBy) ? $"OfferedBy is empty. Fix: name the configuration key that lists the adapters a deployment offers, like Offered:{Short(port)}"
+                        : $"OfferedBy lists the adapters a deployment offers by name, and its adapters have none. Fix: name each [Adapter(\"<your-adapter>\")], or remove OfferedBy"
                     : Known.DefaultAdapter(port) is { } fallback ? $"a set (Many) is served by every adapter, so there's no one adapter for Default '{fallback}' to stand in for. Fix: remove Default, or drop Many and add SelectedBy if one adapter serves at a time"
                     : named.Count > 0 && named.Count < mine.Count ? "a routed set names every adapter, or none. Fix: name each [Adapter(\"<your-adapter>\")], or none of them"
                     : named.GroupBy(a => a.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice ? $"two adapters are named '{twice.Key}'. Fix: give each a distinct name"
@@ -830,7 +841,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 }
                 continue;
             }
-            if (setting is null && Known.DefaultAdapter(port) is not null)
+            if (Known.OfferedBy(port) is not null)
+            {
+                problem = $"OfferedBy lists which adapters of a set a deployment offers, and it isn't a set. Fix: remove OfferedBy; SelectedBy = \"Providers:{Short(port)}\" chooses its one adapter, or declare [Port(Many = true, OfferedBy = ...)] if all may serve at once";
+            }
+            else if (setting is null && Known.DefaultAdapter(port) is not null)
             {
                 problem = $"it has a Default but no SelectedBy, so there's no setting for it to stand in for. Fix: add [Port(SelectedBy = \"Providers:{Short(port)}\")], or drop Default";
             }
