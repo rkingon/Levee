@@ -4,6 +4,7 @@
 
 ### Repository
 - `src/Levee.Cli` in folders by command: `Catalog/`, `Dev/`, `Generate/`, `New/`.
+- `Brief.cs` and `PackageManager.cs`, each compiled into more than one package, live in `src/Shared/` with the rest.
 
 ## 0.0.1-alpha.6.2 (2026-12-02)
 

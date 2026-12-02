@@ -1,6 +1,6 @@
 // A web's packages as the app installs them, for Levee.Web's publish target, which has no walk up a directory tree of its
 // own: the manager its lockfile names and where it installs, and Vite's script once it has. The host's PackageManager
-// (src/Levee.Web/Vite/PackageManager.cs) answers the same, held to it by PackageManagerTests.
+// (src/Shared/PackageManager.cs) answers the same, held to it by PackageManagerTests.
 //   node packages.js manager <ui>   prints name|root|lockfile|locked
 //   node packages.js vite <ui>      prints vite.js's path, or exits 1
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
