@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <Description>$(LeveeTagline) A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite.</Description>
     <!-- ui/ is the runtime and Vite plugin a web copies in (ui/.levee), packed as files, never compiled here. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>

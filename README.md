@@ -88,8 +88,9 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 
 ## Read more
 
-The docs are at <https://rkingon.github.io/Levee/>, and each release's at `https://rkingon.github.io/Levee/v/<version>/`;
-an agent reads all of them in one fetch, as markdown, from [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
+The docs are at <https://rkingon.github.io/Levee/>, and each release's at `https://rkingon.github.io/Levee/v/<version>/`.
+An agent reads them from the tool, as markdown, at the version the app pins: `dotnet levee brief` first, then
+`dotnet levee docs <page>#<heading>` for the section a need names.
 
 - [Quickstart](docs/quickstart.md) and [the shape of an app](docs/shape.md)
 - [The rules](docs/rules.md), each with why, the shape it refuses and the one to write

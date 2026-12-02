@@ -19,9 +19,9 @@ export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const lf = (text) => text.replace(/\r\n/g, '\n');
 export const read = (relative) => lf(fs.readFileSync(path.join(root, relative), 'utf8'));
 
-// The site's pages, sections and old URLs, in the order the sidebar and the llms files list them: docs/sidebar.json, which
+// The site's pages, sections and old URLs, in the order the sidebar and llms.txt list them: docs/sidebar.json, which
 // the C# tests read too, so a page a brief or a link names is one the site serves.
-// Imported rather than read, so the bundled llms pages carry it.
+// Imported rather than read, so the bundled llms.txt page carries it.
 export const manifest = () => sidebarJson;
 
 // The files the docs are read from: this checkout, or a release's tag (scripts/moved.mjs reads each tag's as it published).

@@ -38,6 +38,22 @@ one is refused at start until it's marked.
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
 
+### Levee.Cli
+- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
+  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
+  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
+- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
+  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
+  `dotnet levee docs <page>#<heading>` rather than a page of the site
+  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
+
+### Docs
+- `llms-full.txt` and `llms-small.txt` are gone: at about 400,000 and 150,000 tokens, neither fit in an agent's context.
+  An agent reads the brief, then `dotnet levee docs`; `llms.txt` still indexes every page. A release's archived docs
+  keep the files it shipped.
+- The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
+  web guide's examples.
+
 ### Levee.Web
 - A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
   Web project's ASP.NET Core spans no longer export the client's address, its user agent or a query.

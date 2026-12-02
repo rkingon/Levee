@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { base, description, mapProse, origin, root, versions } from './source.mjs';
+import { description, origin, root, versions } from './source.mjs';
 import { sidebar } from './sidebar.mjs';
 
 const describe = (...args) => {
@@ -46,16 +46,12 @@ export const versioned = (markdown, as = tool()) => markdown.replaceAll('levee.c
 const byOrder = (a, b) =>
 	(a.data.sidebar?.order ?? Infinity) - (b.data.sidebar?.order ?? Infinity) || a.id.localeCompare(b.id);
 
-// A reader of one file has no page to resolve a relative link against.
-const absolute = (markdown, url) =>
-	mapProse(markdown, (line) => line.replaceAll(`](${base}`, `](${origin}`).replaceAll('](#', `](${url}#`));
-
-/** The sidebar's groups as the llms files list them: a group inside a section (the rules) is a group of its own, in place. */
+/** The sidebar's groups as llms.txt lists them: a group inside a section (the rules) is a group of its own, in place. */
 export function groups(entries) {
 	const byId = new Map(entries.map((entry) => [entry.id, entry]));
 	const page = (entry) => {
 		const url = `${origin}${entry.id}/`;
-		return { title: entry.data.title, description: entry.data.description, url, markdown: absolute(entry.body.trim(), url) };
+		return { title: entry.data.title, description: entry.data.description, url };
 	};
 	const named = (id) => {
 		const entry = byId.get(id);
@@ -77,9 +73,6 @@ export function groups(entries) {
 	});
 }
 
-/** What llms-small.txt leaves out: the reference pages and the decisions, keeping the rules. */
-export const smallWithout = ['Reference', 'Decisions'];
-
 const releases = `Each release's are at \`${versions}<version>/\`, built from its tag.`;
 
 const header = (title) =>
@@ -94,19 +87,12 @@ const header = (title) =>
 export function index(entries) {
 	const segments = [
 		header('Levee'),
-		`Every page below as one markdown file: [llms-full.txt](${origin}llms-full.txt). Without the reference pages and the decisions, the rules kept: [llms-small.txt](${origin}llms-small.txt).`,
-		// The brief is the pinned tool's, so it's pointed at here rather than copied from whatever main says.
-		'Inside an app, `dotnet levee brief` prints what to read before designing anything: each need an app meets, the shape the app\'s own version of Levee has for it and its page, then every rule\'s fix.',
+		// The brief and the pages are the pinned tool's, so they're pointed at here rather than copied from whatever main says.
+		'Inside an app, `dotnet levee brief` prints what to read before designing anything: each need an app meets and the shape the app\'s own version of Levee has for it, how every app holds together, then every rule\'s fix. `dotnet levee docs <page>#<heading>` prints the section a need names, as markdown, and `dotnet levee docs` lists every page.',
 	];
 	for (const { label, pages } of groups(entries)) {
 		const lines = pages.map(({ title, url, description }) => `- [${title}](${url})` + (description ? `: ${description}` : ''));
 		segments.push(`## ${label}\n\n${lines.join('\n')}`);
 	}
 	return segments.join('\n\n') + '\n';
-}
-
-export function full(entries, { without = [] } = {}) {
-	const pages = groups(entries).filter(({ label }) => !without.includes(label)).flatMap(({ pages }) => pages);
-	const title = without.length ? `Levee documentation, without ${without.join(', ')}` : 'Levee documentation';
-	return [header(title), ...pages.map(({ title, url, markdown }) => `# ${title}\n\nURL: ${url}\n\n${markdown}`)].join('\n\n') + '\n';
 }

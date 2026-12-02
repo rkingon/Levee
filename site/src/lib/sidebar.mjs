@@ -1,4 +1,4 @@
-// The sidebar is docs/sidebar.json's, and llms.txt and llms-full.txt follow it, so all three read it from here. The rules
+// The sidebar is docs/sidebar.json's, and llms.txt follows it, so both read it from here. The rules
 // are a group of their own inside Reference, one page each.
 import { manifest } from './source.mjs';
 

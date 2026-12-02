@@ -42,7 +42,7 @@ export default defineConfig({
 	},
 	integrations: [
 		leveeDocs(),
-		// Before Starlight, so a ```mermaid block is a diagram rather than code; llms-full.txt keeps it as text.
+		// Before Starlight, so a ```mermaid block is a diagram rather than code.
 		mermaid({ autoTheme: true }),
 		starlight({
 			title: 'Levee',

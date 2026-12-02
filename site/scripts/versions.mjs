@@ -1,5 +1,5 @@
 // What the deploy publishes: the latest release's docs at the root, and every release's at /v/<version>/, each built from
-// its own tag by that tag's own site, so a version's pages and llms files are the ones it shipped and the pinned tool's
+// its own tag by that tag's own site, so a version's pages and llms.txt are the ones it shipped and the pinned tool's
 // links find them. A release is a tag Publish succeeded on (releases.mjs). `npm run build` checks the checkout; this
 // builds the tags.
 import { execFileSync } from 'node:child_process';

@@ -19,6 +19,14 @@ dotnet levee brief
 
 What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.
 
+## docs
+
+```sh
+dotnet levee docs [PAGE[#HEADING]]...
+```
+
+Every guide and reference page, as markdown, from the tool itself: with no page, each page and its sections; a page whole, or one section and what's under it, by its heading or anchor, read as a link in a page names it (jobs.md#steps). The API page (docs api) is every public signature.
+
 ## new
 
 ```sh

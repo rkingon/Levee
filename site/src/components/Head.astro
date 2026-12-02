@@ -9,7 +9,7 @@ const fragments = stayed(Astro.url.pathname.slice(base.length).replace(/\/$/, ''
 ---
 
 <Head />
-<link rel="alternate" type="text/markdown" title="Levee documentation as markdown" href={origin + 'llms-full.txt'} />
+<link rel="alternate" type="text/markdown" title="Levee documentation, indexed for agents" href={origin + 'llms.txt'} />
 <Font cssVariable="--display" preload />
 <Font cssVariable="--sl-font" preload />
 {fragments && (
