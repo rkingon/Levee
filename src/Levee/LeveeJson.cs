@@ -368,7 +368,7 @@ public static class LeveeJson
                                     ? WireSchema(memberType, skipped, memberType != member.PropertyType || member.IsGetNullable)
                                     : null) is JsonObject filled)
                         {
-                            if (Described(member.AttributeProvider) is { } describedBy)
+                            if (Described(member) is { } describedBy)
                             {
                                 filled["description"] = describedBy;
                             }
@@ -380,7 +380,7 @@ public static class LeveeJson
                         }
                     }
                 }
-                if (node is JsonObject described && Described(context.PropertyInfo?.AttributeProvider ?? (context.PropertyInfo is null ? context.TypeInfo.Type : null)) is { } description)
+                if (node is JsonObject described && (context.PropertyInfo is { } property ? Described(property) : Described(context.TypeInfo.Type)) is { } description)
                 {
                     described["description"] = description;
                 }
@@ -393,6 +393,23 @@ public static class LeveeJson
         };
         return (options ?? Options).GetJsonSchemaAsNode(type, exporter);
     }
+
+    /// <summary>A member's own <c>[Description]</c>, or else its wire name's term in its record's assembly's <see cref="VocabularyAttribute"/>.</summary>
+    private static string? Described(JsonPropertyInfo member) =>
+        Described(member.AttributeProvider) ?? (Terms(member.DeclaringType.Assembly) is { } terms && terms.TryGetValue(member.Name, out var term) ? term : null);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.Assembly, Dictionary<string, string>?> Vocabulary = new();
+
+    /// <summary>
+    /// The terms an assembly's vocabulary declares, each named as a member is on the wire, or null when it declares none or
+    /// names another assembly's (LEVEE122), whose build may not be the one the catalog was written from.
+    /// </summary>
+    private static Dictionary<string, string>? Terms(System.Reflection.Assembly assembly) => Vocabulary.GetOrAdd(assembly, a =>
+        a.GetCustomAttributes(typeof(VocabularyAttribute), inherit: false) is [VocabularyAttribute { Terms: { } terms }] && terms.Assembly == a
+            ? Vocabularies.Terms(terms.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
+                .Select(f => (f.GetCustomAttributes(typeof(JsonPropertyNameAttribute), inherit: false) is [JsonPropertyNameAttribute named] ? (string?)named.Name : JsonNamingPolicy.CamelCase.ConvertName(f.Name),
+                    f.IsLiteral ? f.GetRawConstantValue() as string : null)))
+            : null);
 
     /// <summary>A member's or a type's own <c>[Description]</c>: an empty one says nothing.</summary>
     private static string? Described(System.Reflection.ICustomAttributeProvider? provider) =>

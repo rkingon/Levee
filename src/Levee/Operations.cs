@@ -231,6 +231,26 @@ public sealed class RetiredAttribute(string name) : Attribute
 }
 
 /// <summary>
+/// The terms that describe this assembly's contract members, by wire name: a static class of <c>const string</c>s, each
+/// named as a member is (its name camel cased, or its <c>[JsonPropertyName]</c>) and saying what every member written under
+/// that name is. A member with no <c>[Description]</c> of its own is described by its term in <c>catalog.json</c> and in
+/// every schema; one whose own says otherwise is refused (LEVEE122), so a wire name means one thing across the contract.
+/// </summary>
+/// <param name="terms">The static class of terms: <c>typeof(Terms)</c>.</param>
+[AttributeUsage(AttributeTargets.Assembly)]
+[Brief("Field descriptions kept in one vocabulary, not repeated on each member",
+    Shape = "[assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes and saying what it is (public const string LastName = \"Surname as on record.\"): every member written as lastName is described by it in catalog.json and every schema, with no [Description] of its own. Required = true refuses a member with no term.",
+    Index = "`[assembly: Vocabulary(typeof(Terms))]` in Contracts",
+    Doc = "docs/clients.md#Field descriptions")]
+public sealed class VocabularyAttribute(Type terms) : Attribute
+{
+    public Type Terms { get; } = terms;
+
+    /// <summary>Every contract member's wire name is a term: one with none is refused (LEVEE122), so the vocabulary stays closed.</summary>
+    public bool Required { get; set; }
+}
+
+/// <summary>
 /// Personal data (a name, an address, an email): the handler and the result see it, but the audit and
 /// <see cref="IOperationOutcome"/> keep <c>[personal]</c> in its place, since an append-only record can never forget it.
 /// Property-only, like <see cref="SecretAttribute"/>: <c>[property: Personal]</c> on a positional record.
