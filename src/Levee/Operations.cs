@@ -237,7 +237,7 @@ public sealed class RetiredAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("Data about a person (a name, a phone number, an email)",
-    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit and outcomes.",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit, outcomes and product events. A keyed write's answer is kept as answered for the key's lifetime (24 hours, until the owner's SweepExpiredKeys), so a retry gets it back: a write whose answer needn't carry a personal value answers its id, and the caller reads the rest.",
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;
