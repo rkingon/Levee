@@ -543,28 +543,30 @@ interceptor registered after Levee's; and a retrying execution strategy (`Enable
 transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
 retries.
 
-One other context runs: a separate bounded context's, for a library's own store that isn't the product's data
-(identity: OpenIddict's applications and tokens), used by the library outside every operation. It's marked with the
-library it serves and maps that library's entities alone:
+One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data
+(identity: OpenIddict's applications and tokens, ASP.NET Core Identity's users), used by the library outside every
+operation. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
+contexts ([Sign-in](sign-in.md#the-provider) has Identity's):
 
 <!-- snippet: separate-context -->
 ```csharp
 [SeparateContext("OpenIddict")]
 public sealed class IdentityDb(DbContextOptions<IdentityDb> options) : DbContext(options)
 {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.HasDefaultSchema("identity");
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.HasDefaultSchema("identity").UseOpenIddict();
 }
 ```
 <!-- end-snippet -->
 
-It's registered one way, connecting as a role of its own, its data source registered once:
+Each is registered one way, connecting as a role of its own, its data source registered once:
 
 <!-- snippet: separate-context-registration -->
 ```csharp
 public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
     services
-        .AddKeyedSingleton(nameof(IdentityDb), (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
-        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>(nameof(IdentityDb))));
+        .AddKeyedSingleton("identity", (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
+        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")))
+        .AddLeveeSeparateContext<UsersDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")));
 ```
 <!-- end-snippet -->
 
