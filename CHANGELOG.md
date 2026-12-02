@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.6.2 (unreleased)
+## 0.0.1-alpha.6.2 (2026-12-02)
 
 What a trial's two apps, built on alpha.6.1 from its packages and its site, had to find out the hard way: sealed jobs'
 unique key, a test's failure behind `internal`, a web's request spans, production sign-in, the development token, a

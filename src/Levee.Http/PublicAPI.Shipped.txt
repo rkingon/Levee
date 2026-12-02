@@ -35,6 +35,7 @@ Levee.Http.ProviderClient<TClient>
 Levee.Http.ProviderClient<TClient>.SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
 Levee.Http.ProviderClient<TClient>.SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
 Levee.Http.ProviderCredential
+Levee.Http.ProviderCredentialExchange
 Levee.Http.ProviderOptions
 Levee.Http.ProviderOptions.AttemptTimeout.get -> System.TimeSpan
 Levee.Http.ProviderOptions.AttemptTimeout.set -> void
@@ -46,18 +47,21 @@ Levee.Http.ProviderOptions.RetryDelay.set -> void
 Levee.Http.ProviderOptions.TotalTimeout.get -> System.TimeSpan
 Levee.Http.ProviderOptions.TotalTimeout.set -> void
 Levee.Http.ProviderReply
+Levee.Http.ProviderReply.CredentialRefused(string? why = null) -> Levee.Error!
 Levee.Http.ProviderReply.Header(string! name) -> string?
 Levee.Http.ProviderReply.Read<T>() -> Levee.Result<T>
 Levee.Http.ProviderReply.Status.get -> System.Net.HttpStatusCode
 Levee.Http.ProviderReply.Unexpected(string? why = null) -> Levee.Error!
 Levee.Http.ProviderRequest
 Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!
+Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderRequest.WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderRequest.WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderRequest.WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!
 Levee.Http.TokenEndpointAuthentication
 Levee.Http.TokenEndpointAuthentication.Basic = 0 -> Levee.Http.TokenEndpointAuthentication
 Levee.Http.TokenEndpointAuthentication.Body = 1 -> Levee.Http.TokenEndpointAuthentication
+const Levee.Http.ProviderCredential.InPath = "{credential}" -> string!
 override Levee.Http.ClientCredentials.ToString() -> string!
 override Levee.Http.ProviderCredential.ToString() -> string!
 static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
@@ -65,6 +69,7 @@ static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<TCli
 static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 static Levee.Http.ProviderCredential.Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!
 static Levee.Http.ProviderCredential.Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Path(string! connection, string! value) -> Levee.Http.ProviderCredential!
 static Levee.Http.ProviderCredential.Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!
 static Levee.Http.ProviderRequest.Delete(string! path) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Get(string! path) -> Levee.Http.ProviderRequest!
@@ -73,3 +78,4 @@ static Levee.Http.ProviderRequest.Post(string! path) -> Levee.Http.ProviderReque
 static Levee.Http.ProviderRequest.Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!
+virtual Levee.Http.ProviderCredentialExchange.Invoke(Levee.Http.ProviderCredential? refused, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderCredential!>>!

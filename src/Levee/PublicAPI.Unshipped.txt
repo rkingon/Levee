@@ -1,14 +1,1 @@
 #nullable enable
-Levee.IAccessPolicy.ListsAsync(Levee.Principal! principal, Levee.OperationDescriptor! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
-Levee.PortAttribute.OfferedBy.get -> string?
-Levee.PortAttribute.OfferedBy.set -> void
-static Levee.PortSelection.Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!
-static Levee.PortSelection.Offers(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool
-const Levee.LeveeErrors.ProviderCredentialRefused = "provider.credential_refused" -> string!
-Levee.BilledSend.RetryOf.get -> System.Guid?
-Levee.BilledSend.RetryOf.init -> void
-Levee.VocabularyAttribute
-Levee.VocabularyAttribute.Required.get -> bool
-Levee.VocabularyAttribute.Required.set -> void
-Levee.VocabularyAttribute.Terms.get -> System.Type!
-Levee.VocabularyAttribute.VocabularyAttribute(System.Type! terms) -> void

@@ -69,6 +69,8 @@ Levee.BilledSend.Outcome.get -> Levee.BilledOutcome
 Levee.BilledSend.Outcome.init -> void
 Levee.BilledSend.Provider.get -> string!
 Levee.BilledSend.Provider.init -> void
+Levee.BilledSend.RetryOf.get -> System.Guid?
+Levee.BilledSend.RetryOf.init -> void
 Levee.BilledSend.Status.get -> int?
 Levee.BilledSend.Status.init -> void
 Levee.BilledSend.Subject.get -> string!
@@ -156,6 +158,7 @@ Levee.EventsFrom.Beginning = 0 -> Levee.EventsFrom
 Levee.EventsFrom.Now = 1 -> Levee.EventsFrom
 Levee.IAccessPolicy
 Levee.IAccessPolicy.AuthorizeAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Error?>
+Levee.IAccessPolicy.ListsAsync(Levee.Principal! principal, Levee.OperationDescriptor! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
 Levee.IAdapters<TPort>
 Levee.IAdapters<TPort>.Get(string! name) -> TPort!
 Levee.IAdapters<TPort>.Names.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
@@ -370,6 +373,8 @@ Levee.PortAttribute.Default.get -> string?
 Levee.PortAttribute.Default.set -> void
 Levee.PortAttribute.Many.get -> bool
 Levee.PortAttribute.Many.set -> void
+Levee.PortAttribute.OfferedBy.get -> string?
+Levee.PortAttribute.OfferedBy.set -> void
 Levee.PortAttribute.PortAttribute() -> void
 Levee.PortAttribute.SelectedBy.get -> string?
 Levee.PortAttribute.SelectedBy.set -> void
@@ -541,6 +546,11 @@ Levee.ValueObjectAttribute.Pattern.get -> string?
 Levee.ValueObjectAttribute.Pattern.set -> void
 Levee.ValueObjectAttribute.ValueObjectAttribute(System.Type! wire) -> void
 Levee.ValueObjectAttribute.Wire.get -> System.Type!
+Levee.VocabularyAttribute
+Levee.VocabularyAttribute.Required.get -> bool
+Levee.VocabularyAttribute.Required.set -> void
+Levee.VocabularyAttribute.Terms.get -> System.Type!
+Levee.VocabularyAttribute.VocabularyAttribute(System.Type! terms) -> void
 Levee.WorkScope
 Levee.WorkScope.<Clone>$() -> Levee.WorkScope!
 Levee.WorkScope.Deconstruct(out string? Key, out bool ReadOnly) -> void
@@ -568,6 +578,7 @@ const Levee.LeveeErrors.InvalidIdempotencyKey = "idempotency.invalid_key" -> str
 const Levee.LeveeErrors.InvalidInput = "input.invalid" -> string!
 const Levee.LeveeErrors.InvalidValue = "store.invalid_value" -> string!
 const Levee.LeveeErrors.NotImplemented = "not_implemented" -> string!
+const Levee.LeveeErrors.ProviderCredentialRefused = "provider.credential_refused" -> string!
 const Levee.LeveeErrors.ProviderRateLimited = "provider.rate_limited" -> string!
 const Levee.LeveeErrors.ProviderUnavailable = "provider.unavailable" -> string!
 const Levee.LeveeErrors.ProviderUnexpectedResponse = "provider.unexpected_response" -> string!
@@ -686,6 +697,8 @@ static Levee.OperationDescriptor.CreateSubscription<TSubscription, TItem>(string
 static Levee.OperationOutcome.operator !=(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
 static Levee.OperationOutcome.operator ==(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
 static Levee.PortSelection.Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyDictionary<string!, Levee.AdapterLifetime>! adapters, string? fallback) -> void
+static Levee.PortSelection.Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!
+static Levee.PortSelection.Offers(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool
 static Levee.PortSelection.Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool
 static Levee.PortSelection.Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool
 static Levee.Principal.operator !=(Levee.Principal? left, Levee.Principal? right) -> bool
