@@ -20,7 +20,8 @@ forwarding no connection, so an instance of alpha.6 still running records throug
 
 Held: a key the vendor takes in its URL's path. The path is the action's own text, so the key is in every URL anything
 records (.NET's own HTTP spans and metrics, a proxy's log), which no type of Levee's can keep it out of: such a vendor's
-adapter builds the path, and keeps its key where its own URLs are seen.
+adapter builds the path, and keeps its key where its own URLs are seen. Built in 0.0.1-alpha.6.2: [a key in the path](a-vendor-key-in-the-urls-path.md), once .NET's own spans were
+shown not to be made for a provider.
 
 **Why:** a handler is fixed where the client is registered, and a credential chosen per call isn't, so adapters passed
 the key to their actions as text and the record couldn't tell a tenant's send from the platform's, so neither invoice

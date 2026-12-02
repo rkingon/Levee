@@ -48,8 +48,9 @@ caller gets the error, and nothing of the write commits.
   [Aggregates](aggregates.md#concurrency-case-by-case)) isn't, and says so, so nothing retries it. A vendor's own
   failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every
   action is safe to send again. A vendor's answer is never `Unavailable` unless it names a wait: what an action reads
-  came after Levee answered what's transient, so a refusal of the caller's input is `Validation`, and a credential or an
-  answer the platform didn't expect is `provider.unexpected_response` (`reply.Unexpected`), neither retried
+  came after Levee answered what's transient, so a refusal of the caller's input is `Validation`, a credential the vendor
+  refused `provider.credential_refused` (`reply.CredentialRefused`, `Forbidden`), and an answer the platform didn't
+  expect `provider.unexpected_response` (`reply.Unexpected`), none retried
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
 - **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path: `fields` is an
   `IReadOnlyDictionary<string, IReadOnlyList<string>>`, each field's path (`lines[0].quantity`) to its messages, as

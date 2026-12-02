@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json.Serialization;
 using Levee;
@@ -20,7 +21,7 @@ internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
             // An assertion refused is refused next time too: never transient, so no retry sends it again.
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the assertion"),
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme refused the assertion"),
             _ => reply.Unexpected(),
         }, ct);
 }
@@ -40,6 +41,66 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
     public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
         acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
     // end-snippet
+
+    // begin-snippet: provider-path-credential
+    // A key the vendor reads from the URL's path alone: the path names where it goes, ProviderCredential.Path fills it.
+    [ProviderAction("areas.find", Acts.Reads, Billed = true)]
+    public Task<Result<AcmeArea?>> AreaAsync(string zip, ProviderCredential key, CancellationToken ct) =>
+        acme.SendAsync(ProviderRequest.Get($"{ProviderCredential.InPath}/areas/{Uri.EscapeDataString(zip)}").WithCredential(key), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<AcmeArea>().Map<AcmeArea?>(area => area),
+            HttpStatusCode.NotFound => Result<AcmeArea?>.Success(null),
+            // A key Acme doesn't know: no retry helps until the connection's key is fixed.
+            HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme doesn't know the connection's key"),
+            _ => reply.Unexpected(),
+        }, ct);
+    // end-snippet
+}
+
+internal sealed record AcmeArea(string City, string State);
+
+[Provider("acme_reports", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeReportsApi(ProviderClient<AcmeReportsApi> acme)
+{
+    // begin-snippet: provider-credential-exchange
+    // Authenticated by a token the app exchanges per connection: Levee has it before the send, and again, once, when Acme
+    // refuses it, the second send recorded as a retry of the first.
+    [ProviderAction("reports.find", Acts.Reads, Billed = true)]
+    public Task<Result<AcmeReport>> ReportAsync(string account, ProviderCredentialExchange token, CancellationToken ct) =>
+        acme.SendAsync(ProviderRequest.Get($"reports/{Uri.EscapeDataString(account)}").WithCredential(token), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<AcmeReport>(),
+            HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme refused the connection's token"),
+            _ => reply.Unexpected(),
+        }, ct);
+    // end-snippet
+}
+
+internal sealed record AcmeReport(string Account, decimal Balance);
+
+// begin-snippet: provider-credential-exchange-tokens
+// The app's own exchange, per connection: each connection's token kept until Acme refuses it, then had afresh.
+internal sealed class AcmeConnectionTokens(AcmeAuthApi auth)
+{
+    private readonly ConcurrentDictionary<string, ProviderCredential> _held = new();
+
+    public ProviderCredentialExchange For(string connection, string assertion) => async (refused, ct) =>
+    {
+        if (_held.TryGetValue(connection, out var held) && held != refused)
+        {
+            return held;
+        }
+        var token = await auth.TokenAsync(assertion, ct);
+        return token.Map(issued => _held[connection] = ProviderCredential.Bearer(connection, issued.AccessToken));
+    };
+}
+// end-snippet
+
+// What the adapter of a port would do: each call the connection's exchange, never a token of its own.
+internal sealed class AcmeAccountReports(AcmeReportsApi acme, AcmeConnectionTokens tokens)
+{
+    public async Task<Result<decimal>> BalanceAsync(string connection, string assertion, string account, CancellationToken ct) =>
+        (await acme.ReportAsync(account, tokens.For(connection, assertion), ct)).Map(report => report.Balance);
 }
 
 internal static class AcmeAuthSetup
@@ -53,4 +114,12 @@ internal static class AcmeAuthSetup
         services.AddLeveeProvider<AcmeLookupsApi>(http => http.BaseAddress = new Uri(configuration["AcmeLookups:Url"] ?? "https://api.acme.example/"));
     }
     // end-snippet
+
+    [AdapterSetup]
+    internal static void AddAcmeReports(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton<AcmeConnectionTokens>();
+        services.AddTransient<AcmeAccountReports>();
+        services.AddLeveeProvider<AcmeReportsApi>(http => http.BaseAddress = new Uri(configuration["AcmeReports:Url"] ?? "https://api.acme.example/"));
+    }
 }

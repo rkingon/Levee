@@ -333,6 +333,38 @@ provider's that rewrites it (its own authentication) is refused there, on any at
 authenticate another connection than the record names; and a credential whose connection is named by itself is refused
 where it's made ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 
+A vendor that reads its key from the URL's path alone takes it as `ProviderCredential.Path(connectionId, key)`, and the
+action's path names the segment it goes in, `ProviderCredential.InPath` (`{credential}`), once, before any query:
+
+<!-- snippet: provider-path-credential -->
+```csharp
+// A key the vendor reads from the URL's path alone: the path names where it goes, ProviderCredential.Path fills it.
+[ProviderAction("areas.find", Acts.Reads, Billed = true)]
+public Task<Result<AcmeArea?>> AreaAsync(string zip, ProviderCredential key, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Get($"{ProviderCredential.InPath}/areas/{Uri.EscapeDataString(zip)}").WithCredential(key), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeArea>().Map<AcmeArea?>(area => area),
+        HttpStatusCode.NotFound => Result<AcmeArea?>.Success(null),
+        // A key Acme doesn't know: no retry helps until the connection's key is fixed.
+        HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme doesn't know the connection's key"),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The key is escaped as one segment's data, so it adds no segment, query or fragment, and a key of dots is refused where
+it's made. It's held as any per-call credential is: the address it was resolved to, at the last handler before the wire,
+on every attempt. Levee logs and traces a call by its provider and action, never its address; the factory's request logs
+are off for a provider, and .NET's own span of each attempt, which would carry the address whole, isn't made
+([below](#logs-and-events)), so the key reaches the wire and nothing else of the app's. A test's `VendorSend.Path` shows
+the segment as `{credential}`, and `Carries(key)` compares it. A path that names the segment with no path credential to
+put there, or a path credential with no segment named, is refused before anything is sent. A key interpolated into the
+path by hand is the action's own text, logged nowhere by Levee but named by no record either: send it as the credential.
+
+A vendor that refuses the credential (a key it doesn't know, a client it disabled) is answered `reply.CredentialRefused(why)`
+in the action's read: `provider.credential_refused`, never transient, its own code apart from an answer the platform
+didn't expect ([Reading the answer](#reading-the-answer)).
+
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
 the vendor whatever it ended in, since .NET's own handler may resend on a fresh connection after a pooled one closed
@@ -362,7 +394,9 @@ public Task<Result<AcmePart?>> FindAsync(string number, CancellationToken ct) =>
 <!-- end-snippet -->
 
 The read is handed whatever Levee doesn't answer itself ([Failures](#failures)): `reply.Read<T>()` reads the body into a
-vendor's record, `reply.Header(name)` a header, and `reply.Unexpected(why)` names an answer the action doesn't read.
+vendor's record, `reply.Header(name)` a header, `reply.CredentialRefused(why)` the vendor refusing the call's credential
+(the status its documentation gives for a key it doesn't know or a client it disabled), and `reply.Unexpected(why)` an
+answer the action doesn't read.
 
 A record is its schema, read as strictly as the contract is: a required member missing, a null the record doesn't take, a
 member sent twice, a number as a string, an enum by number, or what isn't JSON is `provider.unexpected_response`. A
@@ -376,13 +410,20 @@ would tell the caller their input was wrong. A refusal's text for people isn't t
 ## Failures
 
 A read never answers `Unavailable` without the wait the vendor names: what it's handed came after Levee answered what's
-transient, so a refusal is `Error.Validation` or `reply.Unexpected(...)` ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
+transient, so a refusal is `Error.Validation`, `reply.CredentialRefused(...)` or `reply.Unexpected(...)` ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
 
 | What happened | Code | Kind | Transient |
 |---|---|---|---|
 | A 429 | `provider.rate_limited`, with the vendor's `Retry-After` | Unavailable | yes |
 | A 408, a 5xx, a timeout, the vendor unreached, an answer cut off, a provider's handler failing before anything left | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
 | An answer the action doesn't read (a status, a body that isn't its record, a redirect) | `provider.unexpected_response` | Conflict | no |
+| The vendor refusing the call's credential (`reply.CredentialRefused`, a client-credentials client or token refused) | `provider.credential_refused` | Forbidden | no |
+
+A refused credential is `Forbidden`, a 403 to the caller, as `effects.undeclared` is: the platform's setup is what's
+wrong, and an operator fixes it. It's no `Unauthenticated`, which would tell the caller to sign in again to the platform,
+and no 5xx, which a client's generic retry policy sends again, a billed action billed again for each; and no `Conflict`,
+which says the caller's request met the resource's state. Its code tells it apart, in a client and in the span's
+`levee.error.code`, from an answer the platform didn't expect.
 
 The codes are Levee's own (`LeveeErrors`), so an operation whose port a vendor serves declares none of them, and nothing
 in its contract says a vendor serves it. A body its record won't read says only that: whatever reading it threw may quote
@@ -470,8 +511,9 @@ vendor says, and the form never logged. The token is kept in the process, one pe
 again a skew before it expires (`ExpirySkew`, a minute, or half a shorter lifetime), counted in elapsed time, which a wall
 clock set back can't stretch, and a day at most; one the vendor gives no lifetime is sent until it's refused, and one
 answered empty or already expired is handed to no one. However many sends wait on a token, one exchange is made, on no caller's time: a caller that
-stops waiting fails it for none of the others. A client the endpoint refuses is `provider.unexpected_response`, and the
-next send asks again; an endpoint that can't be reached, `provider.unavailable`.
+stops waiting fails it for none of the others. A client the endpoint refuses (`invalid_client`, `unauthorized_client`) is
+`provider.credential_refused`, and the next send asks again; an exchange it refuses otherwise,
+`provider.unexpected_response`; an endpoint that can't be reached, `provider.unavailable`.
 
 The token goes as the request's one `Authorization`, on every attempt, and only over https, to the machine itself too,
 since the address is configuration every environment is deployed with: the provider's registration makes an https base
@@ -486,8 +528,10 @@ none (a shared ingress routes by it), its token, and a billed attempt's one hand
 A token the vendor answers 401 to, as the wire saw it, is let go, so no other send takes it, and had again for the
 request's one more send (a 401 a handler of the app's made is the action's to read): a 401 says the vendor did nothing
 with it, so the second send is safe whatever the action does, its key and its body the very bytes of the first, and
-they're two sends, each recorded where the action is billed, the first answered 401
-([the decision](decisions/oauth-refresh-is-two-sends.md)). A second 401 is the action's to read.
+they're two sends, each recorded where the action is billed, the first answered 401 with its failure
+`provider.credential_refused` and the second as a retry of it, `BilledSend.RetryOf`
+([the decision](decisions/a-resend-after-a-refused-credential-names-the-send-it-follows.md)). A 401 to the token had
+afresh is the client refused: `provider.credential_refused`, answered without the action's read.
 
 ### A grant Levee doesn't make
 
@@ -495,7 +539,8 @@ An OAuth token endpoint takes a form, `application/x-www-form-urlencoded`, not J
 of the vendor's records as one: each member a field, named as the provider's wire names it (`Naming`,
 `[JsonPropertyName]`), its one value written as the wire writes it, a null member left out. A grant Levee doesn't make
 (an assertion, a vendor's own) is a form the adapter sends to the token endpoint, an origin of its own, so a provider of
-its own, with the timeouts, retries, failures, logs and billed record every vendor call has:
+its own, with the timeouts, retries, failures, logs and billed record every vendor call has, its refusal of the
+assertion `reply.CredentialRefused`:
 
 <!-- snippet: provider-form -->
 ```csharp
@@ -511,7 +556,7 @@ internal sealed class AcmeAuthApi(ProviderClient<AcmeAuthApi> auth)
         {
             HttpStatusCode.OK => reply.Read<AcmeToken>(),
             // An assertion refused is refused next time too: never transient, so no retry sends it again.
-            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Unexpected("Acme refused the assertion"),
+            HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme refused the assertion"),
             _ => reply.Unexpected(),
         }, ct);
 }
@@ -538,10 +583,62 @@ Every member of a form is one value: text, a number, a boolean, an enum, a `Guid
 member a converter writes has no field to be, and LEVEE023 refuses it, as the client does before a send
 ([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret is a body, so
 it's held as an `Authorization` header is: no log, span or record of Levee's holds it ([below](#logs-and-events)). The
-token such an exchange answers is the adapter's to cache and send per call as a [`ProviderCredential`](#which-connection-it-was-made-with),
-and to exchange again when the vendor answers 401: the send after is a send of its own, and both are recorded
-([why](decisions/oauth-refresh-is-two-sends.md)). So is a refresh token or an authorization code, until Levee makes those
+token such an exchange answers is the adapter's to cache, and Levee's to have again when the vendor refuses it
+([below](#a-token-the-app-exchanges-itself)). So is a refresh token or an authorization code, until Levee makes those
 grants ([open](decisions/oauth-authorization-code-and-refresh-token-grants.md)).
+
+### A token the app exchanges itself
+
+A token the app exchanges per connection, its connections in its own database (a tenant's client, each its own), is no
+registration's client credentials: the action takes a `ProviderCredentialExchange`, the app's own exchange, and sends
+`WithCredential(exchange)`, its read answering `reply.CredentialRefused(...)` where the vendor refuses the token:
+
+<!-- snippet: provider-credential-exchange -->
+```csharp
+// Authenticated by a token the app exchanges per connection: Levee has it before the send, and again, once, when Acme
+// refuses it, the second send recorded as a retry of the first.
+[ProviderAction("reports.find", Acts.Reads, Billed = true)]
+public Task<Result<AcmeReport>> ReportAsync(string account, ProviderCredentialExchange token, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Get($"reports/{Uri.EscapeDataString(account)}").WithCredential(token), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeReport>(),
+        HttpStatusCode.Unauthorized => reply.CredentialRefused("Acme refused the connection's token"),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The exchange is the app's, its cache too, handed the credential the vendor refused (null for the call's first), so it
+has another rather than hand that one back:
+
+<!-- snippet: provider-credential-exchange-tokens -->
+```csharp
+// The app's own exchange, per connection: each connection's token kept until Acme refuses it, then had afresh.
+internal sealed class AcmeConnectionTokens(AcmeAuthApi auth)
+{
+    private readonly ConcurrentDictionary<string, ProviderCredential> _held = new();
+
+    public ProviderCredentialExchange For(string connection, string assertion) => async (refused, ct) =>
+    {
+        if (_held.TryGetValue(connection, out var held) && held != refused)
+        {
+            return held;
+        }
+        var token = await auth.TokenAsync(assertion, ct);
+        return token.Map(issued => _held[connection] = ProviderCredential.Bearer(connection, issued.AccessToken));
+    };
+}
+```
+<!-- end-snippet -->
+
+Levee has the credential before anything is recorded or sent, and when the read answers it refused, has it again and
+sends once more, the same bytes under the same key, as Levee does for its own client credentials: two sends, each
+recorded where the action is billed, the first's failure `provider.credential_refused`, the second's `RetryOf` the first's
+id, so reconciliation pairs them by the record, never by a status. Its span is tagged `levee.provider.credential_refused`,
+the second's `levee.provider.retry_of` the first's call id. A second refusal is the call's answer; an exchange that hands
+back the credential refused is sent nothing more, since the vendor would refuse it again, a charge for nothing; an
+exchange that fails (its token endpoint down, its client refused) is the call's answer, nothing sent. No loop of the
+adapter's own around the action, and no second call to it.
 
 ## Logs and events
 
@@ -558,10 +655,12 @@ To see what a vendor was sent, read its own request log, by the call's id or the
 `Levee` activity source under its operation's (`acme prices.find`), tagged `levee.provider`, `levee.provider.action`,
 `levee.provider.call`, `levee.operation`, `levee.provider.attempts` and, where the request names one, `levee.provider.connection`, a failure's `levee.error.kind` and
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
-no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A provider's client-credentials exchanges are spans
-of their own, `<provider>_client_credentials token`; a send whose token was answered 401 ends tagged
-`levee.provider.token_refused`, logged at Information, and the send after it is a span of its own; a send whose token
-couldn't be had is logged by its code, and never leaves. No token or client secret is in a log, a span, an exception or
+no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A send whose credential the vendor refused is
+tagged `levee.provider.credential_refused`. A provider's client-credentials exchanges are spans of their own,
+`<provider>_client_credentials token`; a send whose token was answered 401 ends tagged `levee.provider.token_refused`
+too, logged at Information, and the send after it is a span of its own, tagged `levee.provider.retry_of` with the first's
+call id, as an exchange's resend is; a send whose token or credential couldn't be had is logged by its code, and never
+leaves. No token or client secret is in a log, a span, an exception or
 a record of Levee's.
 
 The vendor is sent none of the trace: no `traceparent`, `tracestate` or baggage item, a caller's or the app's. .NET's
@@ -638,7 +737,7 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 <!-- end-snippet -->
 
 `Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
-arrived, `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`,
+arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`,
 its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
 What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
 authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
@@ -705,7 +804,8 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
 - **The start:** a provider's client credentials whose settings don't make one, whose token endpoint isn't https, or
   whose provider's registration makes no https base address ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
-  or another with one, a per-call credential a handler rewrote ([run-time checks](reference/run-time-checks.md#vendor-calls));
+  or another with one, a per-call credential a handler rewrote, a path credential with no segment named for it or a segment
+  with no path credential, an exchange that answers no credential ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token. Each
@@ -721,7 +821,7 @@ its refusal is the rule's message rather than a startup check.
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
 `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
-authenticates, the skew), and which adapter serves the port (its setting). How the calls are sent again, failed and
+authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.
 
 ## Not here
@@ -733,8 +833,6 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   with the operation.
 - [An OAuth token refreshed and sent again as one billed send](decisions/oauth-refresh-is-two-sends.md): two sends, each
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
-- [A vendor's key in its URL's path](decisions/per-call-credentials.md): built from the action's own text, which Levee
-  can't hold to the wire alone.
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
 - Open: [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)

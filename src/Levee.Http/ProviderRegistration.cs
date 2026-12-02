@@ -118,7 +118,7 @@ internal static class ProviderChecks
 
     public static readonly RunTimeCheck CredentialPathUnplaced = new("Vendor calls",
         "{0} {1} sends {2}'s credential in the path, and its path doesn't name {{credential}} once, before any query: the key would go nowhere, or twice. "
-        + "Fix: name the segment the vendor reads the key from in the action's path, once, ProviderRequest.Get(\"<your-path>/{{credential}}/<your-rest>\").WithCredential(ProviderCredential.Path(<yourConnectionId>, <yourKey>)).");
+        + "Fix: name the segment the vendor reads the key from in the action's path, once, ProviderRequest.Get($\"{{ProviderCredential.InPath}}/<your-path>\").WithCredential(ProviderCredential.Path(<yourConnectionId>, <yourKey>)).");
 
     public static readonly RunTimeCheck CredentialPlaceholderUnfilled = new("Vendor calls",
         "{0} {1}'s path names {{credential}}, and it's sent with no credential in the path to put there: the placeholder would reach the vendor as it's written. "
