@@ -201,6 +201,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} reaches types of {1}, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps {0}'s answer can't be said, and the catalog would guess. Fix: rebuild {1} with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)");
 
+    public static readonly DiagnosticDescriptor SettingsByHand = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the record [Settings(\"<YourSection>\")], a sealed record of its settings, and let its project's generated registration bind it; whatever needs it takes it by constructor");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
@@ -240,6 +244,14 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor VendorBody = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} takes {1} as a vendor's body, and {1} isn't a record class of the vendor's written as an object: " + VendorBodies.Refusal);
+
+    public static readonly DiagnosticDescriptor VendorForm = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is sent as a vendor's form, and its member {1} is {2}, which isn't one value: " + VendorBodies.FormRefusal);
+
+    public static readonly DiagnosticDescriptor VendorReadTransient = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -525,14 +537,46 @@ internal static class Descriptors
         "LEVEE119", "A product event is declared, never improvised",
         "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
 
+    public static readonly DiagnosticDescriptor CommittedSecret = Rule(
+        "LEVEE037", "A secret setting is never committed",
+        "{0} sets {1}, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here (\"\" says the key exists); set it in the environment ({2}) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set {1} <YourValue>");
+
+    public static readonly DiagnosticDescriptor SettingByName = Rule(
+        "LEVEE039", "A setting is read from its record, never by name",
+        "{0} reads {1} by name {2}, where nothing declares it and nothing checks it's set before the app starts. Fix: declare it as a settings record, {3}, in Application if a handler takes it or in the Adapter project if an adapter does ([property: Secret] on a key, the record then partial), and take the record by constructor: the Host's start checks every one");
+
+    public static readonly DiagnosticDescriptor DataSourceByHand = Rule(
+        "LEVEE040", "The database is reached through LeveeDataSource",
+        "{0} connects to the database from a connection string of its own, so nothing holds it to verified TLS: outside Development it can take whoever answers at the database's address for it. Fix: {1}");
+
+    public static readonly DiagnosticDescriptor MalformedSettings = Rule(
+        "LEVEE120", "Settings are a record the app's composition binds",
+        "{0} is marked [Settings], but {1}");
+
+    public static readonly DiagnosticDescriptor PortOnSecret = Rule(
+        "LEVEE120", "Settings are a record the app's composition binds",
+        "{0} is chosen by {1}, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = \"<YourSection>:<YourPort>\")]");
+
+    public static readonly DiagnosticDescriptor CacheByHand = Rule(
+        "LEVEE038", "A read is cached by the dispatcher",
+        "{0} holds {1}, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so");
+
+    public static readonly DiagnosticDescriptor SharedReadsCaller = Rule(
+        "LEVEE041", "A shared cached read reads nothing of its caller",
+        "{0} answers {1}, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads {2}, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off {1}, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller");
+
+    public static readonly DiagnosticDescriptor Uncacheable = Rule(
+        "LEVEE121", "Only a scope's read is cached",
+        "{0} is [Cached], but {1}. Fix: {2}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121",
     ];
 }

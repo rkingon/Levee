@@ -36,6 +36,7 @@ public sealed class BriefTests
         ["Levee.LeveeEventAttribute"] = Generated,
         ["Levee.LeveeServesAttribute"] = Generated,
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
+        ["Levee.LeveeSettingsAttribute"] = Generated,
     };
 
     private static readonly IReadOnlyList<Brief.PublicType> Types = Brief.Types();

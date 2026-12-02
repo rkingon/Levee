@@ -75,15 +75,15 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 | Package | |
 |---|---|
 | `Levee` | The core: a catalog of declared operations, one pipeline, the contract wire, and the generator and analyzers that hold them. |
-| `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited. |
+| `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited; a [Cached] read's result kept until a write in its partition commits. |
 | `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
 | `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own. |
 | `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog. |
 | `Levee.Web` | A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite. |
-| `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, and an event per attempt. |
+| `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, an event per attempt, and a vendor's OAuth 2.0 client-credentials token had, kept and had again. |
 | `Levee.Mcp` | Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own. |
 | `Levee.Cli` | dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants. |
-| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; and an in-memory recorder of billed vendor sends, for a test of an adapter alone. |
+| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; an in-memory recorder of billed vendor sends, and a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter. |
 <!-- end-generated -->
 
 ## Read more

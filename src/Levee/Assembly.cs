@@ -13,6 +13,10 @@ public sealed class LeveeRoleAttribute(string role) : Attribute
     /// is said, which isn't the same as none held.
     /// </summary>
     public int Metadata { get; set; }
+
+    /// <summary>Whether <paramref name="assembly"/> is a Tool's: what its process checks at start is only what it runs.</summary>
+    internal static bool IsTool(System.Reflection.Assembly? assembly) =>
+        assembly?.GetCustomAttributes(typeof(LeveeRoleAttribute), false) is [LeveeRoleAttribute { Role: "Tool" }];
 }
 
 /// <summary>Generated: the type whose <c>Register(IServiceCollection)</c> adds this assembly's handlers and adapters.</summary>

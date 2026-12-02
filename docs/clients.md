@@ -134,8 +134,8 @@ A type is named as the wire sees it:
 - `list<T>` for an array, a list or a set, and `map<K, V>` for a dictionary;
 - a type of the app's by its full name (`Acme.Notes.Contracts.NoteView`; a nested one under its holder as it's closed,
   `Acme.Outer<int>.Row`; `global::Name` in the global namespace), described once in the entry's `types`: a record's
-  members (each with its wire name, its type and its `default`, the JSON it's read as when left out; a member with no
-  `default` is required) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
+  members (each with its wire name, its type, its `default`, the JSON it's read as when left out, a member with no
+  `default` being required, and its `description`, [below](#field-descriptions)) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
   scalar, format and pattern;
 - `?` where the wire takes null: a member and the result by their annotation; a list's items and a map's values of a
   reference type always ([open](decisions/nullability-inside-result-collections.md)); a generic record's member typed by
@@ -148,6 +148,15 @@ text with half a surrogate pair). An enum is its members' names and nothing else
 reads one back whatever its case, never a number or names joined by commas, so `[Flags]`, a System.Text.Json attribute
 on an enum or its members, two members of one value, two names that differ only in case, and an enum behind a value
 object are refused. Every value a caller sends or reads is one the catalog lists.
+
+### Field descriptions
+
+A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record), in
+`catalog.json` (each member's `description`) and in every schema MCP's tools and `/ops` show. A description is what the
+contract says of a member, never what the wire carries, so `levee diff` lists its change as never breaking: it's
+recorded as any change is, and strands no one. An app that keeps one data dictionary of fields describes each member by
+its term, `[property: Description(Terms.FirstName)]` over the dictionary's `const string`s, and holds its members to the
+dictionary with an analyzer of its own ([why](decisions/vocabulary-describes-contract-members.md)).
 
 ### What strands whom
 
@@ -281,7 +290,7 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   an underscore (`notes.create` is `notes_create`); two operations that would share a name, or one over 64 characters,
   fail at startup.
 - **From the contract**: the description is the operation's summary, the input schema its input's (`[Secret]` members
-  write-only), and the hints say whether it only reads, is safe to repeat, may overwrite or remove (anything that
+  write-only, each member described as [the catalog describes it](#field-descriptions)), and the hints say whether it only reads, is safe to repeat, may overwrite or remove (anything that
   writes), and reaches outside the platform.
 - **Through the dispatcher's client path**, as the principal `Principal` resolves: authorized, scoped, audited, never an
   internal operation. A failure answers as a tool error holding the problem body HTTP sends.
@@ -328,3 +337,5 @@ the app's decision, made in review. A public API's routes, versions and names ar
   `Projection` of the app's own.
 - [A shared refusal declared once](decisions/shared-refusal-declared-once.md): declared on each operation that returns
   it, the code shared as a constant.
+- [A data dictionary every member's description comes from](decisions/vocabulary-describes-contract-members.md): each
+  member's `[Description]` names its term; the dictionary and its analyzer are the app's.

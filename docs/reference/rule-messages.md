@@ -202,6 +202,10 @@ LeveeOwner.… steps around what holds the app's data to its operations (the gua
 ```
 
 ```text wrap
+… binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the record [Settings("<YourSection>")], a sealed record of its settings, and let its project's generated registration bind it; whatever needs it takes it by constructor
+```
+
+```text wrap
 …: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher
 ```
 
@@ -253,6 +257,14 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 
 ```text wrap
 … takes … as a vendor's body, and … isn't a record class of the vendor's written as an object: a vendor's body is one of its records, written as an object whose members the provider's strict wire holds the vendor to (required, and null only where declared), and this holds it to nothing of its own. Fix: declare the body as a record class of the vendor's, its members as the vendor names them (internal sealed record <YourVendorBody>(<YourMembers>)), and send or read that; a body with nothing to read is Unit
+```
+
+```text wrap
+… is sent as a vendor's form, and its member … is …, which isn't one value: a form-encoded body (application/x-www-form-urlencoded) is a record of the vendor's whose every member the provider's wire writes as one value, a field of the form, and a list, an object or a value a converter writes has no field to be. Fix: declare each member as text, a number, a boolean, an enum, a Guid or a date, named as the vendor names the field (internal sealed record <YourVendorForm>(string <YourField>)); a vendor that takes a nested body takes it as JSON, ProviderRequest.Post("<your-path>", <yourBody>)
+```
+
+```text wrap
+…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
 ```
 
 ```text wrap
@@ -431,6 +443,36 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … overrides …, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in …: @inherits Fragment<…> with protected override Task<Result<…>> LoadAsync(CancellationToken ct) => ….SendAsync(…, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse("<your-field>", "<your-message>")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized
 ```
 
+## LEVEE037: A secret setting is never committed
+
+```text wrap
+… sets …, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here ("" says the key exists); set it in the environment (…) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set … <YourValue>
+```
+
+## LEVEE038: A read is cached by the dispatcher
+
+```text wrap
+… holds …, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so
+```
+
+## LEVEE039: A setting is read from its record, never by name
+
+```text wrap
+… reads … by name …, where nothing declares it and nothing checks it's set before the app starts. Fix: declare it as a settings record, …, in Application if a handler takes it or in the Adapter project if an adapter does ([property: Secret] on a key, the record then partial), and take the record by constructor: the Host's start checks every one
+```
+
+## LEVEE040: The database is reached through LeveeDataSource
+
+```text wrap
+… connects to the database from a connection string of its own, so nothing holds it to verified TLS: outside Development it can take whoever answers at the database's address for it. Fix: …
+```
+
+## LEVEE041: A shared cached read reads nothing of its caller
+
+```text wrap
+… answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap
@@ -575,4 +617,20 @@ ProductEvent.… is compared to "…", a name written by hand: a typo compiles, 
 
 ```text wrap
 ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, ….By(SubjectKind.Operator) (or !….By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)
+```
+
+## LEVEE120: Settings are a record the app's composition binds
+
+```text wrap
+… is marked [Settings], but …
+```
+
+```text wrap
+… is chosen by …, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = "<YourSection>:<YourPort>")]
+```
+
+## LEVEE121: Only a scope's read is cached
+
+```text wrap
+… is [Cached], but …. Fix: …
 ```

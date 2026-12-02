@@ -49,7 +49,7 @@ as its owner would, then runs the Host and each web under `dotnet watch`, the Ho
 web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
 provider, asking for the claims the scaffold's Host reads, the app's to change), and its pages send operations as that
 member. Nothing needs configuring first: a Host with no
-`ConnectionStrings:Postgres` gets the development database, one that has its own keeps it, and outside Development a Host
+`Postgres:Host` gets the development database, one that has its own keeps it, and outside Development a Host
 with none refuses to start, saying which setting to set ([Postgres](postgres.md#in-development)).
 
 The scaffold has no migration yet, so that first `dev` makes Levee's schema and Oxbow's tables itself. The app's first
@@ -86,9 +86,9 @@ dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's gra
 ```
 
 `app_role` and `jobs_role` are two logins the owner creates first, neither a superuser nor bypassing row-level
-security, owning nothing: the Host connects as the first (`ConnectionStrings:Postgres`), and Oxbow works the queue as
-the second (`ConnectionStrings:Jobs`), a credential only a process that works queues holds
-([the jobs role](jobs.md#the-jobs-role)). In development `dotnet levee dev` runs all of this for you, as `app` and
+security, owning nothing: the Host connects as the first (`Postgres:Logins:app`), and Oxbow works the queue as
+the second (`Postgres:Logins:jobs`), a credential only a process that works queues holds
+([the jobs role](jobs.md#the-jobs-role)), both over verified TLS ([TLS to Postgres](postgres.md#tls-to-postgres)). In development `dotnet levee dev` runs all of this for you, as `app` and
 `jobs`; these are for the database the app deploys to.
 
 When you need them:
@@ -135,15 +135,15 @@ A build the tool starts that stalls is killed, and the command fails with what i
 | Package | |
 |---|---|
 | `Levee` | The core: a catalog of declared operations, one pipeline, the contract wire, and the generator and analyzers that hold them. |
-| `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited. |
+| `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited; a [Cached] read's result kept until a write in its partition commits. |
 | `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
 | `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own. |
 | `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog. |
 | `Levee.Web` | A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite. |
-| `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, and an event per attempt. |
+| `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, an event per attempt, and a vendor's OAuth 2.0 client-credentials token had, kept and had again. |
 | `Levee.Mcp` | Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own. |
 | `Levee.Cli` | dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants. |
-| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; and an in-memory recorder of billed vendor sends, for a test of an adapter alone. |
+| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; an in-memory recorder of billed vendor sends, and a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter. |
 <!-- end-generated -->
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through

@@ -8,6 +8,12 @@ namespace Levee.Http;
 /// <summary>A typed client as registered: its provider's name, the named HttpClient it sends through, its options and its wire.</summary>
 internal sealed record ProviderRegistration(Type Client, string Name, string ClientName, ProviderOptions Options, JsonSerializerOptions Wire)
 {
+    /// <summary>
+    /// The base address as its registration makes it, apart from any configuration of the named client after: what a client
+    /// that carries Levee's own credential (a client-credentials token) is held to.
+    /// </summary>
+    public Func<IServiceProvider, Uri?>? Address { get; set; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -28,7 +34,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// string, an enum by number, each refused. A member the record doesn't name is skipped: a vendor adds fields without
     /// notice, and what the action needs is still held to the record, so a field renamed is a required one missing.
     /// </summary>
-    private static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
+    internal static JsonSerializerOptions WireOf(JsonKnownNamingPolicy naming)
     {
         var policy = naming switch
         {
@@ -68,6 +74,10 @@ internal static class ProviderChecks
         "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
 
+    public static readonly StartupCheck NamedTwice = new("Vendor calls",
+        "{0} is registered as provider {1}, and {2} is provider {1} already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. "
+        + "Fix: give each its own name, [Provider(\"<your_provider>\")], as the vendor's API it speaks for.");
+
     public static readonly StartupCheck SendIdHeaderUnbilled = new("Vendor calls",
         "{0}.{1} names a send id header, {2}, and isn't billed: a send id is what a billed send is recorded under. "
         + "Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = \"{2}\")] if the vendor bills each send, or take SendIdHeader off.");
@@ -93,6 +103,28 @@ internal static class ProviderChecks
     public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
+
+    public static readonly RunTimeCheck CredentialTwice = new("Vendor calls",
+        "A request was given {0}'s credential after {1}'s: a request is authenticated by one connection, the one its billed send's record names. "
+        + "Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.");
+
+    public static readonly RunTimeCheck CredentialSetByHand = new("Vendor calls",
+        "{0} {1} sets {2} by hand and sends its per-call credential there too: the vendor would read one, and the record name the other's connection. "
+        + "Fix: take the {2} set by hand off; WithCredential(<yourCredential>) sends it.");
+
+    public static readonly RunTimeCheck CredentialIsConnection = new("Vendor calls",
+        "A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. "
+        + "Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).");
+
+    public static readonly RunTimeCheck CredentialChanged = new("Vendor calls",
+        "{0} {1}'s per-call credential, in {2}, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. "
+        + "Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves {2} as the request carries it, and adds it only where it's missing.");
+
+    public static readonly RunTimeCheck PrimaryPropagates = new("Vendor calls",
+        "{0}'s primary handler is an HttpClientHandler, which writes the current trace and its baggage (a caller's among them) into every request to the vendor, "
+        + "by .NET's propagator for the whole process, and can't be told not to for one client. "
+        + "Fix: configure it as a SocketsHttpHandler, ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler {{ <YourSettings> }}): "
+        + "a client certificate goes in its SslOptions, a proxy in its Proxy.");
 
     public static readonly RunTimeCheck KeyHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "

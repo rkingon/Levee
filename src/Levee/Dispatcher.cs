@@ -189,8 +189,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         HttpArrival? http = null)
     {
         var sender = SenderOf(principal);
-        return Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
+        var sentBy = AmbientOperation.Current as OperationContext;
+        var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
+        observed.SentBy = sentBy;
+        return observed;
     }
 
     // How each job's or process's run was established: its enqueuer's, kept with it, whoever the run is restored as.
@@ -678,6 +681,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
+            if (observed.SentBy is { } sender && !ReadCacheKeys.Covers(sender.Scope, scoped.Value))
+            {
+                sender.ReadsBeyondItsPartition = true;
+            }
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -972,6 +979,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             var context = new OperationContext(principal, descriptor, scope, Now()) { Unit = unit };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
+            // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
+            // otherwise keep it under a generation a write since has moved.
+            var keeping = await KeepingAsync(descriptor, operation, scope, principal, unit, services.ServiceProvider, ct);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
                 if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
@@ -979,6 +989,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     observed.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
                 }
+            }
+            // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
+            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, ct) is { } answered)
+            {
+                await unit.CommitAsync(ct);
+                return answered;
             }
             var seal = step?.Step.Run.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
@@ -1055,7 +1071,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // kept is what the caller got, a sequence that enumerates once included.
             var typed = result.Value;
             string? unmarked = null;
-            if (wire is null && claimed is null && !(descriptor.Audited || observed.Drained || KeepsResults))
+            string? keep = null;
+            if (wire is null && claimed is null && keeping is null && !(descriptor.Audited || observed.Drained || KeepsResults))
             {
                 ContractWire.Check(descriptor, result.Value);
             }
@@ -1068,6 +1085,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     unit.Keep(claimed, !claimed.Replayable ? null : seal is null ? written.GetRawText() : seal.Seal(written.GetRawText()));
                 }
                 typed = copy;
+                keep = keeping is null ? null : written.GetRawText();
                 // Written once: what nothing in its shape marks is kept as the wire wrote it, not written again for the audit.
                 unmarked = LeveeJson.FindMarked(descriptor.ResultType, LeveeJson.Options) is null ? written.GetRawText() : null;
                 result = Result<object?>.Success(wire is not null ? written : copy);
@@ -1093,6 +1111,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.Tracked = context.Tracked;
             }
             await unit.CommitAsync(ct);
+            // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
+            if (keeping is { } keeper && keep is not null && !context.ReadsBeyondItsPartition)
+            {
+                await KeepAsync(descriptor, keeper, keep);
+            }
             return result;
         }
         catch (Exception e) when (factory.Classify(e) is { } error)
@@ -1151,6 +1174,71 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             LogOutcomeFailed(log, e, outcome.Operation.Name, recorder);
         }
     }
+
+    /// <summary>A <see cref="CachedAttribute"/> read's store and key in this transaction, or null where its result isn't kept here.</summary>
+    private async Task<Keeping?> KeepingAsync(OperationDescriptor descriptor, IOperation operation, WorkScope scope, Principal principal, IUnitOfWork unit,
+        IServiceProvider services, CancellationToken ct)
+    {
+        if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || services.GetService<IReadCache>() is not { } store
+            || await unit.ReadGenerationAsync(ct) is not { } generation)
+        {
+            return null;
+        }
+        if (ReadCacheKeys.Of(descriptor, cached, operation, scope, principal, generation, () => descriptor.HandlerType(services), options.AppVersion) is not { } key)
+        {
+            LogCallerUnkeyed(log, descriptor.Name, principal.GetType().Name);
+            return null;
+        }
+        return new Keeping(store, cached, key);
+    }
+
+    /// <summary>
+    /// The result kept under the read's key, as its caller is answered: the wire it was kept as, or read back typed. One its
+    /// contract can't read (a store holding another build's under a key that collided) is a miss, logged.
+    /// </summary>
+    private async Task<Result<object?>?> AnsweredAsync(OperationDescriptor descriptor, Keeping keeping, bool asWire, Observation observed, CancellationToken ct)
+    {
+        if (await keeping.Store.GetAsync(keeping.Key, ct) is not { } hit)
+        {
+            observed.ReadCache(hit: false);
+            return null;
+        }
+        object? typed;
+        JsonElement kept;
+        try
+        {
+            kept = Parse(hit);
+            typed = Read(descriptor, kept);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            LogKeptUnreadable(log, e, descriptor.Name);
+            observed.ReadCache(hit: false);
+            return null;
+        }
+        observed.ReadCache(hit: true);
+        if (observed.Drained || KeepsResults)
+        {
+            observed.Result = SafeRedactResult(descriptor, typed);
+        }
+        return Result<object?>.Success(asWire ? kept : typed);
+    }
+
+    /// <summary>Keeps a read's result once its transaction ended: a store that refuses it is logged, and the read stands.</summary>
+    private async Task KeepAsync(OperationDescriptor descriptor, Keeping keeping, string result)
+    {
+        try
+        {
+            await keeping.Store.SetAsync(keeping.Key, result, TimeSpan.FromSeconds(keeping.Cached.Seconds), ReadCacheKeys.HoldsPersonal(descriptor.ResultType),
+                CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            LogKeepFailed(log, e, descriptor.Name);
+        }
+    }
+
+    private sealed record Keeping(IReadCache Store, CachedAttribute Cached, string Key);
 
     private static JsonElement Parse(string wire)
     {
@@ -1292,6 +1380,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} was refused by the store: {Reason}")]
     private static partial void LogRefusedByStore(ILogger logger, string operation, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract, so it was read again")]
+    private static partial void LogKeptUnreadable(ILogger logger, Exception exception, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result isn't kept: its caller, a {Principal}, can't be written as JSON, which is what tells one caller's result from another's")]
+    private static partial void LogCallerUnkeyed(ILogger logger, string operation, string principal);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result couldn't be kept; the read stands")]
+    private static partial void LogKeepFailed(ILogger logger, Exception exception, string operation);
 }
 
 /// <summary>An operation that failed where no result can carry it: a subscription whose handler threw mid-stream.</summary>

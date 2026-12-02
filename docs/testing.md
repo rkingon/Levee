@@ -41,9 +41,16 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
-        Host = _app.WithWebHostBuilder(host => host
-            .UseSetting("ConnectionStrings:Postgres", _postgres.App)
-            .UseSetting("ConnectionStrings:Jobs", _postgres.Jobs));
+        Host = _app.WithWebHostBuilder(host =>
+        {
+            // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
+            foreach (var (key, value) in _postgres.Settings)
+            {
+                host.UseSetting(key, value);
+            }
+            // A secret no committed file holds: the test sets it as a deployment's environment does.
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+        });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
@@ -161,8 +168,14 @@ domain method or a helper. Production keeps the code and logs it ([Failures](fai
 ## What the database holds
 
 `LeveePostgres.Owner` connects as the owner, past row-level security: the place to assert what was written, or wasn't
-(a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, and the only
-connection string the Host is given.
+(a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, the login the
+Host connects as.
+
+It connects as production does, over verified TLS: the container serves a certificate a CA of its own signed
+(`LeveePostgres.RootCertificate`), and every connection string here is `SSL Mode=VerifyFull` against it. The Host is
+given `LeveePostgres.Settings`, the Postgres settings `LeveeDataSource.Create` reads (the server, the root, `SslMode`
+VerifyFull, and each login: `owner`, `app`, `jobs`, `drain`), so it starts in any environment, and its data sources verify
+the server as a deployment's do ([TLS to Postgres](postgres.md#tls-to-postgres)).
 
 `LeveePostgres` makes the database from the definitions `dotnet levee db schema` and `db grants` print, so a fixture of
 the app's own (its own container, roles, migrations and grants) adds nothing but a copy that drifts. `LeveePostgresOptions`
@@ -172,9 +185,9 @@ says how it's made, in the order it's made:
   migrations add it (`migrationBuilder.AddLeveeSchema()`).
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
-  does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, the Host's
-  `ConnectionStrings:Jobs`. A Host that works a queue (the scaffold's, unless it's made without jobs) doesn't start
-  without them.
+  does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and
+  `LeveePostgres.Settings` holds its login, `Postgres:Logins:jobs`, for the Host. A Host that works a queue (the
+  scaffold's, unless it's made without jobs) doesn't start without them.
 - `Migrate` is the app's schema, run with the owner's connection string as the app's Tool runs it: EF's migrations,
   or the app's SQL files.
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
@@ -185,10 +198,11 @@ Every setting is in [Options](reference/options.md#leveepostgresoptions).
 
 ## Testing an adapter
 
-An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked: a fake
-primary handler for every client, and everything above it (the typed client, its retries, its reading of the answer,
-the adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches
-an adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
+An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked:
+`services.AddLeveeVendorWire("acme")`, its provider's primary handler alone, answering each send as the test queued and
+keeping what it was sent, and everything above it (the typed client, its retries, its reading of the answer, the
+adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches an
+adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
 pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
 
 A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`) is sent only from an External
@@ -201,8 +215,8 @@ production. A billed send there is recorded by `services.AddLeveeBilledSendRecor
 [Fact]
 public async Task A_charge_is_sent_once_under_its_send_id()
 {
-    await using var services = Compose();
-    var payments = services.GetRequiredService<IPayments>();
+    _acme.AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
+    var payments = _services.GetRequiredService<IPayments>();
 
     // Sent as production sends it: from an External operation's handler, the key held to the send id.
     using (AdapterOperation.Enter())
@@ -211,7 +225,8 @@ public async Task A_charge_is_sent_once_under_its_send_id()
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
-    Assert.Equal(("https://pay.acme.test/charges", "sub-1:2026-11"), Assert.Single(_acme.Sent));
+    var sent = Assert.Single(_acme.Sent);
+    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
 }
 ```
 <!-- end-snippet -->

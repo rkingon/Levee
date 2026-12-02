@@ -1,6 +1,221 @@
 # Changelog
 
-## 0.0.1-alpha.6.1 (unreleased)
+## 0.0.1-alpha.6.1 (2026-12-01)
+
+What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
+app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,
+the database reached over verified TLS from settings, a read's result cached by declaring it, and dev's fixes.
+
+**Upgrading:** an installation from alpha.6 or earlier runs `LeveeSchema.Upgrade` as the owner
+(`migrationBuilder.UpgradeLeveeSchema()`), then Levee's grants again. It adds `levee_billed_send.connection` (`text`)
+by its definition alone, so every send from before keeps it null, and a seven-argument `levee_billed_send_begin` that
+keeps it; alpha.6's six-argument writer stays, granted, forwarding no connection, so an instance of alpha.6 still running
+through a rolling deploy records its sends and passes its start check. Until it's run, a Host of this release that
+registers a `[ProviderAction(..., Billed = true)]` action doesn't start, its message naming the upgrade and the grants.
+`catalog.json` now carries each member's own `[Description]`: a catalog published before lists each as a change
+`levee diff` doesn't break on, recorded with `dotnet levee catalog --write`. An action's read that answered a vendor's
+refusal as `Error.Unavailable(code, message)` no longer builds (LEVEE023, below).
+
+**Upgrading, cached reads:** `LeveeSchema.Upgrade` also adds `levee_read_generation`, the trigger on the audit that adds
+to it as each write commits, and `levee_read_generations()`, which Levee's grants give the runtime role. Until both have
+run, a `[Cached]` read runs its handler every time and the Host logs once that nothing is kept; once they have, every
+write counts in its partition's generation, whichever release audits it.
+
+**Upgrading, the database's settings and TLS:** a data source is made by `LeveeDataSource.Create(configuration,
+environment, "<login>")`, from `Postgres:Host`, `Postgres:Port`, `Postgres:Database`, `Postgres:RootCertificate` and
+`Postgres:Logins:<login>:Username`/`Password`, where `ConnectionStrings:Postgres` and `ConnectionStrings:Jobs` were read;
+a data source from a connection string no longer builds where the app composes (LEVEE040). Outside Development, a Host
+whose data sources aren't `SSL Mode=VerifyFull` (Npgsql's default is `Prefer`, which never checks who answered) doesn't
+start, naming each; on RDS, set `Postgres:RootCertificate` to the global bundle's path. A Composition's registration takes
+the host's environment (`AddApp(configuration, environment)`), and a Tool composes on a host
+(`Host.CreateApplicationBuilder(args)`) to have one. A test's Host is given `LeveePostgres.Settings`, where it was given
+`LeveePostgres.App` and `Jobs` as connection strings.
+
+### Levee
+- `WorkScope.Partition` and `WorkScope.Subscope` read a scope key of two parts, `partition:subscope` (a tenant and its
+  mode), split at the first `:` as the database's partition policy splits it;
+  `WorkScope.Partitioned(partition, subscope)` makes one, refusing a partition that holds the separator. An app reads
+  its scope's parts from these, never by parsing the key.
+- `BilledSend.Connection`: the connection a billed send was made with, as its `ProviderCredential` named it; null for
+  the provider's own credentials.
+- **Settings declared as a schema, and a start refused naming everything missing:** `[Settings("Acme")]` on a sealed
+  record makes its parameters the app's settings, each read from `Acme:Parameter` (`Acme__Parameter` in the
+  environment), required unless it's nullable or has a default, converted to its type (text, a number, a `bool`, a
+  `TimeSpan`, a `Guid`, an absolute `Uri`, an enum). The project's generated registration binds it and registers it as
+  itself, so a handler or an adapter takes the record by constructor. A Host's start checks every record with every
+  port's setting, before anything listens, and refuses with one message naming each key that's unset or doesn't convert,
+  in both its forms, then `Fix:`; a Host built but never started checks them before its first operation; a Tool checks
+  its own as it composes and the rest as it resolves them; a hosted service that takes a record before the start's check
+  is refused with the same whole message. `[property: Secret]` on a parameter (or on the interface member it implements):
+  the record's printing is generated with the secret left out (`Key = [secret]`), and no message shows its value.
+  `Adapter = typeof(...)` names the adapter a record is for, which is then bound and checked only where its port's
+  setting names that adapter (`PortSelection.Chooses`): unset, it names none. Text is bound as written, an enum only by
+  one of its names. A record registered by hand as well as bound is refused: before its binding as the app composes, after it as the app starts.
+
+- **A read's result cached by declaring it:** `[Cached(Seconds = n)]` on a read's `[Operation]` record. The dispatcher
+  answers a kept result after the access policy and admissions allow the call, without running the handler, and keeps a
+  result once its read-only transaction ends, keyed by its input (canonically), its caller as the whole principal (unless
+  `Shared = true`, one result for every caller in the scope), its scope, the database its transaction read (server,
+  database, role, search path), the build that answered it (the app's assemblies the process runs, `LeveeOptions.AppVersion`)
+  and its partition's generation with the one every scope shares, read before the admissions; hashed, so no input or
+  subject is in a key. A read that sends another beyond its partition keeps nothing. A result holding
+  `[Personal]` data is kept in the process alone. A store that fails is logged and answered as a miss; the read stands.
+  The span says `levee.read_cache` (`hit`, `miss`). The catalog refuses `[Cached]` on a write, a subscription, a platform
+  read, or for under a second or over a day, as LEVEE121 does.
+
+### Levee.Http
+- `ProviderRequest.PostForm(path, record)`: a form-encoded body (`application/x-www-form-urlencoded`), an OAuth token
+  endpoint's. Each member of the vendor's record is a field, named as the provider's wire names it and written as one
+  value, a null one left out; a member that isn't one value is refused before anything is sent, as LEVEE023 refuses it
+  at the build. Never logged, traced or recorded, as no body is.
+- `ProviderCredential` and `ProviderRequest.WithCredential(credential)`: a credential chosen per call (a tenant's own
+  key), made at the adapter's edge as `Bearer(connection, token)`, `Header(connection, name, value)` or
+  `Query(connection, name, value)`. Sent where the vendor reads it, on every attempt, and nowhere else; it prints as its
+  connection alone. A billed send's record keeps the connection, and the call's span tags it
+  `levee.provider.connection`. The last handler before the wire holds the credential as it was taken: a handler of the
+  provider's that rewrites it (its own authentication, on any attempt) is refused there, since the vendor would
+  authenticate another connection than the record names. A credential named by itself is refused where it's made; a
+  header set by hand where it goes, or a second credential on one request, before anything is sent.
+- **A vendor is sent no trace context.** .NET's own handler wrote the current trace into every provider request
+  (`traceparent`, `tracestate` and each baggage item, a caller's among them, as ASP.NET Core read them from its
+  request), with no OpenTelemetry SDK in the process; OpenTelemetry's HttpClient instrumentation wrote them again
+  through the same handler, and ASP.NET Core's header propagation copied a caller's onto each request. The transport a
+  provider's call goes out on is now held as the call first goes out on it, whatever a factory filter put there: a
+  `SocketsHttpHandler` has no such handler (`ActivityHeadersPropagator = null`), and the headers are taken off every
+  attempt just before it. The call is told by Levee's span, in the caller's trace; .NET's own span of each attempt isn't
+  made for it (its metrics are). A primary `HttpClientHandler`, whose propagation is the process's alone, is refused
+  before anything is sent: configure a `SocketsHttpHandler`. A transport of the app's own making (a test's fake) is
+  handed the request without the headers.
+- `AddLeveeProvider<TClient, TSettings>(settings => settings.Url, options)`: a typed provider client whose base address
+  is read from the app's settings record as the client is first made, so a missing address stops the Host's start, not
+  the first call. Its authentication takes the record too (a `DelegatingHandler` registered with `AddTransient` and
+  `.AddHttpMessageHandler<T>()`).
+- **A vendor's OAuth 2.0 client-credentials token is Levee's:**
+  `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId,
+  settings.ClientSecret), options => ...)` on a provider's registration, in place of an authentication handler. The app's
+  client (its token endpoint, https, its id and its `[Secret]` secret) is read from the adapter's settings record and
+  checked as the Host starts; `ClientCredentialsOptions` hold the scope, how the client authenticates at the token
+  endpoint (`TokenEndpointAuthentication.Basic` or `.Body`) and `ExpirySkew`. Levee exchanges the token (RFC 6749 §4.4)
+  through a typed client of its own, `<provider>_client_credentials`, on RFC 6749's wire whatever the provider's
+  `Naming`; keeps it in the process per registration, had again a skew before it expires, by one exchange however many
+  sends wait, a caller that stops waiting failing it for none of the others, counted in elapsed time and a day at most,
+  a token answered empty or already expired handed to no one; and sends it as the request's one `Authorization`, over
+  https alone, the provider's client and its token endpoint's each held to the origin registered. A 401 the wire saw lets
+  the token go, so no other send takes it, and has another for one more send of the same bytes: two sends, each recorded
+  where the action is billed, the first tagged `levee.provider.token_refused`. A Host whose provider's registration makes
+  no https base address doesn't start. A request carrying a credential of its own is refused before anything is sent; a handler that changes the token, at the wire. No token or client secret is in a log,
+  a span or an exception, and `ClientCredentials` prints neither its secret nor its address's credentials. No refresh
+  tokens and no authorization-code or consent flow: those grants are [open](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md).
+- What leaves is held directly before the transport, past every handler of the provider's and any wrapper of its
+  primary handler: its origin, by its address and by an explicit `Host` read raw, one value or none (a shared ingress
+  routes by it), its key, its
+  send id, its credential and a billed attempt's one hand-off. A wrapper that rerouted a request, or sent one attempt
+  twice, did so after Levee's checks.
+- A provider's name is one registration's: a second typed client of one name, or one named as a provider's token
+  endpoint (`<provider>_client_credentials`), stops the app as it composes, so no log, ledger or token takes one's for
+  the other's.
+
+### Levee.Oxbow
+- `LeveeEventOptions.DataSource` (`Func<IServiceProvider, NpgsqlDataSource>`): a drain's data source, built
+  (`LeveeDataSource.Create(configuration, environment, "drain")`) rather than given as a connection string; made once per
+  process and disposed with it. Exactly one of it and `ConnectionString` is set, or the drain's registration is refused.
+- The jobs role's data source and each drain's are held to verified TLS by the Host's start, outside Development, with
+  the app's; a jobs role whose server certificate the root doesn't sign is refused naming the root, not as a failed connection.
+- A failed job's text never reaches Oxbow's span: what Levee hands Oxbow of an operation that failed is its code and
+  trace alone, never its message, which Oxbow writes into its span's status while the span runs. An exception of Oxbow's
+  own has its message taken off the status as the span stops, by a listener made as `AddLeveeOxbow` registers Oxbow,
+  before any exporter it builds (open where an exporter's listener was made first).
+
+### Levee.EntityFrameworkCore
+- `EnableScopePartitionIsolation(table, column)` (`LeveeSchema.PartitionIsolation`): a table every subscope of one
+  partition shares, its column held to the partition of the operation's scope key; another partition reaches none, a
+  platform operation every row. Its policy is Levee's, so the grants and the Host's isolation check hold it as any other.
+- `LeveeSchema.Roles(app, jobs)`: the app's login roles, made where they aren't (a login with no password) and held
+  where they are to what the grants accept (no superuser, `bypassrls`, `createrole`, `createdb` or `replication`),
+  refusing the owner itself; PUBLIC's `create` and `usage` on `public` and `temporary` on the database revoked, so a
+  login Levee's grants don't name can't use `public` through PUBLIC. `dotnet levee dev` and `Levee.Testing` make their roles by
+  it. Passwords stay the Tool's. Levee's grants check what PUBLIC reaches after Oxbow's, so with Levee in a schema of its
+  own, a `security definer` function in `public` that Oxbow's grants make reachable is refused too.
+- `levee_billed_send` keeps each send's `connection`, written by a seven-argument `levee_billed_send_begin`; alpha.6's
+  six-argument one forwards no connection, and is granted beside it.
+- A Host's start checks the app's settings records with its ports' settings, as one refusal
+  (`OptionsValidationException`), before any hosted service starts.
+- **`LeveeDataSource.Create(configuration, environment, login, o => ...)`**, the one way a data source is made: the
+  server, database, root certificate and SSL Mode every login shares under `Postgres`, the login's own username and
+  password under `Postgres:Logins:<login>`, every setting missing or not converting named at once (never a password's
+  value). `SSL Mode=VerifyFull` outside Development, Prefer in it unless `Postgres:SslMode` says, and
+  `GssEncryptionMode=Disable` (Kerberos loads `libgssapi_krb5`, which a chiseled image lacks). `o.Builder` adds what a
+  connection string can't carry (a root certificate callback, a client certificate, a password provider, a type mapping);
+  `o.VerifiedElsewhere = "<why>"` lets a data source something else verifies (a proxy beside the process) connect
+  unverified, said with its reason at every start; the exemption is held by that data source, never by its settings.
+- **Verified TLS at a Host's start, outside Development:** every data source Levee is handed (the app's context, each
+  separate context, Oxbow's jobs role, each drain) is `SSL Mode=VerifyFull`, with a root certificate that can be read
+  where one is named, or the Host doesn't start, one message naming each, before any of its checks connects (start checks
+  may now gate the rest). A context whose connection the start didn't reach (one chosen per call) is held the same way
+  before its first operation connects. VerifyCA is refused
+  too: a cloud's bundle (RDS's) signs every instance in the region. A Unix socket passes. A server certificate the root
+  doesn't sign is refused by the start's first connection, naming what it was verified against (a Root Certificate, or
+  the OS's trust store) and the setting to set. Development alone connects unverified; the environment is the host's.
+  A Tool, which has no start, is refused as its data source is made.
+- `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified TLS and that `LeveeDataSource` didn't make.
+- **What a cached read is kept under:** `levee_read_generation`, the writes committed in each partition (what's before a
+  scope key's first `:`, `''` for a write of no tenant's), a row added by a trigger on `levee_audit` in each write's own
+  transaction, so it counts exactly when a write commits and never when one rolls back, and no write waits on another's;
+  every sixteenth transaction folds the rows no other holds into one (`for update skip locked`). A billed send's record
+  and its outcome count too, as `IBilledSends` reads them. The generation is
+  their sum, as the reading transaction sees them. The runtime role reads only its own transaction's, through
+  `levee_read_generations()`, and reaches the table not at all. `LeveeOwner.AcrossScopesAsync` counts in the shared
+  generation, so the owner's work drops every kept read as it commits. `AddLeveePostgres` stores kept results in .NET's
+  `HybridCache` (`AddHybridCache()`), in each process and the app's `IDistributedCache` where it registers one. Where the
+  generations aren't installed or granted, nothing is kept, logged once.
+- `AddLeveeSeparateContext<T>((provider, options) => ...)`: a separate context configured with the container's services,
+  so its role's data source is registered once rather than made for each context.
+- **The connection beside an operation's verifies the server as the operation's does.** A billed send's record is
+  written on a pool of its own; it was a clone of the operation's connection, which keeps the data source's SSL options
+  and client certificate callbacks but not a root certificate callback (`UseRootCertificateCallback`), so with one and no
+  Root Certificate in the connection string its TLS handshake failed. For a data source `LeveeDataSource` made, it's now a
+  twin built the same way.
+
+### Levee.Analyzers
+- LEVEE023 holds `ProviderRequest.PostForm`'s record as a vendor's body, and each member the wire writes to one value:
+  text, a number, a boolean, an enum, a `Guid` or a date (`VendorBodies.FormValue`, shared with the client's check). The
+  members are the wire's: a public property, any property or field marked `[JsonInclude]`, and one `[JsonIgnore]` skips
+  only when it says always.
+- LEVEE023 refuses `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) made in a read,
+  whatever takes the `ProviderReply` (the lambda handed to `SendAsync`, one kept in a local, a method or local function
+  handed as a method group): what the read is handed came after Levee answered what's transient, so a vendor's refusal is `Validation` or
+  `reply.Unexpected(...)`, and only a wait the vendor names is `Unavailable`, with it. An adapter that answered a key
+  refused, or input the vendor can't serve, as `Unavailable` no longer builds: its callers retried the same refusal, and
+  a billed action was billed for each.
+- The generator writes each contract member's own `[Description]` into the build's contract, as its `description`.
+- LEVEE120: a `[Settings]` record is a sealed record class of its own (top-level, internal or public, not generic,
+  deriving nothing), each parameter one setting and each key once whatever its case or its environment spelling (no `__`), `partial` with no printing of its
+  own when it holds a `[Secret]`, no default on a secret but a nullable one's `null`, one per section across what the root composes, and declared
+  where a composition binds it (Application, Adapter, Infrastructure, Composition, or a Host or Tool that composes an
+  application itself); its `Adapter` an adapter of its own project. A port chosen by a key that's a record's secret is
+  refused. Binding one by hand (`SettingsBinding.Add`, `new SettingsRecord`, `[assembly: LeveeSettings]`) is LEVEE020,
+  with a fix of its own.
+- LEVEE039: a setting read by name (`IConfiguration`'s indexer, a section's `Value`, `GetValue`, `GetSection(...).Bind`
+  or `Get<T>`, `GetConnectionString`, `Environment.GetEnvironmentVariable`) outside where the app composes (an
+  `[AdapterSetup]`, and in a Composition, Host or Tool its `Program` and the methods that take a builder or the service
+  collection, never a request's callback; a provider's `TryGet` and method groups included)
+  fails the build, its fix the `[Settings]` record the key would be a parameter of. A Web, a Client, a Projection and
+  tests aren't held to it.
+- LEVEE040: Npgsql handed a connection string by hand (`NpgsqlDataSource.Create`, a data source builder,
+  `AddNpgsqlDataSource`, `UseNpgsql(connectionString)`, and in a Tool `new NpgsqlConnection`) in an Adapter,
+  Infrastructure, Composition, Host or Tool fails the build, its fix `LeveeDataSource.Create`, shaped for a Tool's host
+  where it's a Tool. EF's design-time factory is left out.
+- LEVEE037: a `[Secret]` setting with a value in one of the project's `appsettings*.json`, Development's and a test's too, fails
+  the build at that value, its message naming the environment variable and `dotnet user-secrets` instead. An empty
+  value or `null` sets nothing. `Levee`'s build gives the analyzers each `appsettings*.json` in a roled project's
+  directory.
+
+- LEVEE038: a cache keyed by a string alone (`IMemoryCache`, `IDistributedCache`, `HybridCache`, `ObjectCache`)
+  declared, made or reached in Kernel, Contracts, Domain, Application or an Adapter fails the build, its fix `[Cached]`
+  on the read.
+- LEVEE041: `context.Principal` or `context.PrincipalAs<T>()` read in the method handling a `[Cached(Shared = true)]`
+  read, its lambdas and local functions included, fails the build: the first caller's result would be every caller's.
+- LEVEE121: `[Cached]` on a write, a subscription or a platform read, or for under a second or over a day (86400).
 
 ### Levee.Cli
 - **`dotnet levee dev` starts each watch once the one before it has built:** its watch started the app (`Waiting for
@@ -19,6 +234,75 @@
 - The Cli tests: a dev that never says its processes listen fails with what it said, the step it was in and every
   process with the pipes it holds; a killed process is waited for until it's gone or a zombie, since a grandchild's new
   parent reaps it when it gets to it.
+- `dotnet levee dev` gives each Host it provisions for the Postgres settings `LeveeDataSource.Create` reads
+  (`Postgres__Host`, `Port`, `Database`, `SslMode=Disable`, and `Postgres__Logins__app__*` and, with jobs, `__jobs__*`),
+  and its Tool the owner's (`Postgres__Logins__owner__*`), where it gave `ConnectionStrings__*`. A Host with a
+  `Postgres:Host` of its own keeps its database; a login its appsettings.json names that dev doesn't make is named for
+  the developer to set.
+- `dotnet levee new` composes with `LeveeDataSource.Create(configuration, environment, "app")` (and `"jobs"`), its
+  Composition's registration taking the host's environment; its Tool composes on `Host.CreateApplicationBuilder(args)` and
+  migrates on the owner's data source; its appsettings.json names the `Postgres` settings; its pipeline fixture gives the
+  Host `LeveePostgres.Settings`.
+- `dotnet levee db roles <role> [--jobs-role JOBS]` prints `LeveeSchema.Roles`; `dotnet levee db isolate ... --partition`
+  prints `LeveeSchema.PartitionIsolation`.
+- `catalog.json` carries each member's `description`; `levee diff` lists a description new, changed or gone as never
+  breaking.
+- `dotnet levee generate adapter`'s test fakes the vendor's wire with `Levee.Testing`'s `VendorWire`, for its provider
+  alone, composes in its constructor, and asserts its send's method, path and bearer key through the wire; the Test
+  project gets `Levee.Testing` whether or not the vendor bills. It wrote a handler of its own into every test, wired with
+  `ConfigureHttpClientDefaults`, which faked every client the app composes. A package version it adds to
+  `Directory.Packages.props` goes in order among the Levee packages listed after `Levee`.
+- `dotnet levee generate adapter` writes the vendor's address and key as a settings record
+  (`[Settings("Acme", Adapter = typeof(AcmeHomePrices))] internal sealed partial record AcmeSettings(Uri Url,
+  [property: Secret] string Key)`), the client's address from it (`AddLeveeProvider<AcmeApi, AcmeSettings>`) and its
+  key handler taking it, where it read `configuration["Acme:Key"] ?? throw` in the handler's lambda, one key at a time
+  at the first call.
+
+### Levee.Testing
+- `LeveePostgres` serves verified TLS: a CA of the container's own (`LeveePostgres.RootCertificate`) signs the server's
+  certificate, and every connection string it gives is `SSL Mode=VerifyFull` against it, so a test's Host connects as
+  production's does, in any environment. `LeveePostgres.Settings` are the Postgres settings `LeveeDataSource.Create`
+  reads, for each of its logins (`owner`, `app`, and `jobs` and `drain` where there are those roles), `SslMode` VerifyFull.
+- `BilledSendRecorder` keeps each send's `Connection`.
+- `services.AddLeveeVendorWire("provider")` fakes one provider's wire, by its typed client's `[Provider]` name, and
+  returns the `VendorWire`: that provider's primary handler alone, under Levee's pipeline (its timeouts, retries,
+  handlers, billed record and key) as in production. Each send takes the next answer queued, in order: `Answers(status,
+  record)` written as the provider's wire writes it, `AnswersJson(status, json)` and `Answers(status)` with a
+  `retryAfter` and other headers, `Unreachable()`, `TimesOut()`. A send with no answer left is thrown, naming the send;
+  an answer repeats only when it says so, `.EveryTime()` on the last one queued, so a vendor down for the whole call is
+  tested without counting its retries. `Sent` keeps each attempt (`VendorSend`: its action, attempt, method, path, query, headers, body, `Read<T>()`,
+  key, connection and operation), its path and query as they arrived; a header or query value a handler added, changed or
+  appended to (its authentication, a per-call credential) is compared with `Carries(...)`, never read, so nothing the
+  wire prints holds a credential. The wire is set after every configuration of its provider's client, so an app's
+  `ConfigurePrimaryHttpMessageHandler` never displaces it. An `Authorization` is only compared, whoever set it, and a
+  token exchange's `Body` has its client secret written `[secret]`, its field's name read as a form decodes it. A provider no typed client names, or a wire faked
+  twice, is refused before anything is sent, each a run-time check of its own.
+
+### Decisions
+- Built: [a read's result cached, and dropped when a write commits](docs/decisions/reads-cached-by-the-dispatcher.md),
+  [a vendor's OAuth 2.0 client credentials](docs/decisions/provider-client-credentials.md), superseding the
+  adapter's token cache of [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md),
+  [a form-encoded vendor body](docs/decisions/form-encoded-vendor-body.md),
+  [isolation by the scope's partition](docs/decisions/scope-isolated-by-partition.md),
+  [the app's roles made by Levee](docs/decisions/app-roles-made-by-levee.md),
+  [a credential chosen per call, its connection on the billed send](docs/decisions/per-call-credentials.md),
+  [a vendor's refusal never transient](docs/decisions/vendor-refusal-is-not-transient.md),
+  [no exception text on the spans Levee enlists](docs/decisions/telemetry-beyond-levees-spans.md),
+  [a vendor's wire faked in `Levee.Testing`](docs/decisions/vendor-wire-faked-in-levee-testing.md),
+  [settings declared as a schema, and a start refused naming everything missing](docs/decisions/settings-declared-and-checked-at-start.md),
+  [the database reached over verified TLS outside Development, from settings](docs/decisions/database-reached-over-verified-tls.md),
+  declined earlier in this release as the connection string's.
+- Held: [a client-credentials token endpoint](docs/decisions/client-credentials-token-endpoint.md), in the Host, through
+  one internal operation that answers every refusal alike and in the same time;
+  [an OAuth refresh is two sends](docs/decisions/oauth-refresh-is-two-sends.md), Levee's for client credentials;
+  [an adapter chosen per call](docs/decisions/adapter-chosen-per-call.md), a router of the app's over `IAdapters<TPort>`;
+  [a scope's parts as the app's own types](docs/decisions/scope-read-in-parts.md);
+  [descriptions from a data dictionary](docs/decisions/vocabulary-describes-contract-members.md), each member's
+  `[Description]` naming its term.
+- Open, with a consumer now: [a list's items shown taking null](docs/decisions/nullability-inside-result-collections.md),
+  what the wire accepts today.
+- Open: [OAuth's authorization-code and refresh-token grants](docs/decisions/oauth-authorization-code-and-refresh-token-grants.md),
+  with what three reviews found a grant kept between nodes must hold.
 
 ### Levee.Web
 - The web tests: where `LEVEE_BROWSERS=required` (CI), a sample web that couldn't be built (no Node.js or pnpm) fails

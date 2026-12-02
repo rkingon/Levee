@@ -11,11 +11,19 @@ namespace Levee.Oxbow;
 public sealed class LeveeEventOptions
 {
     /// <summary>
-    /// The drain role's connection string: a role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every
+    /// The drain role's connection string, verified TLS outside Development as every data source is; <see cref="DataSource"/>
+    /// is the shape, from the app's settings. A role of its own, granted <c>LeveeSchema.DrainGrants(role)</c>, which reads every
     /// scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime
     /// role, which reads one scope at a time.
     /// </summary>
     public string? ConnectionString { get; set; }
+
+    /// <summary>
+    /// The drain role's data source, where it's built rather than given as a string (<c>LeveeDataSource.Create(configuration,
+    /// environment, "drain")</c>, or with callbacks a connection string can't carry): made once per process, and disposed with
+    /// it. Set this or <see cref="ConnectionString"/>, never both.
+    /// </summary>
+    public Func<IServiceProvider, NpgsqlDataSource>? DataSource { get; set; }
 
     /// <summary>The schema Levee's objects are in.</summary>
     public string Schema { get; set; } = "public";
@@ -48,7 +56,6 @@ public sealed class LeveeEventOptions
 /// <summary>A drain as registered: its name, where it starts, how it's made and what it takes.</summary>
 internal sealed record DrainRegistration(string Name, EventsFrom From, Func<IServiceProvider, IEventDrain> Create, LeveeEventOptions Options)
 {
-    public string Connection => Options.ConnectionString!;
 }
 
 /// <summary>One run of a drain's committed side: what Oxbow's leader enqueues on the drain's schedule.</summary>
@@ -81,9 +88,13 @@ public static class LeveeEventsOxbowBuilderExtensions
         ArgumentNullException.ThrowIfNull(configure);
         var options = new LeveeEventOptions();
         configure(options);
-        if (string.IsNullOrWhiteSpace(options.ConnectionString))
+        if (string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is null)
         {
             throw new ArgumentException(EventChecks.NoConnection.Format(drain), nameof(configure));
+        }
+        if (!string.IsNullOrWhiteSpace(options.ConnectionString) && options.DataSource is not null)
+        {
+            throw new ArgumentException(EventChecks.TwoConnections.Format(drain), nameof(configure));
         }
         if (options.Interval < TimeSpan.FromSeconds(1))
         {
@@ -100,12 +111,15 @@ public static class LeveeEventsOxbowBuilderExtensions
             oxbow.AddWorker<DrainEvents, DrainEventsWorker>();
             services.AddSingleton<DrainEventsWorker>();
             services.AddSingleton<Drains>();
+            services.AddSingleton<DrainSources>();
             // Each drain that takes observed events has a buffer of its own; with none, nothing is observed for them at all.
             services.AddSingleton(sp => new ObservedEvents(
                 [.. sp.GetServices<DrainRegistration>().Where(r => r.Options.Filter.TakesObserved).Select(r => new ObservedBuffer(r.Name, r.Options.ObservedCapacity, r.Options.Filter.Takes))],
                 sp.GetRequiredService<LeveeOptions>().AppVersion));
         }
         services.AddSingleton(registration);
+        HeldConnection.Add(services, new HeldConnection($"drain:{drain}", $"the drain {drain}'s data source",
+            sp => sp.GetRequiredService<DrainSources>()[drain] is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
             sp.GetRequiredService<ILogger<ObservedDelivery>>()));
         services.Configure<OxbowOptions>(o => o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(options.Interval), () => new DrainEvents(drain),
@@ -115,7 +129,7 @@ public static class LeveeEventsOxbowBuilderExtensions
 }
 
 /// <summary>Every drain, made once, with its own connection to the audit: what the job and the observed side share.</summary>
-internal sealed class Drains(IServiceProvider services, OperationCatalog catalog) : IAsyncDisposable
+internal sealed class Drains(IServiceProvider services, OperationCatalog catalog, DrainSources sources)
 {
     private readonly Lazy<IReadOnlyDictionary<string, Drain>> _drains = new(() =>
     {
@@ -125,7 +139,7 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
         {
             throw new InvalidOperationException(string.Join(" ", problems));
         }
-        return registrations.ToDictionary(r => r.Name, r => new Drain(r, r.Create(services), NpgsqlDataSource.Create(r.Connection)), StringComparer.Ordinal);
+        return registrations.ToDictionary(r => r.Name, r => new Drain(r, r.Create(services), sources[r.Name]), StringComparer.Ordinal);
     });
 
     public Drain this[string name] => _drains.Value.TryGetValue(name, out var drain)
@@ -144,15 +158,24 @@ internal sealed class Drains(IServiceProvider services, OperationCatalog catalog
 
     /// <summary>The names of the events the app declares, as the catalog lists them: what a declared event is known by.</summary>
     public IReadOnlySet<string> Declared => _declared.Value;
+}
+
+/// <summary>Each drain's data source, made once, as the drain first runs or the Host's start checks its TLS, and disposed with the process.</summary>
+internal sealed class DrainSources(IServiceProvider services) : IAsyncDisposable
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<NpgsqlDataSource>> _sources = new(StringComparer.Ordinal);
+
+    public NpgsqlDataSource this[string drain] => _sources.GetOrAdd(drain, name => new(() =>
+    {
+        var options = services.GetServices<DrainRegistration>().Single(r => r.Name == name).Options;
+        return options.DataSource is { } made ? made(services) : NpgsqlDataSource.Create(options.ConnectionString!);
+    })).Value;
 
     public async ValueTask DisposeAsync()
     {
-        if (_drains.IsValueCreated)
+        foreach (var source in _sources.Values.Where(s => s.IsValueCreated))
         {
-            foreach (var drain in _drains.Value.Values)
-            {
-                await drain.Source.DisposeAsync();
-            }
+            await source.Value.DisposeAsync();
         }
     }
 }

@@ -28,6 +28,17 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state. |
 | `AppVersion` | `string?` | `EventFacts.EntryVersion()` | The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too. |
 
+## Levee.EntityFrameworkCore
+
+### LeveeDataSourceOptions
+
+How `Create` builds a data source beyond its settings.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Builder` | `Action<NpgsqlDataSourceBuilder>?` |  | What else the data source is built with (a type mapping, `EnableDynamicJson`, a root certificate callback, a periodic password provider), after the settings: an SSL Mode it weakens is refused as the settings' would be. Run again for the pool of its own Levee writes beside an operation from (a billed send's record), so that pool is built the same way. A callback that verifies the server itself (an SSL options callback's validation, its target host) is the app's to get right: Levee judges the mode, not the code. |
+| `VerifiedElsewhere` | `string?` |  | Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead. |
+
 ## Levee.Oxbow
 
 ### LeveeEventOptions
@@ -36,7 +47,8 @@ How one drain reads the audit and its share of what's observed.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `ConnectionString` | `string?` |  | The drain role's connection string: a role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
+| `ConnectionString` | `string?` |  | The drain role's connection string, verified TLS outside Development as every data source is; `DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
+| `DataSource` | `Func<IServiceProvider, NpgsqlDataSource>?` |  | The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `ConnectionString`, never both. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
 | `BatchSize` | `int` | `500` | How many audit records one read takes. |
 | `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
@@ -78,6 +90,16 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 | `Prefetch` | `Prefetch` | `Prefetch.Moderate` | How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts. |
 
 ## Levee.Http
+
+### ClientCredentialsOptions
+
+How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's code decides it: the scope, how the client authenticates at the token endpoint, and how long before a token expires it's had again.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Scope` | `string?` |  | The scope the token is asked for, space-separated, where the vendor takes one; none when unset. |
+| `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
+| `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter. |
 
 ### ProviderOptions
 

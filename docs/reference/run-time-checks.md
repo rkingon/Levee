@@ -142,7 +142,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### Across scopes not owner
 
 ```text wrap
-LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
+LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
 ```
 
 ### Not an identifier
@@ -261,6 +261,48 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+### Wire after every time
+
+```text wrap
+…'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. Fix: queue every other answer first, and EveryTime() on the last.
+```
+
+### Wire ambiguous
+
+```text wrap
+'…', whose wire is faked, is the provider of …: a fake of one would leave the other sending to the vendor itself. Fix: give each typed client a provider name of its own, [Provider("name")], the name its calls are logged under.
+```
+
+### Wire credential read
+
+```text wrap
+… isn't what …'s request set: it's what authenticated it (a handler of the provider's, or its credential), which is never read, so no assertion prints it. Fix: compare it, Assert.True(sent.Carries(…)).
+```
+
+### Wire every time of nothing
+
+```text wrap
+…'s wire was told to give its last answer every time, and has none queued. Fix: queue the answer first, wire.Answers(...).EveryTime().
+```
+
+### Wire twice
+
+```text wrap
+…'s wire is faked twice. Fix: fake it once, and queue every answer on the VendorWire AddLeveeVendorWire returned.
+```
+
+### Wire unanswered
+
+```text wrap
+…'s wire was sent … with no answer left for it: a test answers each send it means, and a retry is a send. Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt, or the last answer for every attempt after it (.EveryTime()); or, if the test didn't mean it, find what sent it.
+```
+
+### Wire unregistered
+
+```text wrap
+No typed provider client names '…', whose wire is faked; …. Fix: fake the wire of the provider its [Provider("name")] names, composed as the app composes it.
+```
+
 ## Value objects
 
 ### Unset value object
@@ -295,10 +337,46 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Credential changed
+
+```text wrap
+… …'s per-call credential, in …, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves … as the request carries it, and adds it only where it's missing.
+```
+
+### Credential is connection
+
+```text wrap
+A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).
+```
+
+### Credential of its own
+
+```text wrap
+… … carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and … authenticates by client credentials: its token is Levee's to send. Fix: send the request without it.
+```
+
+### Credential set by hand
+
+```text wrap
+… … sets … by hand and sends its per-call credential there too: the vendor would read one, and the record name the other's connection. Fix: take the … set by hand off; WithCredential(<yourCredential>) sends it.
+```
+
+### Credential twice
+
+```text wrap
+A request was given …'s credential after …'s: a request is authenticated by one connection, the one its billed send's record names. Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.
+```
+
 ### Elsewhere
 
 ```text wrap
 A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
+### Endpoint moved
+
+```text wrap
+…'s token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.
 ```
 
 ### Key header set by hand
@@ -325,16 +403,34 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
 ```
 
+### Primary propagates
+
+```text wrap
+…'s primary handler is an HttpClientHandler, which writes the current trace and its baggage (a caller's among them) into every request to the vendor, by .NET's propagator for the whole process, and can't be told not to for one client. Fix: configure it as a SocketsHttpHandler, ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { <YourSettings> }): a client certificate goes in its SslOptions, a proxy in its Proxy.
+```
+
 ### Read outside operation
 
 ```text wrap
 IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
+### Resource moved
+
+```text wrap
+… … would carry its client-credentials token to …, and … is registered at …: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. Fix: set the provider's base address once, where AddLeveeProvider is, and configure no base address of its client after.
+```
+
 ### Send id header set by hand
 
 ```text wrap
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Token changed
+
+```text wrap
+… …'s client-credentials token was changed or added to by a handler of the provider's before it was sent: the token is Levee's. Fix: take the authentication handler off the provider's registration; AddLeveeClientCredentials sends its token.
 ```
 
 ### Unacknowledged

@@ -70,23 +70,42 @@ public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgreSqlContainer _container;
 
-    private LeveePostgres(PostgreSqlContainer container, string app, string? jobs, string? drain)
+    private readonly PostgresTls _tls;
+
+    private LeveePostgres(PostgreSqlContainer container, PostgresTls tls, string app, string? jobs, string? drain, IReadOnlyDictionary<string, string?> settings)
     {
         _container = container;
+        _tls = tls;
         App = app;
         Jobs = jobs;
         Drain = drain;
+        Settings = settings;
     }
 
-    /// <summary>The owner's connection string: schema, seeds, and reading past row-level security.</summary>
-    public string Owner => _container.GetConnectionString();
+    /// <summary>
+    /// The owner's connection string: schema, seeds, and reading past row-level security. Every connection string here is
+    /// verified TLS, as production's is: the container serves a certificate its own CA (<see cref="RootCertificate"/>) signed.
+    /// </summary>
+    public string Owner => _tls.Verified(_container.GetConnectionString());
+
+    /// <summary>The path of the CA the container's certificate is signed by: each connection string's Root Certificate.</summary>
+    public string RootCertificate => _tls.RootCertificate;
+
+    /// <summary>
+    /// The settings <c>LeveeDataSource.Create</c> reads, for every login here: <c>Postgres:Host</c>, <c>Postgres:Port</c>,
+    /// <c>Postgres:Database</c>, <c>Postgres:RootCertificate</c> and <c>Postgres:SslMode</c> (VerifyFull, in Development too), and
+    /// <c>Postgres:Logins:&lt;login&gt;</c> for <c>owner</c>,
+    /// <c>app</c>, and <c>jobs</c> and <c>drain</c> where there are those roles. A test sets them where its Host reads its
+    /// configuration (<c>UseSetting</c>, an in-memory source), as a deployment's environment does.
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> Settings { get; }
 
     /// <summary>The app's connection string, as the role it runs as.</summary>
     public string App { get; }
 
     /// <summary>
-    /// With <see cref="LeveePostgresOptions.Jobs"/>, the jobs role's connection string, for <c>AddLeveeOxbow</c>'s data source
-    /// (<c>ConnectionStrings:Jobs</c>); otherwise null.
+    /// With <see cref="LeveePostgresOptions.Jobs"/>, the jobs role's connection string, the login <c>AddLeveeOxbow</c>'s data
+    /// source connects as (<c>Postgres:Logins:jobs</c> in <see cref="Settings"/>); otherwise null.
     /// </summary>
     public string? Jobs { get; }
 
@@ -96,11 +115,12 @@ public sealed class LeveePostgres : IAsyncDisposable
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
         options ??= new LeveePostgresOptions();
-        var container = new PostgreSqlBuilder(options.Image).WithDatabase(options.Database).Build();
-        await container.StartAsync(ct).ConfigureAwait(false);
+        var tls = PostgresTls.Make();
+        var container = tls.Serve(new PostgreSqlBuilder(options.Image).WithDatabase(options.Database)).Build();
         try
         {
-            var owner = container.GetConnectionString();
+            await container.StartAsync(ct).ConfigureAwait(false);
+            var owner = tls.Verified(container.GetConnectionString());
             var role = options.Role;
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
@@ -130,19 +150,47 @@ public sealed class LeveePostgres : IAsyncDisposable
                     """, ct).ConfigureAwait(false);
                 drain = OwnerSetup.As(owner, drainRole);
             }
-            return new LeveePostgres(container, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain);
+            return new LeveePostgres(container, tls, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
+                Configured(owner, tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", options.DrainRole)));
         }
         catch
         {
             await container.DisposeAsync().ConfigureAwait(false);
+            tls.Dispose();
             throw;
         }
+    }
+
+    private static Dictionary<string, string?> Configured(string owner, string root, params (string Login, string? Role)[] logins)
+    {
+        var settings = new Npgsql.NpgsqlConnectionStringBuilder(owner);
+        var configured = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Postgres:Host"] = settings.Host,
+            ["Postgres:Port"] = settings.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Postgres:Database"] = settings.Database,
+            ["Postgres:RootCertificate"] = root,
+            // Verified even where the Host runs in Development, as a test's WebApplicationFactory does: what production connects with.
+            ["Postgres:SslMode"] = "VerifyFull",
+            ["Postgres:Logins:owner:Username"] = settings.Username,
+            ["Postgres:Logins:owner:Password"] = settings.Password,
+        };
+        foreach (var (login, role) in logins.Where(l => l.Role is not null))
+        {
+            configured[$"Postgres:Logins:{login}:Username"] = role;
+            configured[$"Postgres:Logins:{login}:Password"] = OwnerSetup.Password;
+        }
+        return configured;
     }
 
     /// <summary>Runs <paramref name="sql"/> as the owner.</summary>
     public Task ExecuteAsync(string sql, CancellationToken ct = default) => ExecuteAsync(Owner, sql, ct);
 
-    public ValueTask DisposeAsync() => _container.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _container.DisposeAsync().ConfigureAwait(false);
+        _tls.Dispose();
+    }
 
     private static Task ExecuteAsync(string connectionString, string sql, CancellationToken ct) => OwnerSetup.ExecuteAsync(connectionString, sql, ct);
 }

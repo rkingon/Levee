@@ -33,27 +33,38 @@ internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
 }
 // end-snippet
 
+// begin-snippet: provider-settings
+// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
+// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+// end-snippet
+
 internal static class AcmeSetup
 {
     // begin-snippet: provider-setup
     // Called by the project's generated registration wherever the app composes (LEVEE118).
     [AdapterSetup]
-    internal static void AddAcme(IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeProvider<AcmeApi>(http => http.BaseAddress = new Uri(configuration["Acme:Url"] ?? "https://api.acme.example/"),
-                options => configuration.GetSection("Acme:Calls").Bind(options))
-            .AddHttpMessageHandler(() => new AcmeKey(configuration["Acme:Key"]
-                ?? throw new InvalidOperationException("Acme:Key is Acme's API key: set it wherever Providers:HomePrices is acme.")));
+    internal static void AddAcme(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddTransient<AcmeKey>();
+        services.AddLeveeProvider<AcmeApi, AcmeSettings>(settings => settings.Url, options => configuration.GetSection("Acme:Calls").Bind(options))
+            .AddHttpMessageHandler<AcmeKey>();
+    }
     // end-snippet
 }
 
-internal sealed class AcmeKey(string key) : DelegatingHandler
+// begin-snippet: provider-key
+// Every attempt's authentication, from the settings record: never read from the configuration where it's sent.
+internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        request.Headers.Authorization = new("Bearer", key);
+        request.Headers.Authorization = new("Bearer", settings.Key);
         return base.SendAsync(request, cancellationToken);
     }
 }
+// end-snippet
 
 [Provider("acme_parts", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmePartsApi(ProviderClient<AcmePartsApi> acme)
@@ -109,11 +120,25 @@ internal sealed class AcmePayments(AcmePayApi acme) : IPayments
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
 
+[Settings("AcmePay", Adapter = typeof(AcmePayments))]
+internal sealed partial record AcmePaySettings(Uri Url, [property: Secret] string Key);
+
 internal static class AcmePaySetup
 {
     [AdapterSetup]
-    internal static void AddAcmePay(IServiceCollection services, IConfiguration configuration) =>
-        services.AddLeveeProvider<AcmePayApi>(http => http.BaseAddress = new Uri(configuration["AcmePay:Url"] ?? "https://pay.acme.example/"))
-            .AddHttpMessageHandler(() => new AcmeKey(configuration["AcmePay:Key"]
-                ?? throw new InvalidOperationException("AcmePay:Key is Acme's payments key: set it wherever Providers:Payments is acme.")));
+    internal static void AddAcmePay(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddTransient<AcmePayKey>();
+        services.AddLeveeProvider<AcmePayApi, AcmePaySettings>(settings => settings.Url, options => configuration.GetSection("AcmePay:Calls").Bind(options))
+            .AddHttpMessageHandler<AcmePayKey>();
+    }
+}
+
+internal sealed class AcmePayKey(AcmePaySettings settings) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = new("Bearer", settings.Key);
+        return base.SendAsync(request, cancellationToken);
+    }
 }

@@ -57,6 +57,13 @@ public static class LeveeSchema
     /// <summary>Every send of a billed vendor action, recorded before it left and its outcome after (<see cref="IBilledSends"/>).</summary>
     internal const string BilledSendTable = "levee_billed_send";
 
+    /// <summary>
+    /// The writes committed in each partition, a row per write until folded (<c>''</c> for a write of no tenant's: a platform
+    /// operation's, an unscoped one's, the owner's across scopes): their sum is the generation a <see cref="CachedAttribute"/>
+    /// read's result is kept under.
+    /// </summary>
+    internal const string ReadGenerationTable = "levee_read_generation";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -98,15 +105,77 @@ public static class LeveeSchema
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
-    /// send (0.0.1-alpha.5.1), and the page and element a web says a write came from (0.0.1-alpha.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and the generation each
+    /// partition's kept reads are under (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema);
+        // Generations before the billed sends' writers, which count in them.
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
     }
+
+    /// <summary>
+    /// The generation each partition's kept reads are under (0.0.1-alpha.6.1): how many writes have committed there, as the
+    /// reading transaction sees them. Postgres makes commits visible in one order, so two snapshots that count as many of a
+    /// partition's writes see the same ones, and a count names what a read saw. Each write adds a row of its own (a trigger
+    /// on the audit, in the write's transaction), so no write waits on another's; now and then one folds the rows no other
+    /// transaction holds into one, skipping, never waiting on, any it can't take, so a read sums a few. The runtime role
+    /// reads only its own transaction's, through <c>levee_read_generations</c>, and reaches the table not at all.
+    /// </summary>
+    private static string ReadGenerations(string schema) => $$"""
+            create table if not exists {{schema}}.{{ReadGenerationTable}} (
+              partition text not null,
+              writes bigint not null
+            );
+            create index if not exists {{ReadGenerationTable}}_partition on {{schema}}.{{ReadGenerationTable}} (partition);
+            -- A write in p_scope's partition, counted in this transaction: what's before the scope's first ':' (a tenant, whose
+            -- modes share it), as LeveeSchema.PartitionIsolation reads it; '' for a write in no tenant's scope, which every
+            -- read's key holds too. Every sixteenth transaction folds the rows no other holds, by its id, so how often is
+            -- the same on every run.
+            create or replace function {{schema}}.levee_read_generation_count(p_scope text) returns void language plpgsql
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_partition text := coalesce(split_part(p_scope, '{{WorkScope.PartitionSeparator}}', 1), '');
+              begin
+                insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) values (v_partition, 1);
+                if pg_current_xact_id()::text::bigint % 16 = 0 then
+                  with folded as (
+                    delete from {{schema}}.{{ReadGenerationTable}} g where g.ctid = any (array(
+                      select f.ctid from {{schema}}.{{ReadGenerationTable}} f where f.partition = v_partition for update skip locked))
+                    returning g.writes)
+                  insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) select v_partition, sum(writes) from folded having count(*) > 0;
+                end if;
+              end $$;
+            create or replace function {{schema}}.levee_read_generation_bump() returns trigger language plpgsql security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ begin perform {{schema}}.levee_read_generation_count(new.scope); return null; end $$;
+            drop trigger if exists {{AuditTable}}_read_generation on {{schema}}.{{AuditTable}};
+            create trigger {{AuditTable}}_read_generation after insert on {{schema}}.{{AuditTable}}
+              for each row execute function {{schema}}.levee_read_generation_bump();
+            -- The transaction's own partition's generation and the shared one, as '<partition>:<shared>'; null for a platform
+            -- operation's, which nothing keeps.
+            create or replace function {{schema}}.levee_read_generations() returns text language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+                select case when {{schema}}.levee_platform() then null else
+                  coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g
+                    where {{schema}}.levee_scope() <> '' and g.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)), 0)::text
+                  || ':' || coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g where g.partition = ''), 0)::text end
+              $$;
+            revoke all on table {{schema}}.{{ReadGenerationTable}} from public;
+            revoke all on function {{schema}}.levee_read_generation_bump() from public;
+            revoke all on function {{schema}}.levee_read_generation_count(text) from public;
+            revoke all on function {{schema}}.levee_read_generations() from public;
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+                execute format('grant execute on function {{schema}}.levee_read_generations() to %I', {{schema}}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>
     /// The record of each billed vendor send. The runtime role reads it, held to its scope as the audit is, and adds to it only
@@ -130,6 +199,8 @@ public static class LeveeSchema
               attempts integer,
               ended_at timestamptz
             );
+            -- By its definition alone, so no send from before is rewritten: each keeps a null connection.
+            alter table {schema}.{BilledSendTable} add column if not exists connection text;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -154,7 +225,9 @@ public static class LeveeSchema
             -- Each writer holds itself to the transaction's scope, whoever owns it: an owner above row-level security (a
             -- superuser, one that bypasses it) would otherwise write and close any scope's send.
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
-            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text);
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -164,9 +237,11 @@ public static class LeveeSchema
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
                 -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
-                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action)
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection)
                   returning id into v_id;
+                -- A record a handler reads (IBilledSends), committed apart from any audit: a kept read of it is dropped as it commits.
+                perform {schema}.levee_read_generation_count(v_scope);
                 return v_id;
               end $$;
             -- Once: an outcome recorded is never changed, and a send of another scope's is never reached. Answers whether it closed one.
@@ -180,14 +255,24 @@ public static class LeveeSchema
                   set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
                     ended_at = clock_timestamp()
                   where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
+                if found then
+                  perform {schema}.levee_read_generation_count({schema}.levee_billed_send_scope());
+                end if;
                 return found;
               end $$;
+            -- alpha.6's writer, kept as one that names no connection: an instance of alpha.6 still running as the owner upgrades
+            -- (a rolling deploy) records its sends, and one that restarts finds the writer its start check asks for.
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
+              returns uuid language sql
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null) $$;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
@@ -506,17 +591,27 @@ public static class LeveeSchema
     public static string Isolation(string table, string column, string columnType = "text", string schema = "public") =>
         Isolated(table, column, columnType, schema, "select, insert, update, delete");
 
-    private static string Isolated(string table, string column, string columnType, string schema, string privileges)
+    /// <summary>
+    /// Row-level security on <paramref name="table"/> by the scope's partition: an operation sees and writes only rows whose
+    /// <paramref name="column"/> is the partition of its scope's key (what's before its first <c>:</c>, the whole key when it
+    /// has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation,
+    /// every row. Forced, as <see cref="Isolation"/> is, and checked as the app starts as any policy is.
+    /// </summary>
+    public static string PartitionIsolation(string table, string column, string columnType = "text", string schema = "public") =>
+        Isolated(table, column, columnType, schema, "select, insert, update, delete", partition: true);
+
+    private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false)
     {
         Identifier(schema, nameof(schema));
         table = Relation(table, nameof(table));
         column = Quoted(column, nameof(column));
+        var scope = partition ? $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)" : $"{schema}.levee_scope()";
         return $"""
             alter table {table} enable row level security;
             alter table {table} force row level security;
             create policy levee_scope on {table}
-              using ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType})
-              with check ({schema}.levee_platform() or {column} = nullif({schema}.levee_scope(), '')::{columnType});
+              using ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType})
+              with check ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType});
             {Admit(table, schema, privileges)}
             """;
     }
@@ -567,6 +662,54 @@ public static class LeveeSchema
     }
 
     /// <summary>
+    /// The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no
+    /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
+    /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
+    /// revoked (<c>create</c> and <c>usage</c> on <c>public</c>, <c>temporary</c> on the database), so a login Levee's grants
+    /// don't name can't use <c>public</c> through PUBLIC. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// from its secrets: Levee never holds one.
+    /// </summary>
+    public static string Roles(params string[] roles)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        if (roles.Length == 0)
+        {
+            throw new ArgumentException("Name the roles to make: the app's runtime role, and the jobs role with jobs.", nameof(roles));
+        }
+        foreach (var role in roles)
+        {
+            Identifier(role, nameof(roles));
+        }
+        // Each attribute changed only where it's wrong: naming one at all (nosuperuser, nobypassrls, noreplication) takes a
+        // superuser on Postgres 15 and before, which a managed database's owner isn't, so a role already right is left alone.
+        return string.Concat(roles.Distinct(StringComparer.Ordinal).Select(role => $"""
+            do $levee$
+            declare r record;
+            begin
+              if '{role}' = current_user then
+                raise exception 'The owner runs Levee''s roles, and {role} is the owner: the app''s roles own nothing.'
+                  using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
+              end if;
+              select * into r from pg_catalog.pg_roles where rolname = '{role}';
+              if not found then
+                create role {role} login;
+                return;
+              end if;
+              if not r.rolcanlogin then alter role {role} login; end if;
+              if r.rolsuper then alter role {role} nosuperuser; end if;
+              if r.rolbypassrls then alter role {role} nobypassrls; end if;
+              if r.rolcreaterole then alter role {role} nocreaterole; end if;
+              if r.rolcreatedb then alter role {role} nocreatedb; end if;
+              if r.rolreplication then alter role {role} noreplication; end if;
+            end $levee$;
+
+            """)) + """
+            revoke create, usage on schema public from public;
+            do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
+            """;
+    }
+
+    /// <summary>
     /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants(string, string)"/> has named the role: a
     /// table is reachable by the app only once row-level security holds it, so one without a policy is never reachable.
     /// <paramref name="table"/> is as SQL names it, already checked: it's written into a string literal.
@@ -594,8 +737,9 @@ public static class LeveeSchema
     /// </summary>
     public static string Grants(string role, string schema = "public") => Grants(role, schema, then: null);
 
-    /// <param name="then">The grants of a package beside Levee (Oxbow's queue), run last in the same statement, after the
-    /// allow-list is checked: both hold or neither does, standalone or inside a caller's transaction.</param>
+    /// <param name="then">The grants of a package beside Levee (Oxbow's queue), run in the same statement after the tables'
+    /// allow-list is checked and before what PUBLIC reaches is: both hold or neither does, standalone or inside a caller's
+    /// transaction.</param>
     internal static string Grants(string role, string schema, string? then)
     {
         Identifier(role, nameof(role));
@@ -639,6 +783,15 @@ public static class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_read_generations()') is not null then
+                execute 'grant execute on function {schema}.levee_read_generations() to {role}';
+              end if;
+              -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
@@ -699,8 +852,9 @@ public static class LeveeSchema
                 raise exception '{role} reaches more than this installation''s tables allow: %', reached
                   using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run Levee''s grants again.';
               end if;
-            {Beyond(role, "Levee's grants")}
             {(then is null ? "" : $"  execute $levee_then${then}$levee_then$;")}
+              -- After the package's grants, which can give the role a schema it couldn't use before (Oxbow's, public).
+            {Beyond(role, "Levee's grants")}
             end $levee$;
             """;
     }
@@ -1002,6 +1156,18 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.Isolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.PartitionIsolation"/>: <paramref name="table"/> shared by every subscope of the partition its
+    /// <paramref name="column"/> names (a tenant's connections, read in its live and test modes alike).
+    /// </summary>
+    public static MigrationBuilder EnableScopePartitionIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, columnType, schema));
         return migrationBuilder;
     }
 

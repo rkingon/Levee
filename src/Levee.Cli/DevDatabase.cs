@@ -8,11 +8,12 @@ using Npgsql;
 namespace Levee.Cli;
 
 /// <summary>
-/// The database <c>dotnet levee dev</c> provisions for the Hosts it runs in Development with no <c>ConnectionStrings:Postgres</c>
-/// of their own: a Postgres in Docker named for the app (<c>levee-&lt;app&gt;-dev</c>), its data in a volume of that name, kept
-/// between runs on a port remembered as dev's others are; set up as production's owner sets one up, by the steps Levee.Testing
-/// runs (<see cref="OwnerSetup"/>), the app's migrations applied as the app applies them; and each Host given the connection
-/// strings of the app's role and the jobs role, never the owner's. A connection string a Host has is always its own.
+/// The database <c>dotnet levee dev</c> provisions for the Hosts it runs in Development with no <c>Postgres:Host</c> of their
+/// own: a Postgres in Docker named for the app (<c>levee-&lt;app&gt;-dev</c>), its data in a volume of that name, kept between
+/// runs on a port remembered as dev's others are; set up as production's owner sets one up, by the steps Levee.Testing runs
+/// (<see cref="OwnerSetup"/>), the app's migrations applied as the app applies them; and each Host given the Postgres settings
+/// <c>LeveeDataSource.Create</c> reads, with the logins of the app's role and the jobs role, never the owner's. A database a
+/// Host names is always its own.
 /// </summary>
 internal static partial class DevDatabase
 {
@@ -23,10 +24,13 @@ internal static partial class DevDatabase
 
     public const string JobsRole = "jobs";
 
-    /// <summary>The settings dev gives a Host, as the scaffold reads them.</summary>
-    public const string Postgres = "Postgres";
+    /// <summary>The logins dev gives a Host, as the scaffold reads them: <c>Postgres:Logins:app</c>, <c>Postgres:Logins:jobs</c>.</summary>
+    public const string AppLogin = "app";
 
-    public const string Jobs = "Jobs";
+    public const string JobsLogin = "jobs";
+
+    /// <summary>Its Tool's: the owner's.</summary>
+    public const string OwnerLogin = "owner";
 
     private const string Owner = "postgres";
 
@@ -100,24 +104,27 @@ internal static partial class DevDatabase
     private static partial Regex MigrationId();
 
     /// <summary>
-    /// The settings dev gives each Host it runs: <see cref="Postgres"/> where the Host has none of its own (and, for an app
-    /// with jobs, <see cref="Jobs"/> where it has none either), in Development alone. A Host with its own is left out.
+    /// The logins dev gives each Host it runs, with the server they're on: <see cref="AppLogin"/> where the Host names no
+    /// <c>Postgres:Host</c> of its own (and, for an app with jobs, <see cref="JobsLogin"/> where it has no jobs login either), in
+    /// Development alone. A Host with its own is left out.
     /// </summary>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
-        chosen.Where(r => !r.Web && Development(r.Project, environment) && Configured(r.Project, Postgres, environment) is null)
-            .ToDictionary(r => r, r => (IReadOnlyList<string>)[Postgres, .. jobs && Configured(r.Project, Jobs, environment) is null ? [Jobs] : Array.Empty<string>()]);
+        chosen.Where(r => !r.Web && Development(r.Project, environment) && Configured(r.Project, "Postgres:Host", environment) is null)
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin,
+                .. jobs && Configured(r.Project, $"Postgres:Logins:{JobsLogin}:Username", environment) is null ? [JobsLogin] : Array.Empty<string>()]);
 
-    /// <summary>Settings the Host's appsettings.json names, empty, that dev doesn't make (a separate context's own role's): for the developer to set.</summary>
+    /// <summary>Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's): for the developer to set.</summary>
     internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment) =>
         [.. Json(Path.Combine(Path.GetDirectoryName(project)!, "appsettings.json")) is { } settings
-            && settings.RootElement.TryGetProperty("ConnectionStrings", out var strings) && strings.ValueKind == JsonValueKind.Object
-            ? strings.EnumerateObject().Select(s => s.Name).Where(n => n is not Postgres and not Jobs && Configured(project, n, environment) is null)
+            && Section(settings.RootElement, "Postgres:Logins") is { ValueKind: JsonValueKind.Object } logins
+            ? logins.EnumerateObject().Select(s => s.Name)
+                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
 
-    /// <summary>Where a Host's <c>ConnectionStrings:<paramref name="name"/></c> is set, as its run in Development reads it; null where it isn't.</summary>
-    internal static string? Configured(string project, string name, Func<string, string?> environment)
+    /// <summary>Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in Development reads it; null where it isn't.</summary>
+    internal static string? Configured(string project, string key, Func<string, string?> environment)
     {
-        var variable = $"ConnectionStrings__{name}";
+        var variable = key.Replace(":", "__", StringComparison.Ordinal);
         if (!string.IsNullOrWhiteSpace(environment(variable)))
         {
             return $"the environment's {variable}";
@@ -127,13 +134,13 @@ internal static partial class DevDatabase
             return $"launchSettings.json's {variable}";
         }
         var dir = Path.GetDirectoryName(project)!;
-        if (Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, name)))
+        if (Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, key)))
         {
             return "its user secrets";
         }
         foreach (var file in new[] { "appsettings.Development.json", "appsettings.json" })
         {
-            if (Json(Path.Combine(dir, file)) is { } json && !string.IsNullOrWhiteSpace(Setting(json, name)))
+            if (Json(Path.Combine(dir, file)) is { } json && !string.IsNullOrWhiteSpace(Setting(json, key)))
             {
                 return file;
             }
@@ -145,19 +152,26 @@ internal static partial class DevDatabase
         string.Equals(environment("ASPNETCORE_ENVIRONMENT") ?? environment("DOTNET_ENVIRONMENT")
             ?? LaunchVariables(project).GetValueOrDefault("ASPNETCORE_ENVIRONMENT") ?? "Development", "Development", StringComparison.OrdinalIgnoreCase);
 
-    private static string? Setting(JsonDocument json, string name)
+    private static string? Setting(JsonDocument json, string key) =>
+        Section(json.RootElement, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    /// <summary>A key's element, as configuration reads a file: nested (<c>{ "Postgres": { "Host": ... } }</c>) or flat (<c>"Postgres:Host"</c>), any case.</summary>
+    private static JsonElement? Section(JsonElement element, string key)
     {
-        var root = json.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
+        if (element.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
-        if (root.TryGetProperty($"ConnectionStrings:{name}", out var flat) && flat.ValueKind == JsonValueKind.String)
+        var parts = key.Split(':');
+        for (var taken = parts.Length; taken > 0; taken--)
         {
-            return flat.GetString();
+            var head = string.Join(':', parts[..taken]);
+            if (element.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, head, StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: not JsonValueKind.Undefined } found)
+            {
+                return taken == parts.Length ? found.Value : Section(found.Value, string.Join(':', parts[taken..]));
+            }
         }
-        return root.TryGetProperty("ConnectionStrings", out var strings) && strings.ValueKind == JsonValueKind.Object
-            && strings.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return null;
     }
 
     /// <summary>The first launch profile's environment, which dotnet watch runs the Host with.</summary>
@@ -238,7 +252,7 @@ internal static partial class DevDatabase
     internal static int Port(int? remembered, IReadOnlyCollection<int> taken, Func<int, bool> free) =>
         remembered is { } last && !taken.Contains(last) && free(last) ? last
             : Enumerable.Range(FirstPort, LastPort - FirstPort + 1).FirstOrDefault(p => !taken.Contains(p) && p != remembered && free(p)) is var found and > 0 ? found
-            : throw new CliException($"No port from {FirstPort} to {LastPort} is free for the app's Postgres. Fix: stop what holds them, or set ConnectionStrings:Postgres for the Host.");
+            : throw new CliException($"No port from {FirstPort} to {LastPort} is free for the app's Postgres. Fix: stop what holds them, or set Postgres:Host (with Postgres:Database and Postgres:Logins:app) for the Host.");
 
     /// <summary>What the container did as dev started it, and the port it's on.</summary>
     internal sealed record Started(int Port, string Did);
@@ -296,7 +310,7 @@ internal static partial class DevDatabase
         if (code != 0)
         {
             throw new CliException($"docker couldn't start {names.Container} (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\n"
-                + "Fix: correct what it says (a port another container holds, an image it couldn't pull), then run dotnet levee dev again; or set ConnectionStrings:Postgres for the Host.");
+                + "Fix: correct what it says (a port another container holds, an image it couldn't pull), then run dotnet levee dev again; or set Postgres:Host (with Postgres:Database and Postgres:Logins:app) for the Host.");
         }
     }
 
@@ -314,15 +328,15 @@ internal static partial class DevDatabase
         Image,
     ];
 
-    internal const string DockerFix = "Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set ConnectionStrings:Postgres "
-        + "(and ConnectionStrings:Jobs) for the Host, as the app's role (dotnet levee db schema, the app's migrations, dotnet levee db grants), "
+    internal const string DockerFix = "Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set the Postgres settings "
+        + "(Postgres:Host, Postgres:Database, Postgres:Logins:app and, with jobs, Postgres:Logins:jobs) for the Host, as the app's role (dotnet levee db schema, the app's migrations, dotnet levee db grants), "
         + "which dev then uses; or dotnet levee dev --no-database, and the Host refuses to start until it's set.";
 
     internal static string DockerMissing() =>
-        "dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no ConnectionStrings:Postgres, and docker isn't on the PATH. " + DockerFix;
+        "dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no Postgres:Host, and docker isn't on the PATH. " + DockerFix;
 
     internal static string DockerDown(string said) =>
-        $"dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no ConnectionStrings:Postgres, and Docker isn't running ({said.Trim()}). " + DockerFix;
+        $"dotnet levee dev starts a Postgres for the app in Docker, since a Host it runs has no Postgres:Host, and Docker isn't running ({said.Trim()}). " + DockerFix;
 
     /// <summary>The docker CLI, refused with <see cref="DockerMissing"/> when it isn't on the PATH.</summary>
     internal sealed class Cli : IDocker
@@ -464,7 +478,7 @@ internal static partial class DevDatabase
         if (app.Tool is { } tool)
         {
             var ran = await run(Child.Dotnet(["run", "--project", tool, "--no-build", "--no-launch-profile"], root,
-                new Dictionary<string, string> { ["ConnectionStrings__Owner"] = connection, ["DOTNET_ENVIRONMENT"] = "Development" }), ct);
+                new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" }), ct);
             if (ran.Code != 0)
             {
                 throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n"
@@ -516,9 +530,28 @@ internal static partial class DevDatabase
         Password = OwnerSetup.Password,
     }.ConnectionString;
 
-    /// <summary>What each Host is given: the settings it has none of, as the environment variables its run reads.</summary>
-    internal static IReadOnlyDictionary<string, string> Variables(IReadOnlyList<string> settings, Names names, int port) =>
-        settings.ToDictionary(s => $"ConnectionStrings__{s}", s => Connection(names, port, s == Jobs ? JobsRole : AppRole), StringComparer.Ordinal);
+    /// <summary>What each Host is given: the server, and the logins it has none of, as the environment variables its run reads.</summary>
+    internal static IReadOnlyDictionary<string, string> Variables(IReadOnlyList<string> logins, Names names, int port) =>
+        logins.Select(l => Settings(l, Connection(names, port, l == JobsLogin ? JobsRole : AppRole)))
+            .SelectMany(s => s).DistinctBy(s => s.Key, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The Postgres settings <c>LeveeDataSource.Create</c> reads for <paramref name="login"/>, from <paramref name="connection"/>:
+    /// the server, unencrypted, since dev's container speaks no TLS and its processes run in Development alone.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> Settings(string login, string connection)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connection);
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Postgres__Host"] = settings.Host!,
+            ["Postgres__Port"] = settings.Port.ToString(CultureInfo.InvariantCulture),
+            ["Postgres__Database"] = settings.Database!,
+            ["Postgres__SslMode"] = "Disable",
+            [$"Postgres__Logins__{login}__Username"] = settings.Username!,
+            [$"Postgres__Logins__{login}__Password"] = settings.Password!,
+        };
+    }
 
     /// <summary>The one line dev says of the database, and what it found no policy on.</summary>
     internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, bool jobs)

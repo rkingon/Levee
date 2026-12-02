@@ -22,7 +22,7 @@ public sealed class DevDatabaseTests : IDisposable
         Directory.CreateDirectory(dir);
         var project = Path.Combine(dir, $"Acme.Desk.{name}.csproj");
         File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>");
-        File.WriteAllText(Path.Combine(dir, "appsettings.json"), appsettings ?? """{ "ConnectionStrings": { "Postgres": "", "Jobs": "" } }""");
+        File.WriteAllText(Path.Combine(dir, "appsettings.json"), appsettings ?? """{ "Postgres": { "Host": "", "Database": "" } }""");
         if (development is not null)
         {
             File.WriteAllText(Path.Combine(dir, "appsettings.Development.json"), development);
@@ -38,29 +38,30 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void A_Host_without_a_connection_string_of_its_own_is_given_the_apps_and_the_jobs_roles_and_one_with_its_own_keeps_it()
+    public void A_Host_without_a_database_of_its_own_is_given_the_apps_and_the_jobs_logins_and_one_with_its_own_keeps_it()
     {
         var bare = Host();
-        var own = Host(development: """{ "ConnectionStrings": { "Postgres": "Host=db;Username=app" } }""", name: "Ops");
+        var own = Host(development: """{ "Postgres": { "Host": "db", "Logins": { "app": { "Username": "app" } } } }""", name: "Ops");
+        var flat = Host(development: """{ "Postgres:Host": "db" }""", name: "Flat");
         var site = new Dev.Runnable("Site", Path.Combine(_dir, "src", "Acme.Desk.Site", "Acme.Desk.Site.csproj"), Web: true);
         string? None(string _) => null;
 
-        var unset = DevDatabase.Unset([bare, own, site], jobs: true, None);
+        var unset = DevDatabase.Unset([bare, own, flat, site], jobs: true, None);
 
         Assert.Equal([bare], unset.Keys);
-        Assert.Equal(["Postgres", "Jobs"], unset[bare]);
-        Assert.Equal(["Postgres"], DevDatabase.Unset([bare], jobs: false, None)[bare]);
-        Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "ConnectionStrings__Postgres" ? "Host=db" : null));
+        Assert.Equal(["app", "jobs"], unset[bare]);
+        Assert.Equal(["app"], DevDatabase.Unset([bare], jobs: false, None)[bare]);
+        Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "Postgres__Host" ? "db" : null));
         Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "ASPNETCORE_ENVIRONMENT" ? "Production" : null));
-        Assert.Equal(["Postgres"], DevDatabase.Unset([bare], jobs: true, v => v == "ConnectionStrings__Jobs" ? "Host=db;Username=jobs" : null)[bare]);
+        Assert.Equal(["app"], DevDatabase.Unset([bare], jobs: true, v => v == "Postgres__Logins__jobs__Username" ? "jobs" : null)[bare]);
     }
 
     [Fact]
-    public void A_connection_string_it_doesnt_make_is_named_for_the_developer_to_set()
+    public void A_login_it_doesnt_make_is_named_for_the_developer_to_set()
     {
-        var host = Host("""{ "ConnectionStrings": { "Postgres": "", "Identity": "" } }""");
+        var host = Host("""{ "Postgres": { "Host": "", "Logins": { "app": { "Username": "" }, "identity": { "Username": "" }, "drain": { "Username": "" } } } }""");
 
-        Assert.Equal(["Identity"], DevDatabase.Others(host.Project, _ => null));
+        Assert.Equal(["identity"], DevDatabase.Others(host.Project, v => v == "Postgres__Logins__drain__Username" ? "drain" : null));
     }
 
     [Fact]
@@ -138,7 +139,7 @@ public sealed class DevDatabaseTests : IDisposable
         var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct));
 
         Assert.Contains("Docker isn't running (Cannot connect to the Docker daemon", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set ConnectionStrings:Postgres", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set the Postgres settings (Postgres:Host", refused.Message, StringComparison.Ordinal);
         Assert.Contains("dotnet levee dev --no-database", refused.Message, StringComparison.Ordinal);
         Assert.Single(docker.Ran);
     }
@@ -190,13 +191,17 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(2, owner.Ran.Count);
         var before = owner.Ran[0];
         Assert.True(before.IndexOf("create role app", StringComparison.Ordinal) < before.IndexOf("create role jobs", StringComparison.Ordinal), before);
-        Assert.Contains("alter role app login password 'levee' nosuperuser nobypassrls nocreaterole nocreatedb;", before, StringComparison.Ordinal);
-        Assert.Contains("revoke create on schema public from public;", before, StringComparison.Ordinal);
+        // Made by production's definition (LeveeSchema.Roles), then given the development password.
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.Roles("app", "jobs"), before, StringComparison.Ordinal);
+        Assert.Contains("alter role app password 'levee';", before, StringComparison.Ordinal);
+        Assert.Contains("revoke create, usage on schema public from public;", before, StringComparison.Ordinal);
         Assert.Contains("create table if not exists public.levee_audit", before, StringComparison.Ordinal);
         Assert.Contains("-- Oxbow schema version 1", before, StringComparison.Ordinal);
         var tool = Assert.Single(ran);
         Assert.Equal(["run", "--project", "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", "--no-build", "--no-launch-profile"], tool.ArgumentList);
-        Assert.Equal(Connection, tool.Environment["ConnectionStrings__Owner"]);
+        Assert.Equal(("127.0.0.1", "5433", "acme_desk", "Disable", "postgres", "levee", "Development"),
+            (tool.Environment["Postgres__Host"], tool.Environment["Postgres__Port"], tool.Environment["Postgres__Database"], tool.Environment["Postgres__SslMode"],
+                tool.Environment["Postgres__Logins__owner__Username"], tool.Environment["Postgres__Logins__owner__Password"], tool.Environment["DOTNET_ENVIRONMENT"]));
         Assert.Contains("insert into public.levee_process_job_table", owner.Ran[1], StringComparison.Ordinal);
         Assert.Contains("'app'", owner.Ran[1], StringComparison.Ordinal);
         Assert.Equal(["Levee's schema made", "Oxbow's tables installed", "1 migration applied", "app and jobs granted"], provisioned.Did);
@@ -318,18 +323,21 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void Each_Host_dev_provisions_for_is_given_its_connection_strings_and_a_web_none()
+    public void Each_Host_dev_provisions_for_is_given_the_server_and_its_logins_and_a_web_none()
     {
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
-        var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["Postgres", "Jobs"], Names, 5433) };
+        var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["app", "jobs"], Names, 5433) };
 
         var commands = Dev.Commands(ports, "/app", new Dictionary<string, string>(), each);
 
-        Assert.Equal("Host=127.0.0.1;Port=5433;Database=acme_desk;Username=app;Password=levee", commands[0].Start.Environment["ConnectionStrings__Postgres"]);
-        Assert.Equal("Host=127.0.0.1;Port=5433;Database=acme_desk;Username=jobs;Password=levee", commands[0].Start.Environment["ConnectionStrings__Jobs"]);
-        Assert.False(commands[1].Start.Environment.ContainsKey("ConnectionStrings__Postgres"));
+        var given = commands[0].Start.Environment;
+        Assert.Equal(("127.0.0.1", "5433", "acme_desk", "Disable"), (given["Postgres__Host"], given["Postgres__Port"], given["Postgres__Database"], given["Postgres__SslMode"]));
+        Assert.Equal(("app", "levee", "jobs", "levee"), (given["Postgres__Logins__app__Username"], given["Postgres__Logins__app__Password"],
+            given["Postgres__Logins__jobs__Username"], given["Postgres__Logins__jobs__Password"]));
+        Assert.False(given.ContainsKey("Postgres__Logins__owner__Username"));
+        Assert.False(commands[1].Start.Environment.ContainsKey("Postgres__Host"));
     }
 
     [Fact]

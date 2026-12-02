@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
@@ -12,8 +13,7 @@ namespace Levee.Http;
 /// inside, so they run for every attempt, and the wire's handler innermost, which holds where a request goes. A
 /// resilience handler of anyone else's (one added to the builder, or to every client by <c>ConfigureHttpClientDefaults</c>)
 /// is taken out: it would wait out a vendor's <c>Retry-After</c> inside the call, which is the caller's to keep, and spend
-/// the call's total timeout on retries of its own. A primary handler of .NET's own, however it's configured, follows no
-/// redirect.
+/// the call's total timeout on retries of its own.
 /// </summary>
 internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> providers, TimeProvider time) : IHttpMessageHandlerBuilderFilter
 {
@@ -35,18 +35,6 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options)));
         builder.AdditionalHandlers.Add(new ProviderWire());
-        // A redirect followed would take the request's body and every header but Authorization (a vendor's API key among
-        // them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API redirects no
-        // call it documents, so a redirect is an answer its action doesn't read: unexpected.
-        switch (builder.PrimaryHandler)
-        {
-            case SocketsHttpHandler sockets:
-                sockets.AllowAutoRedirect = false;
-                break;
-            case HttpClientHandler client:
-                client.AllowAutoRedirect = false;
-                break;
-        }
     };
 
     private ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options)
@@ -149,22 +137,111 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 }
 
 /// <summary>
-/// The last handler before the wire, where what leaves is held whatever the handlers before it did: a request leaves only
-/// for its provider's origin, so no handler can point it, and its credentials, elsewhere; and a keyed action's request only
-/// with its key as it was taken, the one value of its header, since a key a handler changed is a new act at the vendor on
-/// the attempt it changed. An answer the action will read is read whole within the attempt, so an attempt's timeout and its
-/// retry cover a body that stalls or breaks off.
+/// The provider's innermost handler: an answer the action will read is read whole within the attempt, so an attempt's
+/// timeout and its retry cover a body that stalls or breaks off.
+/// <para>
+/// The transport is held as it's first sent through, since that's the one the call goes out on, whatever a factory filter
+/// that ran after Levee's put there: a <see cref="SocketsHttpHandler"/> follows no redirect and writes no trace, an
+/// <see cref="HttpClientHandler"/>, which can't be told not to, is refused, and <see cref="TransportEdge"/> is put directly
+/// before it, past any wrapper of the primary handler, where what leaves is held. A transport of the app's own making (a
+/// test's fake) is sent the request as held; what it writes itself is its own.
+/// </para>
 /// </summary>
 internal sealed class ProviderWire : DelegatingHandler
 {
+    private readonly Lock _holding = new();
+    private volatile bool _held;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
-        if (!call.Request.OnOrigin(request.RequestUri))
+        if (!_held)
+        {
+            HoldTransport(call);
+        }
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await base.SendAsync(request, cancellationToken);
+            // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
+            // cost the wait its headers name.
+            if (!ProviderCall.AnswersItself(response.StatusCode))
+            {
+                await response.Content.LoadIntoBufferAsync(cancellationToken);
+            }
+            return response;
+        }
+        catch (Exception)
+        {
+            response?.Dispose();
+            throw;
+        }
+    }
+
+    private void HoldTransport(ProviderCall call)
+    {
+        lock (_holding)
+        {
+            if (_held)
+            {
+                return;
+            }
+            DelegatingHandler edge = this;
+            while (edge.InnerHandler is DelegatingHandler inner)
+            {
+                edge = inner;
+            }
+            // The factory gives every pipeline its primary handler.
+            var transport = edge.InnerHandler!;
+            switch (transport)
+            {
+                // Set only where it differs: a transport the app shares between clients refuses a change once it has sent.
+                case SocketsHttpHandler sockets:
+                    // A redirect followed would take the request's body and every header but Authorization (a vendor's API key
+                    // among them) wherever the vendor's answer pointed, past the origin each request is held to. A vendor's API
+                    // redirects no call it documents, so a redirect is an answer its action doesn't read: unexpected.
+                    if (sockets.AllowAutoRedirect)
+                    {
+                        sockets.AllowAutoRedirect = false;
+                    }
+                    // .NET's DiagnosticsHandler writes the current trace into every request (traceparent, tracestate and each
+                    // baggage item, a caller's among them), exporter or none, and OpenTelemetry's HttpClient instrumentation
+                    // writes it from that handler's events even under a no-output propagator. With no handler, nothing does.
+                    if (sockets.ActivityHeadersPropagator is not null)
+                    {
+                        sockets.ActivityHeadersPropagator = null;
+                    }
+                    break;
+                case HttpClientHandler:
+                    throw new InvalidOperationException(ProviderChecks.PrimaryPropagates.Format(call.Provider.Name));
+            }
+            edge.InnerHandler = new TransportEdge { InnerHandler = transport };
+            _held = true;
+        }
+    }
+}
+
+/// <summary>
+/// Directly before the transport, after every handler of the provider's and any wrapper of its primary handler: where what
+/// leaves is held. A request leaves only for its provider's origin, by its address and by any <c>Host</c> it names (a
+/// shared ingress routes by it), so no handler can point it, and its credentials, elsewhere; with its key, its send id,
+/// its per-call credential and its client-credentials token as they were taken; and a billed attempt is handed over once.
+/// Each attempt leaves without the headers .NET's own propagator writes, whoever set them (ASP.NET Core's header
+/// propagation copying a caller's, a handler of the app's): a vendor is a third party, the trace's id would join its logs
+/// to the platform's, and baggage is whatever a caller or the app put there.
+/// </summary>
+internal sealed class TransportEdge : DelegatingHandler
+{
+    private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var call = ProviderCall.Of(request);
+        if (!call.Request.OnOrigin(request.RequestUri) || !call.Request.HostHeld(request))
         {
             throw new InvalidOperationException(
                 $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
-                + "a provider's handlers authenticate its requests and never change where they go.");
+                + "a provider's handlers authenticate its requests and never change where they go, by its address or its Host.");
         }
         if (!call.Request.KeyHeld(request))
         {
@@ -178,33 +255,35 @@ internal sealed class ProviderWire : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
         }
+        if (!call.Request.CredentialHeld(request))
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
+        }
+        if (!call.Request.TokenHeld(request))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
+        }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
         {
             throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
         }
-        HttpResponseMessage? response = null;
+        foreach (var field in Fields)
+        {
+            request.Headers.Remove(field);
+        }
         call.Leaving();
+        HttpResponseMessage response;
         try
         {
             response = await base.SendAsync(request, cancellationToken);
-            call.WireAnswered(response.StatusCode);
-            // Decided by its status and headers alone: a refusal's body is never read, so one that stalls or breaks off can't
-            // cost the wait its headers name.
-            if (!ProviderCall.AnswersItself(response.StatusCode))
-            {
-                await response.Content.LoadIntoBufferAsync(cancellationToken);
-            }
-            return response;
         }
         catch (Exception failure)
         {
-            if (response is null)
-            {
-                call.WireFailed(failure);
-            }
-            response?.Dispose();
+            call.WireFailed(failure);
             throw;
         }
+        call.WireAnswered(response.StatusCode);
+        return response;
     }
 }

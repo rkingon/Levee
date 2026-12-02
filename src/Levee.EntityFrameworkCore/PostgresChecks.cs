@@ -54,8 +54,9 @@ internal static class PostgresChecks
     public static readonly StartupCheck NoConnection = new(Area,
         "{0} has no database to connect to: its connection string is unset or names no server ({1}), so the Host doesn't start. "
         + "Fix: in Development, run dotnet levee dev, which starts a Postgres for the app in Docker, migrates it as the owner and sets "
-        + "ConnectionStrings:Postgres (and ConnectionStrings:Jobs) for each Host it runs; elsewhere, set ConnectionStrings:Postgres to the "
-        + "app's role, which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.");
+        + "the Postgres settings (Postgres:Host, Postgres:Logins:app, and Postgres:Logins:jobs with jobs) for each Host it runs; elsewhere, "
+        + "set Postgres:Host, Postgres:Database and Postgres:Logins:app to the app's role, read by LeveeDataSource.Create(configuration, "
+        + "environment, \"app\"), which the owner makes with what dotnet levee db schema prints, the app's migrations and what dotnet levee db grants prints.");
 
     // What the database holds, checked against a target (server, database, role, search path) as the Host starts, for the one
     // its context's connection reaches, and by the first operation on one start didn't reach: a connection chosen per call, a
@@ -89,7 +90,7 @@ internal static class PostgresChecks
 
     public static readonly RunTimeCheck AcrossScopesNotOwner = new(Area,
         "LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own {0}'s Levee schema: across scopes is the owner's bootstrap, never the app's. "
-        + "Fix: open the Tool's connection as the schema's owner (ConnectionStrings:Owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.");
+        + "Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.");
 
     public static readonly StartupCheck ChildUnkeyed = new(Area,
         "{0}, where {1}'s {2} are kept, has no validated key to {3}, over columns that can't be null, of {1}'s id and its scope ({8}), "

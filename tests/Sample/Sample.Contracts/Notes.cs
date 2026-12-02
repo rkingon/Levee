@@ -20,6 +20,14 @@ public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteVie
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>A tenant's dashboard asks on every open: kept until a write in the tenant commits, the same for whoever asks.</summary>
+[Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
+[Cached(Seconds = 300, Shared = true)]
+public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("notes.create_later", "member", Summary = "Writes a note in a job.", Effects = Effects.Write, Idempotency = Idempotency.None)]
 public sealed record CreateNoteLater(string Tenant, string Text) : IOperation<Unit>, IScopedOperation
 {

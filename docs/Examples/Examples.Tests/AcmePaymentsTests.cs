@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Net;
-using System.Text;
 using Examples.Application;
 using Levee;
 using Levee.Generated;
@@ -10,28 +8,14 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests;
 
-/// <summary>Acme's payments over the wire, faked: it answers each charge and keeps the key each was sent with.</summary>
-internal sealed class FakeAcmePay : HttpMessageHandler
-{
-    public ConcurrentQueue<(string Uri, string? Key)> Sent { get; } = new();
-
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        Sent.Enqueue((request.RequestUri!.ToString(), request.Headers.TryGetValues("Idempotency-Key", out var keys) ? keys.Single() : null));
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"id":"ch_1"}""", Encoding.UTF8, "application/json") });
-    }
-}
-
 /// <summary>The payments port through its Acme adapter, as the app composes it: its keyed charge sent alone, as an External operation's handler sends it.</summary>
-public sealed class AcmePaymentsTests : IDisposable
+public sealed class AcmePaymentsTests : IAsyncDisposable
 {
-    private readonly FakeAcmePay _acme = new();
+    private readonly ServiceProvider _services;
+    private readonly VendorWire _acme;
 
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    public void Dispose() => _acme.Dispose();
-
-    private ServiceProvider Compose()
+    // begin-snippet: vendor-wire
+    public AcmePaymentsTests()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -39,18 +23,24 @@ public sealed class AcmePaymentsTests : IDisposable
             ["Providers:Payments"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",
+            ["AcmePay:Calls:RetryDelay"] = "00:00:00",
         }).Build();
         var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
-        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _acme));
-        return services.BuildServiceProvider();
+        _acme = services.AddLeveeVendorWire("acme_pay");
+        _services = services.BuildServiceProvider();
     }
+    // end-snippet
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public ValueTask DisposeAsync() => _services.DisposeAsync();
 
     // begin-snippet: adapter-keyed-test
     [Fact]
     public async Task A_charge_is_sent_once_under_its_send_id()
     {
-        await using var services = Compose();
-        var payments = services.GetRequiredService<IPayments>();
+        _acme.AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
+        var payments = _services.GetRequiredService<IPayments>();
 
         // Sent as production sends it: from an External operation's handler, the key held to the send id.
         using (AdapterOperation.Enter())
@@ -59,16 +49,32 @@ public sealed class AcmePaymentsTests : IDisposable
 
             Assert.True(charged.IsSuccess, charged.Error?.Message);
         }
-        Assert.Equal(("https://pay.acme.test/charges", "sub-1:2026-11"), Assert.Single(_acme.Sent));
+        var sent = Assert.Single(_acme.Sent);
+        Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
+    }
+    // end-snippet
+
+    // begin-snippet: vendor-wire-retry
+    [Fact]
+    public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
+    {
+        _acme.Answers(HttpStatusCode.ServiceUnavailable).AnswersJson(HttpStatusCode.OK, """{"id":"ch_1"}""");
+
+        using (AdapterOperation.Enter())
+        {
+            var charged = await _services.GetRequiredService<IPayments>().ChargeAsync(Guid.NewGuid(), 30m, "sub-1:2026-11", Ct);
+
+            Assert.True(charged.IsSuccess, charged.Error?.Message);
+        }
+        Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
+        Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
     }
     // end-snippet
 
     [Fact]
     public async Task Outside_an_operation_a_keyed_charge_is_refused_before_anything_is_sent()
     {
-        await using var services = Compose();
-
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => services.GetRequiredService<IPayments>().ChargeAsync(Guid.NewGuid(), 30m, "sub-1:2026-11", Ct));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _services.GetRequiredService<IPayments>().ChargeAsync(Guid.NewGuid(), 30m, "sub-1:2026-11", Ct));
 
         Assert.Contains("is sent outside any operation's handler", refused.Message, StringComparison.Ordinal);
         Assert.Empty(_acme.Sent);

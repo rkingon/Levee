@@ -60,6 +60,18 @@ public sealed class PortSelectionTests
     }
 
     [Theory]
+    [InlineData(null, null, "ses", false)]
+    [InlineData(null, "none", "none", true)]
+    [InlineData("ses", "none", "ses", true)]
+    [InlineData("ses", null, "none", false)]
+    public void An_unset_setting_chooses_no_adapters_settings(string? configured, string? fallback, string adapter, bool chosen)
+    {
+        Assert.Equal(chosen, PortSelection.Chooses(With(configured), "App:Mail", adapter, fallback));
+        // Registration still takes every adapter while it's unset, for the port's own refusal to name them.
+        Assert.True(configured is not null || fallback is not null || PortSelection.Wants(With(configured), "App:Mail", adapter));
+    }
+
+    [Theory]
     [InlineData(null, true)]
     [InlineData("Host", true)]
     [InlineData("Tool", false)]

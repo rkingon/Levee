@@ -263,7 +263,8 @@ Right: Application declares a port for what it needs (`IPlanCache`, `IPayments`)
 package, and a hosted service or loop lives in Composition or the Host, sending operations through the `Dispatcher` as a
 principal it makes there (an adapter can neither make nor hold one: LEVEE021).
 
-Configuration isn't the core's either: Composition binds settings into a plain record, and Application takes the record.
+Configuration isn't the core's either: a settings record (`[Settings("Section")]`), which the generated registration binds, is
+what Application takes ([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)).
 
 Only a pure library of values and functions (no I/O, caching, clients or framework) is allowed by name. Frameworks
 can't be: an entry naming `Microsoft.Extensions.*` (the abstractions are already allowed), ASP.NET Core, EF Core,
@@ -592,7 +593,7 @@ too. Only the library's registration names it, as a type argument; EF's design-t
 var identity = provider.GetRequiredService<IdentityDb>();
 
 // Right: named for the library to use
-services.AddDbContext<IdentityDb>(o => o.UseNpgsql(identityConnectionString));
+services.AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>(nameof(IdentityDb))));
 services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<IdentityDb>());
 ```
 
@@ -609,7 +610,10 @@ outside tests it fails the build. So does calling the composition's own plumbing
 `LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
-`dotnet levee catalog` publishes what a host serves, and each operation's contract, from them.
+`dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same
+way: `SettingsBinding.Add`, `new SettingsRecord` and `[assembly: LeveeSettings]` are the generated registration's, and
+by hand they're refused with a fix of their own, a `[Settings]` record
+([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)).
 
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
 with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s
@@ -892,7 +896,7 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`) or read (`ProviderReply.Read<T>`, or the 2xx body
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body
 `SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
@@ -912,6 +916,40 @@ internal sealed record AcmeStatus(string State, string? Note);
 
 [ProviderAction("status", Acts.Reads)]
 public Task<Result<AcmeStatus>> StatusAsync(CancellationToken ct) => acme.SendAsync<AcmeStatus>(ProviderRequest.Get("status"), ct);
+```
+
+A form (`ProviderRequest.PostForm`, `application/x-www-form-urlencoded`, an OAuth token endpoint's) is a body too, and
+more: each of its record's members is a field of the form, so each is one value the wire writes (text, a number, a
+boolean, an enum, a `Guid` or a date; a null one left out). A list, a record, or a member that it or its type writes by a
+converter of its own has no field to be. The same predicate (`VendorBodies.FormValue`) holds the build and the client
+before a send.
+
+```csharp
+// Wrong: a list, which no field of a form holds
+internal sealed record AcmeTokenRequest(string GrantType, string ClientId, IReadOnlyList<string> Scopes);
+
+// Right: each member one field; scopes are one space-separated value, as RFC 6749 writes them
+internal sealed record AcmeTokenRequest(string GrantType, string ClientId, string ClientSecret, string? Scope = null);
+
+[ProviderAction("token", Acts.Reads)]
+public Task<Result<AcmeToken>> TokenAsync(AcmeTokenRequest request, CancellationToken ct) =>
+    auth.SendAsync<AcmeToken>(ProviderRequest.PostForm("oauth/token", request), ct);
+```
+
+What an action's read (`SendAsync(request, read, ct)`) is handed came after Levee answered what's transient itself (a
+rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next time. A read that answers
+`Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
+and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
+overload with one.
+
+```csharp
+// Wrong: Acme refused the key; a retry is refused again, and billed again
+HttpStatusCode.Forbidden => Error.Unavailable("acme.refused", "Acme refused our key."),
+
+// Right: never transient, by what it is
+HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that area."),
+HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
 ```
 
 A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
@@ -1258,6 +1296,228 @@ app's own that isn't a `ComponentBase`, which no web writes.
     protected override Task<Result<Pong>> LoadAsync(CancellationToken ct) => Client.SendAsync(new Ping(), ct);
 }
 ```
+
+## LEVEE037: A secret setting is never committed
+
+An appsettings file is committed with the code, so what it sets every clone of the repository has, and every environment
+that deploys it shares. A `[Secret]` of a settings record (an API key, a token, a password) set there is a credential
+leaked to whoever reads the repository, and never one per environment. So a project's build fails when one of its
+`appsettings*.json` sets one, whether its own records declare it or a project it references publishes it.
+`appsettings.Development.json` is held too: a sandbox key is still a credential, and still in every clone, and so is a
+test's own file, which sets its secrets in the configuration it composes with instead. The build can't tell a file
+that's ignored from one that's committed, so every `appsettings*.json` in the project's directory is read. An empty value (`""`) or `null` sets nothing, so a file may still say the key is there.
+
+```json
+// Wrong: appsettings.json
+{ "Acme": { "Url": "https://api.acme.example/", "Key": "acme-live-4f9a" } }
+
+// Right: the address committed, the key from the environment (Acme__Key) or the secret store
+{ "Acme": { "Url": "https://api.acme.example/", "Key": "" } }
+```
+
+In Development, `dotnet user-secrets set Acme:Key <value>` keeps one developer's key in their profile, outside the
+repository; .NET's hosts read it in Development once the project has a `UserSecretsId` (`dotnet user-secrets init`). A
+deployment sets it in the environment, or in the secret store its configuration reads (Azure Key Vault's provider, AWS
+Secrets Manager's): Levee reads none of them itself, and the record doesn't change with where its values come from.
+
+## LEVEE038: A read is cached by the dispatcher
+
+A cache a handler or an adapter keeps itself (`IMemoryCache`, `IDistributedCache`, `HybridCache`) is keyed by a string,
+and the string holds whatever the code that formats it remembered. Under row-level security the handler read one
+tenant's rows, so a key without the tenant answers that tenant's result to the next caller whose code makes the same
+string; a key formatted at two call sites is two keys; and nothing a write commits drops it, so the only invalidation is
+the expiry, or an `Invalidate` call every write must remember and a rolled-back write still made. Every app writes this
+cache once, and gets one of those wrong.
+
+A read is cached by declaring it: `[Cached(Seconds = n)]` on its `[Operation]` record. The dispatcher keeps its result
+after the access policy and admissions allow each call, keyed by its input, the database it read, its caller (unless
+`Shared`) and its scope's partition, and drops it as soon as a write in that partition commits
+([caching](caching.md)). What an adapter fetches from a vendor and a handler needs again is a read of its own, cached so.
+
+Held in Kernel, Contracts, Domain, Application and Adapter projects: a cache declared there (a parameter, a field, a
+property, a local), made there, or reached through what another type holds. What composes registers the app's
+`IDistributedCache`, which kept results are stored in, and Infrastructure, which no scope's read runs in, may keep a
+cache of its own (a token, a key set).
+
+Wrong: an adapter that keeps a vendor's answer by a string.
+
+<!-- snippet: levee038-wrong -->
+```csharp
+internal sealed class AcmeHomePrices(AcmeApi acme, IMemoryCache cache)
+{
+    public Task<decimal> PriceAsync(string postcode, CancellationToken ct) =>
+        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.PriceAsync(postcode, ct))!;
+}
+```
+<!-- end-snippet -->
+
+Right: the read declared cached, its handler knowing nothing of it.
+
+<!-- snippet: cached-read -->
+```csharp
+// Every dashboard asks for it as it opens: kept a minute, dropped as soon as a write in the tenant commits, and one result
+// for whoever in the tenant asks.
+[Operation("notes.summary", "member", Summary = "How many notes the tenant has, as its dashboard shows it.")]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE039: A setting is read from its record, never by name
+
+A setting read by name (`configuration["Acme:Key"]`, `GetValue<int>("Trials:Days")`, `GetSection("Acme").Bind(...)`,
+`GetConnectionString("Reports")`, a provider's `TryGet`, `Environment.GetEnvironmentVariable("ACME_KEY")`, as a call or a
+method group) is declared nowhere and checked by
+nothing: a deployment that lacks it finds out at the first call that reads it, one key at a time, and the next reader
+spells it differently. A setting is a `[Settings]` record's parameter
+([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)), checked with every other as the Host starts,
+and taken by constructor.
+
+So a read by name is refused everywhere but where the app composes, where the configuration is what's being wired:
+
+- **An `[AdapterSetup]`**: a provider's options (`configuration.GetSection("Acme:Calls").Bind(options)`).
+- **In a Composition, Host or Tool, its entry point and what composes with it**: `Program` (top-level statements or a
+  static `Main`), and a method, static or not, that takes what the app composes with, the service collection or a
+  builder (`AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)`, a `Startup.ConfigureServices`). Being
+  static isn't composing: a static method that takes neither reads at run time, and is refused.
+- **Levee's generated registration**, which binds every record.
+
+A lambda there composes too (it configures, or it's a service's factory), but one that answers a request (it takes the
+`HttpContext`, or it's mapped as an endpoint or middleware: `app.MapGet("/", () => configuration["Banner"])`) runs once
+the app serves, and is refused. Kernel, Contracts, Domain, Application and Infrastructure compose nothing, so a read
+there is refused outright (the core's reach into the environment is LEVEE012's to refuse). A file of the app's own marked generated is held as any other. Setting a value
+(`configuration["Key"] = ...`) and watching for a change (`GetReloadToken`) read nothing. A Web, a Client and a
+Projection have no settings records to read from yet (a Web and a Client compose without Levee's generated
+registration, and a Projection's records would be bound only where a Composition references it), so they aren't held
+to it; a test builds the configuration it composes with. A read through `dynamic` isn't seen.
+
+Wrong: a handler reading its setting by name.
+
+<!-- snippet: levee039-wrong -->
+```csharp
+internal sealed class GetTrialOfferHandler(IConfiguration configuration) : IOperationHandler<GetTrialOffer, TrialOfferView>
+{
+    public Task<Result<TrialOfferView>> HandleAsync(GetTrialOffer operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<TrialOfferView>>(new TrialOfferView(int.Parse(configuration["Trials:Days"] ?? "14"), null));
+}
+```
+<!-- end-snippet -->
+
+Right: the record, and the handler taking it.
+
+<!-- snippet: settings-record -->
+```csharp
+// The settings a handler needs, as a record: each parameter a key under its section (Trials:Days, Trials__Days in the
+// environment), required unless it's nullable or has a default, converted to its type, and checked with every other
+// setting as the Host starts.
+[Settings("Trials")]
+internal sealed record TrialSettings(int Days, string? Banner = null);
+```
+<!-- end-snippet -->
+
+<!-- snippet: settings-taken -->
+```csharp
+// Taken by constructor, as a port is: never IConfiguration, never IOptions.
+internal sealed class GetTrialOfferHandler(TrialSettings trials) : IOperationHandler<GetTrialOffer, TrialOfferView>
+{
+    public Task<Result<TrialOfferView>> HandleAsync(GetTrialOffer operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<TrialOfferView>>(new TrialOfferView(trials.Days, trials.Banner));
+}
+```
+<!-- end-snippet -->
+
+The message names the record the key would be a parameter of, from the key as it's read (`Trials:Days` is
+`[Settings("Trials")]`'s `Days`), where every part of it is constant.
+
+## LEVEE040: The database is reached through LeveeDataSource
+
+A connection string handed to Npgsql by hand (`NpgsqlDataSource.Create(...)`, `new NpgsqlDataSourceBuilder(...)`,
+`AddNpgsqlDataSource(...)`, `UseNpgsql(connectionString)`, and in a Tool `new NpgsqlConnection(...)`) connects however the
+string says, and the string a deployment sets rarely says anything of TLS. Npgsql's default, `SSL Mode=Prefer`, encrypts
+when the server offers it and never checks who answered, so whatever answers at the database's address (a DNS answer, a
+route that isn't the one meant) is taken for the database, and is handed the role's password. Every app ends up writing
+its own check of the mode at startup, or ships without one.
+
+`LeveeDataSource.Create(configuration, environment, "<login>")` is the one way a data source is made: from the Postgres
+settings, `SSL Mode=VerifyFull` outside Development, and refused if anything weakens it, by a Host's start, naming every
+data source at once, or by a Tool as it's made ([TLS to Postgres](postgres.md#tls-to-postgres)).
+
+Held in an Adapter, Infrastructure, Composition, Host or Tool project, where the app composes or connects; a connection a
+Host or Composition opens of its own is [LEVEE018](#levee018-data-is-reached-only-through-the-operations-unit-of-work)'s.
+EF's design-time factory (`IDesignTimeDbContextFactory`), which `dotnet ef` calls to write a migration and which connects
+to nothing, is left out. A test builds what its own database connects with.
+
+Wrong: a data source from a connection string.
+
+<!-- snippet: levee040-wrong -->
+```csharp
+public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration configuration) =>
+    services.AddSingleton(_ => NpgsqlDataSource.Create(configuration.GetConnectionString("Postgres")!));
+```
+<!-- end-snippet -->
+
+Right: one from the settings, for each login the process connects as.
+
+<!-- snippet: postgres-registration -->
+```csharp
+// The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
+builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
+builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+```
+<!-- end-snippet -->
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is.
+var builder = Host.CreateApplicationBuilder(args);
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+What a connection string can't carry (a root certificate callback, a periodic password provider, a type mapping) goes
+in `o => o.Builder = b => ...`, after the settings; what verifies the server where TLS doesn't (a proxy beside the
+process) is `o.VerifiedElsewhere = "<why>"`, said every time the Host starts.
+
+## LEVEE041: A shared cached read reads nothing of its caller
+
+`[Cached(Shared = true)]` keeps one result for every caller in the read's scope, where the result is the same whoever
+asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`) answers something of
+theirs (their own notes, what they may see), and the first caller's result would then be every caller's, past the access
+policy that let each of them call. So the build refuses `context.Principal` or `context.PrincipalAs<T>()` read in the
+method that handles a shared cached read, its lambdas and local functions included, or in a helper of a class that
+handles nothing else. A class that also handles a per-caller read may read the caller in that read's method.
+
+Fix it by keeping each caller's result their own (take `Shared = true` off: the key holds the caller), or by answering
+the same whoever asks. What the handler hands its context to (a helper, a port) is out of the build's sight: a helper
+that reads the caller makes the read per caller, so it isn't shared.
+
+Wrong: a shared read that counts the caller's own notes.
+
+<!-- snippet: levee041-wrong -->
+```csharp
+internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView(await counts.CountWrittenByAsync(context.Principal.Subject, ct));
+}
+```
+<!-- end-snippet -->
+
+Right: the tenant's count, the same for every caller in it.
+
+<!-- snippet: cached-read-handler -->
+```csharp
+internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView(await counts.CountAsync(ct));
+}
+```
+<!-- end-snippet -->
 
 ## LEVEE101: Every operation has a handler
 
@@ -1823,3 +2083,104 @@ The catalog lists each operation's event where it isn't its catalog name (`"even
 null` when it's left out) and every declared event under `events`, its name, type and shape, and `diff` holds them as
 it holds an operation's result: a renamed, removed or newly left-out event, or a change of shape a reader can't read, is
 breaking ([Product events](events.md#in-the-catalog)).
+
+## LEVEE120: Settings are a record the app's composition binds
+
+What an app is configured with (a vendor's address and key, a limit, a feature's switch) is a record marked
+`[Settings("Section")]`, its parameters its schema: each read from `Section:Parameter` (`Section__Parameter` in the
+environment), required unless it's nullable or has a default, converted to its type. The project's generated
+registration binds it and registers it as itself wherever the app composes, so a handler or an adapter takes it by
+constructor, as it takes a port, and never reads `IConfiguration` or `IOptions`. A Host's start checks every record with
+every port's setting and is refused with one message naming each key that's unset or doesn't convert
+([startup checks](reference/startup-checks.md#settings)), so a deployment missing three keys finds all three before it
+listens, not one at a time at their first calls.
+
+So the build holds a record to what its registration can bind:
+
+- **A sealed record class of its own:** top-level, internal or public, not generic, deriving nothing, its settings its
+  parameters and no other property to set.
+- **Each parameter one setting:** text, a number (`int`, `long`, `double`, `decimal`), a `bool`, a `TimeSpan`, a
+  `Guid`, an absolute `Uri` or an enum. A part with members of its own is a record of its own, under its own section.
+- **Partial, when it holds a `[Secret]`:** a record's `ToString` prints every member, so the build writes how it prints,
+  each secret as `[secret]`, and a `ToString` or `PrintMembers` of its own is refused. `[Secret]` on the interface member
+  a parameter implements counts as on the parameter. A secret has no default, which would be written into the source and
+  the assembly and used wherever the deployment doesn't set it (a struct's `default` and `null!` included): one the app
+  can do without is nullable, defaulted to `null` if at all. A secret's value
+  is never in a message either, and never in a committed file ([LEVEE037](#levee037-a-secret-setting-is-never-committed)).
+  A logger that writes an object's properties one by one reads the property itself: log what's needed, never the record.
+- **Each key once:** the configuration reads a key whatever its case, so two parameters told apart by case (`Key`, `key`)
+  are refused, and so is a name holding `__`, which the environment reads as `:` (`Acme`'s `Auth__Key` would be
+  `Acme:Auth`'s `Key` there), and so is a port chosen by a key that's a record's secret (`[Port(SelectedBy = "Acme:Key")]`), whose
+  refusal would quote its value.
+- **Where a composition binds it:** Application (what a handler takes), the Adapter or Infrastructure project whose code
+  takes it, or Composition (never a Projection, whose records a Host might reference past its Composition); a Host or a Tool only when it composes itself, since a Composition's registration doesn't
+  reach a Host's records, and not in one that composes no application, where no `AddLeveeOperations` is written.
+- **One record per section**, across everything the root composes.
+- **`Adapter`, when it's given, names an adapter of its own Adapter project:** the record is then bound and checked only
+  where that adapter's port's setting chose it, so a deployment without the vendor sets none of its keys. While the port's
+  setting is unset none is chosen, and its own refusal names the setting first.
+
+Wrong: a record holding a secret it would print.
+
+<!-- snippet: levee120-wrong -->
+```csharp
+[Settings("Acme")]
+internal sealed record AcmeSettings(Uri Url, [property: Secret] string Key);
+```
+<!-- end-snippet -->
+
+Right: partial, its adapter named.
+
+<!-- snippet: provider-settings -->
+```csharp
+// Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
+// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+```
+<!-- end-snippet -->
+
+A hosted service that takes a record is made before the start's own check runs, so resolving one that doesn't hold is
+refused with the same whole message. A Tool checks its own records as it composes and the rest as it resolves them, so
+one that reuses the app's composition needn't set what it never uses. A record registered by hand as
+well as bound is refused, since that one would be taken unchecked: before its binding as the app composes, after it as
+the app starts. Text is bound as written;
+everything else is trimmed, and an enum is one of its names. A record is bound once: a changed value takes a restart.
+
+## LEVEE121: Only a scope's read is cached
+
+A kept result is right until a write changes what it read. Levee knows when that is for a read of one scope's rows (a
+write that commits in its partition) or of what every scope shares (a write of no tenant's), so `[Cached]` is on a read
+of those alone, kept from 1 second to a day (86400):
+
+- **Not a write:** its result is what it did, once; cache the read that answers what it wrote.
+- **Not a subscription:** a stream holds no one result, and its items already follow what changes.
+- **Not a platform read:** it reads every scope's rows, so any write anywhere would drop it, each write contending to say
+  so. Make it a read of one scope's (`CallerScoped`, `IScopedOperation`) or of what every scope shares (`Unscoped`).
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge.
+
+Wrong: every tenant, cached.
+
+<!-- snippet: levee121-wrong -->
+```csharp
+[Operation("tenants.list", "platform-admin", Summary = "Every tenant.", Platform = true)]
+[Cached(Seconds = 300)]
+public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
+```
+<!-- end-snippet -->
+
+Right: one tenant's read, cached.
+
+<!-- snippet: cached-read -->
+```csharp
+// Every dashboard asks for it as it opens: kept a minute, dropped as soon as a write in the tenant commits, and one result
+// for whoever in the tenant asks.
+[Operation("notes.summary", "member", Summary = "How many notes the tenant has, as its dashboard shows it.")]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->

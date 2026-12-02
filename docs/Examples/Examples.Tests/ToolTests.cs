@@ -1,4 +1,7 @@
 using Examples.Tool;
+using Levee.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 
 namespace Examples.Tests;
@@ -7,6 +10,60 @@ namespace Examples.Tests;
 public sealed class ToolTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>The owner's data source as the Tool's host makes it under dotnet levee dev: in Development, whose container speaks no TLS.</summary>
+    private static NpgsqlDataSource Owner(string connectionString)
+    {
+        var owner = new NpgsqlConnectionStringBuilder(connectionString);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Postgres:Host"] = owner.Host,
+            ["Postgres:Port"] = owner.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Postgres:Database"] = owner.Database,
+            ["Postgres:Logins:owner:Username"] = owner.Username,
+            ["Postgres:Logins:owner:Password"] = owner.Password,
+        }).Build();
+        return LeveeDataSource.Create(configuration, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Development }, "owner");
+    }
+
+    /// <summary>
+    /// A Tool has no Host's start to refuse at, so the owner's data source is refused as it's made, before anything connects:
+    /// outside Development, anything but verified TLS. Its environment is its host's.
+    /// </summary>
+    [Theory]
+    [InlineData("Production", "Prefer", true)]
+    [InlineData("Production", "Require", true)]
+    [InlineData("Staging", "VerifyCA", true)]
+    [InlineData("Development", "Disable", false)]
+    public async Task The_tool_refuses_an_unverified_owners_connection_outside_Development_before_it_connects(string environment, string mode, bool refused)
+    {
+        // The Tool's own output, run on its own runtime config: this test's directory holds ASP.NET Core's, not the Tool's.
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var tool = Path.Combine(output.Parent!.Parent!.Parent!.Parent!.FullName, "Examples.Tool", "bin", output.Parent.Name, output.Name, "Examples.Tool.dll");
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet", [tool])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            Environment =
+            {
+                ["DOTNET_ENVIRONMENT"] = environment,
+                // Nothing listens here: a run that isn't refused fails to connect instead.
+                ["Postgres__Host"] = "127.0.0.1",
+                ["Postgres__Port"] = "1",
+                ["Postgres__Database"] = "app",
+                ["Postgres__SslMode"] = mode,
+                ["Postgres__Logins__owner__Username"] = "postgres",
+                ["Postgres__Logins__owner__Password"] = "postgres",
+            },
+        };
+        using var run = System.Diagnostics.Process.Start(start)!;
+        var said = await run.StandardError.ReadToEndAsync(Ct) + await run.StandardOutput.ReadToEndAsync(Ct);
+        await run.WaitForExitAsync(Ct);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Equal(refused, said.Contains("Outside Development every connection to the database is verified TLS, and these aren't", StringComparison.Ordinal));
+        Assert.Equal(refused, said.Contains($"the owner login's data source: SSL Mode={mode}", StringComparison.Ordinal));
+    }
 
     /// <summary>A queue an earlier Oxbow made: the Tool takes it to this release's version before Levee's guard goes over it.</summary>
     [Fact]
@@ -24,7 +81,10 @@ public sealed class ToolTests
             await setup.ExecuteNonQueryAsync(Ct);
         }
 
-        await OwnerWork.RunAsync(owner, "app", "jobs", [], Ct);
+        await using (var source = Owner(owner))
+        {
+            await OwnerWork.RunAsync(source, "app", "jobs", [], Ct);
+        }
 
         await using var version = new NpgsqlCommand("select max(version) from oxbow_migration", connection);
         Assert.Equal(Oxbow.OxbowSchema.LatestVersion, (int)(await version.ExecuteScalarAsync(Ct))!);
@@ -43,9 +103,12 @@ public sealed class ToolTests
             await roles.ExecuteNonQueryAsync(Ct);
         }
 
-        await OwnerWork.RunAsync(owner, "app", "jobs", ["first-operator", "ops-1"], Ct);
-        // A second first operator is no first: the table isn't empty, so nothing is added outside the platform.
-        await OwnerWork.RunAsync(owner, "app", "jobs", ["first-operator", "ops-2"], Ct);
+        await using (var source = Owner(owner))
+        {
+            await OwnerWork.RunAsync(source, "app", "jobs", ["first-operator", "ops-1"], Ct);
+            // A second first operator is no first: the table isn't empty, so nothing is added outside the platform.
+            await OwnerWork.RunAsync(source, "app", "jobs", ["first-operator", "ops-2"], Ct);
+        }
 
         await using var check = new NpgsqlConnection(owner);
         await check.OpenAsync(Ct);

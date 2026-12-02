@@ -154,8 +154,8 @@ Three limits, each the same trust the rest of this page rests on:
   transaction's `levee.subject`, `levee.system` and `levee.caller_scope` say so, and SQL that sets them fails the build
   (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds.
 - **The jobs role's credential is in the process that works the queue.** Hostile code in that process can reach it. The
-  stronger boundary is the worker as a process of its own: a Host that works the queues, given `ConnectionStrings:Jobs`,
-  and the Host that serves requests enqueuing only, `AddLeveeOxbow(jobs: null)`, with no jobs connection string at all
+  stronger boundary is the worker as a process of its own: a Host that works the queues, given `Postgres:Logins:jobs`,
+  and the Host that serves requests enqueuing only, `AddLeveeOxbow(jobs: null)`, with no jobs login at all
   ([which process works which queue](jobs.md#which-process-works-which-queue)).
 - **A process's keys say whether its job is live.** Levee's sweep of a process's idempotency keys removes them once its
   job completes or is deleted, so a key's surviving tells the tenant whose process it is that the job is still queued or
@@ -258,6 +258,8 @@ How each decision is enforced (once, before the handler; isolation by the databa
 
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.
+- [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-token-endpoint.md): in the
+  Host, reading its clients through one internal operation that answers every refusal alike, in the same time.
 - Open: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
   token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal

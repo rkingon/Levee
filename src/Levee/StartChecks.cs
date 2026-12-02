@@ -12,6 +12,12 @@ internal interface IStartCheck
 {
     /// <summary>What's wrong, each with its fix; none when it holds. Runs in a DI scope of its own.</summary>
     Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct);
+
+    /// <summary>
+    /// Run before every other check, and a problem it finds refuses the start before they run: one that connects would
+    /// otherwise log in over what this one refuses (an unverified connection, handed the role's password).
+    /// </summary>
+    bool Gates => false;
 }
 
 /// <summary>
@@ -31,21 +37,25 @@ internal static class StartChecks
     {
         // A Tool's is the owner's work, on the database it's about to migrate: as its port settings are, what it reaches is
         // checked only where it runs an operation.
-        if (System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(typeof(LeveeRoleAttribute), false) is [LeveeRoleAttribute { Role: "Tool" }])
+        if (LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
         {
             return;
         }
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var log = services.GetService<ILoggerFactory>()?.CreateLogger("Levee") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
-        var problems = new List<string>();
-        foreach (var check in services.GetServices<IStartCheck>())
+        var checks = services.GetServices<IStartCheck>().ToList();
+        foreach (var gates in new[] { true, false })
         {
-            await using var scope = OwnedScope.Of(scopes, log, "Levee's start checks");
-            problems.AddRange(await check.ProblemsAsync(scope.ServiceProvider, ct));
-        }
-        if (problems.Count > 0)
-        {
-            throw new InvalidOperationException(string.Join(" ", problems));
+            var problems = new List<string>();
+            foreach (var check in checks.Where(c => c.Gates == gates))
+            {
+                await using var scope = OwnedScope.Of(scopes, log, "Levee's start checks");
+                problems.AddRange(await check.ProblemsAsync(scope.ServiceProvider, ct));
+            }
+            if (problems.Count > 0)
+            {
+                throw new InvalidOperationException(string.Join(" ", problems));
+            }
         }
     }
 }

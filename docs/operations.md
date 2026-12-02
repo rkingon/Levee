@@ -52,10 +52,10 @@ The Host composes what the generator wrote:
 builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
-        _ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Jobs")!), // its queue worked as the jobs role, never the app's
+        _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
         o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-    .AddDrains(builder.Configuration);                      // product events, to the app's drains
+    .AddDrains(builder.Configuration, builder.Environment); // product events, to the app's drains
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
@@ -96,7 +96,9 @@ stay the app's.
   transaction, and `LeveeSchema.Isolation(table, column)` is the RLS policy that holds a table to it (`Shared(table)` for one every scope
   reads); a table the app's context maps without a policy, or a view it maps that reads one, fails the Host's start. Platform scope
   (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
-  (`AccessRequest.Operation.Platform`).
+  (`AccessRequest.Operation.Platform`). A key of two parts, a tenant and its mode, is made by
+  `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never parsed by
+  hand; a table every subscope of a partition shares is `EnableScopePartitionIsolation` ([Postgres](postgres.md#setup-as-the-owner)).
 - Every committed write is audited in the operation's own transaction (`levee_audit`, append-only), its `[Secret]` and
   `[Personal]` values redacted ([Security](security.md#redaction)); each record names the aggregates its write saved, so
   `IAggregateHistory` answers who changed one ([Postgres & RLS](postgres.md)).

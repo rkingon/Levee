@@ -56,4 +56,52 @@ public sealed class VendorBodyParityTests
         Assert.Equal(refused, built);
         Assert.Equal(!refused, sent);
     }
+
+    [Theory]
+    [InlineData("public enum Grant { ClientCredentials } public sealed record Form(Grant GrantType, string Id, int? Ttl, Guid Nonce, DateTimeOffset At, Uri Back);", false)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonIgnore] public int[] Kept { get; init; } = []; }", false)]
+    [InlineData("public sealed record Form(string[] Scopes);", true)]
+    [InlineData("public sealed record Inner(string Id); public sealed record Form(Inner Client);", true)]
+    [InlineData("public sealed record Form(object Any);", true)]
+    [InlineData("public sealed record Form(System.Text.Json.JsonElement Raw);", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] public int Count { get; init; } }", true)]
+    [InlineData("public abstract record Base(System.Collections.Generic.List<string> Tags); public sealed record Form(string Id) : Base([]);", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string[]? Tags { get; init; } }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Always)] public string[] Kept { get; init; } = []; }", false)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] private string[] _scopes = []; }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] public string[] Scopes = []; }", true)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] internal int Count { get; init; } }", false)]
+    [InlineData("public sealed record Form(string Id) { [System.Text.Json.Serialization.JsonInclude] internal string[] Hidden { get; init; } = []; }", true)]
+    public async Task The_build_and_the_client_agree_on_a_vendors_form(string types, bool refused)
+    {
+        var name = $"Forms{types.GetHashCode(StringComparison.Ordinal):x8}";
+        var output = await Probe.CompileAsync("Adapter", $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Levee.Http;
+
+            {{types}}
+
+            [Provider("vendor")]
+            public sealed class Vendor(ProviderClient<Vendor> vendor)
+            {
+                [ProviderAction("token", Acts.Reads)]
+                public Task<Result<Unit>> TokenAsync(Form form, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.PostForm("token", form), ct);
+            }
+
+            public static class Named { public static Type Body => typeof(Form); }
+            """, name, GeneratorTests.Levee, Http);
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        var built = output.Errors.Any(e => e.Id == "LEVEE023" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("as a vendor's form", StringComparison.Ordinal));
+
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var type = (Type)Assembly.Load(image.ToArray()).GetType("Named", throwOnError: true)!.GetProperty("Body")!.GetValue(null)!;
+        var sent = Record.Exception(() => Levee.Http.VendorRecords.HoldForm(type)) is null;
+
+        Assert.Equal(refused, built);
+        Assert.Equal(!refused, sent);
+    }
 }

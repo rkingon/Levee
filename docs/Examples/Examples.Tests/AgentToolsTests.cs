@@ -67,6 +67,13 @@ public sealed class AgentToolsTests : IAsyncLifetime
             ["Agent:Name"] = "ops-agent",
             ["Providers:HomePrices"] = "fixed",
             ["Providers:Payments"] = "acme",
+            ["AcmePay:Url"] = "https://pay.acme.test/",
+            ["AcmePay:Key"] = "key-1",
+            ["Trials:Days"] = "14",
+            ["AcmeLedger:Url"] = "https://ledger.acme.test/",
+            ["AcmeLedger:TokenUrl"] = "https://auth.acme.test/oauth/token",
+            ["AcmeLedger:ClientId"] = "client-1",
+            ["AcmeLedger:ClientSecret"] = "secret-1",
         }).Build();
         var logs = new Logs();
         var services = new ServiceCollection().AddLogging(b => b.AddProvider(logs));

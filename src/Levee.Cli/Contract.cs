@@ -153,7 +153,9 @@ internal sealed record RecordShape(IReadOnlyList<MemberShape> Members, [property
 
 /// <param name="Name">As the wire writes it: camel case, or its <c>[JsonPropertyName]</c>. Read whatever its case.</param>
 /// <param name="Default">What the wire reads it as when it's left out; none when it's required, so leaving it out is refused.</param>
-internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null)
+/// <param name="Description">Its own <c>[Description]</c>, or its wire name's term in its assembly's vocabulary; none when neither says one.</param>
+internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null)
 {
     [JsonIgnore]
     public bool Required => Default is null;

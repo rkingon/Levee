@@ -11,7 +11,7 @@ internal static partial class Db
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, jobs-guard, isolate, share, child, grants or drain"))
+        switch (args.Positional(0, "schema, jobs-guard, roles, isolate, share, child, grants or drain"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
@@ -24,8 +24,14 @@ internal static partial class Db
             case "jobs-guard":
                 output.WriteLine(OxbowSql.Upgrade(schema));
                 return;
+            case "roles":
+                var made = new[] { Identifier(args.Positional(1, "the app's role"), "role") }
+                    .Concat(args.Option("jobs-role") is { } worker ? [Identifier(worker, "role")] : []).ToArray();
+                output.WriteLine(LeveeSchema.Roles(made));
+                return;
             case "isolate":
-                output.WriteLine(LeveeSchema.Isolation(
+                var isolate = args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
+                output.WriteLine(isolate(
                     Table(args.Positional(1, "the table"), schema),
                     Name(args.Positional(2, "the scope column"), "column"),
                     Identifier(args.Option("type") ?? "text", "type"),
@@ -71,7 +77,7 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.DrainGrants(Identifier(args.Positional(1, "the drains' role"), "role"), schema));
                 return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, jobs-guard, isolate, share, child, grants or drain.");
+                throw new CliException($"There's no db command {other}: schema, jobs-guard, roles, isolate, share, child, grants or drain.");
         }
     }
 

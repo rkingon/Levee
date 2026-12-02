@@ -165,22 +165,29 @@ public sealed class GenerateAdapterTests : IDisposable
             "+[Adapter(\"acme_prices\")]\n+internal sealed class AcmePricesHomePrices(AcmePricesApi acmePrices) : IHomePrices",
             "+    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>",
             "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmePrices's answer isn't mapped into HomePrice yet.\"));",
+            // Its address and key are a settings record, checked as the Host starts, and asked for only where the port chose it.
+            "+[Settings(\"AcmePrices\", Adapter = typeof(AcmePricesHomePrices))]\n+internal sealed partial record AcmePricesSettings(Uri Url, [property: Secret] string Key);",
             // Registered by the project's own generated registration, wherever the app composes: nothing calls it by hand.
             "+internal static class AcmePricesSetup\n",
-            // A root that passes no configuration composes; the adapter is told what's unset as it's resolved.
             "+    [AdapterSetup]\n+    internal static void AddAcmePrices(IServiceCollection services, IConfiguration? configuration)",
-            "+        services.AddLeveeProvider<AcmePricesApi>(http => http.BaseAddress = new Uri(configuration?[\"AcmePrices:Url\"]",
+            "+        services.AddLeveeProvider<AcmePricesApi, AcmePricesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmePrices:Calls\").Bind(options))",
+            "+internal sealed class AcmePricesKey(AcmePricesSettings settings) : DelegatingHandler",
             // The Test project imports nothing for every file, so the test imports xUnit itself.
             "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmePricesTests.cs",
             "+            [\"Providers:HomePrices\"] = \"acme_prices\",",
             "+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);\n",
+            // The vendor's wire is faked for its provider alone, by Levee.Testing, which the Test project is given.
+            "+        _wire = services.AddLeveeVendorWire(\"acme_prices\");\n",
+            "+        var sent = Assert.Single(_wire.Sent);\n+        Assert.Equal((HttpMethod.Get, \"find\"), (sent.Method, sent.Path));\n+        Assert.True(sent.Carries(\"Authorization\", \"Bearer key-1\"));",
+            "+    <PackageReference Include=\"Levee.Testing\" />",
             // The value the vendor's answer means is the test's to hold, and it's red until it's written.
             "+        HomePrice expected = Unwritten<HomePrice>(\"the HomePrice AcmePrices's answer above means\");",
             "+        Assert.Equal(expected, answered.Value);",
             // An edit is shown in context, as a unified diff.
             "--- a/src/App.Adapters/App.Adapters.csproj\n+++ b/src/App.Adapters/App.Adapters.csproj\n@@ -6,5 +6,6 @@\n   <ItemGroup>\n     <ProjectReference Include=\"../App.Application/App.Application.csproj\" />\n     <PackageReference Include=\"Levee.EntityFrameworkCore\" />\n+    <PackageReference Include=\"Levee.Http\" />\n   </ItemGroup>\n </Project>",
-            "     <PackageVersion Include=\"Levee\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Http\" Version=\"9.9.9\" />",
+            // In order among Levee's packages, each a run adds.
+            "     <PackageVersion Include=\"Levee.EntityFrameworkCore\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Http\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Testing\" Version=\"9.9.9\" />",
             "+    <ProjectReference Include=\"../../src/App.Adapters/App.Adapters.csproj\" />",
             "+  \"Providers\": {\n+    \"HomePrices\": \"acme_prices\"\n+  }",
             "Nothing was written: run it again with --write to write it.",
@@ -235,9 +242,36 @@ public sealed class GenerateAdapterTests : IDisposable
         var test = Read("tests/App.Tests/AcmePricesTests.cs");
         Assert.Contains("using Levee.Testing;", test, StringComparison.Ordinal);
         Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
-        Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed!.Sends).Outcome);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);", test, StringComparison.Ordinal);
         Assert.Contains("\"Levee.Testing\"", Read("tests/App.Tests/App.Tests.csproj"), StringComparison.Ordinal);
         Assert.Contains("  update  tests/App.Tests/App.Tests.csproj", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_vendor_named_as_a_field_of_the_test_is_its_vendor_and_no_second_field()
+    {
+        App();
+
+        var (code, output, _) = await Run([.. For("IHomePrices", "Services"), "--write"]);
+
+        Assert.True(code == 0, output);
+        var test = Read("tests/App.Tests/ServicesTests.cs");
+        Assert.Single(test.Split('\n'), l => l.TrimStart().StartsWith("private readonly ServiceProvider _services;", StringComparison.Ordinal));
+        Assert.Contains("    private readonly VendorWire _wire;\n", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Levee_Testing_referenced_with_its_attributes_in_any_order_isnt_added_again()
+    {
+        App();
+        Write("tests/App.Tests/App.Tests.csproj", Read("tests/App.Tests/App.Tests.csproj")
+            .Replace("""<PackageReference Include="xunit.v3" />""", """<PackageReference Include="xunit.v3" /><PackageReference Version="9.9.9" Include="Levee.Testing" />""", StringComparison.Ordinal));
+
+        var (code, output, _) = await Run([.. Generate, "--write"]);
+
+        Assert.True(code == 0, output);
+        Assert.Single(Read("tests/App.Tests/App.Tests.csproj").Split('\n'), l => l.Contains("Levee.Testing", StringComparison.Ordinal));
+        Assert.DoesNotContain("Levee.Testing", Read("Directory.Packages.props"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -502,7 +536,7 @@ public sealed class GenerateAdapterTests : IDisposable
         var (_, preview, _) = await Run(Generate);
         await Run([.. Generate, "--write"]);
 
-        Assert.Contains("--- a/Directory.Packages.props\n+++ b/Directory.Packages.props\n@@ -1,6 +1,7 @@\n <Project>\n   <ItemGroup>\n     <PackageVersion Include=\"Levee\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Http\" Version=\"9.9.9\" />\n     <PackageVersion Include=\"Levee.EntityFrameworkCore\" Version=\"9.9.9\" />\n   </ItemGroup>\n </Project>\n", preview, StringComparison.Ordinal);
+        Assert.Contains("--- a/Directory.Packages.props\n+++ b/Directory.Packages.props\n@@ -2,5 +2,7 @@\n   <ItemGroup>\n     <PackageVersion Include=\"Levee\" Version=\"9.9.9\" />\n     <PackageVersion Include=\"Levee.EntityFrameworkCore\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Http\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Testing\" Version=\"9.9.9\" />\n   </ItemGroup>\n </Project>\n", preview, StringComparison.Ordinal);
         var bytes = File.ReadAllBytes(props);
         Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
         var text = System.Text.Encoding.UTF8.GetString(bytes[3..]);

@@ -126,12 +126,20 @@ internal sealed class ContractShape
         var members = Positional(type).Select(p =>
         {
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
-            return $"{{\"name\":{Json(WireName(type, p))},\"type\":{Json(Member(p))}{fallback}}}";
+            var wire = WireName(type, p);
+            var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault());
+            var description = said is null ? "" : $",\"description\":{Json(said)}";
+            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}}}";
         });
         var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
         return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]{history}}}";
     }
+
+    /// <summary>A member's own <c>[Description]</c>, as the schemas read it: an empty one says nothing.</summary>
+    private static string? Described(ISymbol? symbol) =>
+        symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")?.ConstructorArguments
+            .FirstOrDefault().Value is string { Length: > 0 } text ? text : null;
 
     /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>
     internal static IReadOnlyList<string?> Retired(INamedTypeSymbol record) =>

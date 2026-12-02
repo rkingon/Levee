@@ -68,7 +68,7 @@ internal static class Roles
         [Role.Application] = "Handlers and the ports they need.",
         [Role.Adapter] = "Ports' implementations: the DbContext, repositories, vendors, static data. Never each other.",
         [Role.Infrastructure] = "Plumbing several adapters share: a vendor transport, `DelegatingHandler`s. May do I/O; sees nothing of the application's; declares no ports or operations.",
-        [Role.Composition] = "The composition root hosts share: settings bound into records, hosted services, the generated catalog. Optional: without one, the Host is the root.",
+        [Role.Composition] = "The composition root hosts share: hosted services, the settings records of what it composes, the generated catalog. Optional: without one, the Host is the root.",
         [Role.Host] = "A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing.",
         [Role.Client] = "Thin consumers over the wire, through `Levee.Client`.",
         [Role.Web] = "A process serving pages, or the plumbing several webs share. Reaches the platform only through `Levee.Client`: no `Levee.Http`, `Levee.AspNetCore` or `Levee.Mcp` (LEVEE002); packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries allowed by name (LEVEE008); no I/O of its own but data protection's key ring (LEVEE012). Composes its own process; sees no Application, so drives none.",

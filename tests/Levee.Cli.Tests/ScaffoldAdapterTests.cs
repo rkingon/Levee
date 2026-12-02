@@ -186,10 +186,14 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
             """);
         Write("src/App.Host/appsettings.json", "{\n  \"Providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n");
-        Write("tests/App.Tests/App.Tests.csproj", """
+        // Levee.Testing as the scaffold's package reference would bring it, so it adds none of its own.
+        Write("tests/App.Tests/App.Tests.csproj", $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup><LeveeRole>Test</LeveeRole></PropertyGroup>
-              <ItemGroup><ProjectReference Include="../../src/App.Application/App.Application.csproj" /></ItemGroup>
+              <ItemGroup>
+                <ProjectReference Include="../../src/App.Application/App.Application.csproj" />
+                <ProjectReference Include="{repo}/src/Levee.Testing/Levee.Testing.csproj" />
+              </ItemGroup>
             </Project>
             """);
     }
@@ -228,7 +232,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
 
         // Red, each step, until what only the vendor and the product know is written: the value the answer means,
         Assert.Contains("Write the HomePrice AcmePrices's answer above means.", await RedAsync(), StringComparison.Ordinal);
-        Edit("tests/App.Tests/AcmePricesTests.cs", """_acmePrices.Answers(HttpStatusCode.OK, "{}");""", "_acmePrices.Answers(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");");
+        Edit("tests/App.Tests/AcmePricesTests.cs", """_wire.AnswersJson(HttpStatusCode.OK, "{}");""", "_wire.AnswersJson(HttpStatusCode.OK, \"\"\"{\"median\":412000}\"\"\");");
         Edit("tests/App.Tests/AcmePricesTests.cs", """HomePrice expected = Unwritten<HomePrice>("the HomePrice AcmePrices's answer above means");""", "HomePrice expected = new(412000m);");
         // the mapping,
         Assert.Contains("AcmePrices's answer isn't mapped into HomePrice yet.", await RedAsync(), StringComparison.Ordinal);

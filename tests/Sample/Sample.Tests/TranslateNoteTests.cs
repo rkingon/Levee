@@ -44,7 +44,7 @@ public sealed class SampleDatabase : IAsyncLifetime
 /// </summary>
 public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<SampleDatabase>, IAsyncDisposable
 {
-    private readonly FakeLingo _lingo = new();
+    private VendorWire _lingo = null!;
     private ServiceProvider? _provider;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -55,7 +55,6 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         {
             await _provider.DisposeAsync();
         }
-        _lingo.Dispose();
     }
 
     private Dispatcher Dispatcher()
@@ -74,7 +73,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         services.AddLeveeOperations(configuration);
         services.AddLeveePostgres<SampleDbContext>();
         services.AddSingleton<IAccessPolicy, TenantAccess>();
-        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _lingo));
+        _lingo = services.AddLeveeVendorWire("lingo");
         _provider = services.BuildServiceProvider();
         return _provider.GetRequiredService<Dispatcher>();
     }
@@ -85,13 +84,13 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         var dispatcher = Dispatcher();
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
         var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
-        _lingo.Answers(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
+        _lingo.AnswersJson(HttpStatusCode.OK, """{"translated_text":"Bonjour","detected_source_lang":"en"}""");
 
         var translated = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "FR"), ada, Ct);
 
         Assert.Equal(new TranslationView(note.Id, "fr", "Bonjour"), translated.Value);
         var sent = Assert.Single(_lingo.Sent);
-        Assert.Equal(("https://lingo.test/v1/translations", """{"text":"Hello","target_lang":"fr"}"""), (sent.Uri, sent.Body));
+        Assert.Equal(("v1/translations", """{"text":"Hello","target_lang":"fr"}"""), (sent.Path, sent.Body));
     }
 
     [Fact]
