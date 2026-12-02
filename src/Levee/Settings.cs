@@ -23,8 +23,9 @@ public sealed class SettingsAttribute(string section) : Attribute
     public string Section { get; } = section;
 
     /// <summary>
-    /// The adapter of this project that needs it, where a port's setting chooses among several: the record is bound and checked
-    /// only where that adapter is the one chosen, so a deployment that doesn't use the vendor needn't set its key.
+    /// The adapter of this project that needs it, where a port's setting chooses among several or a set's offers some: the
+    /// record is bound and checked only where that adapter is the one chosen, or offered (<see cref="PortAttribute.OfferedBy"/>),
+    /// so a deployment that doesn't use the vendor needn't set its key.
     /// </summary>
     public Type? Adapter { get; set; }
 }
@@ -253,7 +254,9 @@ internal static class Configured
     public static IReadOnlyList<string> Problems(IServiceProvider provider, Assembly? entry, bool overrides)
     {
         var settings = provider.GetServices<BoundSettings>().ToList();
-        return [.. PortChoice.Problems(provider.GetServices<PortChoice>(), entry), .. BoundSettings.Problem(settings, entry) is { } problem ? [problem] : Array.Empty<string>(),
+        return [.. PortChoice.Problems(provider.GetServices<PortChoice>(), entry),
+            .. LeveeRoleAttribute.IsTool(entry) ? [] : provider.GetServices<PortOffer>().Select(o => o.Problem()).OfType<string>(),
+            .. BoundSettings.Problem(settings, entry) is { } problem ? [problem] : Array.Empty<string>(),
             .. overrides && !LeveeRoleAttribute.IsTool(entry) ? Overridden(provider, settings) : []];
     }
 

@@ -114,6 +114,10 @@ public sealed class PortTests
     [InlineData("""[Port(Many = true, SelectedBy = "X")] public interface IChannels;""", "LEVEE108", "internal sealed class A : IChannels;")]
     [InlineData("[Port(Many = true)] public interface IChannels;", null, """[Adapter("a")] internal sealed class A : IChannels;""")]
     [InlineData("[Port(Many = true)] public interface IChannels;", "LEVEE108", """[Adapter("a")] internal sealed class A : IChannels;""", "internal sealed class B : IChannels;")]
+    [InlineData("""[Port(Many = true, OfferedBy = "Offered:Channels")] public interface IChannels;""", null, """[Adapter("a")] internal sealed class A : IChannels;""", """[Adapter("b")] internal sealed class B : IChannels;""")]
+    [InlineData("""[Port(Many = true, OfferedBy = "Offered:Channels")] public interface IChannels;""", "LEVEE108", "internal sealed class A : IChannels;")]
+    [InlineData("""[Port(Many = true, OfferedBy = " ")] public interface IChannels;""", "LEVEE108", """[Adapter("a")] internal sealed class A : IChannels;""")]
+    [InlineData("""[Port(OfferedBy = "Offered:Channels")] public interface IChannels;""", "LEVEE108", "internal sealed class A : IChannels;")]
     public async Task A_set_is_served_by_every_adapter_and_chosen_by_none(string ports, string? expected, params string[] adapters)
     {
         var host = await Host(ports, adapters);

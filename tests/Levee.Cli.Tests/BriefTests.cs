@@ -93,7 +93,7 @@ public sealed class BriefTests
 
         var problems = MissingDocs([
             Shape("docs/jobs.md#Scheduled work"),
-            // docs/README.md is the repository's index, not a page the site serves.
+            // docs/README.md is the repository's index, not a page the tool ships.
             Shape("docs/README.md"),
             Shape("docs/jobs.md#Nightly work"),
             Shape("docs/cron.md"),
@@ -102,22 +102,18 @@ public sealed class BriefTests
         ]);
 
         Assert.Equal(5, problems.Count);
-        Assert.Contains(problems, p => p.Contains($"{Brief.Site}README/ is no page the site serves", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains($"{Brief.Site}jobs/#nightly-work: docs/jobs.md has no heading there", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains($"{Brief.Site}cron/ is no page the site serves", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("`dotnet levee docs readme` is no page the tool ships", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("`dotnet levee docs jobs#nightly-work`: jobs has no heading there", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("`dotnet levee docs cron` is no page the tool ships", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("LEVEE999 is no rule", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains($"{Brief.Site}rules/#levee001-every-levee-project-declares-its-role is no page the site serves", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("`dotnet levee docs rules#levee001-every-levee-project-declares-its-role` is no page the tool ships", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void The_site_names_its_pages_as_the_brief_reads_them()
+    public void A_doc_is_printed_by_the_tool_it_ships_in()
     {
-        // The routes MissingDocs holds a brief's URL to are docs/sidebar.json's, each docs/<slug>.md at <slug>/.
-        Assert.Contains("docs/operations.md", Routes.Values);
-        Assert.Equal("docs/reference/needs.md", Routes["reference/needs/"]);
-        Assert.Equal(Brief.Site + "reference/needs/#a-live-screen", Brief.Where("docs/reference/needs.md#A live screen"));
-        var source = File.ReadAllText(Path.Combine(Repo, "site", "src", "lib", "source.mjs"));
-        Assert.Contains("const source = `docs/${slug}.md`;", source, StringComparison.Ordinal);
+        Assert.Equal("`dotnet levee docs reference/needs#a-live-screen`", Brief.Where("docs/reference/needs.md#A live screen"));
+        Assert.Contains("### A live screen", Docs.Read("reference/needs#a-live-screen"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -135,16 +131,16 @@ public sealed class BriefTests
         foreach (var (need, shape, doc) in new[]
         {
             ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
-            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", $"{Brief.Site}jobs/#committed-together"),
-            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", $"{Brief.Site}jobs/#scheduled-work"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", $"{Brief.Site}operations/#a-record-that-outlives-its-operations-rollback"),
-            ("### A live screen", "- `ISubscription<TItem>`: ", $"{Brief.Site}subscriptions/"),
-            ("### A vendor's API over HTTP", "- `[Provider]`: ", $"{Brief.Site}providers/#the-typed-client"),
-            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", $"{Brief.Site}providers/#scaffolding-an-adapter"),
-            ("### Who changed a record, and when", "- `IAggregateHistory`: ", $"{Brief.Site}postgres/#per-operation"),
+            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`dotnet levee docs jobs#committed-together`"),
+            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`dotnet levee docs jobs#scheduled-work`"),
+            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee docs operations#a-record-that-outlives-its-operations-rollback`"),
+            ("### A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions`"),
+            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`dotnet levee docs providers#the-typed-client`"),
+            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`dotnet levee docs providers#scaffolding-an-adapter`"),
+            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#per-operation`"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", $"{Brief.Site}clients/#what-strands-whom"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", $"{Brief.Site}clients/#whats-in-it"),
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`dotnet levee docs clients#what-strands-whom`"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`dotnet levee docs clients#whats-in-it`"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -183,16 +179,18 @@ public sealed class BriefTests
         var lines = output.ToString().Split('\n');
 
         var index = Array.IndexOf(lines, "## Index");
+        var model = Array.IndexOf(lines, "## How an app holds together");
         var entries = Array.IndexOf(lines, "## Needs");
         var rules = Array.IndexOf(lines, "## Rules");
-        Assert.InRange(index, 0, entries);
-        Assert.InRange(entries, 0, 100);
+        Assert.InRange(index, 0, model);
+        Assert.InRange(model, 0, 100);
+        Assert.InRange(entries, model, rules);
         Assert.InRange(rules, entries, lines.Length);
-        Assert.DoesNotContain(lines[..entries], l => l.StartsWith("### ", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines[..model], l => l.StartsWith("### ", StringComparison.Ordinal));
         var needs = Brief.Shapes(Types).GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         Assert.Equal(
             needs.Select(n => $"- {n.Key} → {string.Join("; ", n.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index))}"),
-            lines[(index + 1)..entries].Where(l => l.Length > 0));
+            lines[(index + 1)..model].Where(l => l.Length > 0));
         Assert.Equal(needs.Select(n => n.Key), lines[entries..rules].Where(l => l.StartsWith("### ", StringComparison.Ordinal)).Select(l => l[4..]));
         // A row names what to write, so two needs with the same row (two of [ProviderAction]'s) say nothing apart.
         var labels = needs.Select(n => string.Join("; ", n.Select(s => s.Index))).ToList();
@@ -208,7 +206,7 @@ public sealed class BriefTests
             ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {
-            Assert.Contains(writes, Assert.Single(lines[index..entries], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.Contains(writes, Assert.Single(lines[index..model], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
         }
     }
 
@@ -371,16 +369,21 @@ public sealed class BriefTests
     }
 
     [Theory]
-    [InlineData("docs/operations.md#An operation", "operations/#an-operation")]
-    [InlineData("docs/jobs.md#Long-running work", "jobs/#long-running-work")]
-    [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "providers/#coming-from-safetorepeat-or-repeats")]
-    [InlineData("docs/clients.md#What it can't see", "clients/#what-it-cant-see")]
-    [InlineData("docs/subscriptions.md", "subscriptions/")]
-    [InlineData("docs/reference/needs.md", "reference/needs/")]
-    [InlineData("LEVEE021", "`dotnet levee explain LEVEE021`")]
-    public void A_doc_is_read_where_the_site_puts_it(string doc, string where)
+    [InlineData("docs/operations.md#An operation", "operations#an-operation")]
+    [InlineData("docs/jobs.md#Long-running work", "jobs#long-running-work")]
+    [InlineData("docs/providers.md#Coming from SafeToRepeat or Repeats", "providers#coming-from-safetorepeat-or-repeats")]
+    [InlineData("docs/clients.md#What it can't see", "clients#what-it-cant-see")]
+    [InlineData("docs/subscriptions.md", "subscriptions")]
+    [InlineData("docs/reference/needs.md", "reference/needs")]
+    public void A_doc_is_read_with_the_docs_command(string doc, string target)
     {
-        Assert.Equal(where.StartsWith('`') ? where : Brief.Site + where, Brief.Where(doc));
+        Assert.Equal($"`dotnet levee docs {target}`", Brief.Where(doc));
+    }
+
+    [Fact]
+    public void A_rules_doc_is_read_with_explain()
+    {
+        Assert.Equal("`dotnet levee explain LEVEE021`", Brief.Where("LEVEE021"));
     }
 
     [Fact]
@@ -484,51 +487,22 @@ public sealed class BriefTests
                 continue;
             }
             var where = Brief.Where(shape.Doc);
-            var route = where.StartsWith(Brief.Site, StringComparison.Ordinal) ? where[Brief.Site.Length..] : where;
-            var hash = route.IndexOf('#', StringComparison.Ordinal);
-            if (!Routes.TryGetValue(hash < 0 ? route : route[..hash], out var page))
+            var target = where.Trim('`')["dotnet levee docs ".Length..];
+            var hash = target.IndexOf('#', StringComparison.Ordinal);
+            var page = Docs.Pages.FirstOrDefault(p => p.Slug == (hash < 0 ? target : target[..hash]));
+            if (page is null)
             {
-                problems.Add($"{at}{where} is no page the site serves (one docs/sidebar.json lists; a rule by its id).");
+                problems.Add($"{at}{where} is no page the tool ships (one docs/sidebar.json lists outside its decisions; a rule by its id).");
             }
-            else if (hash >= 0 && Headings(Path.Combine(Repo, page)).Count(h => Brief.Anchor(h) == route[(hash + 1)..]) != 1)
+            else if (hash >= 0 && Docs.Headings(page.Markdown).Count(h => Brief.Anchor(h.Text) == target[(hash + 1)..]) != 1)
             {
-                problems.Add($"{at}{where}: {page} has no heading there, or more than one.");
+                problems.Add($"{at}{where}: {page.Slug} has no heading there, or more than one.");
             }
         }
         return problems;
     }
 
-    /// <summary>A page's ## and ### headings, outside its code.</summary>
-    private static IEnumerable<string> Headings(string path)
-    {
-        var fenced = false;
-        foreach (var line in File.ReadLines(path))
-        {
-            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
-            {
-                fenced = !fenced;
-            }
-            else if (!fenced && (line.StartsWith("## ", StringComparison.Ordinal) || line.StartsWith("### ", StringComparison.Ordinal)))
-            {
-                yield return line[(line.IndexOf(' ', StringComparison.Ordinal) + 1)..];
-            }
-        }
-    }
-
     internal static string Repo { get; } = FindRepo();
-
-    /// <summary>What the site serves from a file at each page's route, as docs/sidebar.json lists them.</summary>
-    internal static Dictionary<string, string> Routes { get; } = SitePages().ToDictionary(slug => $"{slug}/", slug => $"docs/{slug}.md", StringComparer.Ordinal);
-
-    /// <summary>docs/sidebar.json's pages that are files, not generated (the rules, the decisions).</summary>
-    internal static IEnumerable<string> SitePages()
-    {
-        using var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo, "docs", "sidebar.json")));
-        var generated = manifest.RootElement.GetProperty("generated").EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        return manifest.RootElement.GetProperty("sections").EnumerateArray()
-            .SelectMany(s => s.GetProperty("pages").EnumerateArray().Select(p => p.GetString()!))
-            .Where(slug => !generated.Contains(slug)).ToList();
-    }
 
     private static string FindRepo()
     {

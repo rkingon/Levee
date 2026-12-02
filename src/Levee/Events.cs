@@ -442,7 +442,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation.",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation; an internal read (Internal = true, sent by the platform itself: a credential checked, a lookup on every request) is none unless it's marked [ProductEvent].",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
@@ -452,14 +452,15 @@ public interface IEventDrain
 
 /// <summary>
 /// On an operation: the name its events go by downstream (<c>[ProductEvent("Invoice Created")]</c>), or none at all
-/// (<c>[ProductEvent(Ignore = true)]</c>, for a poll or a history read). On a record in Contracts: an event of the app's
+/// (<c>[ProductEvent(Ignore = true)]</c>, for a poll or a history read). An internal read is none unless it's marked: the
+/// platform sends it itself (<c>[ProductEvent]</c> makes it an event). On a record in Contracts: an event of the app's
 /// own, tracked from a handler with <see cref="OperationContext.Track{TEvent}"/>, named by its argument or its type. Either
 /// way it's in the catalog, so <c>dotnet levee diff</c> holds a change to it as it holds an operation's (LEVEE119).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
-[Brief("A fact the operation itself doesn't say (First Invoice Sent, a trial converted)",
-    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties.",
+[Brief("A fact the operation itself doesn't say (a trial converted, a quota crossed)",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says: never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event, and never a first (First Invoice Sent): a subject's first of anything is the warehouse's to read, its earliest event of that kind, so no first is tracked and no table of milestones kept. Never a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
     Doc = "LEVEE119")]
 public sealed class ProductEventAttribute : Attribute
@@ -545,9 +546,18 @@ internal static class EventFacts
         _ => "refused",
     };
 
-    /// <summary>The operation's event name, or null when it declares it's none.</summary>
-    public static string? EventOf(OperationDescriptor operation) =>
-        operation.Get<ProductEventAttribute>() is { } declared ? declared.Ignore ? null : declared.Name ?? operation.Name : operation.Name;
+    /// <summary>
+    /// The operation's event name, or null when it's none: one that declares so, or an internal read that declares nothing,
+    /// which the platform sends itself (a credential checked before there's a caller, a lookup on every request), no step of
+    /// anyone's: on every request, it would drown what callers did. <c>[ProductEvent]</c> on it makes it one.
+    /// </summary>
+    public static string? EventOf(OperationDescriptor operation) => operation.Get<ProductEventAttribute>() switch
+    {
+        { Ignore: true } => null,
+        { } declared => declared.Name ?? operation.Name,
+        null when operation.Internal && operation.ReadOnly => null,
+        _ => operation.Name,
+    };
 
     /// <summary>A declared event's name: its attribute's, or its type's.</summary>
     public static string EventOf(Type declared) =>
@@ -699,12 +709,13 @@ internal static class ObservedFacts
     {
         // A recheck is the stream going on, not a call; a write that committed is read from its audit record, and one answered
         // from its idempotency key did nothing new.
-        if (observed.Call == Call.Recheck || EventFacts.EventOf(observed.Operation) is not { } name
-            || (observed.Call == Call.Send && !observed.Operation.ReadOnly && observed.Error is null))
+        if (observed.Call == Call.Recheck || (observed.Call == Call.Send && !observed.Operation.ReadOnly && observed.Error is null))
         {
             yield break;
         }
-        var call = Base(observed.Operation, name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
+        // An operation that's no event of its own (Ignore, an unmarked internal read) still sends what its handler tracked.
+        var name = EventFacts.EventOf(observed.Operation);
+        var call = Base(observed.Operation, name ?? observed.Operation.Name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
         {
             EventId = ObservedEvents.NewId(),
             Kind = observed.Call == Call.Open ? "subscription.open" : "operation",
@@ -719,7 +730,10 @@ internal static class ObservedFacts
             Ui = observed.Http?.Ui,
             Declared = observed.Operation.InputType,
         };
-        yield return call;
+        if (name is not null)
+        {
+            yield return call;
+        }
         if (observed.Error is null)
         {
             foreach (var tracked in observed.Tracked)
@@ -779,8 +793,8 @@ internal static class EventChecks
     private const string Area = "Product events";
 
     public static readonly StartupCheck FilterIgnored = new(Area,
-        "The drain {0} takes On<{1}>(), but {2} is [ProductEvent(Ignore = true)], so it's never an event. "
-        + "Fix: take it out of the drain's filter, or drop Ignore from {1}'s [ProductEvent].");
+        "The drain {0} takes On<{1}>(), but {2} is no product event: it's [ProductEvent(Ignore = true)], or an internal read that isn't marked "
+        + "[ProductEvent]. Fix: take it out of the drain's filter, or mark {1} [ProductEvent] without Ignore.");
 
     public static readonly StartupCheck FilterNamesNoEvent = new(Area,
         "The drain {0} takes On<{1}>(), which is neither an operation in the catalog nor a [ProductEvent] record, so it's never an event. "

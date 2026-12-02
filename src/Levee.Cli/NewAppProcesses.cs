@@ -236,8 +236,8 @@ internal static partial class NewApp
             }
         """;
 
-    // The Host's own types are public for its tests, which can't see its internals: its generated composition would be
-    // theirs twice. The Composition project's are internal, seen by the Host and the tests (InternalsVisibleTo).
+    // The Host's own types are public for its tests, which see none of its internals. The Composition project's are
+    // internal, seen by the Host and the tests (InternalsVisibleTo).
     private static string AccessPolicy(bool composition) => (composition
         ? """
         /// <summary>A tenant's member, as the Host's authentication verified them: the Host makes it, and sees it (InternalsVisibleTo).</summary>

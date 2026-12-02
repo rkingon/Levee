@@ -7,7 +7,7 @@ namespace Levee.Http;
 /// prints its secret, or anything of the endpoint's address but its scheme, host and path.
 /// </summary>
 [Brief("A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)",
-    Shape = "A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)) on what AddLeveeProvider<TClient, TSettings> returns: Levee exchanges the token, keeps it until a skew before it expires, has it once however many sends wait, sends it on every attempt, and sends again once on a 401. No token endpoint client, cache or authentication handler of the app's own.",
+    Shape = "A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)) on what AddLeveeProvider<TClient, TSettings> returns: Levee exchanges the token, keeps it until a skew before it expires, has it once however many sends wait, sends it on every attempt, and sends again once on a 401, the second recorded as a retry of the first; a client the vendor refuses is provider.credential_refused. No token endpoint client, cache or authentication handler of the app's own.",
     Index = "`AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider",
     Doc = "docs/providers.md#OAuth 2.0 client credentials")]
 public sealed class ClientCredentials

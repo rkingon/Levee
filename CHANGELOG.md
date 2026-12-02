@@ -1,15 +1,243 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.2 (2026-12-02)
+
+What a trial's two apps, built on alpha.6.1 from its packages and its site, had to find out the hard way: sealed jobs'
+unique key, a test's failure behind `internal`, a web's request spans, production sign-in, the development token, a
+set's adapters a deployment doesn't offer, firsts, flushing, a Tool under test, what a keyed answer keeps, and how to
+prove a billed send was recorded. The brief is now an agent's one read, each need's depth a `dotnet levee docs` section,
+and `llms-full.txt`, too large for any agent's context, is gone.
+
+**Upgrading:** a Host with `AddLeveeJobs(sealSecrets: true)` doesn't start without `AddArgsEncryption` and its
+`UniqueKeySecret`: set it (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`,
+32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
+is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
+diff` holds its going as breaking no report; `dotnet levee catalog --write` records it, and writes `"event"` for an
+internal read that's marked. A drain filtered `On<T>()` to
+one is refused at start until it's marked. A keyed write whose input carries a `[Secret]` is hashed with the secret as
+its marker: a retry across the upgrade of one sent before it is refused `idempotency.mismatch`. A step's write carrying
+one is keyed by the seal's keyed hash: sent before the upgrade, in a process resumed after it, it's sent again; and an
+unsealed process sending one from a step is refused (seal jobs: `AddLeveeJobs(sealSecrets: true)`). A `[Cached]` read
+whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[Cached]` off.
+A Host with a billed vendor action doesn't start until the schema's owner
+runs `LeveeSchema.Upgrade` and the runtime role's grants (`levee_billed_send.retry_of` and the writer that keeps it); an
+instance of alpha.6.1 or alpha.6 still running through the upgrade keeps recording. A vendor refusing a client-credentials
+client (`invalid_client`, `unauthorized_client`), or a 401 to a token had afresh, is now `provider.credential_refused`
+(Forbidden, 403), no longer `provider.unexpected_response` (Conflict, 409), and the second 401 isn't handed to the
+action's read.
+
+### Levee
+- `[Port(Many = true, OfferedBy = "Texting:Offered")]`: the setting listing the adapters of a set a deployment offers
+  (`sandbox, acme`, or an array). One it doesn't list isn't registered, `IAdapters<TPort>` doesn't name it, and its
+  `[Settings(Adapter = ...)]` record isn't bound or checked, so a deployment that never offers a vendor sets nothing of
+  it, and a deployment that does is held to its settings at start. Unset, it offers none; a name the set doesn't have
+  refuses the start. Without `OfferedBy` every adapter is offered, as before. A set's adapter settings were required in
+  every deployment.
+- An internal read is no product event unless it's marked `[ProductEvent]`: the platform sends it itself (a credential
+  checked before there's a caller, a lookup on every request), so each request added one to the warehouse. An internal
+  write is an event as any write is. What a handler tracks (`context.Track`) is still sent from an operation that's no
+  event of its own, an internal read's or one `[ProductEvent(Ignore = true)]`; it was dropped with the operation's.
+- A `[ProductEvent]` record's brief and the events page say a first (a subject's first invoice sent) is derived, never
+  tracked: the warehouse reads it as the earliest event of its kind, so no first is tracked and no table of milestones
+  kept. The brief's example was "First Invoice Sent".
+- `IFlush`'s brief: taken by a handler too, which flushes when its answer carries what the save writes (a versioned
+  edit's new `Version`), or it answers the version the edit started from and its caller's next edit is refused
+  `store.stale`. It read "taken by the adapter".
+- **No kept hash is an unkeyed digest of a `[Secret]` input.** A key's comparison (`levee_idempotency.input_hash`) and a
+  process step's write's key were a plain SHA-256 of the input, so a secret of few values (a nine-digit tax id) was found
+  from the kept digest by trying each, the input's other members read from the audit. A key's now hashes the wire as
+  received with each secret as its marker, so a repeat under the key that differs only in a secret is the same request.
+  A step's write carrying one is keyed by the seal's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ
+  only in it stay two; an unsealed process sending one from a step is refused before its handler runs. A `[Cached]` read
+  whose input holds one is refused as the catalog is made, and one whose value's own type declares one at run time isn't
+  kept.
+- `[Secret]`'s brief and summary: on an input of any type, a value object written by its own converter included, it's
+  the shape for an identifier only the handler reads (a tax id for a credit pull): read as sent, write-only in every
+  schema, `[secret]` in the audit, outcomes and events, sealed in a job, no unkeyed digest of it kept, never answered.
+  The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
+  ([held](docs/decisions/an-input-only-the-handler-reads.md)).
+- `LeveeErrors.ProviderCredentialRefused`, `provider.credential_refused`: a vendor refused the credential a call was sent
+  with. `Forbidden` (403), never transient, so no client's or job's retry sends it again, and its own code apart from
+  `provider.unexpected_response`, which a refused key had to be answered as, a 409 to the tenant.
+- `BilledSend.RetryOf`: the send a billed send was sent again after, its credential refused and had afresh.
+- `[assembly: Vocabulary(typeof(Terms))]` on a Contracts project: a static class of `const string`s, each named as the
+  member it describes (its name camel cased, or its `[JsonPropertyName]`), describes every member of that project's
+  contract written under its wire name, with no `[Description]` on each. The schemas `/ops` and MCP show read the terms
+  from the assembly as the generator reads them for `catalog.json`. `Required = true` refuses a member with no term.
+- `IAccessPolicy.ListsAsync(principal, operation)`: whether a listing shows the caller an operation, asked by the
+  principal and the operation alone, since a listing has no input or scope for `AuthorizeAsync` to judge. A default
+  member answering true, so a policy that doesn't answer it lists every operation, as before. It only hides: every call
+  is still `AuthorizeAsync`'s, and an operation hidden and called anyway is refused exactly as it would be listed.
+
+### Levee.Http
+- `ProviderCredential.Path(connection, key)`: a key the vendor reads from the URL's path alone, put where the action's
+  path names `ProviderCredential.InPath` (`{credential}`), escaped as one segment's data, put in only at the last
+  handler before the wire (every handler above, and .NET's own `System.Net.Http` events, see `{credential}`), its connection
+  on the billed record and the span; a test's `VendorSend.Path` shows `{credential}`. Such a key was interpolated into the
+  path by hand, so its billed sends named no connection. A path naming the segment with nothing to fill it, or a path
+  credential with no segment, is refused before anything is sent.
+- `reply.CredentialRefused(why)` in an action's read: `provider.credential_refused`, the span tagged
+  `levee.provider.credential_refused`, the billed record's `Failure` beside the vendor's status. Levee's client
+  credentials answer it for a client the token endpoint refuses and a 401 to a token had afresh.
+- `ProviderRequest.WithCredential(ProviderCredentialExchange)`: the app's own exchange for a call's credential (a token
+  per connection, its connections in its own database). Levee has the credential before the send and, when the read
+  answers it refused, has another and sends once more, the second recorded as a retry of the first (`RetryOf`, the span's
+  `levee.provider.retry_of`); an exchange that hands back the refused credential is sent nothing more. Levee's own
+  client-credentials 401 resend links its pair the same way. An adapter wrote the loop itself, two billed rows nothing
+  linked.
+
+### Levee.EntityFrameworkCore
+- `levee_billed_send.retry_of` and the writer that keeps it, `levee_billed_send_begin(..., p_retry_of uuid)`; alpha.6.1's
+  and alpha.6's writers are kept, forwarding none, and granted where they're there, so a rolling deploy records
+  throughout. The start check names an installation from before 0.0.1-alpha.6.2.
+- `LeveeSchema.Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database
+  as the role that made it (the owner's as the owner), so a managed database's master that makes the roles but doesn't
+  own `public` (RDS's, the app's owner owning it) runs it: as that role, a member inheriting it, or one that can `set
+  role` to it (`grant <owner> to <master> with inherit false, set true`), for that revoke alone. Run by the master, it was
+  refused outright once PUBLIC's `usage` on `public` was gone, and before that only warned and revoked nothing. Where
+  PUBLIC holds nothing it revokes nothing; what PUBLIC still holds after is refused, naming who granted it. A role that
+  owns `public` or the database is refused as one of the app's, as the role running it was
+  ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
+
+### Levee.Oxbow
+- **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
+  them, or sealing with no `ArgsEncryptionOptions.UniqueKeySecret`, refuses the start, its fix the shape. Oxbow asks for
+  the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
+  first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
+  start too. The jobs and security pages name it.
+
+### Levee.Mcp
+- `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to them: an agent holding one narrow
+  grant was handed every public operation as a tool it could never call, spending its tool budget and context, and
+  seeing the platform's whole surface. The `Principal` delegate is asked on each listing (with no tool's parameters)
+  only where the policy answers `ListsAsync`; a caller it answers null for is shown none of the catalog's tools, and a
+  lookup or policy that fails answers an error, never every tool. The listing answers `cacheScope: private`, and the
+  server's tools stay the same for every session, so no listing is kept for, or notifies, another caller. A server with
+  no dispatcher (`Send`) lists as before.
+
+### Levee.AspNetCore
+- `GET /ops` lists what the access policy's `ListsAsync` lists to the caller, the same as MCP's `tools/list`, and answers
+  `Cache-Control: private`, keeping what the host already set against caching (`no-store`) and dropping `public` and
+  `s-maxage`. The catalog a developer reads whole is the published `catalog.json`.
 
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
   side. Each packed the whole solution, one after another, which with their builds was most of the suite's time.
+- `dotnet levee token sub=ada tenant=acme`: a Development token for curl, an MCP client or anything with no web to sign
+  in through, each claim in order, honored only by a Host's `AddLeveeDevelopment()`.
+- `dotnet levee new`'s `PipelineFixture` adds `TestOutputLogs` to the Host.
+- `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
+  job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
+- `levee diff` holds an internal read that was an event only by default, and is none now, as breaking no report; one
+  marked `[ProductEvent]`, by its own name or another, is held as any event's removal, and the catalog writes the mark
+  (`"event"`) for an internal read even under its own name.
+- `catalog.json` carries each member's term as its `description`; `levee diff` lists a term added, changed or gone as it
+  lists a description's, never breaking. A catalog of an app with no vocabulary is unchanged.
+- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
+  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
+  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
+- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
+  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
+  `dotnet levee docs <page>#<heading>` rather than a page of the site
+  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
+- `dotnet levee db roles` says who runs it: a role that makes roles, the owner or a managed database's master, and the
+  grant a master that isn't the owner of `public` needs.
 
 ### Levee.Web
+- A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
+  Web project's ASP.NET Core spans no longer export the client's address, its user agent or a query.
 - The web tests: a build they run leaves no MSBuild node or compiler server behind. A node the sample web's build
   started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner
   the suite took 15 minutes instead of under one.
+
+### Levee.Analyzers
+- A Host or Tool that composes the app and grants `InternalsVisibleTo` (to the tests that reach its owner work) keeps its
+  generated `LeveeComposition` in a namespace of its own (`Levee.Generated.Own_<Assembly>`), imported only in that
+  assembly. A test project referencing it no longer sees two compositions (CS0433 beside a Composition project's,
+  CS0436 beside its own). The assembly's own code is unchanged unless it names `Levee.Generated.LeveeComposition` fully
+  qualified.
+- LEVEE108: `OfferedBy` on a port that isn't a set, empty, or on a set whose adapters aren't named.
+- LEVEE121: a `[Cached]` read whose input holds a `[Secret]`, whose kept key would hold the secret's digest or, hashed
+  as its marker, answer one secret's read to another's.
+- LEVEE023's fix for an `Error.Unavailable` in a read names `reply.CredentialRefused(...)` for a credential the vendor
+  refused, apart from `reply.Unexpected(...)`. No rule refuses a key interpolated into a path by hand: it's a string like
+  any segment, and the rules page says to send it as `ProviderCredential.Path`.
+- LEVEE122: a contract member whose own `[Description]` says otherwise than its wire name's term, a member with no term
+  under a `Required` vocabulary (every member an operation's input or result reaches, and each product event), and a
+  vocabulary that isn't a static class of `const string`s, each saying something, one per wire name.
+- The generator writes a member's term into the build's contract as its `description` when it has no `[Description]`
+  of its own.
+
+### Levee.Testing
+- `TestOutputLogs`, an `ILoggerProvider` writing a Host's logs, exceptions and stacks included, to the running test's
+  output, so a pipeline test whose handler throws shows what threw, not only `internal` and a trace to quote. A line
+  written after its test has ended is dropped, never failing the Host's work.
+- `LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme"))`: a Development token, as a web's Development sign-in
+  makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller. Its format was internal.
+- `VendorSend.Path` shows a path credential as `{credential}`, and `Carries(credential)` compares one;
+  `AddLeveeBilledSendRecorder()`'s sends carry `RetryOf`.
+
+### Documentation
+- [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
+  cookie over OpenID Connect, the Host validating the token and making the principal from its claims, and the app's own
+  provider (ASP.NET Core Identity's users and OpenIddict's server, each library's tables a separate context). The web's
+  sign-in no longer slides its cookie past its tokens (`SlidingExpiration = false`, `UseTokenLifetime = true`). The
+  brief names "Signing people in, in production" as a need of its own.
+- The testing page: a pipeline test's failure in its output; a vendor a job or process calls faked in the fixture's own
+  Host, the one that works the queue; and an interrupted process's test, compiled (`process-resume-test`): a vendor down
+  for one step, the run resumed there under the key it first sent.
+- How a test proves a billed send was recorded: over the vendor's adapter and `AddLeveeVendorWire`, reading
+  `IBilledSends`, or alone over `AddLeveeBilledSendRecorder()`, never through a development stand-in, which never
+  reaches `Levee.Http` (the vendor-calls and testing pages, and the billed brief).
+- The security page's table of where values go lists `levee_idempotency`: a keyed write's answer kept as answered,
+  `[Personal]` values included, for the key's lifetime and until the owner's `SweepExpiredKeys`.
+- The aggregates page: when a handler flushes, compiled (`versioned-edit-flush`). The examples' `TeamId` is in Kernel,
+  so a versioned contract names its root by it.
+- `llms-full.txt` and `llms-small.txt` are gone: at about 400,000 and 150,000 tokens, neither fit in an agent's context.
+  An agent reads the brief, then `dotnet levee docs`; `llms.txt` still indexes every page. A release's archived docs
+  keep the files it shipped.
+- The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
+  web guide's examples.
+- The Postgres page: a master that isn't the owner, the managed database's shape, who runs `Roles` and the grant it
+  takes.
+- The security page: an input only the handler reads, compiled (`secret-input`, a `TaxId` value object in Kernel); its
+  table lists the hashes kept and a cached read's key. The value-objects page points a secret value there.
+- The vendor-calls page: a key in the path (`provider-path-credential`), a refused credential in the read and the
+  failures table, and "A token the app exchanges itself" (`provider-credential-exchange`), compiled; the failures page
+  and the error codes reference name `provider.credential_refused`. The brief has needs for a per-call credential and an
+  app's own token exchange.
+- The security page's [What a caller is shown](docs/security.md#what-a-caller-is-shown): a listing by the caller's
+  grants, what it hides and what it never grants; the examples' access policy answers `ListsAsync`, and the brief names
+  it as a need of its own.
+
+### Decisions
+- Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
+  an identity provider's, external or the app's own in the Host, never a credential table, tokens hashed by hand, or an
+  operation that verifies them.
+- Held: [a keyed write's answer kept in the clear](docs/decisions/a-keyed-answer-kept-as-answered.md), `[Personal]`
+  values included: a replay is the first answer, and sealing it would need a key ring every node shares, which a Host
+  isn't required to have; a write whose answer needn't carry a personal value answers its id.
+- Built: [the brief is an agent's one read](docs/decisions/brief-is-the-agents-one-read.md), its depth
+  `dotnet levee docs`, superseding `llms-full.txt`.
+- Built: [the app's roles made by a managed database's master](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md),
+  which doesn't own `public`: each of PUBLIC's grants revoked as the role that made it, what's left refused.
+- Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
+  `[property: Secret]` on the member, no input-only marker; built with it, no kept hash is an unkeyed digest of a secret; declined, a rule
+  refusing a value object whose converter refuses to write.
+- Built: [a vendor's key in the URL's path](docs/decisions/a-vendor-key-in-the-urls-path.md), held in alpha.6.1:
+  .NET's own HTTP spans, which would carry the address, aren't made for a provider.
+- Built: [a refused vendor credential has its own code](docs/decisions/a-refused-vendor-credential-has-its-own-code.md),
+  `Forbidden`, no new kind.
+- Built: [a resend after a refused credential names the send it follows](docs/decisions/a-resend-after-a-refused-credential-names-the-send-it-follows.md),
+  Levee resending within one action call; a `RetryOf` the adapter sets itself declined.
+- Built: [field descriptions kept in one vocabulary](docs/decisions/vocabulary-describes-members-by-wire-name.md), read by
+  wire name, superseding alpha.6.1's held decision; a term's synonyms in the catalog and the schemas declined, since no
+  schema has a keyword a client reads for them.
+- Held: [an error code an operation stops declaring, recorded as replaced by another](docs/decisions/removed-error-code-replaced-by.md):
+  the change stays breaking for every client built on the old code, and a `Projection` that keeps it maps the new one
+  back in its own code.
+- Built: [MCP's tools/list shows every operation, whatever the caller's grants](docs/decisions/tools-listed-by-the-callers-grants.md):
+  the policy's `ListsAsync`, asked by principal and operation, which hides and never grants; `GET /ops` follows it.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 

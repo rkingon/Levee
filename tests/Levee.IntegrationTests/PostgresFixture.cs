@@ -12,6 +12,9 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
+    /// <summary>What a test's sealed jobs hash a unique job's key with: every Host of the run shares it, as every node does.</summary>
+    public static readonly byte[] UniqueKeySecret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
     // Verified TLS, as production connects: a Host here starts outside Development, where Levee refuses anything less.
     private readonly PostgresTls _tls = PostgresTls.Make();
 

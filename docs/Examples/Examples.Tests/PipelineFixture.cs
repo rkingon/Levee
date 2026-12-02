@@ -4,8 +4,10 @@ using Levee;
 using Levee.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Examples.Tests;
 
@@ -21,6 +23,12 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
+
+    /// <summary>
+    /// The mail vendor's wire, faked in this Host: the one that works the queue, so a job's or a process's mail reaches it,
+    /// where a Host of a test's own would leave the queue to this one and its real vendor.
+    /// </summary>
+    public VendorWire Mail { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -45,6 +53,10 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
             host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+            // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
+            // written here to the output of the test whose call logged it.
+            host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
+            host.ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"));
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.

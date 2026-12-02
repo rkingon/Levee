@@ -27,11 +27,11 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
-- [A fact the operation itself doesn't say (First Invoice Sent, a trial converted)](#a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted) → a `[ProductEvent]` record, `context.Track(...)`
+- [A fact the operation itself doesn't say (a trial converted, a quota crossed)](#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
-- [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
-- [A later query in the same operation must see its own pending writes](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes) → `IFlush.FlushAsync`, never `SaveChanges`
+- [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
+- [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
@@ -48,23 +48,29 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
 - [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
+- [A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path](#a-vendor-credential-chosen-per-call-a-tenants-own-key-the-platforms-where-the-vendor-reads-it-a-bearer-token-a-header-the-query-or-a-segment-of-the-urls-path) → `WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path` into the path's `ProviderCredential.InPath`
+- [A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it](#a-vendor-token-the-app-exchanges-itself-per-connection-its-connections-in-its-own-database-so-not-one-registrations-client-credentials-had-again-when-the-vendor-refuses-it) → `WithCredential(exchange)` and `reply.CredentialRefused()`: Levee has the token again and sends once more, linked
 - [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
+- [An agent's tools, or a client's list of operations, showing only what its caller may call](#an-agents-tools-or-a-clients-list-of-operations-showing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
 - [An edit two people may make at once](#an-edit-two-people-may-make-at-once) → `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
 - [An event a response raises in the browser, which an element listens for](#an-event-a-response-raises-in-the-browser-which-an-element-listens-for) → `HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
+- [Field descriptions kept in one vocabulary, not repeated on each member](#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member) → `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
+- [Signing in while developing with no web: curl, an MCP client, a test over HTTP](#signing-in-while-developing-with-no-web-curl-an-mcp-client-a-test-over-http) → `dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test
 - [Signing in while developing, before the app's identity provider is wired](#signing-in-while-developing-before-the-apps-identity-provider-is-wired) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only
+- [Signing people in, in production (staff, members, customers: a password, single sign-on)](#signing-people-in-in-production-staff-members-customers-a-password-single-sign-on) → an identity provider: a web's cookie over OpenID Connect, the Host's bearer validation, the principal from its claims in `MapLeveeOperations`'s delegate
 - [Something from outside the application (data, a vendor, a store)](#something-from-outside-the-application-data-a-vendor-a-store) → `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS](#the-apps-database-the-apps-role-the-jobs-role-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
@@ -105,9 +111,9 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with a filter of its own (o.Filter.Committed().On&lt;CreateInvoice>()): each drain has its own cursor, buffer and losses, starts where it's told, and takes only what its filter selects, by type. ([Product events: Several drains](../events.md#several-drains))
 
-### A fact the operation itself doesn't say (First Invoice Sent, a trial converted)
+### A fact the operation itself doesn't say (a trial converted, a quota crossed)
 
-- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
+- `[ProductEvent]`: A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says: never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event, and never a first (First Invoice Sent): a subject's first of anything is the warehouse's to read, its earliest event of that kind, so no first is tracked and no table of milestones kept. Never a name and a bag of properties. ([LEVEE119](../rules.md#levee119-a-product-event-is-declared-never-improvised))
 
 ### A form whose input may be refused
 
@@ -118,17 +124,17 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
 
-### A key, a password or a token
+### A key, a password, a token, or an identifier only the handler reads (a tax id)
 
-- `[Secret]`: [Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed, and answered only by the write that issues it. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+- `[Secret]`: [Secret] on the property ([property: Secret] on a positional record), an input's of any type, a value object's included: the handler reads it as sent, write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest of it kept, a job or process step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. Its value object's converter writes it as any other; the mark is the member's. ([Security: Redaction](../security.md#redaction))
 
-### A later query in the same operation must see its own pending writes
+### A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)
 
-- `IFlush`: Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges. ([LEVEE004](../rules.md#levee004-only-the-dispatcher-saves-and-commits))
+- `IFlush`: IFlush, taken by the handler or the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. A handler whose answer carries what the database writes (a versioned edit answering the root's new Version, which the caller's next edit is held to) flushes before it reads it: unflushed, it answers the version the edit started from, and the caller's next edit is refused store.stale. Never SaveChanges. ([LEVEE004](../rules.md#levee004-only-the-dispatcher-saves-and-commits))
 
 ### A library that keeps tables of its own (OpenIddict, an identity store)
 
-- `[SeparateContext]`: A context of its own marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping that library's entities alone. ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
+- `[SeparateContext]`: A context of its own marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping that library's entities alone, so two libraries (OpenIddict's applications and tokens, ASP.NET Core Identity's users) are two contexts. The app's own code never holds one: what it needs of the store is a port, and signing people in is an identity provider's (Signing people in, in production). ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
 
 ### A live screen
 
@@ -179,7 +185,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A test of the pipeline as production runs it
 
-- `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. ([Testing](../testing.md))
+- `LeveePostgres`: The scaffold's PipelineFixture: the Host's own composition (WebApplicationFactory&lt;Entry>) on LeveePostgres.StartAsync, migrated as the owner and connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in a tenant of its own; an adapter is tested over a fake of its vendor's wire. The Host's logs go to the test's output (TestOutputLogs), so an internal failure shows what threw. A vendor a job or process calls is faked in the fixture's own Host, the one that works the queue, and a process's test interrupts it on purpose (a vendor answering with a wait for one step) and asserts it resumed there. ([Testing](../testing.md))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 
@@ -191,11 +197,19 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A vendor call that's billed per request
 
-- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+- `[ProviderAction]`: [ProviderAction(..., Billed = true)], and SendIdHeader = "..." where the vendor takes a request's id: Levee records each send before it leaves, in a transaction of its own under the operation's scope, and its outcome after, so neither a rollback nor a crash mid-send loses a charge; read them back with IBilledSends. Sent only from an operation's handler; a test of the adapter alone registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends, and a pipeline test fakes the vendor's wire (services.AddLeveeVendorWire("&lt;provider>")) and reads IBilledSends: a development stand-in adapter never reaches Levee.Http, so a test through it proves no send was recorded. Sent again within the call only after an attempt that failed before it reached the wire; one the vendor may have answered comes back transient, for its caller to decide. A send whose credential the vendor refused keeps Failure provider.credential_refused, and the send Levee makes again after it names it, BilledSend.RetryOf. No record of the app's own. ([Vendor calls: A send the vendor bills for](../providers.md#a-send-the-vendor-bills-for))
+
+### A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path
+
+- `ProviderCredential`: The action takes a ProviderCredential made at the adapter's edge from the connection the app chose, ProviderCredential.Bearer(&lt;yourConnectionId>, &lt;yourToken>), .Header(...), .Query(...), or .Path(&lt;yourConnectionId>, &lt;yourKey>) into the segment the action's path names ProviderCredential.InPath (ProviderRequest.Get($"{ProviderCredential.InPath}/&lt;your-path>")), and sends it WithCredential(credential): it goes to the wire alone, escaped as a path segment where it's one, and no log, span, exception or VendorSend shows it; the billed send's record names the connection. A vendor that refuses it is answered reply.CredentialRefused() in the action's read. Never a key interpolated into the path by hand, or set by WithHeader or WithQuery. ([Vendor calls: Which connection it was made with](../providers.md#which-connection-it-was-made-with))
+
+### A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it
+
+- `ProviderCredential`: The action takes a ProviderCredentialExchange and sends WithCredential(exchange), its read answering reply.CredentialRefused() where the vendor refuses the token (a 401): Levee has the credential from the exchange before the send, and on that refusal has it again (the refused one handed in, never handed back) and sends once more, the second billed send recorded as a retry of the first (BilledSend.RetryOf), the first's Failure provider.credential_refused. The adapter passes (refused, ct) => &lt;yourTokens>.TokenAsync(&lt;yourConnectionId>, refused, ct), answering ProviderCredential.Bearer(&lt;yourConnectionId>, &lt;yourToken>). No 401 loop, second send or retry link of the app's own. ([Vendor calls: A token the app exchanges itself](../providers.md#a-token-the-app-exchanges-itself))
 
 ### A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)
 
-- `ClientCredentials`: A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeClientCredentials&lt;TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)) on what AddLeveeProvider&lt;TClient, TSettings> returns: Levee exchanges the token, keeps it until a skew before it expires, has it once however many sends wait, sends it on every attempt, and sends again once on a 401. No token endpoint client, cache or authentication handler of the app's own. ([Vendor calls: OAuth 2.0 client credentials](../providers.md#oauth-20-client-credentials))
+- `ClientCredentials`: A settings record with the token endpoint, client id and [property: Secret] client secret, and AddLeveeClientCredentials&lt;TSettings>(settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)) on what AddLeveeProvider&lt;TClient, TSettings> returns: Levee exchanges the token, keeps it until a skew before it expires, has it once however many sends wait, sends it on every attempt, and sends again once on a 401, the second recorded as a retry of the first; a client the vendor refuses is provider.credential_refused. No token endpoint client, cache or authentication handler of the app's own. ([Vendor calls: OAuth 2.0 client credentials](../providers.md#oauth-20-client-credentials))
 
 ### A vendor's API over HTTP
 
@@ -208,11 +222,15 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Agents calling the platform's operations as tools
 
-- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
+- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves; tools/list shows a caller what the app's IAccessPolicy.ListsAsync lists to them, and a tool it hides, called anyway, is refused as before. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
 
 ### An adapter's own setup (a provider's typed client, its options, a vendor's SDK)
 
 - `[AdapterSetup]`: An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand. ([LEVEE118](../rules.md#levee118-an-adapters-setup-is-its-registrations-to-call))
+
+### An agent's tools, or a client's list of operations, showing only what its caller may call
+
+- `IAccessPolicy`: ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the operation to the principal, by the same access words, with no input or scope to judge. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants, since every call is still AuthorizeAsync's, refused as before. ([Security: What a caller is shown](../security.md#what-a-caller-is-shown))
 
 ### An edit two people may make at once
 
@@ -228,15 +246,19 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Data about a person (a name, a phone number, an email)
 
-- `[Personal]`: [Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit and outcomes. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+- `[Personal]`: [Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit, outcomes and product events. A keyed write's answer is kept as answered for the key's lifetime (24 hours, until the owner's SweepExpiredKeys), so a retry gets it back: a write whose answer needn't carry a personal value answers its id, and the caller reads the rest. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
 
 ### Data that belongs to one tenant (a team, a household, an account)
 
 - `IScopedOperation`: An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
 
+### Field descriptions kept in one vocabulary, not repeated on each member
+
+- `[Vocabulary]`: [assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes and saying what it is (public const string LastName = "Surname as on record."): every member written as lastName is described by it in catalog.json and every schema, with no [Description] of its own. Required = true refuses a member with no term. ([Clients, catalog & MCP: Field descriptions](../clients.md#field-descriptions))
+
 ### One of several adapters, chosen at run time by name (a launcher per workbench)
 
-- `IAdapters<TPort>`: [Port(Many = true)] with each adapter named ([Adapter("ecs")]), taken as IAdapters&lt;TPort> and asked for one by name: never a service locator. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
+- `IAdapters<TPort>`: [Port(Many = true)] with each adapter named ([Adapter("ecs")]), taken as IAdapters&lt;TPort> and asked for one by name: never a service locator. Where a deployment offers only some (a vendor it has no account with), [Port(Many = true, OfferedBy = "Texting:Offered")] and that setting lists them (sandbox, acme): one not offered isn't registered and its [Settings(Adapter = ...)] record isn't asked for, so never a dummy key or a nullable setting to get past the start. ([The shape of an app: Ports and adapters](../shape.md#ports-and-adapters))
 
 ### Pages a browser shows (a marketing site, the app, an admin)
 
@@ -244,7 +266,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation; an internal read (Internal = true, sent by the platform itself: a credential checked, a lookup on every request) is none unless it's marked [ProductEvent]. ([Product events](../events.md))
 
 ### Script a page runs in the browser (a picker, a relative time, a menu)
 
@@ -258,9 +280,17 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `[Settings]`: A record of them marked [Settings("Section")], its parameters the settings (nullable or defaulted where the app can do without one, [property: Secret] on a key, partial when it holds one), in Application if a handler takes it, in the Adapter project if an adapter does; taken by constructor, never IConfiguration or IOptions. ([The shape of an app: Settings](../shape.md#settings))
 
+### Signing in while developing with no web: curl, an MCP client, a test over HTTP
+
+- `LeveeDevelopmentToken`: A Development token as the bearer: dotnet levee token sub=ada tenant=acme prints one, and a test makes one with LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")), each value a claim of its name the Host's AddLeveeDevelopment() reads, so its principal is made by the delegate production's token goes through. Development only; never a token format decoded and written by hand. ([Webs: Signing in](../web.md#signing-in))
+
 ### Signing in while developing, before the app's identity provider is wired
 
-- `LeveeDevelopmentAuthentication`: In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant")) with app.MapLeveeDevelopmentSignIn(), its fields the app's (the claims its identity provider's tokens carry); /_levee/sign-in asks for them, no password, the web holds the token in its cookie and ForwardCredentials forwards it, only for a caller who signed in, as a bearer token. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim of its name, so the one delegate MapLeveeOperations takes makes the principal in Development and in production alike. Either refuses to start outside Development; there the web's cookie with OpenID Connect (SaveTokens) and the Host's JwtBearer (MapInboundClaims = false) take the same places. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentAuthentication`: In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant")) with app.MapLeveeDevelopmentSignIn(), its fields the app's (the claims its identity provider's tokens carry); /_levee/sign-in asks for them, no password, the web holds the token in its cookie and ForwardCredentials forwards it, only for a caller who signed in, as a bearer token. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim of its name, so the one delegate MapLeveeOperations takes makes the principal in Development and in production alike. Either refuses to start outside Development; there the identity provider's take the same places, and nothing between them changes (Signing people in, in production). ([Webs: Signing in](../web.md#signing-in))
+
+### Signing people in, in production (staff, members, customers: a password, single sign-on)
+
+- `LeveeEndpointRouteBuilderExtensions`: An identity provider, never one the app writes: an external one, or the app's own, ASP.NET Core Identity's users and OpenIddict's server in the Host, each library's tables a [SeparateContext] of its own. Each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer token; the Host validates it with AddJwtBearer (MapInboundClaims = false), or OpenIddict's validation when the provider is its own, and the delegate MapLeveeOperations takes makes the app's Principal from its claims. Never a credential table of the app's, a token hashed by hand, an operation that verifies a credential, or a cookie a web writes itself. ([Sign-in](../sign-in.md))
 
 ### Something from outside the application (data, a vendor, a store)
 

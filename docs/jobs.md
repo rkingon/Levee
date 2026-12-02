@@ -96,7 +96,11 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
-  (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`).
+  (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`, over a Data Protection key ring every node
+  shares). Sealed, a unique job's key is a keyed hash of its input, so sealing takes `ArgsEncryptionOptions.UniqueKeySecret`
+  too: 32 random bytes or more, the same on every node, a `[Secret]` of a settings record
+  (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`). Every process is
+  sealed once jobs seal, so a process started `Unique` needs it; the Host refuses to start without it.
 - **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
   backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
@@ -251,7 +255,9 @@ failed attempt, a snooze, a rescue) gets the recorded result back instead of run
   principal to) declaring `Idempotency.None` is a bug, answered `internal` before its handler runs.
 - **Names identify results.** Name a step for what it does, unique in the process; renaming it runs it again.
 - **Results travel on the contract wire**, kept with the job, and are never null (LEVEE115). A result whose type declares
-  a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too.
+  a `[Secret]` is refused before the step acts, unless jobs seal their inputs, which seals step results too. A write a
+  step sends whose input carries one is keyed by the seal's keyed hash, so two that differ only in the secret stay two
+  and its key is no digest to try values against; unsealed, it's refused before its handler runs.
 - **A superseded run can't write.** An attempt that outlives its timeout or heartbeat can be rescued while it still runs.
   Every write a process sends takes its attempt's lock first, in the write's own transaction (through a function of the
   owner's, which holds it to the process's own caller and scope, so the app's role reads no job), so a run the rescuer
@@ -415,7 +421,7 @@ internal sealed class Charge : IProcess<ChargeDue>
   ([Startup checks](reference/startup-checks.md#jobs)).
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
-  streams; a `[Secret]` in a stored input or step result while jobs don't seal; a process's input or a step's result that
+  streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
   a process sending what may not run again.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and

@@ -75,7 +75,12 @@ checks only a port it resolves, as it resolves it, so one that reuses the app's 
 so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
 attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
 channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`
-gives one by name, made only when asked for (a launcher per workbench). An adapter serving several ports is one instance. An adapter is scoped to the operation unless it says
+gives one by name, made only when asked for (a launcher per workbench). A set whose members a deployment may go without
+(a vendor it has no account with) says which setting lists those it offers,
+`[Port(Many = true, OfferedBy = "Texting:Offered")]` with `Texting:Offered` = `sandbox, acme` (or an array): an adapter it
+doesn't list isn't registered, `IAdapters<TPort>` doesn't name it, and its settings aren't asked for; unset, the
+deployment offers none, and a name the set doesn't have refuses the Host's start. Never a dummy key for a vendor the
+deployment doesn't offer, and never a setting made nullable to dodge the start check. An adapter serving several ports is one instance. An adapter is scoped to the operation unless it says
 `[Adapter(Lifetime = AdapterLifetime.Singleton)]` (a client a vendor's SDK wants kept). A connection of its own, even
 one the container hands it (to a constructor, a minimal API handler's or an action's parameter, an injected property, `GetService`),
 is outside every operation (LEVEE018): a listener that truly needs one suppresses at that
@@ -123,7 +128,8 @@ operation, and a Tool its own records as it composes and the rest as it resolves
 `[property: Secret]`, with no default: the record is then `partial`, so the build writes how it prints with the secret left out, and a
 committed `appsettings*.json` that sets it fails the build (LEVEE037); it comes from the environment, the secret store
 the configuration reads, or in Development `dotnet user-secrets`. A vendor's record names the adapter it's for, and is
-asked for only where its port's setting chose that adapter ([Vendor calls](providers.md#you-write)). LEVEE120 holds the
+asked for only where its port's setting chose that adapter, or its set's `OfferedBy` setting offers it
+([Vendor calls](providers.md#you-write)). LEVEE120 holds the
 shape: a sealed record, each parameter one value (text, a number, a `bool`, a `TimeSpan`, a `Guid`, an absolute `Uri`,
 an enum), one record per section. A setting read by name, outside an `[AdapterSetup]` or what a Composition, Host or Tool
 composes with (its `Program`, a method taking a builder or the service collection), fails the build (LEVEE039).

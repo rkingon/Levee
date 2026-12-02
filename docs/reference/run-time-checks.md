@@ -93,6 +93,12 @@ Step …'s result … is a secret, and a step's result is stored. Fix: return a 
 Step … sent … twice with the same input in one run: a step's write is kept under a key made of what it is, so the second would only be answered as the first, not done again. Fix: make each send's input name what it's for (carry the item's id, the line it's about), or send the repeat from a step of its own.
 ```
 
+### Step write secret input unsealed
+
+```text wrap
+…, sent in step …, carries …, a secret, in its input, and a step's write is kept under a key made of what it is, but this process isn't sealed, so the key would hold the secret's digest. Fix: seal it: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), whose key hashes the write; or send the secret in a write of its own, outside the process.
+```
+
 ### Step write secret unsealed
 
 ```text wrap
@@ -355,6 +361,18 @@ A credential's connection is named by the credential itself, which a billed send
 … … carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and … authenticates by client credentials: its token is Levee's to send. Fix: send the request without it.
 ```
 
+### Credential path unplaced
+
+```text wrap
+… … sends …'s credential in the path, and its path doesn't name {credential} once, before any query: the key would go nowhere, or twice. Fix: name the segment the vendor reads the key from in the action's path, once, ProviderRequest.Get($"{ProviderCredential.InPath}/<your-path>").WithCredential(ProviderCredential.Path(<yourConnectionId>, <yourKey>)).
+```
+
+### Credential placeholder unfilled
+
+```text wrap
+… …'s path names {credential}, and it's sent with no credential in the path to put there: the placeholder would reach the vendor as it's written. Fix: send the key the vendor reads there as ProviderCredential.Path(<yourConnectionId>, <yourKey>), WithCredential(<yourCredential>); a segment that isn't a credential is written as it is.
+```
+
 ### Credential set by hand
 
 ```text wrap
@@ -377,6 +395,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 …'s token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.
+```
+
+### Exchange had none
+
+```text wrap
+… …'s credential exchange answered success with no credential: there's nothing to authenticate the send with. Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.
 ```
 
 ### Key header set by hand

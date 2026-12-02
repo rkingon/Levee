@@ -17,6 +17,27 @@ public sealed class CliTests : IDisposable
         return (code, output.ToString(), error.ToString());
     }
 
+    [Fact]
+    public async Task Token_prints_a_Development_token_carrying_each_claim_in_order()
+    {
+        var (code, output, _) = await Run(_dir, "token", "sub=ada", "tenant=acme:live");
+
+        Assert.Equal(0, code);
+        Assert.Equal([new("sub", "ada"), new("tenant", "acme:live")], DevelopmentToken.Read(output.Trim()));
+    }
+
+    [Theory]
+    [InlineData(new string[0], "takes the claims")]
+    [InlineData(new[] { "ada" }, "'ada' isn't a claim")]
+    [InlineData(new[] { "sub=ada", "sub=bob" }, "named twice")]
+    public async Task Token_refuses_what_isnt_claims_each_named_once(string[] given, string said)
+    {
+        var (code, _, error) = await Run(_dir, ["token", .. given]);
+
+        Assert.Equal(1, code);
+        Assert.Contains(said, error, StringComparison.Ordinal);
+    }
+
     private string Read(params string[] path) => File.ReadAllText(Path.Combine([_dir, .. path]));
 
     private static string RepoRoot()
@@ -413,12 +434,13 @@ public sealed class CliTests : IDisposable
         Assert.Contains("""<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />""", Read("Acme.Billing", "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), StringComparison.Ordinal);
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
-        foreach (var said in new[] { "run `dotnet levee brief`", "llms-full.txt", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
+        foreach (var said in new[] { "run `dotnet levee brief`", "`dotnet levee docs <page>#<heading>`", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
             "tests/Acme.Billing.Tests/PipelineFixture.cs" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
+        Assert.DoesNotContain("llms-full.txt", agents, StringComparison.Ordinal);
         // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
         Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), StringComparison.Ordinal);
         var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
@@ -753,6 +775,15 @@ public sealed class CliTests : IDisposable
         using var changes = System.Text.Json.JsonDocument.Parse(json);
         Assert.Equal([("notes.create", true), ("notes.edit", false)],
             changes.RootElement.EnumerateArray().Select(c => (c.GetProperty("operation").GetString()!, c.GetProperty("breaking").GetBoolean())));
+
+        // Written over it, without a diff first: what it records as breaking is said as it's written.
+        var (rewritten, rewrittenOutput, _) = await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal(0, rewritten);
+        Assert.Contains("It records a breaking change: each strands a client built on the catalog it replaced", rewrittenOutput, StringComparison.Ordinal);
+        Assert.Contains("  notes.create: input.priority is gone", rewrittenOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("notes.edit", rewrittenOutput, StringComparison.Ordinal);
+        var (again, againOutput, _) = await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal((0, false), (again, againOutput.Contains("breaking", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -1122,6 +1153,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create role app login;", roles, StringComparison.Ordinal);
         Assert.Contains("if r.rolbypassrls then alter role jobs nobypassrls; end if;", roles, StringComparison.Ordinal);
         Assert.Contains("revoke create, usage on schema public from public;", roles, StringComparison.Ordinal);
+        // As each grantor of what PUBLIC holds, which the role running it may not be (a managed database's master).
+        Assert.Contains("perform pg_catalog.set_config('role', granted_by, true);", roles, StringComparison.Ordinal);
         Assert.DoesNotContain("password", roles, StringComparison.Ordinal);
     }
 

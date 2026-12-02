@@ -30,7 +30,7 @@ builder.Services.AddAuthentication(options =>
         options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
     })
-    .AddCookie()
+    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
     .AddOpenIdConnect(options =>
     {
         options.Authority = builder.Configuration["Identity:Authority"];
@@ -39,6 +39,7 @@ builder.Services.AddAuthentication(options =>
         options.ResponseType = "code";
         options.SaveTokens = true;
         options.MapInboundClaims = false;
+        options.UseTokenLifetime = true;
     });
 // end-snippet
 builder.Services.AddAuthorization();
@@ -68,6 +69,7 @@ app.MapLeveeWeb<App>();
 
 app.Run();
 
+// begin-snippet: web-forward-token
 // The platform makes the caller from the token, so the web never decides who it is.
 internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : DelegatingHandler
 {
@@ -80,3 +82,4 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
         return await base.SendAsync(request, cancellationToken);
     }
 }
+// end-snippet

@@ -32,6 +32,14 @@ public sealed class PortAttribute : Attribute
     /// integrations, channels, modules. Whatever routes among them is the application's.
     /// </summary>
     public bool Many { get; set; }
+
+    /// <summary>
+    /// For a set (<see cref="Many"/>) of named adapters: the setting listing those this deployment offers
+    /// (<c>Texting:Offered</c> = <c>sandbox, acme</c>, or an array), so one it doesn't offer is neither registered nor asked for
+    /// its settings, and <see cref="IAdapters{TPort}"/> names only those offered. Unset, it offers none. A name the set doesn't
+    /// have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
+    /// </summary>
+    public string? OfferedBy { get; set; }
 }
 
 public enum AdapterLifetime
@@ -74,7 +82,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
 [Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
-    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator.",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator. Where a deployment offers only some (a vendor it has no account with), [Port(Many = true, OfferedBy = \"Texting:Offered\")] and that setting lists them (sandbox, acme): one not offered isn't registered and its [Settings(Adapter = ...)] record isn't asked for, so never a dummy key or a nullable setting to get past the start.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
     Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>
@@ -96,7 +104,7 @@ public sealed class Adapters<TPort>(IServiceProvider services, IReadOnlyCollecti
     public TPort Get(string name) =>
         names.Contains(name)
             ? services.GetRequiredKeyedService<TPort>(name)
-            : throw new KeyNotFoundException($"No {typeof(TPort).Name} adapter is named '{name}': {string.Join(", ", names)}.");
+            : throw new KeyNotFoundException($"No {typeof(TPort).Name} adapter named '{name}' is offered here: {(names.Count == 0 ? "none is" : string.Join(", ", names))}.");
 }
 
 /// <summary>
@@ -127,6 +135,42 @@ public static class PortSelection
         (configuration?[setting]?.Trim() is { Length: > 0 } set ? set : fallback) is { } chosen && string.Equals(chosen, adapter, StringComparison.Ordinal);
 
     /// <summary>
+    /// Whether <paramref name="setting"/> offers <paramref name="adapter"/> of a set (<see cref="PortAttribute.OfferedBy"/>): none
+    /// where it's unset, so a deployment offers only what it says. With no configuration at all, every one may be, as
+    /// <see cref="Wants(IConfiguration?, string, string)"/> registers them.
+    /// </summary>
+    public static bool Offers(IConfiguration? configuration, string setting, string adapter) =>
+        configuration is null || Offered(configuration, setting).Contains(adapter);
+
+    /// <summary>
+    /// The adapters of <typeparamref name="TPort"/>'s set that <paramref name="setting"/> offers, among <paramref name="adapters"/>
+    /// (none where it's unset), recorded for the Host's start to refuse a name the set doesn't have.
+    /// </summary>
+    public static IReadOnlyCollection<string> Offer<TPort>(IServiceCollection services, IConfiguration? configuration, string setting, string port,
+        IReadOnlyCollection<string> adapters)
+        where TPort : class
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(adapters);
+        if (configuration is null)
+        {
+            return adapters;
+        }
+        var offered = Offered(configuration, setting);
+        services.AddSingleton(new PortOffer(setting, port, adapters, offered));
+        return [.. adapters.Where(offered.Contains)];
+    }
+
+    /// <summary>What <paramref name="setting"/> lists, as text (<c>a, b</c>) or an array.</summary>
+    private static HashSet<string> Offered(IConfiguration configuration, string setting)
+    {
+        var listed = configuration[setting] is { } text && !string.IsNullOrWhiteSpace(text)
+            ? text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            : [.. configuration.GetSection(setting).GetChildren().Select(c => c.Value?.Trim()).OfType<string>().Where(v => v.Length > 0)];
+        return new HashSet<string>(listed, StringComparer.Ordinal);
+    }
+
+    /// <summary>
     /// Binds <typeparamref name="TPort"/> to the adapter <paramref name="setting"/> names among <paramref name="adapters"/>
     /// (<paramref name="fallback"/> when it isn't set), for as long as that adapter lives. The setting is checked as the port is
     /// first resolved, and recorded for the Host's start to check with the rest.
@@ -151,6 +195,16 @@ public static class PortSelection
             _ => ServiceLifetime.Scoped,
         }));
     }
+}
+
+/// <summary>A set's offering, as <see cref="PortSelection.Offer"/> read it.</summary>
+internal sealed record PortOffer(string Setting, string Port, IReadOnlyCollection<string> Adapters, IReadOnlySet<string> Offered)
+{
+    /// <summary>What it names that the set doesn't have, as a Host's start refuses it.</summary>
+    public string? Problem() => Offered.Where(o => !Adapters.Contains(o)).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown
+        ? $"{Setting} offers {string.Join(", ", unknown.Select(u => $"'{u}'"))} of {Port}, which has no adapter of that name: its adapters are {string.Join(", ", Adapters)}. "
+            + $"Fix: list those this deployment offers, each by its name ({Setting} = {string.Join(", ", Adapters.Take(2))}), or leave it unset to offer none."
+        : null;
 }
 
 /// <summary>

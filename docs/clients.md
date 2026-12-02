@@ -151,12 +151,37 @@ object are refused. Every value a caller sends or reads is one the catalog lists
 
 ### Field descriptions
 
-A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record), in
-`catalog.json` (each member's `description`) and in every schema MCP's tools and `/ops` show. A description is what the
-contract says of a member, never what the wire carries, so `levee diff` lists its change as never breaking: it's
-recorded as any change is, and strands no one. An app that keeps one data dictionary of fields describes each member by
-its term, `[property: Description(Terms.FirstName)]` over the dictionary's `const string`s, and holds its members to the
-dictionary with an analyzer of its own ([why](decisions/vocabulary-describes-contract-members.md)).
+A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record) or, without
+one, its wire name's term in its project's vocabulary, in `catalog.json` (each member's `description`) and in every
+schema MCP's tools and `/ops` show. A description is what the contract says of a member, never what the wire carries,
+so `levee diff` lists its change as never breaking: it's recorded as any change is, and strands no one.
+
+An app that keeps one vocabulary of fields declares it once, on its Contracts project, rather than on each member:
+
+<!-- snippet: vocabulary -->
+```csharp
+// Every member of this project's contract written as tenant or importedFrom is described by its term, in catalog.json and
+// every schema, with no [Description] of its own.
+[assembly: Vocabulary(typeof(Examples.Contracts.Terms))]
+
+namespace Examples.Contracts;
+
+public static class Terms
+{
+    public const string Tenant = "The tenant's key: whose rows the call reads and writes.";
+
+    public const string ImportedFrom = "Where the notes came from, as the caller names it.";
+}
+```
+<!-- end-snippet -->
+
+A term is a `const string` named as the member it describes is (its name camel cased, or `[JsonPropertyName]` on the
+term), and it describes every member of that project's contract written under that name. A member's own `[Description]`
+that says otherwise is refused ([LEVEE122](rules.md#levee122-a-contracts-vocabulary-describes-its-members)): a wire name
+means one thing across the contract, and a member that means something else takes a name of its own.
+`[assembly: Vocabulary(typeof(Terms), Required = true)]` refuses a member the contract reaches with no term, so the
+vocabulary stays closed. A term changed is a description changed. Synonyms and a term's type stay the app's: no schema
+has a place a client reads them ([why](decisions/vocabulary-describes-members-by-wire-name.md)).
 
 ### What strands whom
 
@@ -294,10 +319,15 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   writes), and reaches outside the platform.
 - **Through the dispatcher's client path**, as the principal `Principal` resolves: authorized, scoped, audited, never an
   internal operation. A failure answers as a tool error holding the problem body HTTP sends.
+- **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
+  them, so an agent holding one narrow grant isn't handed every tool it can never call. It only hides: a hidden tool
+  called anyway is refused as before ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
+  the catalog a developer reads whole is the published `catalog.json`.
 
 ### Options
 
-- **`Include`** narrows the tools (by an operation's effects, or its `[OperationMetadata]`: `d.Get<T>()`).
+- **`Include`** narrows the tools for every caller (by an operation's effects, or its `[OperationMetadata]`:
+  `d.Get<T>()`); what each caller is shown of them is the policy's.
 - **`BoundInputs` and `Bind`**: inputs the server supplies rather than the model (a turn's id), taken out of every schema;
   anything the model sends for them, in any casing, is dropped, and `Bind` supplies each, or the call fails.
 - **`Render`**: a result as content other than its JSON, such as an image the model should see.
@@ -310,7 +340,9 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   member under a name its record retired ([LEVEE104](rules.md#levee104-operations-are-declared-whole)); what a job keeps
   is too ([LEVEE115](rules.md#levee115-what-a-job-keeps-is-in-the-contract-language)); a Client project references only
   Kernel, Contracts and other Client projects, a Projection only Kernel, Contracts and other Projections
-  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); a member says nothing otherwise than its term in
+  the project's vocabulary, and under a `Required` one has a term
+  ([LEVEE122](rules.md#levee122-a-contracts-vocabulary-describes-its-members)).
 - **The catalog:** `dotnet levee diff` and `check` fail on every change `catalog.json` doesn't record, and name each that
   strands a client, a job or a kept answer, with its fix.
 - **Startup:** the catalog refuses, before the first operation, a contract outside the language, a read whose answer
@@ -325,9 +357,9 @@ LEVEE104's message, not startup checks of their own.
 
 ## Your choice
 
-Which operations a client and an agent see (`Internal`, MCP's `Include`), the client's retries and window
-(`LeveeClientOptions`), the authentication on each surface, and when to strand a client: recording a breaking change is
-the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
+Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's `ListsAsync`), the
+client's retries and window (`LeveeClientOptions`), the authentication on each surface, and when to strand a client:
+recording a breaking change is the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
 
 ## Not here
 
@@ -337,5 +369,5 @@ the app's decision, made in review. A public API's routes, versions and names ar
   `Projection` of the app's own.
 - [A shared refusal declared once](decisions/shared-refusal-declared-once.md): declared on each operation that returns
   it, the code shared as a constant.
-- [A data dictionary every member's description comes from](decisions/vocabulary-describes-contract-members.md): each
-  member's `[Description]` names its term; the dictionary and its analyzer are the app's.
+- [An error code an operation stops declaring, recorded as replaced by another](decisions/removed-error-code-replaced-by.md):
+  the change is recorded as breaking; a `Projection` that keeps the old code maps the new one back in its own code.

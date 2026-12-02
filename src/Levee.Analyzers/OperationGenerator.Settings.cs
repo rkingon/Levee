@@ -217,7 +217,8 @@ public sealed partial class OperationGenerator
 
     /// <summary>Whether the port's setting names the adapter, unset naming none; null for an adapter no setting chooses.</summary>
     private static string? Chooses(AdapterModel a) =>
-        a.Name is not null && !Known.IsMany(a.Port) && Known.SelectedBy(a.Port) is { Length: > 0 } setting
+        a.Name is not null && Known.IsMany(a.Port) ? Offered(a)
+        : a.Name is not null && Known.SelectedBy(a.Port) is { Length: > 0 } setting
             ? $"global::Levee.PortSelection.Chooses(configuration, {Literal(setting)}, {Literal(a.Name)}, {(Known.DefaultAdapter(a.Port) is { } fallback ? Literal(fallback) : "null")})"
             : null;
 

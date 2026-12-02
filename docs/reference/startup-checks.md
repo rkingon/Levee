@@ -309,6 +309,24 @@ Oxbow's data source, …, has no database to connect to: its connection string i
 Oxbow's data source connects as …, which isn't the jobs role: …. Fix: connect it as a login that is no superuser, doesn't bypass row-level security and owns nothing, granted as the jobs role by dotnet levee db grants <app_role> --jobs-role ….
 ```
 
+### No protector
+
+```text wrap
+Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and nothing is registered to seal them, so the first sealed job or process would fail as it's enqueued. Fix: services.AddDataProtection() with a key ring every node shares, and AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), the secret at least 32 random bytes, the same on every node, a [Secret] of a settings record (openssl rand -base64 32).
+```
+
+### No unique key
+
+```text wrap
+Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has no UniqueKeySecret (ArgsEncryptionOptions): a unique job's key is a keyed hash of its sealed input, and every process is sealed, so the first job or process enqueued with Unique would fail long after the start. Fix: services.AddDataProtection() with a key ring every node shares, and AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), the secret at least 32 random bytes, the same on every node, a [Secret] of a settings record (openssl rand -base64 32).
+```
+
+### Unmade
+
+```text wrap
+Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and what seals them couldn't be made: … Fix: services.AddDataProtection() with a key ring every node shares, and AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), the secret at least 32 random bytes, the same on every node, a [Secret] of a settings record (openssl rand -base64 32).
+```
+
 ### Worker is app
 
 ```text wrap
@@ -470,7 +488,7 @@ Each is refused before anything connects. Fix: build each with LeveeDataSource.C
 ### Filter ignored
 
 ```text wrap
-The drain … takes On<…>(), but … is [ProductEvent(Ignore = true)], so it's never an event. Fix: take it out of the drain's filter, or drop Ignore from …'s [ProductEvent].
+The drain … takes On<…>(), but … is no product event: it's [ProductEvent(Ignore = true)], or an internal read that isn't marked [ProductEvent]. Fix: take it out of the drain's filter, or mark … [ProductEvent] without Ignore.
 ```
 
 ### Filter names no event

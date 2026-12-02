@@ -116,6 +116,18 @@ internal static class ProviderChecks
         "A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. "
         + "Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).");
 
+    public static readonly RunTimeCheck CredentialPathUnplaced = new("Vendor calls",
+        "{0} {1} sends {2}'s credential in the path, and its path doesn't name {{credential}} once, before any query: the key would go nowhere, or twice. "
+        + "Fix: name the segment the vendor reads the key from in the action's path, once, ProviderRequest.Get($\"{{ProviderCredential.InPath}}/<your-path>\").WithCredential(ProviderCredential.Path(<yourConnectionId>, <yourKey>)).");
+
+    public static readonly RunTimeCheck CredentialPlaceholderUnfilled = new("Vendor calls",
+        "{0} {1}'s path names {{credential}}, and it's sent with no credential in the path to put there: the placeholder would reach the vendor as it's written. "
+        + "Fix: send the key the vendor reads there as ProviderCredential.Path(<yourConnectionId>, <yourKey>), WithCredential(<yourCredential>); a segment that isn't a credential is written as it is.");
+
+    public static readonly RunTimeCheck ExchangeHadNone = new("Vendor calls",
+        "{0} {1}'s credential exchange answered success with no credential: there's nothing to authenticate the send with. "
+        + "Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.");
+
     public static readonly RunTimeCheck CredentialChanged = new("Vendor calls",
         "{0} {1}'s per-call credential, in {2}, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. "
         + "Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves {2} as the request carries it, and adds it only where it's missing.");

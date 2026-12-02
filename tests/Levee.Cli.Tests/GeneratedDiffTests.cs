@@ -111,6 +111,33 @@ public sealed class GeneratedDiffTests
         Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(published), CatalogFile.Name, CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
     }
 
+    private static string Described(string vocabulary) => $$"""
+        using Levee;
+        {{(vocabulary.Length == 0 ? "" : "[assembly: Vocabulary(typeof(App.Terms))]")}}
+        namespace App;
+        public static class Terms { {{vocabulary}} }
+        [Operation("people.find", "member", Platform = true)]
+        public sealed record FindPerson(string LastName) : IOperation<int>;
+        """;
+
+    /// <summary>A term is the description of every member written under its name: adding, changing or dropping one strands no one.</summary>
+    [Fact]
+    public void A_vocabularys_term_reaches_the_catalog_and_its_change_is_never_breaking()
+    {
+        const string Surname = "public const string LastName = \"Surname as on record.\";";
+        var described = Generated.Published(Described(Surname));
+        Assert.Contains("\"description\": \"Surname as on record.\"", CatalogFile.Serialize(described), StringComparison.Ordinal);
+        Assert.DoesNotContain("description", CatalogFile.Serialize(Generated.Published(Described(""))), StringComparison.Ordinal);
+
+        var added = Assert.Single(Changes(Described(""), Described(Surname)));
+        var changed = Assert.Single(Changes(Described(Surname), Described("public const string LastName = \"Family name.\";")));
+        var gone = Assert.Single(Changes(Described(Surname), Described("")));
+
+        Assert.Equal(("input.lastName's description is new.", false), (added.Message, added.Breaking));
+        Assert.Equal(("input.lastName's description changed.", false), (changed.Message, changed.Breaking));
+        Assert.Equal(("input.lastName's description is gone.", false), (gone.Message, gone.Breaking));
+    }
+
     [Fact]
     public void A_byte_array_is_the_wires_base64_string_so_one_made_a_list_of_bytes_is_a_change_of_type()
     {

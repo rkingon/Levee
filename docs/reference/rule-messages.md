@@ -264,7 +264,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
+…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); the call's credential refused (a key revoked, a client disabled), reply.CredentialRefused("<your-reason>"); an answer of the vendor's the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
 ```
 
 ```text wrap
@@ -633,4 +633,18 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 
 ```text wrap
 … is [Cached], but …. Fix: …
+```
+
+## LEVEE122: A contract's vocabulary describes its members
+
+```text wrap
+… is written as …, which … describes as "…", but its own [Description] says "…": one wire name would mean two things in one contract. Fix: take [Description] off …, so its term describes it; where it means something else, name it for what it is, a wire name of its own
+```
+
+```text wrap
+… is written as …, which … has no term for, and the vocabulary is Required: every contract member's wire name is one of its terms. Fix: add the term to …, …; where … means one of its terms already, name it as that term is
+```
+
+```text wrap
+…, this assembly's [assembly: Vocabulary], …
 ```

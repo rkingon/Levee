@@ -167,6 +167,10 @@ converter that would take anything can't make its schema a lie. A `JsonException
 `input.invalid`, a validation failure whose fields name the member it broke on (`$.serial`); over HTTP, a 400
 `application/problem+json`.
 
+A value nothing but the handler may keep (a tax id) is written by its converter as any other: the member that carries it
+is `[property: Secret]` ([an input only the handler reads](security.md#an-input-only-the-handler-reads)). A converter that
+refuses to write it keeps every operation carrying it out of `LeveeClient` and the queue.
+
 A scalar wrapped in a value object that declares no format or pattern, or unwrapped back, changes nothing a caller
 sends, so it isn't breaking. A format or pattern added, changed or removed is breaking, and `diff` says so
 ([What strands whom](clients.md#members-values-and-cases)): a caller, a queued job or a kept answer may hold a value the

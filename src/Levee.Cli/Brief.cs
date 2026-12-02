@@ -54,7 +54,24 @@ internal static partial class Brief
         {source}
         """;
 
-    public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules()));
+    public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules(), Model()));
+
+    /// <summary>
+    /// What every need sits in, inlined from the docs rather than linked: an agent that reads only the brief still knows
+    /// the roles, an operation's path, and what each failure does. Each need's own depth stays a <c>docs</c> section away.
+    /// </summary>
+    public static IReadOnlyList<string> Held { get; } =
+        ["docs/shape.md", "docs/postgres.md#Per operation", "docs/failures.md#Every kind of failure", "docs/reference/errors.md"];
+
+    /// <summary>Each of <see cref="Held"/> as the docs have it, its headings moved under the brief's.</summary>
+    public static string Model() => string.Join("\n", Held.Select(doc =>
+    {
+        var (page, heading) = Page(doc);
+        var found = Docs.Read(Docs.Slug(page) + (heading is null ? "" : "#" + Anchor(heading)));
+        var title = Docs.Pages.Single(p => p.Slug == Docs.Slug(page)).Title;
+        var text = heading is null ? found : found.Replace($"## {heading}", $"# {title}: {heading}", StringComparison.Ordinal);
+        return Docs.Demote(text, 2);
+    }));
 
     /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
     internal sealed record PublicType(string Name, string Display, bool IsInterface, bool IsAttribute, IReadOnlyList<Shape> Briefs);
@@ -121,20 +138,24 @@ internal static partial class Brief
     private static int Arguments(string format) =>
         Placeholder().Matches(format.Replace("{{", "", StringComparison.Ordinal)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1).DefaultIfEmpty(0).Max();
 
-    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules)
+    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"""
             # Levee {Cli.Version}: an agent's brief
 
             Read this before designing anything. Every need an app meets is indexed first, with the shape Levee has for it;
-            each then has an entry with that shape in full and where it's documented, then every rule the build holds, with
-            its fix. This is the brief of the version the app pins, so it changes when the tool does. Every page and rule, as
-            one markdown file: {Site}llms-full.txt
+            then how every app holds together (its roles, an operation's path, every failure); then each need's entry, with
+            that shape in full and the section that documents it; then every rule the build holds, with its fix. This is the
+            brief of the version the app pins, so it changes when the tool does.
+
+            Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it, as
+            markdown, from this version. `dotnet levee docs` lists every page and section; a link in a page
+            (`jobs.md#steps`) reads the same way.
 
             {Unlisted}
 
-            {Idiomatic(Source, $"{Site}reference/api/")}
+            {Idiomatic(Source, "`dotnet levee docs api`")}
 
             ## Index
 
@@ -146,6 +167,7 @@ internal static partial class Brief
         {
             text.Append(CultureInfo.InvariantCulture, $"- {need.Key} → {string.Join("; ", Index(need))}\n");
         }
+        text.Append(CultureInfo.InvariantCulture, $"\n## How an app holds together\n\n{model}");
         text.Append("\n## Needs\n");
         foreach (var need in needs)
         {
@@ -192,9 +214,7 @@ internal static partial class Brief
             return $"`dotnet levee explain {doc}`";
         }
         var (page, heading) = Page(doc);
-        // The site serves docs/<slug>.md at <slug>/ (docs/sidebar.json).
-        var slug = page.StartsWith("docs/", StringComparison.Ordinal) && page.EndsWith(".md", StringComparison.Ordinal) ? page[5..^3] : page;
-        return heading is null ? $"{Site}{slug}/" : $"{Site}{slug}/#{Anchor(heading)}";
+        return heading is null ? $"`dotnet levee docs {Docs.Slug(page)}`" : $"`dotnet levee docs {Docs.Slug(page)}#{Anchor(heading)}`";
     }
 
     /// <summary>A doc's page, relative to the repository, and its heading, if it names one.</summary>

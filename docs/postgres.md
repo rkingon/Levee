@@ -94,8 +94,9 @@ public async Task<long> CountAsync(CancellationToken ct)
 
 ## Setup, as the owner
 
-The owner (the role that owns the schema; never the app's) makes the app's roles, runs Levee's schema, each table's
-policy, then the runtime role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
+The owner (the role that owns the schema; never the app's) makes the app's roles (or a managed database's master does:
+[a master that isn't the owner](#a-master-that-isnt-the-owner)), runs Levee's schema, each table's policy, then the
+runtime role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
 
 ```sh
 dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made or held to what the grants accept: LeveeSchema.Roles
@@ -188,6 +189,25 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
+
+### A master that isn't the owner
+
+On a managed database (RDS and the like) the role that makes roles is the master the hosting made: no superuser, owning
+the database it was given but not `public` once the app's owner does, while the owner, which runs the migrations and the
+grants, makes no roles. There the master runs `LeveeSchema.Roles`, and the owner everything after it. Postgres takes a
+privilege back only as the role that granted it, and refuses a revoke outright from a role holding nothing on the object,
+so `Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database as the role
+that made it: the owner's as `public`'s owner (or the database's), a grant the master made as the master. The role
+running it is that role, inherits its privileges, or sets role to it for that revoke alone and back. A master that made
+the owner may grant itself the owner to set role to, without holding the owner's privileges outside it:
+
+```sql
+grant app_owner to master_role with inherit false, set true;
+```
+
+What PUBLIC still holds after is refused, naming who granted it and that grant; where PUBLIC holds nothing there (a
+rerun, or an owner that revoked it itself) there's nothing to revoke, and making roles is all it needs. A role that owns
+`public` or the database, or the one running `Roles`, is never one of the app's: `Roles` refuses to name it.
 
 ## In development
 
@@ -328,8 +348,9 @@ The app connects as a role that is no superuser, owns nothing and doesn't bypass
 `LeveeSchema.Grants(role)` prints. `LeveeSchema.Roles(app, jobs)` (`dotnet levee db roles`) makes each such role where
 it isn't, a login with no password, and holds one that is to what the grants accept (no superuser, `bypassrls`,
 `createrole`, `createdb` or `replication`), refusing the owner itself; it also revokes what every role gets by default,
-as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, so a login Levee's
-grants don't name can't use `public` through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
+as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, each as the role that granted it
+([a master that isn't the owner](#a-master-that-isnt-the-owner)), so a login Levee's grants don't name can't use `public`
+through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
 same definition, so a database the app's tests passed against and production's are made one way. Each role's
 password, or the hosting's own way in (an IAM token, a managed identity), is the Tool's to set from its secrets: Levee
 never holds one. Revoking PUBLIC's `connect` on the database, or a role's `search_path`, is the app's own hardening
@@ -355,7 +376,8 @@ The grants are an allow-list:
 - **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
   `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
   is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
-  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's. A process's step's key has no
+  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's: a kept answer holds what was
+  answered, `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key has no
   lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
@@ -543,28 +565,30 @@ interceptor registered after Levee's; and a retrying execution strategy (`Enable
 transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
 retries.
 
-One other context runs: a separate bounded context's, for a library's own store that isn't the product's data
-(identity: OpenIddict's applications and tokens), used by the library outside every operation. It's marked with the
-library it serves and maps that library's entities alone:
+One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data
+(identity: OpenIddict's applications and tokens, ASP.NET Core Identity's users), used by the library outside every
+operation. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
+contexts ([Sign-in](sign-in.md#the-provider) has Identity's):
 
 <!-- snippet: separate-context -->
 ```csharp
 [SeparateContext("OpenIddict")]
 public sealed class IdentityDb(DbContextOptions<IdentityDb> options) : DbContext(options)
 {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.HasDefaultSchema("identity");
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.HasDefaultSchema("identity").UseOpenIddict();
 }
 ```
 <!-- end-snippet -->
 
-It's registered one way, connecting as a role of its own, its data source registered once:
+Each is registered one way, connecting as a role of its own, its data source registered once:
 
 <!-- snippet: separate-context-registration -->
 ```csharp
 public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
     services
-        .AddKeyedSingleton(nameof(IdentityDb), (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
-        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>(nameof(IdentityDb))));
+        .AddKeyedSingleton("identity", (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
+        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")))
+        .AddLeveeSeparateContext<UsersDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")));
 ```
 <!-- end-snippet -->
 

@@ -158,7 +158,8 @@ public sealed class OperationMetadataAttribute : Attribute;
 /// A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed
 /// by its input, the database it reads, its scope's partition and the caller (unless <see cref="Shared"/>), and dropped by any
 /// write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still
-/// authorized as it's answered. A read only, never a subscription or a platform one (LEVEE121).
+/// authorized as it's answered. A read only, never a subscription, a platform one or one whose input holds a
+/// <see cref="SecretAttribute"/> (LEVEE121).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
@@ -179,17 +180,20 @@ public sealed class CachedAttribute : Attribute
 }
 
 /// <summary>
-/// Shown once. On an input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input
-/// only sealed. On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that
-/// write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is
+/// Shown once. On an input, of any type (a value object written by its own converter included): read by the handler as it
+/// was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in a key's kept hash,
+/// keyed by the seal in a process step's (an unsealed process refuses to send it from a step), and in a job's stored input
+/// only sealed; a read found by one isn't cached (LEVEE121).
+/// On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't
+/// replayed and a read never answers one (LEVEE116). Personal data that's shown every time is
 /// <see cref="PersonalAttribute"/>. Property-only, so on a positional record it must be <c>[property: Secret]</c>: a bare
 /// <c>[Secret]</c> there would land on the constructor parameter and protect nothing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
-[Brief("A key, a password or a token",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed, and answered only by the write that issues it.",
+[Brief("A key, a password, a token, or an identifier only the handler reads (a tax id)",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), an input's of any type, a value object's included: the handler reads it as sent, write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest of it kept, a job or process step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. Its value object's converter writes it as any other; the mark is the member's.",
     Index = "`[Secret]` on the property",
-    Doc = "LEVEE116")]
+    Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;
 
 /// <summary>
@@ -231,13 +235,33 @@ public sealed class RetiredAttribute(string name) : Attribute
 }
 
 /// <summary>
+/// The terms that describe this assembly's contract members, by wire name: a static class of <c>const string</c>s, each
+/// named as a member is (its name camel cased, or its <c>[JsonPropertyName]</c>) and saying what every member written under
+/// that name is. A member with no <c>[Description]</c> of its own is described by its term in <c>catalog.json</c> and in
+/// every schema; one whose own says otherwise is refused (LEVEE122), so a wire name means one thing across the contract.
+/// </summary>
+/// <param name="terms">The static class of terms: <c>typeof(Terms)</c>.</param>
+[AttributeUsage(AttributeTargets.Assembly)]
+[Brief("Field descriptions kept in one vocabulary, not repeated on each member",
+    Shape = "[assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes and saying what it is (public const string LastName = \"Surname as on record.\"): every member written as lastName is described by it in catalog.json and every schema, with no [Description] of its own. Required = true refuses a member with no term.",
+    Index = "`[assembly: Vocabulary(typeof(Terms))]` in Contracts",
+    Doc = "docs/clients.md#Field descriptions")]
+public sealed class VocabularyAttribute(Type terms) : Attribute
+{
+    public Type Terms { get; } = terms;
+
+    /// <summary>Every contract member's wire name is a term: one with none is refused (LEVEE122), so the vocabulary stays closed.</summary>
+    public bool Required { get; set; }
+}
+
+/// <summary>
 /// Personal data (a name, an address, an email): the handler and the result see it, but the audit and
 /// <see cref="IOperationOutcome"/> keep <c>[personal]</c> in its place, since an append-only record can never forget it.
 /// Property-only, like <see cref="SecretAttribute"/>: <c>[property: Personal]</c> on a positional record.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("Data about a person (a name, a phone number, an email)",
-    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit and outcomes.",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit, outcomes and product events. A keyed write's answer is kept as answered for the key's lifetime (24 hours, until the owner's SweepExpiredKeys), so a retry gets it back: a write whose answer needn't carry a personal value answers its id, and the caller reads the rest.",
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;

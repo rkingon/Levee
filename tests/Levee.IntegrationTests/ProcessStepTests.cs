@@ -26,7 +26,7 @@ public sealed class ProcessStepTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddDataProtection();
-        builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
         builder.Services.AddScoped<IJobPrincipals, RestoreMembers>();
         return builder.Build();

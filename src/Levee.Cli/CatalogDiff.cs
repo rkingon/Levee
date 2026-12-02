@@ -120,7 +120,14 @@ internal static class CatalogDiff
         {
             Change(false, "its summary changed.");
         }
-        if (was.EventName != now.EventName)
+        if (was.Event is null && now.Event is { Name: null } && now.Internal && Levee.Declared.ReadOnly(now.Effects))
+        {
+            // An internal read an event only by default before, never marked one: the platform's own read, on every request, which
+            // no report counts as something a caller did. One that was marked, renamed or not, is held as any event's removal.
+            Change(false, $"is no product event now, was '{was.EventName}': it's an internal read, which the platform sends itself. A drain that wants it "
+                + $"marks it, [ProductEvent] on {now.Type}.");
+        }
+        else if (was.EventName != now.EventName)
         {
             // Downstream was keyed by the old name; an event that was none stranded no one.
             Change(was.EventName is not null, (was.EventName, now.EventName) switch

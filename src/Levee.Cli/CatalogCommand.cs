@@ -27,8 +27,22 @@ internal static partial class CatalogCommand
         {
             var path = CatalogFile.Beside(project ?? throw new CliException(
                 "--write puts catalog.json beside the project it's the catalog of. Fix: name the project (its .csproj), or run it inside the app for its one Host."));
+            // What the write records is said as it's written, so a change that strands a client or a queued job is seen
+            // even by whoever never ran diff first.
+            var recorded = File.Exists(path) ? CatalogDiff.Of(await File.ReadAllTextAsync(path, ct), path, catalog) : [];
             CatalogFile.Write(path, catalog);
             await output.WriteLineAsync($"  write  {path}");
+            if (recorded.Where(c => c.Breaking).ToList() is { Count: > 0 } breaking)
+            {
+                await output.WriteLineAsync($"It records {(breaking.Count == 1 ? "a breaking change" : $"{breaking.Count} breaking changes")}: each strands a client built on the catalog it "
+                    + "replaced, a job queued before this deploys, or an answer the platform kept, until the change ships.");
+                foreach (var change in breaking)
+                {
+                    await output.WriteLineAsync($"  {Diff.Line(change)}");
+                }
+                await output.WriteLineAsync("If any of that is published (a client, a job in a deployed queue), keep what each change strands, as its Fix says, and "
+                    + "write the catalog again; dotnet levee diff says the same before anything is written.");
+            }
             return;
         }
         if (args.Flag("json"))
@@ -344,18 +358,20 @@ internal static partial class CatalogCommand
     /// What an operation's events are called, as the dispatcher reads its <c>[ProductEvent]</c>: written only where it isn't the
     /// operation's own name, so a catalog with no event renamed or left out reads as it did before events.
     /// </summary>
-    private static OperationEvent? EventOf(Type type, string name)
+    private static OperationEvent? EventOf(Type type, string name, bool internalRead)
     {
         var declared = type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.ProductEventAttribute");
         if (declared is null)
         {
-            return null;
+            // What the platform sends itself is no event until it's marked one, as the dispatcher reads it.
+            return internalRead ? OperationEvent.None : null;
         }
         if (declared.NamedArguments.Any(a => a.MemberName == "Ignore" && a.TypedValue.Value is true))
         {
             return OperationEvent.None;
         }
-        return declared.ConstructorArguments is [{ Value: string renamed }] && renamed != name ? new(renamed) : null;
+        // An internal read marked an event says so, even by its own name: what a diff holds its unmarking to.
+        return declared.ConstructorArguments is [{ Value: string renamed }] && renamed != name ? new(renamed) : internalRead ? new(name) : null;
     }
 
     /// <summary>What the generator wrote of the operation's contract, which metadata alone can't say (a reference's nullability).</summary>
@@ -410,7 +426,7 @@ internal static partial class CatalogCommand
             errors,
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
-            EventOf(type, name),
+            EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"));
     }
 

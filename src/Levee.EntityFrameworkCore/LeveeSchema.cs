@@ -201,6 +201,8 @@ public static class LeveeSchema
             );
             -- By its definition alone, so no send from before is rewritten: each keeps a null connection.
             alter table {schema}.{BilledSendTable} add column if not exists connection text;
+            -- The send it's sent again after, its credential refused: null for every send from before, and any other.
+            alter table {schema}.{BilledSendTable} add column if not exists retry_of uuid;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -226,8 +228,9 @@ public static class LeveeSchema
             -- superuser, one that bypasses it) would otherwise write and close any scope's send.
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text);
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid);
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
-              p_connection text)
+              p_connection text, p_retry_of uuid)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -237,8 +240,8 @@ public static class LeveeSchema
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
                 -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
-                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection)
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection, retry_of)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of)
                   returning id into v_id;
                 -- A record a handler reads (IBilledSends), committed apart from any audit: a kept read of it is dropped as it commits.
                 perform {schema}.levee_read_generation_count(v_scope);
@@ -260,18 +263,25 @@ public static class LeveeSchema
                 end if;
                 return found;
               end $$;
-            -- alpha.6's writer, kept as one that names no connection: an instance of alpha.6 still running as the owner upgrades
-            -- (a rolling deploy) records its sends, and one that restarts finds the writer its start check asks for.
+            -- alpha.6's and alpha.6.1's writers, kept as ones that name no connection or no send retried: an instance of either
+            -- still running as the owner upgrades (a rolling deploy) records its sends, and one that restarts finds the writer
+            -- its start check asks for.
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text)
+              returns uuid language sql
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, null) $$;
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
               returns uuid language sql
-              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null) $$;
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null, null) $$;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
+                  || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
               end if;
@@ -666,7 +676,11 @@ public static class LeveeSchema
     /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
     /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
     /// revoked (<c>create</c> and <c>usage</c> on <c>public</c>, <c>temporary</c> on the database), so a login Levee's grants
-    /// don't name can't use <c>public</c> through PUBLIC. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// don't name can't use <c>public</c> through PUBLIC. Run before the grants, each deploy, safe to run again, by a role
+    /// that makes roles: the owner, or a managed database's master. Each of PUBLIC's grants is revoked as the role that made it
+    /// (the owner's as the owner), so where PUBLIC still holds one the role running this is that role, inherits it, or can
+    /// <c>set role</c> to it (RDS's master granted the owner <c>with inherit false, set true</c>), and is refused naming the
+    /// grant otherwise; where PUBLIC holds nothing there's nothing to revoke. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
     /// from its secrets: Levee never holds one.
     /// </summary>
     public static string Roles(params string[] roles)
@@ -686,8 +700,8 @@ public static class LeveeSchema
             do $levee$
             declare r record;
             begin
-              if '{role}' = current_user then
-                raise exception 'The owner runs Levee''s roles, and {role} is the owner: the app''s roles own nothing.'
+              if '{role}' in (current_user, ({PublicOwner}), ({DatabaseOwner})) then
+                raise exception '{role} is the owner, or the role running Levee''s roles: the app''s roles own nothing.'
                   using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
               end if;
               select * into r from pg_catalog.pg_roles where rolname = '{role}';
@@ -703,11 +717,62 @@ public static class LeveeSchema
               if r.rolreplication then alter role {role} noreplication; end if;
             end $levee$;
 
-            """)) + """
-            revoke create, usage on schema public from public;
-            do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
-            """;
+            """))
+            + RevokedFromPublic(
+                "create and usage on schema public",
+                "pg_catalog.pg_namespace o, pg_catalog.aclexplode(coalesce(o.nspacl, pg_catalog.acldefault('n', o.nspowner))) a where o.nspname = 'public' and a.grantee = 0 and a.privilege_type in ('CREATE', 'USAGE')",
+                "revoke create, usage on schema public from public")
+            + RevokedFromPublic(
+                "temporary on the database",
+                "pg_catalog.pg_database o, pg_catalog.aclexplode(coalesce(o.datacl, pg_catalog.acldefault('d', o.datdba))) a where o.datname = pg_catalog.current_database() and a.grantee = 0 and a.privilege_type = 'TEMPORARY'",
+                "execute format('revoke temporary on database %I from public', pg_catalog.current_database())");
     }
+
+    private const string PublicOwner = "select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'";
+
+    private const string DatabaseOwner = "select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database()";
+
+    /// <summary>
+    /// A revoke from PUBLIC, as each role that granted what PUBLIC holds: Postgres takes back only the revoking role's own grants
+    /// (a superuser's, the owner's), so anyone else's revoke is a warning that changes nothing, or refused outright when it holds
+    /// nothing on the object. Each grantor's is revoked as that grantor, by <c>set role</c> for that revoke alone where it isn't
+    /// the role running this, and what PUBLIC still holds after is refused, naming who granted it. <paramref name="held"/> is
+    /// what PUBLIC holds, row by row with its grantor (<c>a.grantor</c>); where it holds nothing, nothing's revoked.
+    /// </summary>
+    private static string RevokedFromPublic(string what, string held, string revoke) => $"""
+        do $levee$
+        declare
+          was text := pg_catalog.current_setting('role');
+          me text := current_user;
+          granted_by text;
+          remaining text;
+        begin
+          for granted_by in select distinct pg_catalog.pg_get_userbyid(a.grantor) from {held} loop
+            if granted_by = me then
+              {revoke};
+            else
+              begin
+                perform pg_catalog.set_config('role', granted_by, true);
+                {revoke};
+                perform pg_catalog.set_config('role', was, true);
+              exception when insufficient_privilege then
+                -- No set role to it: a role inheriting it revokes as it all the same.
+                begin
+                  {revoke};
+                exception when insufficient_privilege then
+                  null;
+                end;
+              end;
+            end if;
+          end loop;
+          select pg_catalog.string_agg(distinct pg_catalog.quote_ident(pg_catalog.pg_get_userbyid(a.grantor)), ', ') into remaining from {held};
+          if remaining is not null then
+            raise exception 'PUBLIC still holds {what}, granted by %, and Postgres takes a grant back only as the role that made it, which % neither is nor can set role to.', remaining, me
+              using hint = pg_catalog.format('Fix: grant %s to %I with inherit false, set true (the role that made each may), or revoke it as %s.', remaining, me, remaining);
+          end if;
+        end $levee$;
+
+        """;
 
     /// <summary>
     /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants(string, string)"/> has named the role: a
@@ -783,6 +848,11 @@ public static class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- alpha.6.1's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6.1 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';

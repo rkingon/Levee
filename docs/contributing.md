@@ -9,7 +9,7 @@ This file isn't on the site.
 generates (the rules, the decisions) and what moved (`moved`): a page that's gone redirects to the one that took its
 place, and a heading that moved, on a page gone or still there, goes on to where it is now. A page not listed isn't
 published; a listed one that doesn't exist fails the build. Every heading a release published must still land somewhere:
-when a heading moves or goes, map it in `moved`, or `npm test` fails. The sidebar, `llms.txt`, `llms-full.txt` and `llms-small.txt` all follow it.
+when a heading moves or goes, map it in `moved`, or `npm test` fails. The sidebar, `llms.txt` and `dotnet levee docs` all follow it.
 
 - **Start:** why Levee, the quickstart, the shape of an app.
 - **Guides:** one per opinionated area, each in the template below.

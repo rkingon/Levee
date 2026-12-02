@@ -27,7 +27,7 @@ public interface IBilledSends
 /// <param name="Subject">Who that operation ran for (<see cref="Principal.Subject"/>).</param>
 /// <param name="Outcome">How it ended, as far as the app knows.</param>
 /// <param name="Status">The vendor's status, when it answered.</param>
-/// <param name="Failure">Levee's code for how it failed (<c>provider.unavailable</c>, <c>operation.cancelled</c>, <c>internal</c>), when it did.</param>
+/// <param name="Failure">Levee's code for how it failed (<c>provider.unavailable</c>, <c>operation.cancelled</c>, <c>internal</c>), when it did; for one answered, <c>provider.credential_refused</c> where the vendor refused its credential.</param>
 /// <param name="MayHaveReached">Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.</param>
 /// <param name="Elapsed">From its record to its outcome, when its outcome was recorded.</param>
 public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, BilledOutcome Outcome,
@@ -38,6 +38,13 @@ public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, str
     /// (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
     /// </summary>
     public string? Connection { get; init; }
+
+    /// <summary>
+    /// The send this one was sent again after, when the vendor refused that one's credential and the credential was had
+    /// afresh for one more (<c>ProviderCredentialExchange</c>, or Levee's own client credentials): the pair is one call the
+    /// app made, the first refused (<see cref="Failure"/> <c>provider.credential_refused</c>). Null for any other send.
+    /// </summary>
+    public Guid? RetryOf { get; init; }
 }
 
 /// <summary>How a billed send ended, as far as the app knows.</summary>
@@ -86,8 +93,11 @@ internal interface IBilledSendLedger
 /// </summary>
 internal sealed record BilledActions(string Provider, IReadOnlyList<string> Actions);
 
-/// <summary>A billed send's record before it leaves: its connection the one its request named, or null for the provider's own credentials.</summary>
-internal sealed record BilledSendStart(Guid Id, string Provider, string Action, string? Connection);
+/// <summary>
+/// A billed send's record before it leaves: its connection the one its request named, or null for the provider's own
+/// credentials; and the send it's sent again after, the vendor having refused that one's credential.
+/// </summary>
+internal sealed record BilledSendStart(Guid Id, string Provider, string Action, string? Connection, Guid? RetryOf = null);
 
 /// <summary>How a billed send ended: <see cref="BilledSend"/>'s outcome, status, failure and reach, and how many attempts it took.</summary>
 internal sealed record BilledSendEnd(BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, int Attempts);

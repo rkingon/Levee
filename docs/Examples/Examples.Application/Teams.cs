@@ -1,5 +1,6 @@
 using Examples.Contracts;
 using Examples.Domain;
+using Examples.Kernel;
 using Levee;
 
 namespace Examples.Application;
@@ -11,6 +12,24 @@ public interface ITeams : IRepository<Team>
     /// <summary>The team with every member it has.</summary>
     Task<Team?> FindAsync(TeamId id, CancellationToken ct);
 }
+
+// begin-snippet: versioned-edit-flush
+internal sealed class RenameTeamHandler(ITeams teams, IFlush flush) : IOperationHandler<RenameTeam, TeamView>
+{
+    public async Task<Result<TeamView>> HandleAsync(RenameTeam operation, OperationContext context, CancellationToken ct)
+    {
+        if (await teams.FindAsync(new TeamId(operation.Id), ct) is not { } team)
+        {
+            return Error.NotFound("team.missing", "There's no such team.");
+        }
+        team.Rename(operation.Name);
+        // The version is the database's, written by the save: flushed first, the answer carries the one this edit made, which
+        // the caller's next edit is held to. Unflushed, it would carry the version the edit started from.
+        await flush.FlushAsync(ct);
+        return new TeamView(team.Id.Value, team.Name, team.Version);
+    }
+}
+// end-snippet
 
 public interface IBills : IRepository<Bill>
 {

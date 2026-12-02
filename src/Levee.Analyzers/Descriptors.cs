@@ -251,7 +251,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VendorReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
+        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); the call's credential refused (a key revoked, a client disabled), reply.CredentialRefused(\"<your-reason>\"); an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -569,6 +569,18 @@ internal static class Descriptors
         "LEVEE121", "Only a scope's read is cached",
         "{0} is [Cached], but {1}. Fix: {2}");
 
+    public static readonly DiagnosticDescriptor VocabularyDisagrees = Rule(
+        "LEVEE122", "A contract's vocabulary describes its members",
+        "{0} is written as {1}, which {2} describes as \"{3}\", but its own [Description] says \"{4}\": one wire name would mean two things in one contract. Fix: take [Description] off {0}, so its term describes it; where it means something else, name it for what it is, a wire name of its own");
+
+    public static readonly DiagnosticDescriptor VocabularyMissing = Rule(
+        "LEVEE122", "A contract's vocabulary describes its members",
+        "{0} is written as {1}, which {2} has no term for, and the vocabulary is Required: every contract member's wire name is one of its terms. Fix: add the term to {2}, {3}; where {0} means one of its terms already, name it as that term is");
+
+    public static readonly DiagnosticDescriptor MalformedVocabulary = Rule(
+        "LEVEE122", "A contract's vocabulary describes its members",
+        "{0}, this assembly's [assembly: Vocabulary], {1}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -577,6 +589,6 @@ internal static class Descriptors
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
         "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
     ];
 }

@@ -255,10 +255,22 @@ public sealed record AccessRequest(Principal Principal, OperationDescriptor Oper
     Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize.",
     Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
+[Brief("An agent's tools, or a client's list of operations, showing only what its caller may call",
+    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the operation to the principal, by the same access words, with no input or scope to judge. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants, since every call is still AuthorizeAsync's, refused as before.",
+    Index = "`ListsAsync` on the app's `IAccessPolicy`",
+    Doc = "docs/security.md#What a caller is shown")]
 public interface IAccessPolicy
 {
     /// <returns>Null to allow; the refusal otherwise.</returns>
     ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct);
+
+    /// <summary>
+    /// Whether a listing of what <paramref name="principal"/> may call (MCP's <c>tools/list</c>, <c>GET /ops</c>) shows
+    /// <paramref name="operation"/>: false when no scope and no input would grant it to them. A listing has neither, so it's
+    /// asked by the principal and the operation alone. It only hides: a call is still <see cref="AuthorizeAsync"/>'s, so an
+    /// operation listed and refused, or called unlisted, answers as it always did. Unanswered, every operation is listed.
+    /// </summary>
+    ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
 }
 
 /// <summary>
@@ -300,12 +312,12 @@ public interface IOperationOutcome
 
 /// <summary>
 /// Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after
-/// them sees them. It never commits: the dispatcher commits once, and outside an operation this refuses. What an adapter
-/// calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
+/// them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the
+/// dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
-[Brief("A later query in the same operation must see its own pending writes",
-    Shape = "Taken by the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. Never SaveChanges.",
+[Brief("A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)",
+    Shape = "IFlush, taken by the handler or the adapter, and flushed: pending writes go out inside the open transaction, which the dispatcher still commits. A handler whose answer carries what the database writes (a versioned edit answering the root's new Version, which the caller's next edit is held to) flushes before it reads it: unflushed, it answers the version the edit started from, and the caller's next edit is refused store.stale. Never SaveChanges.",
     Index = "`IFlush.FlushAsync`, never `SaveChanges`",
     Doc = "LEVEE004")]
 public interface IFlush

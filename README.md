@@ -26,6 +26,7 @@ which adapter serves a port, your public API, and your domain. [Why Levee](docs/
 dnx levee.cli --prerelease new Acme.Billing   # a project per role, one operation end to end, restored and built
 cd Acme.Billing
 dotnet levee brief                            # what an agent reads before designing anything
+dotnet levee docs                             # every page and section, as markdown, from the version the app pins
 ```
 
 Or, if `dnx` isn't on your PATH: `dotnet tool exec levee.cli --prerelease new Acme.Billing`. `dnx` is
@@ -88,8 +89,9 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 
 ## Read more
 
-The docs are at <https://rkingon.github.io/Levee/>, and each release's at `https://rkingon.github.io/Levee/v/<version>/`;
-an agent reads all of them in one fetch, as markdown, from [llms-full.txt](https://rkingon.github.io/Levee/llms-full.txt).
+The docs are at <https://rkingon.github.io/Levee/>, and each release's at `https://rkingon.github.io/Levee/v/<version>/`.
+An agent reads them from the tool, as markdown, at the version the app pins: `dotnet levee brief` first, then
+`dotnet levee docs <page>#<heading>` for the section a need names.
 
 - [Quickstart](docs/quickstart.md) and [the shape of an app](docs/shape.md)
 - [The rules](docs/rules.md), each with why, the shape it refuses and the one to write

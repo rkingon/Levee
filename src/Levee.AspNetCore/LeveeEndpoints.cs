@@ -19,13 +19,18 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     Idempotency Idempotency, bool ReadOnly, bool Streams,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
+[Brief("Signing people in, in production (staff, members, customers: a password, single sign-on)",
+    Shape = "An identity provider, never one the app writes: an external one, or the app's own, ASP.NET Core Identity's users and OpenIddict's server in the Host, each library's tables a [SeparateContext] of its own. Each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer token; the Host validates it with AddJwtBearer (MapInboundClaims = false), or OpenIddict's validation when the provider is its own, and the delegate MapLeveeOperations takes makes the app's Principal from its claims. Never a credential table of the app's, a token hashed by hand, an operation that verifies a credential, or a cookie a web writes itself.",
+    Index = "an identity provider: a web's cookie over OpenID Connect, the Host's bearer validation, the principal from its claims in `MapLeveeOperations`'s delegate",
+    Doc = "docs/sign-in.md")]
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// <c>GET {prefix}</c> lists the catalog; <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write
-    /// sent again with the same <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and
-    /// kept no key, so a retry runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to
-    /// repeat, as it declares (<see cref="Idempotency.Idempotent"/>, LEVEE105).
+    /// <c>GET {prefix}</c> lists the catalog, as the access policy lists it to the caller (<see cref="IAccessPolicy.ListsAsync"/>);
+    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write sent again with the same
+    /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
+    /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
+    /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
     /// Internal operations are neither listed nor run.
     /// </summary>
@@ -53,9 +58,29 @@ public static class LeveeEndpointRouteBuilderExtensions
                 return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
             }
         }
-        group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) => await Identify(http) is { Failure: { } failure }
-            ? Fail(failure, http, options)
-            : Results.Json(dispatcher.Catalog.All.Where(d => !d.Internal).Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options));
+        group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
+        {
+            var identified = await Identify(http);
+            if (identified.Caller is not { } caller)
+            {
+                return Fail(identified.Failure!, http, options);
+            }
+            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted);
+            if (!listed.IsSuccess)
+            {
+                return Fail(listed.Error, http, options);
+            }
+            // What the policy lists is this caller's: a shared cache mustn't answer it to another. What the host already
+            // forbids (no-store) stands.
+            var cache = Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var set)
+                ? set
+                : new Microsoft.Net.Http.Headers.CacheControlHeaderValue();
+            cache.Public = false;
+            cache.SharedMaxAge = null;
+            cache.Private = true;
+            http.Response.Headers.CacheControl = cache.ToString();
+            return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
+        });
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);

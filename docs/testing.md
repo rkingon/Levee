@@ -27,6 +27,12 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>
+    /// The mail vendor's wire, faked in this Host: the one that works the queue, so a job's or a process's mail reaches it,
+    /// where a Host of a test's own would leave the queue to this one and its real vendor.
+    /// </summary>
+    public VendorWire Mail { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -50,6 +56,10 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
             host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+            // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
+            // written here to the output of the test whose call logged it.
+            host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
+            host.ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"));
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
@@ -165,6 +175,13 @@ its operation doesn't declare is answered `internal` instead of only logged, so 
 catalog. The build already refuses a literal undeclared code (LEVEE110); this catches the ones it can't see, from a
 domain method or a helper. Production keeps the code and logs it ([Failures](failures.md#what-holds-it)).
 
+## What threw
+
+A test sees a failure as a client does: a handler that throws is answered `internal`, with a trace to quote, and what
+threw is in the Host's logs alone. The fixture adds Levee.Testing's `TestOutputLogs` to the Host it composes, so the
+Host's logs of a test's own calls, the exception and its stack among them, are in that test's output, which the run
+prints when the test fails. Work no test started (a job the Host's worker runs) writes to no test's output.
+
 ## What the database holds
 
 `LeveePostgres.Owner` connects as the owner, past row-level security: the place to assert what was written, or wasn't
@@ -209,6 +226,10 @@ A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotentl
 operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside
 `AdapterOperation.Enter()` (`Levee.Testing`): what follows runs as such a handler would, and the key is held as in
 production. A billed send there is recorded by `services.AddLeveeBilledSendRecorder()`, whose `Sends` the test asserts.
+A test that a billed send is recorded (kept even when what follows it fails) goes through the vendor's adapter over
+`AddLeveeVendorWire`, in a pipeline test reading `IBilledSends`, or alone over `AddLeveeBilledSendRecorder()`: a
+development stand-in chosen by the port's setting never reaches `Levee.Http`, so a test through it records nothing
+([Vendor calls](providers.md#testing-an-adapter)).
 
 <!-- snippet: adapter-keyed-test -->
 ```csharp
@@ -240,6 +261,55 @@ The fixture's Host works its queues as production's does, so a job an operation 
 Host's own worker afterward, as a `JobPrincipal` for whoever enqueued it, through the same pipeline. It runs on its own schedule, not inside the send, so
 a test waits for what the job did (a row, a vendor's fake having been sent something), with a deadline. A process runs as a job, each step an operation it sends, and is tested the same way: start it, then
 wait for the state its operations commit.
+
+A vendor a job or a process calls is faked in the fixture's own Host, the one that works the queue
+(`ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"))`): a Host a test makes for itself
+works the same queue beside it, so the fixture's would take the job and send it to the real vendor.
+
+A process's test that never interrupts it proves only that it runs, not that it resumes. Interrupt it on purpose,
+where it matters (a vendor down for one step, answering with the wait it names, so the run stops there and is run again
+after it), then assert what resuming promises: the run completes, what the earlier steps did isn't done again, and the
+step that failed is sent again under the key it was first sent with:
+
+<!-- snippet: process-resume-test -->
+```csharp
+[Fact]
+public async Task A_digest_interrupted_at_its_mail_resumes_there_and_reads_nothing_again()
+{
+    var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+    var day = new DateOnly(2026, 11, 29);
+    var key = $"digest:{ada.Tenant}:2026-11-29";
+    var dispatcher = pipeline.Host.Services.GetRequiredService<Dispatcher>();
+    Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "before the run"), ada, Ct)).IsSuccess);
+    // The vendor is down for the first run's mail and names its wait, so the run stops there and runs again after it:
+    // the interruption is the test's own, never assumed.
+    pipeline.Mail.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(1)).Answers(HttpStatusCode.Accepted);
+
+    Assert.True((await dispatcher.SendAsync(new RerunDigest(ada.Tenant, day), ada, Ct)).IsSuccess);
+    await Until(() => Task.FromResult(pipeline.Mail.Sent.Any(s => s.Key == key)));
+    // Written between the runs: a resumed run that read the notes again would mail it.
+    Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "between the runs"), ada, Ct)).IsSuccess);
+    await Until(async () => (await dispatcher.SendAsync(new DigestSent(ada.Tenant, day), ada, Ct)).Value);
+
+    var mails = pipeline.Mail.Sent.Where(s => s.Key == key).ToList();
+    // Two runs, one mail: the second resumed at the step that failed, under its key, with what the first run read.
+    Assert.Equal(2, mails.Count);
+    Assert.Equal(mails[0].Body, mails[1].Body);
+    Assert.Contains("before the run", mails[1].Body, StringComparison.Ordinal);
+    Assert.DoesNotContain("between the runs", mails[1].Body, StringComparison.Ordinal);
+}
+
+private static async Task Until(Func<Task<bool>> done)
+{
+    var deadline = DateTime.UtcNow.AddSeconds(30);
+    while (!await done() && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(100, Ct);
+    }
+    Assert.True(await done());
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

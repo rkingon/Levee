@@ -1,8 +1,9 @@
 using Examples.Application;
 using Examples.Contracts;
 using Examples.Domain;
-using Levee;
+using Examples.Kernel;
 using Levee.EntityFrameworkCore;
+using Levee;
 using Microsoft.EntityFrameworkCore;
 
 namespace Examples.Adapters;

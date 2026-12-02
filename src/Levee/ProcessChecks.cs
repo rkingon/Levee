@@ -22,4 +22,10 @@ internal static class ProcessChecks
         "{0}, sent in step {1}, answers {2}, a secret, and a step's write is kept to answer its rerun, but this process's "
         + "results aren't sealed. Fix: answer a reference to the secret, not the secret; or seal them: "
         + "AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.");
+
+    public static readonly RunTimeCheck StepWriteSecretInputUnsealed = new(Area,
+        "{0}, sent in step {1}, carries {2}, a secret, in its input, and a step's write is kept under a key made of what it is, but "
+        + "this process isn't sealed, so the key would hold the secret's digest. Fix: seal it: AddLeveeJobs(sealSecrets: true) with "
+        + "Oxbow's AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), whose key "
+        + "hashes the write; or send the secret in a write of its own, outside the process.");
 }

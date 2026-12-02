@@ -66,16 +66,17 @@ there to write it with.
 - `BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void`
 - `Connection { get; init; } -> string?`: The connection it was authenticated with, as its credential named it (`ProviderCredential`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
-- `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
+- `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did; for one answered, `provider.credential_refused` where the vendor refused its credential.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
 - `MayHaveReached { get; init; } -> bool`: Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.
 - `Operation { get; init; } -> string!`: The operation whose handler sent it.
 - `Outcome { get; init; } -> Levee.BilledOutcome`: How it ended, as far as the app knows.
 - `Provider { get; init; } -> string!`: The provider's name, as `[Provider]` declares it.
+- `RetryOf { get; init; } -> System.Guid?`: The send this one was sent again after, when the vendor refused that one's credential and the credential was had afresh for one more (`ProviderCredentialExchange`, or Levee's own client credentials): the pair is one call the app made, the first refused (`BilledSend.Failure``provider.credential_refused`). Null for any other send.
 - `Status { get; init; } -> int?`: The vendor's status, when it answered.
 - `Subject { get; init; } -> string!`: Who that operation ran for (`Principal.Subject`).
 
-**`Levee.CachedAttribute`**: A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed by its input, the database it reads, its scope's partition and the caller (unless `CachedAttribute.Shared`), and dropped by any write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still authorized as it's answered. A read only, never a subscription or a platform one (LEVEE121).
+**`Levee.CachedAttribute`**: A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed by its input, the database it reads, its scope's partition and the caller (unless `CachedAttribute.Shared`), and dropped by any write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still authorized as it's answered. A read only, never a subscription, a platform one or one whose input holds a `SecretAttribute` (LEVEE121).
 
 - `CachedAttribute() -> void`
 - `Seconds { get; set; } -> int`: How long a result is kept at most, from 1 second to a day: a write in the partition drops it sooner.
@@ -174,6 +175,7 @@ there to write it with.
 **`Levee.IAccessPolicy`**: The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the dispatcher fails, at the first operation. Handlers never check permissions.
 
 - `AuthorizeAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Error?>`
+- `ListsAsync(Levee.Principal! principal, Levee.OperationDescriptor! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>`: Whether a listing of what `principal` may call (MCP's `tools/list`, `GET /ops`) shows `operation`: false when no scope and no input would grant it to them. A listing has neither, so it's asked by the principal and the operation alone. It only hides: a call is still `IAccessPolicy.AuthorizeAsync`'s, so an operation listed and refused, or called unlisted, answers as it always did. Unanswered, every operation is listed.
 
 **`Levee.IAdapters<TPort>`**: The named adapters of a set (`PortAttribute.Many`), each made only when it's asked for: what a router over them takes (a launcher per workbench, by configuration), instead of locating services.
 
@@ -204,7 +206,7 @@ there to write it with.
 
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
-**`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them. It never commits: the dispatcher commits once, and outside an operation this refuses. What an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
+**`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
 
 - `FlushAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
@@ -316,6 +318,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
+- `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -490,6 +493,7 @@ there to write it with.
 
 - `Default { get; set; } -> string?`: The adapter that serves this port when `PortAttribute.SelectedBy` isn't set: for an optional port, its null object (`"none"`), so a deployment that doesn't use it needn't say so.
 - `Many { get; set; } -> bool`: A set, not a choice: every adapter serves it, and the application takes them all (`IEnumerable<TPort>`): integrations, channels, modules. Whatever routes among them is the application's.
+- `OfferedBy { get; set; } -> string?`: For a set (`PortAttribute.Many`) of named adapters: the setting listing those this deployment offers (`Texting:Offered` = `sandbox, acme`, or an array), so one it doesn't offer is neither registered nor asked for its settings, and `IAdapters` names only those offered. Unset, it offers none. A name the set doesn't have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
 - `PortAttribute() -> void`
 - `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:HomePrices` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
 
@@ -497,6 +501,8 @@ there to write it with.
 
 - `static Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyDictionary<string!, Levee.AdapterLifetime>! adapters, string? fallback) -> void`
 - `static Chooses(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: Whether `setting` (or `fallback`, when it isn't set) names `adapter`: unlike `PortSelection.Wants`, an unset setting chooses none, so an adapter's settings aren't asked for until the port's own setting, refused first, says which.
+- `static Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!`
+- `static Offers(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool`: Whether `setting` offers `adapter` of a set (`PortAttribute.OfferedBy`): none where it's unset, so a deployment offers only what it says. With no configuration at all, every one may be, as `PortSelection.Wants` registers them.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool`: Whether `adapter` is the one `setting` chooses, or may be: with no configuration or no setting, every adapter is registered, and the port's first resolution (or the Host's start) reports the missing setting.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: As `PortSelection.Wants`, with `fallback` chosen when the setting isn't set.
 
@@ -571,7 +577,7 @@ there to write it with.
 - `VersionFrom { get; init; } -> long?`: Its version as the write found it; null when the write added it.
 - `VersionTo { get; init; } -> long?`: Its version as the write left it; null when the write removed it.
 
-**`Levee.ProductEventAttribute`**: On an operation: the name its events go by downstream (`[ProductEvent("Invoice Created")]`), or none at all (`[ProductEvent(Ignore = true)]`, for a poll or a history read). On a record in Contracts: an event of the app's own, tracked from a handler with `OperationContext.Track`, named by its argument or its type. Either way it's in the catalog, so `dotnet levee diff` holds a change to it as it holds an operation's (LEVEE119).
+**`Levee.ProductEventAttribute`**: On an operation: the name its events go by downstream (`[ProductEvent("Invoice Created")]`), or none at all (`[ProductEvent(Ignore = true)]`, for a poll or a history read). An internal read is none unless it's marked: the platform sends it itself (`[ProductEvent]` makes it an event). On a record in Contracts: an event of the app's own, tracked from a handler with `OperationContext.Track`, named by its argument or its type. Either way it's in the catalog, so `dotnet levee diff` holds a change to it as it holds an operation's (LEVEE119).
 
 - `Ignore { get; set; } -> bool`: On an operation: it's no product event, observed or committed.
 - `Name { get; } -> string?`
@@ -633,7 +639,7 @@ there to write it with.
 - `Name { get; } -> string!`
 - `RetiredAttribute(string! name) -> void`
 
-**`Levee.SecretAttribute`**: Shown once. On an input: write-only in every schema, replaced in the audit and in outcomes, and in a job's stored input only sealed. On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is `PersonalAttribute`. Property-only, so on a positional record it must be `[property: Secret]`: a bare `[Secret]` there would land on the constructor parameter and protect nothing.
+**`Levee.SecretAttribute`**: Shown once. On an input, of any type (a value object written by its own converter included): read by the handler as it was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in a key's kept hash, keyed by the seal in a process step's (an unsealed process refuses to send it from a step), and in a job's stored input only sealed; a read found by one isn't cached (LEVEE121). On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is `PersonalAttribute`. Property-only, so on a positional record it must be `[property: Secret]`: a bare `[Secret]` there would land on the constructor parameter and protect nothing.
 
 - `SecretAttribute() -> void`
 
@@ -643,7 +649,7 @@ there to write it with.
 
 **`Levee.SettingsAttribute`**: A record of settings, its parameters its schema: each read from `Section:Parameter`, required unless nullable or defaulted, converted to its type, and a `SecretAttribute` one never printed. The project's generated registration binds it and registers it as itself, so whatever needs it takes the record by constructor; every record is checked as a Host starts, every problem named at once.
 
-- `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several: the record is bound and checked only where that adapter is the one chosen, so a deployment that doesn't use the vendor needn't set its key.
+- `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several or a set's offers some: the record is bound and checked only where that adapter is the one chosen, or offered (`PortAttribute.OfferedBy`), so a deployment that doesn't use the vendor needn't set its key.
 - `Section { get; } -> string!`
 - `SettingsAttribute(string! section) -> void`
 
@@ -686,6 +692,12 @@ there to write it with.
 - `Pattern { get; set; } -> string?`: The pattern the value matches, as a JSON Schema regular expression: `^[0-9]{5}$`.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
+
+**`Levee.VocabularyAttribute`**: The terms that describe this assembly's contract members, by wire name: a static class of `const string`s, each named as a member is (its name camel cased, or its `[JsonPropertyName]`) and saying what every member written under that name is. A member with no `[Description]` of its own is described by its term in `catalog.json` and in every schema; one whose own says otherwise is refused (LEVEE122), so a wire name means one thing across the contract.
+
+- `Required { get; set; } -> bool`: Every contract member's wire name is a term: one with none is refused (LEVEE122), so the vocabulary stays closed.
+- `Terms { get; } -> System.Type!`
+- `VocabularyAttribute(System.Type! terms) -> void`
 
 **`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`. A key may have two parts, `partition:subscope` (a tenant and its mode): a table isolated by partition (`EnableScopePartitionIsolation`) is shared by every subscope of one partition, and read here as `WorkScope.Partition` and `WorkScope.Subscope`, never parsed by hand.
 
@@ -774,7 +786,7 @@ there to write it with.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A policy over more than one column is written by hand over `levee_scope()`.
 - `static PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table` by the scope's partition: an operation sees and writes only rows whose `column` is the partition of its scope's key (what's before its first `:`, the whole key when it has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation, every row. Forced, as `LeveeSchema.Isolation` is, and checked as the app starts as any policy is.
 - `static ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!`: Names Oxbow's job table `jobs` as one whose processes' keys Levee's sweep releases, once each job's row is gone: run by the owner after Oxbow's tables (`dotnet levee db schema --jobs` does; `LeveeSchema.Upgrade` names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a process's keys stay until it is.
-- `static Roles(params string![]! roles) -> string!`: The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are revoked (`create` and `usage` on `public`, `temporary` on the database), so a login Levee's grants don't name can't use `public` through PUBLIC. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set from its secrets: Levee never holds one.
+- `static Roles(params string![]! roles) -> string!`: The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are revoked (`create` and `usage` on `public`, `temporary` on the database), so a login Levee's grants don't name can't use `public` through PUBLIC. Run before the grants, each deploy, safe to run again, by a role that makes roles: the owner, or a managed database's master. Each of PUBLIC's grants is revoked as the role that made it (the owner's as the owner), so where PUBLIC still holds one the role running this is that role, inherits it, or can `set role` to it (RDS's master granted the owner `with inherit false, set true`), and is refused naming the grant otherwise; where PUBLIC holds nothing there's nothing to revoke. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set from its secrets: Levee never holds one.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's key has none: Levee's jobs sweep it once its process's job is gone.
@@ -799,8 +811,8 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
 
-- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog; `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
-- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog; `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
+- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog, as the access policy lists it to the caller (`IAccessPolicy.ListsAsync`); `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
+- `static MapLeveeOperations(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, string! prefix = "/ops") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: `GET {prefix}` lists the catalog, as the access policy lists it to the caller (`IAccessPolicy.ListsAsync`); `POST {prefix}/{name}` runs an operation with the body as its input. A write sent again with the same `Idempotency-Key` header answers the result it committed. One that failed rolled back and kept no key, so a retry runs it again: what it did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105). Both need a caller: `principal` is the host's authentication, who the request runs as, or null for no one. Internal operations are neither listed nor run.
 
 **`Levee.AspNetCore.LeveeProblems`**: An `Error` as HTTP, the same for every projection: `LeveeEndpointRouteBuilderExtensions.MapLeveeOperations` and an app's own (typed REST routes, a webhook) alike.
 
@@ -836,7 +848,7 @@ there to write it with.
 
 **`Levee.Oxbow.LeveeOxbowServiceCollectionExtensions`**
 
-- `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares. Without it, such an operation is refused.
+- `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares and a `UniqueKeySecret` (a unique job's key is a keyed hash of its sealed input; every process is sealed then, so a process started `Unique` is keyed by it), both checked as the Host starts. Without it, such an operation is refused.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
 
 ## Levee.Http
@@ -890,7 +902,13 @@ there to write it with.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `const InPath = "{credential}" -> string!`: The segment of an action's path a `ProviderCredential.Path` credential is put in, `{credential}`, written into the path as it's interpolated: `ProviderRequest.Get($"{ProviderCredential.InPath}/info.json/{zip}")`.
+- `static Path(string! connection, string! value) -> Levee.Http.ProviderCredential!`: A key in the URL's path, where the vendor takes it there alone: put where the action's path names `ProviderCredential.InPath`, once, escaped as a segment's data. The path Levee shows (a test's `VendorSend.Path`) keeps the placeholder.
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
+
+**`Levee.Http.ProviderCredentialExchange`**: The app's own exchange for a call's credential (a token for one of its connections, which live in its database, so no registration's): had before the send, and had again, once, when the action's read answers `ProviderReply.CredentialRefused`, the request then sent once more and recorded as a retry of the refused send. `refused` is the credential the vendor refused, which the exchange never hands back; null for the call's first. A failure it answers is the call's, nothing sent.
+
+- `virtual Invoke(Levee.Http.ProviderCredential? refused, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderCredential!>>!`
 
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
@@ -902,6 +920,7 @@ there to write it with.
 
 **`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
 
+- `CredentialRefused(string? why = null) -> Levee.Error!`: The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it disabled, as its documentation says): `LeveeErrors.ProviderCredentialRefused`, never transient, the call's span and its billed send's record saying so. Where the request's credential is had by an exchange (`ProviderRequest.WithCredential`), it's had again and the request sent once more, which this read then reads.
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`
@@ -917,6 +936,7 @@ there to write it with.
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
+- `WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!`: The same request authenticated by what `exchange` has, the app's own exchange for the call's credential (a token per connection, its connections in its own database): had before the send, and when the action's read answers `ProviderReply.CredentialRefused`, had again and the request sent once more, the second recorded as a retry of the first. Each credential it has is held as `ProviderRequest.WithCredential` holds one.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.
@@ -957,7 +977,7 @@ there to write it with.
 **`Levee.Mcp.LeveeMcpBuilderExtensions`**
 
 - `static WithLeveeOperations(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Action<Levee.Mcp.LeveeMcpOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!`: As the other overload, with bound inputs, rendered results or a remote catalog (`LeveeMcpOptions`).
-- `static WithLeveeOperations(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, System.Func<Levee.OperationDescriptor!, bool>? include = null) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!`: A tool for every operation a client may call (not internal, answering once), through the dispatcher's client path: authorized, scoped and audited like any call. A tool's name is its operation's with each dot an underscore (`notes.create` is `notes_create`); two operations that would share one fail at startup.
+- `static WithLeveeOperations(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, System.Func<Levee.OperationDescriptor!, bool>? include = null) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!`: A tool for every operation a client may call (not internal, answering once), through the dispatcher's client path: authorized, scoped and audited like any call; listed to each caller as the access policy lists it (`IAccessPolicy.ListsAsync`). A tool's name is its operation's with each dot an underscore (`notes.create` is `notes_create`); two operations that would share one fail at startup.
 
 **`Levee.Mcp.LeveeMcpOptions`**: How the catalog is projected as MCP tools.
 
@@ -966,7 +986,7 @@ there to write it with.
 - `Catalog { get; set; } -> Levee.OperationCatalog?`: The catalog to project, when the process has none of its own (a remote server: a Contracts project's `LeveeCatalog`).
 - `Include { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Narrows the tools further, by an operation's metadata, say.
 - `LeveeMcpOptions() -> void`
-- `Principal { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>?`: Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `LeveeMcpOptions.Send` is set.
+- `Principal { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>?`: Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `LeveeMcpOptions.Send` is set. Where the access policy answers `IAccessPolicy.ListsAsync`, it's who a `tools/list` is for too, asked with that request and no `RequestContext.Params`.
 - `Render { get; set; } -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, System.Collections.Generic.IList<ModelContextProtocol.Protocol.ContentBlock!>?>?`: A result as content other than its JSON (an image the model should see), or null for the JSON.
 - `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path.
 
@@ -988,6 +1008,10 @@ there to write it with.
 **`Levee.Testing.BilledSendRecorderServiceCollectionExtensions`**
 
 - `static AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!`: Records the billed vendor sends of what `services` composes in memory, in place of the database's record, and returns the recorder to assert: for a test of an adapter alone, whose billed sends are otherwise refused outside any operation's handler.
+
+**`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada tenant=acme` prints one.
+
+- `static For(params (string! Claim, string! Value)[]! claims) -> string!`: A token carrying `claims`, each named as the app's identity provider names it (`("sub", "ada")`, `("tenant", "acme")`), in order: at least one, each named once, none blank.
 
 **`Levee.Testing.LeveePostgres`**: Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 
@@ -1017,6 +1041,12 @@ there to write it with.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
 
+**`Levee.Testing.TestOutputLogs`**: A Host's logs in the output of the test whose call wrote them. A pipeline test sees a failure as a client does, `internal` and a trace to quote, so the exception behind it is in the Host's logs alone: the scaffold's fixture adds this to the Host it composes, and a failing test's output holds them.
+
+- `CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!`
+- `Dispose() -> void`
+- `TestOutputLogs(System.Action<string!>! write) -> void`: Each line the Host logs, to `write`: the running test's output, as its framework names it (xunit's `line => TestContext.Current.TestOutputHelper?.WriteLine(line)`), and nowhere outside a test. Work the test didn't start (a job the Host's worker runs) has no test to write to.
+
 **`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
@@ -1029,7 +1059,7 @@ there to write it with.
 - `Key { get; } -> string?`: The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
-- `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`.
+- `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
 
@@ -1046,3 +1076,265 @@ there to write it with.
 **`Levee.Testing.VendorWireServiceCollectionExtensions`**
 
 - `static AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!`: Fakes `provider`'s wire, by its typed client's `[Provider("name")]`, and returns it to queue answers on and assert what it was sent: its primary handler alone, so every other client (another vendor's, a token endpoint's) keeps its own, and everything above it is what production runs.
+
+## Levee.Web
+
+**`Levee.Web.DevelopmentSignInField`**: One value Development's sign-in asks for, the app's to name: `DevelopmentSignInField.Name` is the claim the Host's mapping reads, as the identity provider's token carries it (`sub`, `tenant`, `org`), and the form's field.
+
+- `DevelopmentSignInField(string! name, string? label = null, string? value = null) -> void`
+- `Label { get; } -> string!`: What the form calls it.
+- `Name { get; } -> string!`: The claim the Host's mapping reads, and the form field's name.
+- `Value { get; } -> string?`: What the form holds before anyone types.
+
+**`Levee.Web.FormRefusal`**: Why a form was refused, for the form rendered again: `FormRefusal.For` a field's error, beside it (`aria-invalid="@(Refused?.For("text") is null ? "false" : "true")"`), and `FormRefusal.Message` what the refusal says of the whole.
+
+- `Fields { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The fields it names, as it names them: a form's field names, or its operation's members, camelCase.
+- `For(string! field) -> string?`: `field`'s errors, joined, matched whatever its case (the form's `text` is the operation's `Text`) and however the platform names it: as its handler does, or as the path its input was read at (`$.text`); null when the refusal names it not.
+- `Message { get; } -> string!`: What the refusal says, whichever field it names.
+
+**`Levee.Web.FragmentAttribute`**: Marks a Razor component as a fragment, rendered alone at `FragmentAttribute.Route`: `MapLeveeWeb` maps it, its route's values bound to the [Parameter]s of the same names (and a post's other [Parameter]s to its form's fields), and the build writes its URL, `ProductList.For(team)`, which `HxRegion`, `HxForm` and `HxButton` take. What it shows of the platform it loads before it renders, deriving `Fragment`; a fragment that sends nothing is a plain component.
+
+- `FragmentAttribute(string! route) -> void`
+- `Method { get; set; } -> Levee.Web.FragmentMethod`: How it's asked for: `FragmentMethod.Get` by a region, `FragmentMethod.Post` by a form or a button.
+- `Route { get; } -> string!`: A route template of literal and `{name}` segments (`/{team}/products/list`), each name a [Parameter] of the component.
+
+**`Levee.Web.FragmentFailure`**: What a fragment does with an operation's result as it renders: shows its value, refuses its form, or fails as an endpoint would.
+
+- `static OrFail<T>(this Levee.Result<T> result) -> T`
+- `static OrFail<T>(this System.Threading.Tasks.Task<Levee.Result<T>>! result) -> System.Threading.Tasks.Task<T>!`
+- `static Refuse(this Microsoft.AspNetCore.Http.HttpContext! http, Levee.Error! error) -> Levee.Web.FormRefusal!`: The form a post fragment answers, refused by `error`: the response is 422, which htmx swaps where the form is, and what this returns is what the form shows again, each error by its field. Only a validation failure (`ErrorKind.Validation`) refuses a form; any other fails the render as `FragmentFailure.OrFail` does.
+- `static Refuse(this Microsoft.AspNetCore.Http.HttpContext! http, string! field, string! message) -> Levee.Web.FormRefusal!`: As the other overload, for the web's own check of a field (`Http.Refuse("text", "Write something first.")`).
+
+**`Levee.Web.FragmentMethod`**: How a fragment is asked for.
+
+- `Get = 0 -> Levee.Web.FragmentMethod`: Fetched by an `HxRegion`: it shows what is.
+- `Post = 1 -> Levee.Web.FragmentMethod`: Sent by an `HxForm` or an `HxButton`: it does something, then shows what's so after it.
+
+**`Levee.Web.FragmentUrl`**: Where a fragment is, and how it's asked for: what the build writes for each component marked [Fragment] (`ProductList.For(team)`), and what `HxRegion`, `HxForm` and `HxButton` take, so a URL in a page is always one a fragment answers. Its text is its path (`data-url="@ProductList.For(Team)"`).
+
+- `FragmentUrl() -> void`
+- `static FromRoute(System.Type! component, string! route, Levee.Web.FragmentMethod method, params object?[]! values) -> Levee.Web.FragmentUrl`: The URL the build writes for `component`, a fragment, its `route`'s `{name}` segments filled in order from `values`. Written by hand, it's refused (LEVEE035): call the fragment's own `For`.
+- `Method { get; } -> Levee.Web.FragmentMethod`
+- `Path { get; } -> string?`: The path, its route's values in it, escaped (`/acme/products/list`); null when it was never made.
+
+**`Levee.Web.Fragment<TData>`**: A component that loads what it shows before it renders: `Fragment.LoadAsync` runs first, and the markup renders once, reading `Fragment.Data`, loaded and never null. Static rendering renders a component that awaits in `OnInitializedAsync` once before the await ends, so markup reading what it loads would read it unloaded; here no render starts until the load has ended, which is why the async lifecycle methods are sealed. A failed load ends the render as `FragmentFailure.OrFail` does; a post fragment's validation failure is its form's `Fragment.Refused`, answered 422. What a live page's stream pushes renders through the same load.
+
+- `Data { get; } -> TData`: What `Fragment.LoadAsync` answered, for the markup to read: it renders only once it's loaded.
+- `Fragment() -> void`
+- `Http { get; set; } -> Microsoft.AspNetCore.Http.HttpContext!`: The request it renders for, as a component rendered statically has it: its caller, its response, its cancellation.
+- `abstract LoadAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TData>>!`: Gets what the markup shows, before it renders: sent through the `LeveeClient` as the page's caller, its route's values and a post's fields already set. A failure ends the render as `.OrFail()` does; in a post fragment (`FragmentMethod.Post`) a validation failure refuses its form instead (`Fragment.Refused`).
+- `override sealed OnInitializedAsync() -> System.Threading.Tasks.Task!`: Sealed: an await here would render the markup before it ended, which `Fragment.LoadAsync` is for.
+- `override sealed OnParametersSetAsync() -> System.Threading.Tasks.Task!`: Sealed, as `Fragment.OnInitializedAsync` is.
+- `static Refuse(string! field, string! message) -> Levee.Error!`: The web's own refusal of a post's field, for `Fragment.LoadAsync` to return (`return Refuse("text", "Write something first.");`): the form's `Fragment.Refused`, as the platform's validation failure is.
+- `Refused { get; } -> Levee.Web.FormRefusal?`: The form a post fragment was refused for, answered 422 (as `FragmentFailure.Refuse` answers it): its load's validation failure, the platform's or `Fragment.Refuse`'s. Null otherwise, and then `Fragment.Data` is loaded.
+- `override sealed SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`: Sets the parameters, loads once, and only then runs the lifecycle that renders: a parameter set again (a parent that rendered twice) waits for the same load rather than send again or render before it.
+
+**`Levee.Web.Fragments`**: A component rendered to HTML outside an endpoint's own response: what a live page streams as it's made. A component rendered here reads no cascading `HttpContext` and no `NavigationManager`; a form in it posts with htmx, whose header carries the page's antiforgery token.
+
+- `Fragments(System.IServiceProvider! services, Microsoft.Extensions.Logging.ILoggerFactory! logs) -> void`
+- `RenderAsync<TComponent>(object? parameters = null) -> System.Threading.Tasks.Task<string!>!`
+
+**`Levee.Web.HtmxRequestExtensions`**: What htmx says about the request it sent, read from its headers.
+
+- `static HtmxCurrentUrl(this Microsoft.AspNetCore.Http.HttpRequest! request) -> string?`: The URL the browser showed when htmx sent it (`HX-Current-URL`).
+- `static HtmxTarget(this Microsoft.AspNetCore.Http.HttpRequest! request) -> string?`: The id of the element the response is swapped into (`HX-Target`), if it has one.
+- `static HtmxTrigger(this Microsoft.AspNetCore.Http.HttpRequest! request) -> string?`: The id of the element that sent the request (`HX-Trigger`), if it has one.
+- `static HtmxTriggerName(this Microsoft.AspNetCore.Http.HttpRequest! request) -> string?`: The name of the element that sent the request (`HX-Trigger-Name`), if it has one.
+- `static IsHtmx(this Microsoft.AspNetCore.Http.HttpRequest! request) -> bool`: htmx sent it (`HX-Request`).
+- `static IsHtmxBoosted(this Microsoft.AspNetCore.Http.HttpRequest! request) -> bool`: An `hx-boost` navigation: htmx asked, but for a whole page.
+- `static IsHtmxHistoryRestore(this Microsoft.AspNetCore.Http.HttpRequest! request) -> bool`: Back or forward to a page htmx doesn't hold (its history cache is off): a whole page.
+- `static WantsFragment(this Microsoft.AspNetCore.Http.HttpRequest! request) -> bool`: An htmx request that swaps a fragment, not a boosted navigation or a history restore, which want the page.
+
+**`Levee.Web.HtmxResponseExtensions`**: What the response tells htmx: events to fire, where to swap, where to go.
+
+- `static HxLocation(this Microsoft.AspNetCore.Http.HttpResponse! response, string! url) -> Microsoft.AspNetCore.Http.HttpResponse!`: Goes to `url` the way a boosted link does, without a full reload (`HX-Location`).
+- `static HxPushUrl(this Microsoft.AspNetCore.Http.HttpResponse! response, string! url) -> Microsoft.AspNetCore.Http.HttpResponse!`: Puts `url` in the address bar and the history (`HX-Push-Url`).
+- `static HxRedirect(this Microsoft.AspNetCore.Http.HttpResponse! response, string! url) -> Microsoft.AspNetCore.Http.HttpResponse!`: Goes to `url` with a full page load (`HX-Redirect`).
+- `static HxRefresh(this Microsoft.AspNetCore.Http.HttpResponse! response) -> Microsoft.AspNetCore.Http.HttpResponse!`: Reloads the page the request came from (`HX-Refresh`).
+- `static HxReplaceUrl(this Microsoft.AspNetCore.Http.HttpResponse! response, string! url) -> Microsoft.AspNetCore.Http.HttpResponse!`: Replaces the address bar's URL, adding no history (`HX-Replace-Url`).
+- `static HxReswap(this Microsoft.AspNetCore.Http.HttpResponse! response, string! swap) -> Microsoft.AspNetCore.Http.HttpResponse!`: Swaps the response as `swap` (`outerHTML`, `morph`) instead of the request's own (`HX-Reswap`).
+- `static HxRetarget(this Microsoft.AspNetCore.Http.HttpResponse! response, string! selector) -> Microsoft.AspNetCore.Http.HttpResponse!`: Swaps the response into `selector` instead of the request's target (`HX-Retarget`).
+- `static Trigger(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.HxEvent! event) -> Microsoft.AspNetCore.Http.HttpResponse!`: As the other overload, for an event that carries no detail.
+- `static Trigger<TDetail>(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.HxEvent<TDetail>! event, TDetail detail) -> Microsoft.AspNetCore.Http.HttpResponse!`
+
+**`Levee.Web.HxButton`**: A button that sends one thing (its fragment's route says what) and morphs the `HxRegion` it's in with the answer, which is that region's content as it is after it: an archive, a vote, a retry.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The button's other attributes (`class`, `disabled`); never htmx's, which are the button's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`
+- `Confirm { get; set; } -> string?`: A question the browser asks first (`hx-confirm`); sent only when it's answered yes.
+- `HxButton() -> void`
+- `Post { get; set; } -> Levee.Web.FragmentUrl`: The fragment it posts to, marked `[Fragment(..., Method = FragmentMethod.Post)]`: `Post="@ArchiveNote.For(Tenant, note.Id)"`.
+
+**`Levee.Web.HxEvent`**: An event a response fires in the browser (`HX-Trigger`) with no detail: declared once, a static field of the web's or its shared Web project's, raised with `HtmxResponseExtensions.Trigger`, and typed for an element by the `ui/.levee/events.d.ts` the build writes (`addEventListener('notes-cleared', ...)`).
+
+- `HxEvent(string! name) -> void`
+- `Name { get; } -> string!`: The DOM event's name, as an element listens for it.
+
+**`Levee.Web.HxEvent<TDetail>`**: An event a response fires in the browser (`HX-Trigger`), carrying a `TDetail` as its `detail`: declared once, a static field of the web's or its shared Web project's (`public static readonly HxEvent<NoteSaved> Saved = new("note-saved");`), raised typed with `HtmxResponseExtensions.Trigger`, and typed for an element by the `ui/.levee/events.d.ts` the build writes, so `this.on(document, 'note-saved', (e) => e.detail.text)` type-checks. The detail is a record of what TypeScript reads as it is (text, numbers, true or false, lists, records of the same), its members camelCase as they're sent; anything else, the build refuses (LEVEE035).
+
+- `HxEvent(string! name) -> void`
+- `Name { get; } -> string!`: The DOM event's name, as an element listens for it.
+
+**`Levee.Web.HxFeed`**: An element that HTML made as its live page's stream goes (a reply as it's written, `LiveEvent.Html`) is added to the end of (`beforeend`), each event's as it comes. Its content is what the page has so far.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`, `role="log"`); never htmx's, which are the feed's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`
+- `Html { get; set; } -> Levee.Web.SseEvent`: The live page's event whose HTML it adds: `Html="@ReplyEvents.Written"`.
+- `HxFeed() -> void`
+
+**`Levee.Web.HxForm`**: A form that posts to a fragment and is answered in its own place: the answer replaces it (`outerHTML`), a refusal (422, the form again, each error by its field, `aria-invalid="true"`) as a success is, and focus goes to the first field the new form marks invalid.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The form's other attributes (`class`, `id`); never htmx's, which are the form's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`
+- `HxForm() -> void`
+- `On { get; set; } -> string?`: The event that sends it, when it isn't its submit: one an element inside fires (`htmx.trigger(form, 'sorted')` on a drop).
+- `Post { get; set; } -> Levee.Web.FragmentUrl`: The fragment it posts to, marked `[Fragment(..., Method = FragmentMethod.Post)]`: `Post="@SaveNote.For(Tenant)"`.
+
+**`Levee.Web.HxLive`**: A live page's one stream: the element whose `sse-connect` opens `HxLive.Stream`, the endpoint answering `LeveeClient.Live(...)`, which every `HxRegion` and `HxFeed` inside it follows. Its URL carries what each pushed region's first paint loaded, so the stream sends it again as it opens only if it changed since.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`); never htmx's, which are the stream's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`
+- `HxLive() -> void`
+- `Stream { get; set; } -> string!`: The stream's path, the page's own route's values in it: `Stream="@($"/{Tenant}/notes/live")"`.
+
+**`Levee.Web.HxRegion`**: An element that shows a fragment, fetched into itself on load, and kept up to date by its live page's stream: the HTML the stream pushes for `HxRegion.Push`, or fetched again on the signal `HxRegion.Live` names. It morphs what comes into its children (`morph:innerHTML`), so it stays the element that fetches and follows; what the client owns inside survives the morph. Its content (`HxRegion.ChildContent`) is the first paint: a placeholder until the fragment arrives or, on a live region, what the page already has, which the stream sends again as it opens only when it changed since. A pushed region with no content is filled by its stream as it opens, rather than fetched.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`); never htmx's, which are the region's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: What it shows first.
+- `Get { get; set; } -> Levee.Web.FragmentUrl`: The fragment it shows: `Get="@NoteList.For(Tenant)"`.
+- `HxRegion() -> void`
+- `Live { get; set; } -> Levee.Web.SseEvent?`: The live page's event it fetches itself again on (`LiveEvent.Changed(NoteEvents.Changed)`), where the stream can't render its fragment as it is; the stream is its `HxLive`'s.
+- `Push { get; set; } -> Levee.Web.SseEvent?`: The live page's event whose HTML it morphs in, the fragment rendered by the stream as it changes (`LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))`); the stream is its `HxLive`'s.
+
+**`Levee.Web.LeveeAntiforgery`**: Every request that isn't a GET carries the page's antiforgery token: htmx sends it as a header (the runtime reads it from `<ViteAssets>`'s meta), a plain form as Blazor's `<AntiforgeryToken />` field.
+
+- `static RotateAntiforgery(this Microsoft.AspNetCore.Http.HttpContext! http, System.Security.Claims.ClaimsPrincipal! signedIn) -> Microsoft.AspNetCore.Http.HttpContext!`: After a sign-in (or out) mid-page, the token the page holds names the caller before it: this makes the signed-in caller's and hands it to the page (a `levee:antiforgery` event the runtime reads), so the next request isn't refused.
+
+**`Levee.Web.LeveeDevelopmentSignIn`**: Development's sign-in for a web, before the app's identity provider is wired: `/_levee/sign-in` asks who you are, by the fields the app names (no password), and signs you in with a cookie holding the token a Host's Development authentication reads, the one `ForwardCredentials` forwards, as it does the access token the app's own sign-in saves. What the fields are is the app's: each is a claim the Host's own mapping reads, as it reads its identity provider's. The web refuses to start outside Development with it registered.
+
+- `static AddLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, params Levee.Web.DevelopmentSignInField![]! fields) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page `LeveeDevelopmentSignIn.Path` asking for `fields`, in their order, each a claim of its name on the caller the Host makes. Named for the web (`.Levee.DevelopmentSignIn.Acme.Admin`), so the app's webs on localhost each keep their own. Map its endpoints with `LeveeDevelopmentSignIn.MapLeveeDevelopmentSignIn`.
+- `static MapLeveeDevelopmentSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `GET /_levee/sign-in`, the form; `POST /_levee/sign-in` signs in as what it was given (a field left empty is left out, none at all is the form again, 422) and goes back to `returnUrl` (a path of this web's, else its root); `POST /_levee/sign-out` signs out.
+- `const Path = "/_levee/sign-in" -> string!`: Where it asks who you are, and where a page that needs a caller sends you.
+- `const Scheme = "LeveeDevelopmentSignIn" -> string!`: The cookie scheme's name, the default one in Development unless the app names another.
+
+**`Levee.Web.LeveeEvents`**: The events Levee's own runtime and layout elements listen for.
+
+- `static readonly Toast -> Levee.Web.HxEvent<Levee.Web.ToastDetail!>!`: A toast, shown by the layout's `<levee-toasts>`: `Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))`.
+
+**`Levee.Web.LeveeLive`**: A page that follows a subscription, as the page's caller, over one stream of server-sent events.
+
+- `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, System.Func<TItem, Levee.Web.LiveEvent>! each) -> Microsoft.AspNetCore.Http.IResult!`
+- `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, System.Func<TItem, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.Web.LiveEvent>>! each) -> Microsoft.AspNetCore.Http.IResult!`
+- `static Live<TItem>(this Levee.Client.LeveeClient! client, Levee.ISubscription<TItem>! subscription, params Levee.Web.LiveEvent[]! onChange) -> Microsoft.AspNetCore.Http.IResult!`
+
+**`Levee.Web.LeveeResults`**: What a web's endpoint answers: a component as a fragment for htmx to swap, the form again when its input was refused, or an operation's failure as the browser should see it.
+
+- `static Answer<T>(Levee.Result<T> result, System.Func<T, Microsoft.AspNetCore.Http.IResult!>! ok, System.Func<Levee.Error!, Microsoft.AspNetCore.Http.IResult!>? invalid = null) -> Microsoft.AspNetCore.Http.IResult!`
+- `static Failure(Levee.Error! error) -> Microsoft.AspNetCore.Http.IResult!`: An operation's failure, at its kind's status. To htmx it's the problem, which the layout's `<levee-failure>` shows (signed out, the page reloads so the sign-in takes over); to a whole page it's the status alone, so the app's status pages (`UseStatusCodePagesWithReExecute`) render it.
+- `static Fragment<TComponent>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
+- `static Invalid<TForm>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
+
+**`Levee.Web.LeveeTheme`**: A brand, as the roles every page's markup is styled by: set here, emitted by the server as CSS variables (`<ThemeVariables>`, `--theme-color-primary`), which Levee's theme.css maps onto Tailwind's (`bg-primary`). One stylesheet serves every brand; a brand is this object. Every role is required, so a brand that leaves one out doesn't compile. A role of the app's own goes in `LeveeTheme.Colors`, mapped in its main.css's `@theme` as theme.css maps these. A record, so a web's brand that differs in a role derives it: `Brand.Theme with { Primary = "#0f766e" }`.
+
+- `Accent { get; init; } -> Levee.Web.ThemeColor!`
+- `AccentForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `Background { get; init; } -> Levee.Web.ThemeColor!`
+- `Border { get; init; } -> Levee.Web.ThemeColor!`
+- `Card { get; init; } -> Levee.Web.ThemeColor!`
+- `CardForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `Colors { get; init; } -> System.Collections.Generic.IReadOnlyDictionary<string!, Levee.Web.ThemeColor!>!`: The app's own color roles, by name (`chart-1`): `--theme-color-chart-1`.
+- `Css { get; } -> string!`: The theme as CSS: its roles on `:root`, and what changes in dark mode.
+- `Destructive { get; init; } -> Levee.Web.ThemeColor!`
+- `DestructiveForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `FontHeading { get; init; } -> string?`: Headings' font; the sans font's when it's the same.
+- `FontSans { get; init; } -> string!`
+- `Foreground { get; init; } -> Levee.Web.ThemeColor!`
+- `Input { get; init; } -> Levee.Web.ThemeColor!`
+- `LeveeTheme() -> void`
+- `Muted { get; init; } -> Levee.Web.ThemeColor!`
+- `MutedForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `Primary { get; init; } -> Levee.Web.ThemeColor!`
+- `PrimaryForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `RadiusCard { get; init; } -> string!`: A card's corners, a dialog's.
+- `RadiusControl { get; init; } -> string!`: A control's corners: a button, an input.
+- `Ring { get; init; } -> Levee.Web.ThemeColor!`
+- `Secondary { get; init; } -> Levee.Web.ThemeColor!`
+- `SecondaryForeground { get; init; } -> Levee.Web.ThemeColor!`
+- `ShadowCard { get; init; } -> string!`
+
+**`Levee.Web.LeveeWebApplicationExtensions`**
+
+- `static MapLeveeWeb<TApp>(this Microsoft.AspNetCore.Builder.WebApplication! app) -> Microsoft.AspNetCore.Builder.RazorComponentsEndpointConventionBuilder!`
+
+**`Levee.Web.LeveeWebOptions`**: A web's settings. Each has the conventional default: a web sets none of them unless it moves away from it.
+
+- `LeveeWebOptions() -> void`
+- `LiveCoalesce { get; set; } -> System.TimeSpan`: How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all.
+- `LiveKeepAlive { get; set; } -> System.TimeSpan`: How often an idle live page's stream sends something, so a proxy doesn't close it.
+- `LiveRecheck { get; set; } -> System.TimeSpan`: How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is.
+- `LiveRetry { get; set; } -> System.TimeSpan`: How long a browser waits to open a live page's stream again after it ended for a reason that may pass.
+- `Prefetch { get; set; } -> Levee.Web.Prefetch`: How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts.
+- `RunVite { get; set; } -> bool`: Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `LeveeWebOptions.VitePort`.
+- `Ui { get; set; } -> string!`: The web's Vite project, relative to its content root.
+- `ViewTransitions { get; set; } -> bool`: Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once.
+- `VitePort { get; set; } -> int`: The port Vite's dev server listens on, which the host proxies; 0 picks a free one as the host starts.
+- `ViteStartTimeout { get; set; } -> System.TimeSpan`: How long the host waits for Vite to listen, a first install included, before it refuses to start.
+
+**`Levee.Web.LeveeWebServiceCollectionExtensions`**
+
+- `static AddLeveeWeb(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Web.LeveeWebOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: A web: Razor components rendered on the server, statically; antiforgery on every request that isn't a GET, sent by htmx as a header; fragments; and Vite, run by the host in Development and checked at start everywhere else. The platform is reached through `AddLeveeClient`, as the page's caller.
+
+**`Levee.Web.LiveEvent`**: What a live page's stream sends as something changes: a fragment rendered as the page's caller and pushed, which the region following it swaps in (`LiveEvent.Push`); a signal, on which a region fetches itself again (`LiveEvent.Changed`); or HTML made as it streams, which a feed adds to its end (`LiveEvent.Html`).
+
+- `static Changed(Levee.Web.SseEvent event, string? key = null) -> Levee.Web.LiveEvent`: Something changed: a region following `event` (`Live="@NoteEvents.Changed"`) fetches itself again. For a region whose fragment the stream can't render as it is (below).
+- `Data { get; } -> string?`: What a signal or HTML carries; null for a push, whose HTML is rendered as it's sent.
+- `Event { get; } -> Levee.Web.SseEvent`: The stream's event it's sent as.
+- `Fragment { get; } -> Levee.Web.FragmentUrl`: The fragment a push renders; unset for the others.
+- `static Html(Levee.Web.SseEvent event, string! html) -> Levee.Web.LiveEvent`: HTML made as the stream goes (a reply as it's written), added to the end of the `HxFeed` following `event`.
+- `LiveEvent() -> void`
+- `static Push(Levee.Web.SseEvent event, Levee.Web.FragmentUrl fragment) -> Levee.Web.LiveEvent`: `fragment`, a fragment a region fetches (`NoteList.For(tenant)`), rendered on the server as the page's caller each time something changes and sent as `event`'s HTML, which the region following it (`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`) morphs in: no fetch of its own.
+
+**`Levee.Web.Prefetch`**: How early a page's links are fetched before they're followed, as Speculation Rules' eagerness says it.
+
+- `Conservative = 1 -> Levee.Web.Prefetch`: As the link is pressed (a pointer down or a touch).
+- `Eager = 3 -> Levee.Web.Prefetch`: As soon as the browser judges the link likely to be followed, before any pointer reaches it.
+- `Moderate = 2 -> Levee.Web.Prefetch`: As the pointer rests on the link, or it's pressed.
+- `None = 0 -> Levee.Web.Prefetch`: Never: a link is fetched as it's followed.
+
+**`Levee.Web.SseEvent`**: An event of a live page's stream, by its name: what the stream sends (`LiveEvent.Push(NoteEvents.Changed, ...)`) and what an `HxRegion` follows (`Push="@NoteEvents.Changed"`, or `Live="@NoteEvents.Changed"`). Declare each once, so the page and the stream name the same one.
+
+- `Name { get; } -> string!`
+- `SseEvent() -> void`
+- `SseEvent(string! name) -> void`
+
+**`Levee.Web.ThemeColor`**: A color role: its value, and its value in dark mode when it changes there.
+
+- `Dark { get; init; } -> string?`
+- `Light { get; init; } -> string!`
+- `ThemeColor(string! Light, string? Dark = null) -> void`
+- `static implicit operator Levee.Web.ThemeColor!(string! light) -> Levee.Web.ThemeColor!`
+
+**`Levee.Web.ThemeVariables`**: The brand's roles as CSS variables, in the layout's `<head>` before `ViteAssets`, so the first paint already has every role.
+
+- `Attach(Microsoft.AspNetCore.Components.RenderHandle renderHandle) -> void`
+- `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
+- `Theme { get; set; } -> Levee.Web.LeveeTheme!`
+- `ThemeVariables() -> void`
+
+**`Levee.Web.ToastDetail`**: What a toast says: its `Message`, and its `Kind` as the toast's `data-kind` (info, success, error).
+
+- `Kind { get; init; } -> string!`
+- `Message { get; init; } -> string!`
+- `ToastDetail(string! Message, string! Kind = "info") -> void`
+
+**`Levee.Web.ViteAssets`**: The web's scripts and styles, in the layout's `<head>`: Vite's dev server in Development, the build's hashed files from its manifest everywhere else. Stylesheets are linked, never injected by a script, so the first paint is styled; an element's module isn't preloaded, since a page loads it only when it shows the tag. It also carries the page's antiforgery token, which htmx sends on every request that isn't a GET, and the browser's speculation rules, which fetch the page a link goes to before it's followed (`LeveeWebOptions.Prefetch`).
+
+- `Attach(Microsoft.AspNetCore.Components.RenderHandle renderHandle) -> void`
+- `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
+- `ViteAssets() -> void`
+
+**`~override Levee.Web.LiveEvent`**
+
+- `ToString() -> string`
+
+**`~override Levee.Web.SseEvent`**

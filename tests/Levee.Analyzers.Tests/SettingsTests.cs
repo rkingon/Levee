@@ -129,6 +129,53 @@ public sealed class SettingsTests
     }
 
     [Fact]
+    public async Task A_sets_adapters_settings_are_bound_only_where_the_deployment_offers_it()
+    {
+        var application = await Compile("Application", """
+            namespace App;
+            [Port(Many = true, OfferedBy = "Offered:Texting")]
+            public interface ITexting { }
+            """, "Market");
+
+        var output = await Compile("Adapter", """
+            namespace App.Adapters;
+            [Adapter("acme")] internal sealed class AcmeTexting(AcmeSettings settings) : App.ITexting { }
+            [Adapter("sandbox")] internal sealed class SandboxTexting : App.ITexting { }
+            [Settings("Acme", Adapter = typeof(AcmeTexting))] internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+            """, "Market", application.Reference());
+
+        Assert.Empty(output.Errors);
+        Assert.Contains(", chosen: global::Levee.PortSelection.Offers(configuration, \"Offered:Texting\", \"acme\"))",
+            output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_adapter_of_two_sets_is_registered_for_each_only_where_that_set_offers_it()
+    {
+        var application = await Compile("Application", """
+            namespace App;
+            [Port(Many = true, OfferedBy = "Offered:Texting")]
+            public interface ITexting { }
+            [Port(Many = true, OfferedBy = "Offered:Mail")]
+            public interface IMail { }
+            """, "Market");
+
+        var output = await Compile("Adapter", """
+            namespace App.Adapters;
+            [Adapter("acme")] internal sealed class Acme : App.ITexting, App.IMail { }
+            """, "Market", application.Reference());
+
+        Assert.Empty(output.Errors);
+        var generated = output.Generated("Levee.Assembly.g.cs");
+        foreach (var (port, setting) in new[] { ("ITexting", "Offered:Texting"), ("IMail", "Offered:Mail") })
+        {
+            var gate = $"if (global::Levee.PortSelection.Offers(configuration, \"{setting}\", \"acme\")) ";
+            Assert.Contains($"{gate}global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<global::App.{port}>(", generated, StringComparison.Ordinal);
+            Assert.Contains($"{gate}global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddKeyedScoped<global::App.{port}>(", generated, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task A_settings_Adapter_that_isnt_one_of_its_projects_is_refused()
     {
         var output = await Compile("Adapter", """

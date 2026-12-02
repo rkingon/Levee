@@ -133,6 +133,16 @@ internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) :
 }
 // end-snippet
 
+internal sealed class RerunDigestHandler(IJobs jobs) : IOperationHandler<RerunDigest, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RerunDigest operation, OperationContext context, CancellationToken ct)
+    {
+        // The same process the nightly run starts: a day already sent stops at its guard.
+        await jobs.StartAsync(new DigestDue(operation.Tenant, operation.Day), new JobOptions(MaxAttempts: 5, Unique: true), ct);
+        return Unit.Value;
+    }
+}
+
 [Port]
 public interface IDigests
 {

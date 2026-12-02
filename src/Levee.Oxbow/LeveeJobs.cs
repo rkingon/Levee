@@ -93,7 +93,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     /// <see cref="IJobs"/>: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them.
     /// With <paramref name="sealSecrets"/>, an operation with <see cref="SecretAttribute"/> inputs may be enqueued too, its
     /// whole input encrypted at rest by Oxbow's args encryption (<c>AddArgsEncryption</c>, Oxbow.DataProtection), which the app
-    /// registers with a key ring every node shares. Without it, such an operation is refused.
+    /// registers with a key ring every node shares and a <c>UniqueKeySecret</c> (a unique job's key is a keyed hash of its
+    /// sealed input; every process is sealed then, so a process started <c>Unique</c> is keyed by it), both checked as the Host starts.
+    /// Without it, such an operation is refused.
     /// </summary>
     public static IOxbowBuilder AddLeveeJobs(this IOxbowBuilder oxbow, bool sealSecrets = false)
     {
@@ -119,6 +121,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         {
             oxbow.AddWorker<SealedOperationJob, SealedOperationJobWorker>();
             oxbow.AddWorker<SealedProcessJob, SealedProcessJobWorker>();
+            StartChecks.Add(oxbow.Services, SealedAtStart.Instance);
         }
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
         oxbow.Services.AddScoped<IJobs, OxbowJobs>();
@@ -361,7 +364,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value,
-                new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
+                new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 

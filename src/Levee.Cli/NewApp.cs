@@ -233,13 +233,13 @@ internal static partial class NewApp
                 fails the build (LEVEE rules) or fails at the database; fix the code, never the rule.
 
                 **Before designing anything, run `dotnet levee brief`.** It prints each need an app meets (an edit two people
-                make, work after a commit, a nightly run, a live screen, ...) with the shape Levee has for it and its doc,
-                then every rule's fix. It's read from the pinned tool, so it's the brief of the Levee this app is on. Levee
-                {{version}}'s docs, as one markdown file: {{Brief.Site}}llms-full.txt.
+                make, work after a commit, a nightly run, a live screen, ...) with the shape Levee has for it, how every app
+                holds together, and every rule's fix. Before writing a need, read the section its entry names with
+                `dotnet levee docs <page>#<heading>`. Both are read from the pinned tool, so they're Levee {{version}}'s.
 
                 {{Brief.Unlisted}}
 
-                {{Brief.Idiomatic(Brief.Source, $"{Brief.Site}reference/api/")}}
+                {{Brief.Idiomatic(Brief.Source, "`dotnet levee docs api`")}}
 
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
@@ -338,6 +338,7 @@ internal static partial class NewApp
                 using Microsoft.AspNetCore.Mvc.Testing;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.DependencyInjection;
+                using Microsoft.Extensions.Logging;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
 
@@ -375,6 +376,9 @@ internal static partial class NewApp
                             {
                                 host.UseSetting(key, value);
                             }
+                            // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's
+                            // logs, written here to the output of the test whose call logged it.
+                            host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
                         });
                         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
                         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.

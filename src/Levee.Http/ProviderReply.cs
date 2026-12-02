@@ -70,4 +70,13 @@ public sealed class ProviderReply
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>, which repeating can't help.
     /// </summary>
     public Error Unexpected(string? why = null) => _call.Unexpected(Status, why);
+
+    /// <summary>
+    /// The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it
+    /// disabled, as its documentation says): <see cref="LeveeErrors.ProviderCredentialRefused"/>, never transient, the
+    /// call's span and its billed send's record saying so. Where the request's credential is had by an exchange
+    /// (<see cref="ProviderRequest.WithCredential(ProviderCredentialExchange)"/>), it's had again and the request sent once
+    /// more, which this read then reads.
+    /// </summary>
+    public Error CredentialRefused(string? why = null) => _call.CredentialRefused(Status, why);
 }

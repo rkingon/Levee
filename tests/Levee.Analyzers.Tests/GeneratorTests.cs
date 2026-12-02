@@ -73,6 +73,69 @@ public sealed class GeneratorTests
         Assert.DoesNotContain(host.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Composition.g.cs", StringComparison.Ordinal));
     }
 
+    private const string ToolSeenByItsTests = """
+        using Microsoft.Extensions.DependencyInjection;
+        using Levee.Generated;
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("App.Tests")]
+        namespace App.Tool;
+        internal static class OwnerWork
+        {
+            public static IServiceCollection Compose(IServiceCollection services) => services.AddLeveeOperations();
+            public static int Operations => LeveeComposition.Catalog.All.Count;
+        }
+        internal static class Program
+        {
+            private static void Main() { }
+        }
+        """;
+
+    [Fact]
+    public async Task A_tool_whose_tests_see_its_internals_keeps_its_own_composition_out_of_theirs_beside_a_composition_project()
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, Di, contracts.Reference());
+        var composition = await Probe.CompileAsync("Composition", "public static class Wiring;", "App.Composition", Levee, Di, Configuration,
+            contracts.Reference(), application.Reference());
+        var tool = await Probe.CompileAsync(new Probe.Settings("Tool", Exe: true), ToolSeenByItsTests, "App.Tool", Levee, Di, Configuration, contracts.Reference(), application.Reference());
+        var tests = await Probe.CompileAsync(new Probe.Settings("Test", WarningsAsErrors: true), """
+            using Levee.Generated;
+            namespace App.Tests;
+            public static class Calls
+            {
+                public static int Operations => LeveeComposition.Catalog.All.Count;
+                public static int ToolsOperations => App.Tool.OwnerWork.Operations;
+            }
+            """, "App.Tests", Levee, Di, Configuration, contracts.Reference(), application.Reference(), composition.Reference(), tool.Reference());
+
+        Assert.Empty(tool.Errors);
+        Assert.Empty(tests.Errors);
+        Assert.Contains("namespace Levee.Generated.Own_App_Tool", tool.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
+        Assert.Equal("App.Composition", tests.Compilation.GetTypeByMetadataName("Levee.Generated.LeveeComposition")?.ContainingAssembly.Name);
+    }
+
+    [Fact]
+    public async Task A_host_whose_tests_see_its_internals_keeps_its_own_composition_out_of_the_tests_own()
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, Di, contracts.Reference());
+        var host = await Probe.CompileAsync("Host", ToolSeenByItsTests.Replace("App.Tool", "App.Host", StringComparison.Ordinal), "App.Host", Levee, Di, Configuration,
+            contracts.Reference(), application.Reference());
+        var tests = await Probe.CompileAsync(new Probe.Settings("Test", WarningsAsErrors: true), """
+            using Levee.Generated;
+            namespace App.Tests;
+            public static class Calls
+            {
+                public static int Operations => LeveeComposition.Catalog.All.Count;
+                public static int HostsOperations => App.Host.OwnerWork.Operations;
+            }
+            """, "App.Tests", Levee, Di, Configuration, contracts.Reference(), application.Reference(), host.Reference());
+
+        Assert.Empty(host.Errors);
+        Assert.Empty(tests.Errors);
+        Assert.Contains("namespace Levee.Generated.Own_App_Host", host.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("namespace Levee.Generated\n", tests.Generated("Levee.Composition.g.cs").ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Internal_operations_and_the_apps_metadata_are_cataloged()
     {

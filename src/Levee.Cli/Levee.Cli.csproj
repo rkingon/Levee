@@ -22,12 +22,17 @@
     <ProjectReference Include="../Levee.Analyzers/Levee.Analyzers.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.Common" />
     <EmbeddedResource Include="../../docs/rules.md" LogicalName="Levee.Cli.rules.md" />
+    <!-- docs prints the pages an app reads, as docs/sidebar.json lists them, from the tool's own version. -->
+    <EmbeddedResource Include="../../docs/sidebar.json" LogicalName="Levee.Cli.sidebar.json" />
+    <EmbeddedResource Include="../../docs/*.md" Exclude="../../docs/rules.md;../../docs/README.md;../../docs/contributing.md;../../docs/roadmap.md;../../docs/principles.md" LogicalName="Levee.Cli.docs/%(Filename).md" />
+    <EmbeddedResource Include="../../docs/reference/*.md" LogicalName="Levee.Cli.docs/reference/%(Filename).md" />
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
     <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
+    <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
     <!-- A need whose shape is a workflow is briefed on the command that runs it, as a type's is on the type. -->
     <Compile Include="../Levee/Brief.cs" Link="BriefAttribute.cs" />
     <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->

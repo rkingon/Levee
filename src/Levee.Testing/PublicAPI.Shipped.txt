@@ -3,6 +3,7 @@ Levee.Testing.AdapterOperation
 Levee.Testing.BilledSendRecorder
 Levee.Testing.BilledSendRecorder.Sends.get -> System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!
 Levee.Testing.BilledSendRecorderServiceCollectionExtensions
+Levee.Testing.LeveeDevelopmentToken
 Levee.Testing.LeveePostgres
 Levee.Testing.LeveePostgres.App.get -> string!
 Levee.Testing.LeveePostgres.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -38,12 +39,17 @@ Levee.Testing.LeveePostgresOptions.Schema.get -> string!
 Levee.Testing.LeveePostgresOptions.Schema.init -> void
 Levee.Testing.LeveePostgresOptions.Sql.get -> string?
 Levee.Testing.LeveePostgresOptions.Sql.init -> void
+Levee.Testing.TestOutputLogs
+Levee.Testing.TestOutputLogs.CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!
+Levee.Testing.TestOutputLogs.Dispose() -> void
+Levee.Testing.TestOutputLogs.TestOutputLogs(System.Action<string!>! write) -> void
 const Levee.Testing.AdapterOperation.Name = "adapter.test" -> string!
 override Levee.Testing.LeveePostgresOptions.Equals(object? obj) -> bool
 override Levee.Testing.LeveePostgresOptions.GetHashCode() -> int
 override Levee.Testing.LeveePostgresOptions.ToString() -> string!
 static Levee.Testing.AdapterOperation.Enter(Levee.Effects effects = Levee.Effects.Write | Levee.Effects.External) -> System.IDisposable!
 static Levee.Testing.BilledSendRecorderServiceCollectionExtensions.AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!
+static Levee.Testing.LeveeDevelopmentToken.For(params (string! Claim, string! Value)[]! claims) -> string!
 static Levee.Testing.LeveePostgres.StartAsync(Levee.Testing.LeveePostgresOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Testing.LeveePostgres!>!
 static Levee.Testing.LeveePostgresOptions.operator !=(Levee.Testing.LeveePostgresOptions? left, Levee.Testing.LeveePostgresOptions? right) -> bool
 static Levee.Testing.LeveePostgresOptions.operator ==(Levee.Testing.LeveePostgresOptions? left, Levee.Testing.LeveePostgresOptions? right) -> bool

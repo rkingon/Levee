@@ -226,6 +226,46 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Theory]
+    [InlineData(StepWork.SecretsThenReversed)]
+    [InlineData(StepWork.SecretSkipped)]
+    public async Task Writes_that_differ_only_in_a_secret_are_two_writes_keyed_by_the_runs_keyed_hash(StepWork work)
+    {
+        using var host = Build(seal: true);
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+
+        // Both sent, then the run died; the rerun sends them the other way round, or the first run sent one and the rerun the other.
+        var run = await StepHosts.RunAsync(host, ada, work);
+
+        Assert.Equal((1, 1), (run.HandledOf("1111"), run.HandledOf("2222")));
+        Assert.All(run.AnswersByText, a => Assert.Single(a.Value.Distinct()));
+        Assert.NotEqual(run.AnswersByText["1111"].First(), run.AnswersByText["2222"].First());
+        // No key holds an unkeyed digest of the write, which trying each pin would find.
+        var scope = new WorkScope(tenant, false);
+        foreach (var pin in (string[])["1111", "2222"])
+        {
+            Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_idempotency where input_hash = $1",
+                Dispatcher.StepHash(scope, new NoteSecret(tenant, "same", pin), typeof(NoteSecret))));
+        }
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task An_unsealed_process_cant_send_a_write_carrying_a_secret_from_a_step()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = StepHosts.NewTenant();
+
+        var run = await StepHosts.RunAsync(host, ada, StepWork.SecretUnsealed);
+
+        // Refused before its handler runs: its key would hold the secret's digest.
+        Assert.Equal(0, run.Handled);
+        Assert.Equal([ErrorKind.Internal], run.Refused);
+        await host.StopAsync(Ct);
+    }
+
+    [Theory]
     [InlineData(StepWork.IssueSecretUnsealed)]
     [InlineData(StepWork.IssueSecretUnsealedWithItsOwnKey)]
     public async Task An_unsealed_process_cant_send_a_write_answering_a_secret_from_a_step(StepWork work)
@@ -503,7 +543,7 @@ internal static class StepHosts
             {
                 o.TablePrefix = prefix;
             }
-        }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption();
+        }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         if (holdAfterRun)
         {
             oxbow.AddWorkMiddleware<HoldAfterRun>();
@@ -603,6 +643,25 @@ public enum StepWork
     IssueSecretUnsealedWithItsOwnKey,
     StepFailsAfterCommit,
     AmountRewritten,
+    SecretsThenReversed,
+    SecretSkipped,
+    SecretUnsealed,
+}
+
+/// <summary>A write carrying a secret in its input: two that differ only in it are two writes.</summary>
+[Operation("probe.note_secret", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record NoteSecret(string Tenant, string Text, [property: Secret] string Pin) : IOperation<Guid>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class NoteSecretHandler : IOperationHandler<NoteSecret, Guid>
+{
+    public Task<Result<Guid>> HandleAsync(NoteSecret operation, OperationContext context, CancellationToken ct)
+    {
+        StepRun.For(operation.Tenant).Handle(operation.Pin);
+        return Task.FromResult<Result<Guid>>(context.NewId());
+    }
 }
 
 /// <summary>A write of an amount, which a handler run again would charge again.</summary>
@@ -846,6 +905,31 @@ internal sealed class StepWorkProcess(Dispatcher dispatcher) : IProcess<StepWork
                     var charged = await context.SendAsync(new ChargeAmount(input.Tenant, first ? 1.0m : 1.00m), token);
                     return first ? throw Died() : charged;
                 }, ct);
+                break;
+            case StepWork.SecretsThenReversed or StepWork.SecretSkipped or StepWork.SecretUnsealed:
+                var noted = await context.StepAsync("note each pin", async token =>
+                {
+                    string[] pins = input.Work switch
+                    {
+                        StepWork.SecretsThenReversed => first ? ["1111", "2222"] : ["2222", "1111"],
+                        StepWork.SecretSkipped => first ? ["1111"] : ["2222"],
+                        _ => ["1111"],
+                    };
+                    foreach (var pin in pins)
+                    {
+                        var sent = await context.SendAsync(new NoteSecret(input.Tenant, "same", pin), token);
+                        if (!sent.IsSuccess)
+                        {
+                            return sent.Error;
+                        }
+                        run.Answer(pin, sent.Value.ToString());
+                    }
+                    return first && input.Work != StepWork.SecretUnsealed ? throw Died() : Result<Unit>.Success(Unit.Value);
+                }, ct);
+                if (!noted.IsSuccess)
+                {
+                    run.Refuse(noted.Error.Kind);
+                }
                 break;
             case StepWork.StepFailsAfterCommit:
                 // The step's failure is left unrecorded, and the process returns: completed, once Oxbow writes it so.

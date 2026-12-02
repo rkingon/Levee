@@ -87,6 +87,33 @@ public sealed class EventCatalogTests
     }
 
     [Fact]
+    public void An_internal_read_is_no_event_unless_marked_and_leaving_it_out_strands_no_report()
+    {
+        const string Was = """
+            using Levee;
+            namespace App;
+            [Operation("keys.check", "anyone", Platform = true, Internal = true)]
+            public sealed record CheckKey(string Key) : IOperation<int>;
+            """;
+        var now = Generated.Published(Was);
+
+        Assert.Null(Assert.Single(now.Operations).EventName);
+        Assert.Equal("keys.check", Assert.Single(Generated.Published(Was.Replace("[Operation(", "[ProductEvent]\n[Operation(", StringComparison.Ordinal)).Operations).EventName);
+        var published = Generated.Published(Was) with { Operations = [now.Operations[0] with { Event = null }] };
+        var change = Assert.Single(CatalogDiff.Between(published, now));
+        Assert.False(change.Breaking);
+        Assert.Contains("it's an internal read, which the platform sends itself", change.Message, StringComparison.Ordinal);
+
+        // One that was marked an event, by its own name or another, is held as any event's removal.
+        foreach (var marked in new[] { "[ProductEvent]", "[ProductEvent(\"Key Checked\")]" })
+        {
+            var was = Generated.Published(Was.Replace("[Operation(", $"{marked}\n[Operation(", StringComparison.Ordinal));
+            Assert.NotNull(Assert.Single(was.Operations).Event);
+            Assert.True(Assert.Single(CatalogDiff.Between(was, now)).Breaking);
+        }
+    }
+
+    [Fact]
     public void A_declared_event_renamed_or_removed_strands_the_reports_keyed_by_it_and_one_added_strands_no_one()
     {
         var renamed = Assert.Single(Changes(Contracts(Converted), Contracts(Converted.Replace("Trial Converted", "Trial Upgraded", StringComparison.Ordinal))));

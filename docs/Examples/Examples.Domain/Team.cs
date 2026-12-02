@@ -1,9 +1,7 @@
+using Examples.Kernel;
 using Levee;
 
 namespace Examples.Domain;
-
-/// <summary>A team's own id: notes are keyed by a Guid too, so a team's id is a type of its own, and each names one root.</summary>
-public readonly record struct TeamId(Guid Value);
 
 // begin-snippet: team-root
 /// <summary>

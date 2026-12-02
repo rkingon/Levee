@@ -940,14 +940,15 @@ What an action's read (`SendAsync(request, read, ct)`) is handed came after Leve
 rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next time. A read that answers
 `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
 and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
-overload with one.
+overload with one. A key or a client the vendor refuses is `reply.CredentialRefused(why)` (`provider.credential_refused`),
+told apart from an answer the platform didn't expect, `reply.Unexpected(why)`.
 
 ```csharp
 // Wrong: Acme refused the key; a retry is refused again, and billed again
 HttpStatusCode.Forbidden => Error.Unavailable("acme.refused", "Acme refused our key."),
 
 // Right: never transient, by what it is
-HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+HttpStatusCode.Forbidden => reply.CredentialRefused("Acme refused our key"),
 HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that area."),
 HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
 ```
@@ -956,7 +957,10 @@ A vendor's SDK that builds its own transport isn't seen, so it isn't refused, an
 handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
 its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that
 gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
-nowhere but the adapter's mapping.
+nowhere but the adapter's mapping. Nor a key interpolated into a path by hand (`$"{apiKey}/info.json"`): a key is a
+string like a part number, by its type, and a rule that judged by names would refuse `keyword` and miss `k`. Send a key
+the vendor reads in its path as `ProviderCredential.Path`, into the segment the path names `{credential}`
+([Vendor calls](providers.md#which-connection-it-was-made-with)).
 
 ## LEVEE025: A web renders on the server, statically
 
@@ -2016,8 +2020,9 @@ public static IServiceCollection AddAcme(this IServiceCollection services, IConf
 
 Every operation is a product event already: its call, committed with the audit or observed, under its catalog name.
 `[ProductEvent("Invoice Issued")]` on the operation renames it, `[ProductEvent(Ignore = true)]` leaves it out (a
-poll, a history read). A fact the operation doesn't say (a first invoice sent, a trial converted) is an event of the
-app's own, and it's a type: a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
+poll, a history read). A fact the operation doesn't say (a trial converted, a quota crossed) is an event of the
+app's own, and it's a type (a first, a subject's first invoice sent, is no fact of its own: the warehouse reads it as the
+earliest event of that kind): a `[ProductEvent]` record in Contracts, tracked from the handler with `context.Track`. Its
 type is what the catalog names and `dotnet levee diff` holds across a deploy (a report downstream is keyed by its name
 and reads its members), what the audit redacts by (`[Secret]`, `[Personal]`), and what a drain selects by. A name and a
 bag of properties would compile with a typo, change shape unseen, and leak what nothing marks.
@@ -2157,6 +2162,10 @@ of those alone, kept from 1 second to a day (86400):
 - **Not a subscription:** a stream holds no one result, and its items already follow what changes.
 - **Not a platform read:** it reads every scope's rows, so any write anywhere would drop it, each write contending to say
   so. Make it a read of one scope's (`CallerScoped`, `IScopedOperation`) or of what every scope shares (`Unscoped`).
+- **Not found by a secret:** a kept result is found by a hash of its input, and a `[Secret]` in it (a tax id) would be in
+  that hash, found again by trying each value; hashed as its marker instead, one secret's result would answer another's.
+  A read found by a secret is answered each time it's asked. One whose value's own type declares a secret behind an
+  interface isn't kept either.
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge.
 
@@ -2181,6 +2190,59 @@ Right: one tenant's read, cached.
 public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE122: A contract's vocabulary describes its members
+
+An app that keeps one vocabulary of fields declares it once, `[assembly: Vocabulary(typeof(Terms))]` on its Contracts
+project, and each term describes every member of that project's contract written under its wire name, in `catalog.json`
+and every schema, so no member repeats its description. A wire name then means one thing across the contract:
+
+- **A member's own `[Description]` agrees with its term, or is left off.** One that says otherwise would show a client
+  and an agent two meanings for one name. A member that means something else is named for what it is, under a wire name
+  of its own.
+- **`Required = true` closes the vocabulary:** every member the contract reaches (an operation's input and result, at any
+  depth, and each product event) is written under one of its terms, so a new member names its term or adds one.
+- **A vocabulary is a static class of `const string`s, in the project it describes,** each named as the member it
+  describes is (its name camel cased, or its `[JsonPropertyName]`), each saying something, one per wire name whatever
+  its case. A field that isn't a `const string` would read as a term and be none. Another project's class would be read
+  from its metadata, which has none of its private terms, and the running app may load a later build of it than the
+  catalog was written from.
+
+The schemas read the same terms from the assembly as the generator reads them from the source, so `catalog.json`, MCP's
+tools and `/ops` say the same of each member. A term changed is a description changed: `levee diff` lists it, never as
+breaking.
+
+Wrong: a member that says otherwise than its term.
+
+<!-- snippet: levee122-wrong -->
+```csharp
+// tenant means one thing across the contract; here it says another.
+[Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
+public sealed record CountNotes([property: Description("The tenant to count.")] string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Right: the term describes it.
+
+<!-- snippet: vocabulary -->
+```csharp
+// Every member of this project's contract written as tenant or importedFrom is described by its term, in catalog.json and
+// every schema, with no [Description] of its own.
+[assembly: Vocabulary(typeof(Examples.Contracts.Terms))]
+
+namespace Examples.Contracts;
+
+public static class Terms
+{
+    public const string Tenant = "The tenant's key: whose rows the call reads and writes.";
+
+    public const string ImportedFrom = "Where the notes came from, as the caller names it.";
 }
 ```
 <!-- end-snippet -->

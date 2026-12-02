@@ -1056,7 +1056,8 @@ project, sends it with each platform call as a bearer token (`await http.GetToke
 caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
 `Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
-platform a credential of its own.
+platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
+the app's own.
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1094,7 +1095,7 @@ builder.Services.AddAuthentication(options =>
         options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
     })
-    .AddCookie()
+    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
     .AddOpenIdConnect(options =>
     {
         options.Authority = builder.Configuration["Identity:Authority"];
@@ -1103,6 +1104,7 @@ builder.Services.AddAuthentication(options =>
         options.ResponseType = "code";
         options.SaveTokens = true;
         options.MapInboundClaims = false;
+        options.UseTokenLifetime = true;
     });
 ```
 <!-- end-snippet -->
@@ -1118,6 +1120,23 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 });
 ```
 <!-- end-snippet -->
+
+- **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
+  `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
+  the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
+  sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
+
+<!-- snippet: development-token -->
+```csharp
+using var http = host.GetTestClient();
+// Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
+http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")));
+```
+<!-- end-snippet -->
+
+```shell
+curl -H "Authorization: Bearer $(dotnet levee token sub=ada tenant=acme)" http://localhost:5100/ops/health.ping
+```
 
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.

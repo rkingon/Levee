@@ -47,7 +47,8 @@ internal static class Authentication
 ```
 <!-- end-snippet -->
 
-Who may do what, in one place, by the operation's access word and its scope:
+Who may do what, in one place, by the operation's access word and its scope, and what a caller is shown, by the same
+words ([below](#what-a-caller-is-shown)):
 
 <!-- snippet: access-policy -->
 ```csharp
@@ -62,6 +63,15 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
+        });
+
+    // What a caller's tools/list and GET /ops show: what some scope grants them, by the same words. It only hides; each call
+    // is still AuthorizeAsync's.
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
+        ValueTask.FromResult((operation.Access, principal) switch
+        {
+            ("member", Member) or ("platform-admin", Operator) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            _ => false,
         });
 }
 ```
@@ -185,7 +195,11 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | A product event, observed or committed ([Events](events.md#redaction-and-erasure)) | `[secret]` | `[personal]` |
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
-| A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption()`) | As it is |
+| A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
+| A key's input hash (`levee_idempotency`) | The wire as received, hashed with the secret as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |
+| A process step's write's key | Hashed with the run's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ only in it stay two; an unsealed process refuses to send one from a step | As it is |
+| A kept read's key (`[Cached]`) | Refused: a read whose input holds one isn't cached (LEVEE121) | Hashed as it is |
+| A keyed write's kept answer (`levee_idempotency`), so a retry with the key gets it back | Never kept: a keyed repeat is 409 `idempotency.replayed` | Kept as answered, in its scope and for its subject alone, for the key's lifetime (`IdempotencyKeyLifetime`, 24 hours), until the key is claimed afresh or the owner's `LeveeSchema.SweepExpiredKeys()` runs ([held](decisions/a-keyed-answer-kept-as-answered.md)) |
 | A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
 
 A denial's log names the operation and the reason, never the caller.
@@ -198,13 +212,65 @@ A denial's log names the operation and the reason, never the caller.
 - **Not a key.** The audit names every row it writes by its key, in the clear, so a marked key, a root's or a child's, is
   refused at start: key it by an id of its own and mark the value's column.
 
+### An input only the handler reads
+
+A sensitive identifier the handler sends on and nothing else may keep (a tax id for a credit pull) is `[property: Secret]`
+on the input member, whatever its type:
+
+<!-- snippet: secret-input -->
+```csharp
+// The handler reads the tax id and sends it on to the bureau; nothing else keeps it.
+[Operation("credit.pull", "member", Summary = "Pulls an applicant's credit file.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record PullCredit(Guid Applicant, string Tenant, [property: Secret] TaxId TaxId) : IOperation<CreditPulled>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record CreditPulled(Guid Applicant, string LastFour);
+```
+<!-- end-snippet -->
+
+The handler reads it as it was sent, through `LeveeClient`, HTTP, MCP or a job. Every schema shows it write-only; the
+audit, outcomes and product events keep `[secret]`; a job carrying it is sealed; no hash that's kept is an unkeyed digest of it;
+and no read answers it (LEVEE116). Its value object is written by its own converter as any other is: the mark is the
+member's, so the converter needn't refuse to write it, and one that does can't be sent by `LeveeClient`, enqueued or
+retried. What it prints is the value object's own (`ToString`), for a log line of the app's.
+
+## What a caller is shown
+
+A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
+input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
+would grant the operation to them, by the same access words `AuthorizeAsync` grants. A policy that doesn't answer it
+lists every operation, as before, and `Levee.Mcp` asks no one who's listing.
+
+It hides; it never grants. Every call is still `AuthorizeAsync`'s: an operation listed and refused in the scope the call
+names answers the policy's refusal, and one hidden and called anyway answers exactly as it would listed, never as an
+unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
+one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
+
+- **Each caller's own.** Where the policy answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
+  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+  doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
+  directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
+  never sends another a `list_changed`.
+- **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
+  added shows at the next listing.
+- **No caller, no tools.** Where the policy answers `ListsAsync`, a `Principal` that answers null is shown none of the
+  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
+- **A failure fails the listing.** Where the policy answers `ListsAsync`, a lookup or a policy that throws answers an
+  error (`caller.unconfirmed`, `internal`), never every operation.
+- **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
+  leaves.
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
   connection of its own, setting the scope settings, writing the audit, locating services, I/O in the core, calling the
   application from a Host, making or holding a principal outside where the app composes (LEVEE004, LEVEE005, LEVEE012,
   LEVEE013, LEVEE018, LEVEE021). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
-  declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116). Turning the rules
+  declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
+  secret isn't cached (LEVEE121). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
 - **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
@@ -218,6 +284,8 @@ A denial's log names the operation and the reason, never the caller.
   ([run-time checks](reference/run-time-checks.md#security)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
   and any change to an audit record (no grant of it).
+- **Every call is authorized, listed or not:** the projections ask `ListsAsync` only to list, and a tool or an operation
+  it hides, called anyway, is refused by `AuthorizeAsync` as before.
 - **Where it stops:**
   - **Hostile code and leaked credentials**, as [above](#footholds).
   - **A surface of the app's own** that picks an operation by a name it was handed (a `switch` over strings, a dictionary
@@ -229,6 +297,9 @@ A denial's log names the operation and the reason, never the caller.
     session's `search_path` changed mid-operation, and raw SQL or a set-based write of a root's table are outside it.
     The ordinary shapes are refused: a callback that tracks or moves a root or a child once the save writes, a save
     interceptor registered after Levee's, a flush inside a save, a set-based write of a child table.
+  - **What a caller is shown against what they're granted:** no rule can hold `ListsAsync` to `AuthorizeAsync`. Listing
+    what the policy refuses only shows it, and hiding what it grants only hides it; the policy's tests hold the two
+    together (`AccessRequests.For(...).Operation` is the operation to ask `ListsAsync` about).
   - **SQL of the app's own that runs as someone else:** a `security definer` function a migration creates runs with its
     owner's rights, which row-level security may not bind. Levee's own (`levee_audit_write`) is held by the audit's
     insert policy when the schema's owner is an ordinary role (no superuser, not bypassing row-level security); an
@@ -241,11 +312,13 @@ A denial's log names the operation and the reason, never the caller.
   the identity provider is wired, Development's sign-in is Levee's mechanism carrying the app's shape: the claims a web's
   `AddLeveeDevelopmentSignIn` asks for are the app's to name, and the Host's same delegate makes the principal from them
   as from its provider's token. It's unsigned, so the Host and the web each refuse to start with it outside Development
-  ([Webs](web.md#signing-in)).
+  ([Webs](web.md#signing-in)). In production it's an identity provider's, never a scheme of the app's own
+  ([Sign-in](sign-in.md)).
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
-  needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. No rule knows the app's tenancy,
-  so the policy's own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an
-  anonymous caller each refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
+  needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
+  same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
+  own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
+  refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **What's personal and what's secret:** `[Personal]` and `[Secret]`, on the contract.
 
@@ -258,11 +331,17 @@ How each decision is enforced (once, before the handler; isolation by the databa
 
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.
+- [Production sign-in the app writes itself](decisions/production-sign-in-through-an-identity-provider.md): an identity
+  provider, the principal made from its claims ([Sign-in](sign-in.md)).
 - [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-token-endpoint.md): in the
   Host, reading its clients through one internal operation that answers every refusal alike, in the same time.
 - Open: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
   token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
+- [A keyed write's answer kept in the clear](decisions/a-keyed-answer-kept-as-answered.md): a write whose answer needn't
+  carry a personal value answers its id, and the caller reads the rest; the owner's sweep bounds how long a row stays.
 - [Handing a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which
   commits with the operation.
+- [An input-only marker, or a value object that refuses to be written](decisions/an-input-only-the-handler-reads.md):
+  `[property: Secret]` on the input member ([above](#an-input-only-the-handler-reads)).

@@ -128,7 +128,7 @@ export function brokenLinks(file, markdown = read(file), pagesAnchors = siteAnch
 		const onSite = site.exec(target);
 		if (onSite) {
 			const [, slug, hash] = onSite;
-			if (slug === '' || /^llms(-full|-small)?\.txt$/.test(slug)) continue;
+			if (slug === '' || slug === 'llms.txt') continue;
 			const ids = pagesAnchors.get(slug);
 			if (!ids) broken.push(`${file}: ${target} is no page the site serves.`);
 			else if (hash && !ids.has(hash)) broken.push(`${file}: ${target} is no heading of ${slug}.`);
