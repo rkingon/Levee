@@ -92,6 +92,15 @@ internal sealed class MeterApi(ProviderClient<MeterApi> meter)
             ? ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}")
             : ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(ProviderCredential.Header(connection, "X-Meter-Key", $"key-of-{connection}")), ct);
 
+    [ProviderAction("reading.exchanged", Acts.Reads, Billed = true)]
+    public Task<Result<MeterReading>> ReadExchangedAsync(string point, ProviderCredentialExchange key, CancellationToken ct) =>
+        meter.SendAsync(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(key), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<MeterReading>(),
+            HttpStatusCode.Unauthorized => reply.CredentialRefused(),
+            _ => reply.Unexpected(),
+        }, ct);
+
     [ProviderAction("echo", Acts.Reads)]
     public Task<Result<MeterReading>> EchoAsync(string point, CancellationToken ct) =>
         meter.SendAsync<MeterReading>(ProviderRequest.Get($"echo/{Uri.EscapeDataString(point)}"), ct);
@@ -137,6 +146,12 @@ public sealed record ReadMeterThenRefuse(string Tenant, string Point, Guid Note)
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.meter_read_exchanged", "member")]
+public sealed record ReadMeterExchanged(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("probe.meter_echo", "member")]
 public sealed record EchoMeter(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
 {
@@ -162,12 +177,21 @@ public sealed record ListUnscopedBilledSends : IOperation<IReadOnlyList<BilledSe
 public sealed record ListEveryBilledSend : IOperation<IReadOnlyList<BilledSendView>>;
 
 public sealed record BilledSendView(Guid Id, string Provider, string Action, string Operation, string Subject, string Outcome, int? Status, string? Failure,
-    bool MayHaveReached, string? Connection = null);
+    bool MayHaveReached, string? Connection = null, Guid? RetryOf = null);
 
 internal sealed class ReadMeterHandler(MeterApi meter) : IOperationHandler<ReadMeter, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeter operation, OperationContext context, CancellationToken ct) =>
         (await meter.ReadAsync(operation.Point, ct, operation.Connection)).Map(r => r.Value);
+}
+
+/// <summary>The app's own exchange of its connection's token: a stale one first, the vendor refusing it, then a fresh one.</summary>
+internal sealed class ReadMeterExchangedHandler(MeterApi meter) : IOperationHandler<ReadMeterExchanged, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterExchanged operation, OperationContext context, CancellationToken ct) =>
+        (await meter.ReadExchangedAsync(operation.Point, (refused, _) =>
+            Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Bearer("conn-exchanged", refused is null ? "stale-token" : "fresh-token"))), ct))
+        .Map(r => r.Value);
 }
 
 internal sealed class ReadMeterThenRefuseHandler(MeterApi meter, INotes notes) : IOperationHandler<ReadMeterThenRefuse, Unit>
@@ -217,7 +241,7 @@ internal sealed class ListBilledSendsHandler(IBilledSends sends) : IOperationHan
 
     public static IReadOnlyList<BilledSendView> Views(IReadOnlyList<BilledSend> sends) =>
         [.. sends.Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached,
-            s.Connection))];
+            s.Connection, s.RetryOf))];
 }
 
 /// <summary>Every billed send recorded by Levee.Http, as the app's own role, whatever its operation and its call came to.</summary>
@@ -303,6 +327,24 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
 
         Assert.Equal(["conn-tenant-own", null], sends.Value!.Select(s => s.Connection));
         Assert.Equal("conn-tenant-own|", await postgres.TextAsync("select string_agg(coalesce(connection, ''), '|' order by at, id) from levee_billed_send where scope = $1", tenant));
+    }
+
+    /// <summary>A token the vendor refused and the app's exchange had again: two sends, the second recorded as a retry of the first.</summary>
+    [Fact]
+    public async Task A_send_whose_credential_was_refused_and_had_again_is_linked_to_its_resend_and_read_back_so()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Then(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized))).Answers("p-1", 4m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var read = await dispatcher.SendAsync(new ReadMeterExchanged(tenant, "p-1"), ada, Ct);
+        var sends = (await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct)).Value!;
+
+        Assert.Equal(4m, read.Value);
+        Assert.Equal([(401, LeveeErrors.ProviderCredentialRefused, (Guid?)null), (200, null, sends[0].Id)], sends.Select(s => (s.Status ?? 0, s.Failure, s.RetryOf)));
+        Assert.All(sends, s => Assert.Equal("conn-exchanged", s.Connection));
+        Assert.Equal($"{sends[0].Id}", await postgres.TextAsync("select retry_of::text from levee_billed_send where scope = $1 and retry_of is not null", tenant));
     }
 
     /// <summary>A lookup is a read in the catalog, whatever its vendor bills: the record is Levee's write, in a transaction of its own.</summary>
@@ -874,16 +916,20 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(PostgresFixture.Grants);
         var grantedStart = await StartAsync();
 
-        Assert.Contains("meter reading is billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", staleStart?.Message ?? "", StringComparison.Ordinal);
-        Assert.Contains("meter reading is billed, and the runtime role may write public.levee_billed_send past its writers", excessStart?.Message ?? "", StringComparison.Ordinal);
-        Assert.Contains("meter reading is billed, and the runtime role may write public.levee_billed_send past its writers", columnStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", staleStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role may write public.levee_billed_send past its writers", excessStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role may write public.levee_billed_send past its writers", columnStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Null(grantedStart);
     }
 
-    /// <summary>From alpha.5, with no record at all; from alpha.6, with a record whose writer keeps no connection.</summary>
+    /// <summary>
+    /// From alpha.5, with no record at all; from alpha.6, with a record whose writer keeps no connection; from alpha.6.1, with
+    /// one whose writer keeps no send retried.
+    /// </summary>
     [Theory]
     [InlineData("alpha.5")]
     [InlineData("alpha.6")]
+    [InlineData("alpha.6.1")]
     public async Task A_host_with_a_billed_action_doesnt_start_until_the_installation_is_upgraded_then_records(string release)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -920,7 +966,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
             builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
             return builder.Build();
         }
-        const string refusal = "meter reading is billed, and public's Levee schema has no levee_billed_send or its writers as this release writes them (an installation from before 0.0.1-alpha.6.1)";
+        const string refusal = "meter reading, meter reading.exchanged are billed, and public's Levee schema has no levee_billed_send or its writers as this release writes them (an installation from before 0.0.1-alpha.6.2)";
         var ada = new Member("ada@acme", "acme");
 
         using (var starting = Build())
@@ -964,5 +1010,19 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await tx.CommitAsync(ct);
         await using var kept = new NpgsqlCommand("select coalesce(connection, 'none') from levee_billed_send where id = '0190a1b2-0000-7000-8000-000000000006'", owner);
         Assert.Equal("none", await kept.ExecuteScalarAsync(ct));
+
+        // An instance of alpha.6.1 the same: its writer, which names a connection and no send retried, granted and recording.
+        await using var tx61 = await alpha6.BeginTransactionAsync(ct);
+        await using (var scoped = new NpgsqlCommand("select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true)", alpha6, tx61))
+        {
+            await scoped.ExecuteNonQueryAsync(ct);
+        }
+        await using (var begin = new NpgsqlCommand("select public.levee_billed_send_begin('0190a1b2-0000-7000-8000-000000000061', 'acme', 'ada', 'probe.meter_read', 'meter', 'reading', 'conn-61')", alpha6, tx61))
+        {
+            await begin.ExecuteScalarAsync(ct);
+        }
+        await tx61.CommitAsync(ct);
+        await using var kept61 = new NpgsqlCommand("select connection || '|' || coalesce(retry_of::text, 'none') from levee_billed_send where id = '0190a1b2-0000-7000-8000-000000000061'", owner);
+        Assert.Equal("conn-61|none", await kept61.ExecuteScalarAsync(ct));
     }
 }

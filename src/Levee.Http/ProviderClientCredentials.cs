@@ -202,7 +202,7 @@ internal sealed class ClientCredentialsEndpoint(ProviderClient<ClientCredentials
         // A client refused is refused next time too: never transient, so no retry sends it again.
         HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => reply.Read<TokenEndpointRefusal>().Bind<ClientCredentialsAnswer>(refusal => refusal.Error switch
         {
-            "invalid_client" or "unauthorized_client" => reply.Unexpected("it refused the app's client id or secret"),
+            "invalid_client" or "unauthorized_client" => reply.CredentialRefused($"the token endpoint refused the app's client, {refusal.Error}"),
             "invalid_scope" or "invalid_request" or "invalid_grant" or "unsupported_grant_type" => reply.Unexpected($"it refused the exchange, {refusal.Error}"),
             _ => reply.Unexpected("a refusal RFC 6749 doesn't name"),
         }),

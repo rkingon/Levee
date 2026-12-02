@@ -198,7 +198,10 @@ public sealed class VendorSend
         Method = request.Method;
         Body = call.Provider.Client == typeof(ClientCredentialsEndpoint) ? WithoutSecret(body) : body;
         var under = _request.Base.AbsolutePath;
-        var path = _sentTo.AbsolutePath;
+        // A path credential's segment is shown as the action's path names it: the request reached here held to it whole.
+        var path = _request.Credential is { Place: CredentialPlace.Path }
+            ? _request.Shown.AbsolutePath.Replace(Uri.EscapeDataString(ProviderCredential.InPath), ProviderCredential.InPath, StringComparison.Ordinal)
+            : _sentTo.AbsolutePath;
         Path = path.StartsWith(under, StringComparison.Ordinal) ? path[under.Length..] : path;
     }
 
@@ -218,7 +221,11 @@ public sealed class VendorSend
 
     public HttpMethod Method { get; }
 
-    /// <summary>The path under the provider's base address, as it arrived (escaped): <c>prices/941</c>.</summary>
+    /// <summary>
+    /// The path under the provider's base address, as it arrived (escaped): <c>prices/941</c>; a credential sent in the path
+    /// (<c>ProviderCredential.Path</c>) as its placeholder, <c>{credential}/info.json/941</c>, compared with
+    /// <see cref="Carries(ProviderCredential)"/>.
+    /// </summary>
     public string Path { get; }
 
     /// <summary>The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.</summary>
@@ -274,9 +281,13 @@ public sealed class VendorSend
     public bool Carries(ProviderCredential credential)
     {
         ArgumentNullException.ThrowIfNull(credential);
-        return credential.Place == CredentialPlace.Query
-            ? string.Equals(Queried(_sentTo, credential.Name), credential.Value, StringComparison.Ordinal)
-            : Carries(credential.Name, credential.Value);
+        return credential.Place switch
+        {
+            CredentialPlace.Query => string.Equals(Queried(_sentTo, credential.Name), credential.Value, StringComparison.Ordinal),
+            CredentialPlace.Path => _request.Credential is { Place: CredentialPlace.Path }
+                && string.Equals(_sentTo.AbsoluteUri, _request.PathedWith(credential.Value), StringComparison.Ordinal),
+            _ => Carries(credential.Name, credential.Value),
+        };
     }
 
     /// <summary>The body read back as one of the vendor's records, as strictly as the provider's wire reads an answer.</summary>

@@ -8,10 +8,13 @@ namespace Levee.Http;
 /// attempt to; and the origin it's held to.
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
-    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null)
+    ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null)
 {
-    /// <summary>The address as its action made it, its credential's query included, before any handler of the provider's.</summary>
+    /// <summary>The address as its action made it, its credential's query or path segment included, before any handler of the provider's.</summary>
     public Uri Target => target;
+
+    /// <summary>The address as it may be shown: a path credential's segment left as the action's path names it, <c>{credential}</c>.</summary>
+    public Uri Shown => shown ?? target;
 
     /// <summary>The provider's base address, which an action's path is under.</summary>
     public Uri Base => origin;
@@ -86,7 +89,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     /// <summary>
     /// Whether <paramref name="request"/> carries the per-call credential as it was taken: its header's one value, or the
-    /// address it was resolved to, which holds it in the query. A handler that authenticates the provider's own way and
+    /// address it was resolved to, which holds it in the query or the path. A handler that authenticates the provider's own way and
     /// rewrites it would have the vendor authenticate another connection than the record names.
     /// </summary>
     public bool CredentialHeld(HttpRequestMessage request) => credential switch
@@ -98,7 +101,15 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     };
 
     /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
-    public string? CredentialName => credential?.Name;
+    public string? CredentialName => credential switch
+    {
+        { Place: CredentialPlace.Path } => "the path",
+        _ => credential?.Name,
+    };
+
+    /// <summary>The address as it was taken with <paramref name="value"/> as its path credential, to compare a send against: never to show.</summary>
+    public string PathedWith(string value) =>
+        Shown.AbsoluteUri.Replace(Uri.EscapeDataString(ProviderCredential.InPath), Uri.EscapeDataString(value), StringComparison.Ordinal);
 
     /// <summary>Whether <paramref name="request"/> carries the client-credentials token Levee had for it, alone, where its provider authenticates by one.</summary>
     public bool TokenHeld(HttpRequestMessage request) =>

@@ -207,6 +207,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string ProviderUnexpectedResponse = "provider.unexpected_response";
 
+    /// <summary>
+    /// A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after
+    /// it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ProviderCredentialRefused = "provider.credential_refused";
+
     /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
@@ -235,6 +242,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
+        ProviderCredentialRefused,
     };
 }
 

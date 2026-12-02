@@ -198,6 +198,17 @@ internal sealed partial class ProviderCall
     public Error Unexpected(HttpStatusCode status, string? why) =>
         Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named} was answered {(int)status}{(why is null ? "" : $": {why}")}, which isn't its contract.");
 
+    /// <summary>The vendor refused the call's credential, named by its connection alone: <paramref name="why"/>, or its status when it says nothing else.</summary>
+    public Error CredentialRefused(HttpStatusCode status, string? why) =>
+        Error.Forbidden(LeveeErrors.ProviderCredentialRefused,
+            $"{Named} was answered {(int)status}, refusing {(Request.Connection is { } connection ? $"{connection}'s credential" : "the provider's own credential")}{(why is null ? "" : $": {why}")}.");
+
+    /// <summary>Whether <paramref name="result"/> is the vendor refusing the call's credential.</summary>
+    public static bool RefusedCredential<T>(Result<T> result) => !result.IsSuccess && result.Error.Code == LeveeErrors.ProviderCredentialRefused;
+
+    /// <summary>The send this one is sent again after, its credential refused and had afresh: tagged on its span, by that one's call id.</summary>
+    public void RetryOf(string call) => Tell(() => Activity?.SetTag("levee.provider.retry_of", call));
+
     /// <summary>
     /// A body its record wouldn't read, logged by its record and the failure's type alone: the exception's message and path
     /// carry what the body held (a key of a personal dictionary, a value a record's constructor quoted).
@@ -216,6 +227,10 @@ internal sealed partial class ProviderCall
         {
             Activity?.SetTag(Telemetry.Tag.ErrorKind, OneKind.Name(result.Error.Kind));
             Activity?.SetTag(Telemetry.Tag.ErrorCode, result.Error.Code);
+            if (result.Error.Code == LeveeErrors.ProviderCredentialRefused)
+            {
+                Activity?.SetTag("levee.provider.credential_refused", true);
+            }
             // Levee's own codes are the vendor failing; an action's own is the vendor answering as it documents (a refusal).
             var level = LeveeErrors.All.Contains(result.Error.Code) ? LogLevel.Warning : LogLevel.Information;
             LogEnded(_log, level, Provider.Name, Action.Name, result.Error.Code, Id, Operation);
@@ -230,8 +245,24 @@ internal sealed partial class ProviderCall
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
         Activity?.SetTag("levee.provider.token_refused", true);
+        Activity?.SetTag("levee.provider.credential_refused", true);
         LogTokenRefused(_log, Provider.Name, Action.Name, Id, Operation);
     });
+
+    /// <summary>
+    /// The read answered the call's credential refused, and its exchange has it again for one more send, as a call of its
+    /// own: no failure of this one's.
+    /// </summary>
+    public void Rehad() => Tell(() =>
+    {
+        Activity?.SetTag("levee.provider.attempts", Attempts);
+        Activity?.SetTag("levee.provider.credential_refused", true);
+        LogRehad(_log, Provider.Name, Action.Name, Id, Operation);
+    });
+
+    /// <summary>A send that never left: the exchange for its credential answered a failure.</summary>
+    public static void Unhad(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
+        LogUnhad(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
 
     /// <summary>A send that never left: its client-credentials token couldn't be had (the token endpoint failing or refusing the client).</summary>
     public static void Untokened(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
@@ -293,6 +324,12 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its client-credentials token, which is let go: a token is had again for one more send (call {Call}, operation {Operation})")]
     private static partial void LogTokenRefused(ILogger logger, string provider, string action, string call, string operation);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action}'s credential was refused, and its exchange has another for one more send (call {Call}, operation {Operation})")]
+    private static partial void LogRehad(ILogger logger, string provider, string action, string call, string operation);
+
+    [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its credential's exchange answered {Code} (operation {Operation})")]
+    private static partial void LogUnhad(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its client-credentials token wasn't had ({Code}) (operation {Operation})")]
     private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string code, string operation);

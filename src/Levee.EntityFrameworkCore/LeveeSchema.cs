@@ -201,6 +201,8 @@ public static class LeveeSchema
             );
             -- By its definition alone, so no send from before is rewritten: each keeps a null connection.
             alter table {schema}.{BilledSendTable} add column if not exists connection text;
+            -- The send it's sent again after, its credential refused: null for every send from before, and any other.
+            alter table {schema}.{BilledSendTable} add column if not exists retry_of uuid;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -226,8 +228,9 @@ public static class LeveeSchema
             -- superuser, one that bypasses it) would otherwise write and close any scope's send.
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text);
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid);
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
-              p_connection text)
+              p_connection text, p_retry_of uuid)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -237,8 +240,8 @@ public static class LeveeSchema
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
                 -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
-                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection)
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection, retry_of)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of)
                   returning id into v_id;
                 -- A record a handler reads (IBilledSends), committed apart from any audit: a kept read of it is dropped as it commits.
                 perform {schema}.levee_read_generation_count(v_scope);
@@ -260,18 +263,25 @@ public static class LeveeSchema
                 end if;
                 return found;
               end $$;
-            -- alpha.6's writer, kept as one that names no connection: an instance of alpha.6 still running as the owner upgrades
-            -- (a rolling deploy) records its sends, and one that restarts finds the writer its start check asks for.
+            -- alpha.6's and alpha.6.1's writers, kept as ones that name no connection or no send retried: an instance of either
+            -- still running as the owner upgrades (a rolling deploy) records its sends, and one that restarts finds the writer
+            -- its start check asks for.
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text)
+              returns uuid language sql
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, null) $$;
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
               returns uuid language sql
-              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null) $$;
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null, null) $$;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
+                  || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());
               end if;
@@ -783,6 +793,11 @@ public static class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- alpha.6.1's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6.1 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';

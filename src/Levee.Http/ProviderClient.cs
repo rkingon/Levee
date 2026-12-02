@@ -72,11 +72,16 @@ public sealed class ProviderClient<TClient>
     /// <summary>
     /// A send, authenticated by its client-credentials token where the provider is: had before anything is recorded or sent, and when the
     /// vendor answers 401 to it, had again and sent once more. A 401 says the vendor did nothing with the request, so the
-    /// second is safe whatever the action does; each is a send of its own, recorded where the action is billed.
+    /// second is safe whatever the action does; each is a send of its own, recorded where the action is billed, the second
+    /// as a retry of the first.
     /// </summary>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        if (request.Exchange is { } exchange && _tokens is null)
+        {
+            return await ExchangedAsync(request, exchange, action, read, ct);
+        }
         if (_tokens is null)
         {
             return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
@@ -96,6 +101,7 @@ public sealed class ProviderClient<TClient>
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);
         ClientCredentialsToken? refused = null;
+        Sent<TResponse>? first = null;
         while (true)
         {
             var token = await _tokens.TokenAsync(refused, ct);
@@ -104,17 +110,65 @@ public sealed class ProviderClient<TClient>
                 ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct, written);
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct, written, retryOf: first);
             if (!sent.Refused)
             {
                 return sent.Result;
             }
             refused = token.Value;
+            first = sent;
         }
     }
 
-    private async Task<(Result<TResponse> Result, bool Refused)> SendOnceAsync<TResponse>(ProviderRequest request, ProviderAction action,
-        Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null)
+    /// <summary>
+    /// A send authenticated by what the app's exchange has: had before anything is recorded or sent, and when the read
+    /// answers it refused, had again and sent once more, as a retry of the first, unless the exchange hands back the
+    /// credential refused, which the vendor would refuse again, a charge for nothing where the action is billed.
+    /// </summary>
+    private async Task<Result<TResponse>> ExchangedAsync<TResponse>(ProviderRequest request, ProviderCredentialExchange exchange, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        // Written once, so the send after a refusal is the same bytes under the same key, whatever the record computes.
+        var written = request.Written(_provider.Wire);
+        var had = await HaveAsync(exchange, null, action, ct);
+        if (!had.IsSuccess)
+        {
+            return had.Error;
+        }
+        var first = await SendOnceAsync(request.Had(had.Value), action, read, token: null, ct, written, rehad: true);
+        if (!first.Refused)
+        {
+            return first.Result;
+        }
+        var again = await HaveAsync(exchange, had.Value, action, ct);
+        if (!again.IsSuccess)
+        {
+            return again.Error;
+        }
+        if (again.Value.Place == had.Value.Place && again.Value.Name == had.Value.Name && string.Equals(again.Value.Value, had.Value.Value, StringComparison.Ordinal))
+        {
+            return first.Result;
+        }
+        return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
+    }
+
+    private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
+    {
+        var had = await exchange(refused, ct);
+        if (!had.IsSuccess)
+        {
+            ProviderCall.Unhad(_log, _provider.Name, action.Name, had.Error.Code, AmbientOperation.Current?.Descriptor.Name);
+            return had.Error;
+        }
+        return had.Value ?? throw new InvalidOperationException(ProviderChecks.ExchangeHadNone.Format(_provider.Name, action.Name));
+    }
+
+    /// <param name="rehad">Whether a refusal of its credential is had again and sent once more: the first send of an exchange's.</param>
+    /// <param name="retryOf">The send this one is sent again after, its credential refused.</param>
+    private async Task<Sent<TResponse>> SendOnceAsync<TResponse>(ProviderRequest request, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null, bool rehad = false,
+        Sent<TResponse>? retryOf = null)
     {
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
@@ -123,33 +177,42 @@ public sealed class ProviderClient<TClient>
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
         var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Issued.Value, written);
-        var recorded = Recorded(action, running, sendId, snapshot.Connection);
+        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString());
+            if (retryOf is { } refusedSend)
+            {
+                call.RetryOf(refusedSend.Call);
+            }
             if (recorded is { } send && await _ledger!.SendingAsync(send, running, ct) is { } unrecorded)
             {
                 // Nothing left: a send is made only once its record has committed.
                 call.Ended(Result<TResponse>.Failure(unrecorded));
-                return (unrecorded, false);
+                return new(unrecorded, false, call.Id, null);
             }
             var ended = recorded is null ? null : new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Internal, true, 0);
             try
             {
-                var (result, refused) = await ExchangeAsync(call, read, token, ct);
-                ended = Ended(call, refused || result.IsSuccess ? null : result.Error.Code);
-                if (refused)
+                var (result, tokenRefused) = await ExchangeAsync(call, read, token, ct);
+                ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
+                var refused = tokenRefused || (rehad && ProviderCall.RefusedCredential(result));
+                if (tokenRefused)
                 {
                     call.TokenRefused();
+                }
+                else if (refused)
+                {
+                    call.Rehad();
                 }
                 else
                 {
                     call.Ended(result);
                 }
-                return (result, refused);
+                return new(result, refused, call.Id, recorded?.Id);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -182,7 +245,7 @@ public sealed class ProviderClient<TClient>
     /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
     /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
     /// </summary>
-    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection)
+    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf)
     {
         if (!action.Billed)
         {
@@ -194,17 +257,19 @@ public sealed class ProviderClient<TClient>
         }
         return _ledger is null
             ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
-            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection);
+            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf);
     }
 
     /// <summary>
     /// How a send ended, as its record keeps it: answered when its last attempt reached the wire and was answered, whatever came
-    /// of the answer; unsent when a handler of the app's answered it before the wire (from its cache).
+    /// of the answer but its credential refused, which reconciliation tells apart from any other status; unsent when a
+    /// handler of the app's answered it before the wire (from its cache).
     /// </summary>
     private static BilledSendEnd Ended(ProviderCall call, string? failure) => (call.WireStatus, call.MayHaveReached, call.Status) switch
     {
         // What the vendor answered at the wire, whatever a handler made of it for the caller.
-        ({ } vendor, _, _) => new BilledSendEnd(BilledOutcome.Answered, vendor, null, MayHaveReached: true, call.Attempts),
+        ({ } vendor, _, _) => new BilledSendEnd(BilledOutcome.Answered, vendor, failure == LeveeErrors.ProviderCredentialRefused ? failure : null,
+            MayHaveReached: true, call.Attempts),
         // Handed to the wire and never answered there, whatever a handler answered after (a cache's fallback).
         // Its caller's cancellation is its own to name: the wire sees it as any other cancelled exchange.
         (null, true, _) => new BilledSendEnd(BilledOutcome.Failed, null, (failure == LeveeErrors.Cancelled ? failure : call.WireFailure) ?? failure ?? LeveeErrors.Internal,
@@ -213,7 +278,10 @@ public sealed class ProviderClient<TClient>
         _ => new BilledSendEnd(BilledOutcome.Failed, null, failure ?? LeveeErrors.Internal, MayHaveReached: false, call.Attempts),
     };
 
-    /// <summary>Refused: the vendor answered 401 to a token that may be had again, so the action's read isn't handed it.</summary>
+    /// <summary>
+    /// Refused: the vendor answered 401 to a token that may be had again, so the action's read isn't handed it; a 401 to one
+    /// had afresh is the client refused, answered without the read too.
+    /// </summary>
     private async Task<(Result<TResponse> Result, bool Refused)> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read,
         BearerToken? token, CancellationToken ct)
     {
@@ -241,9 +309,11 @@ public sealed class ProviderClient<TClient>
                 // Let go as the wire answers, before its record is kept: no send takes a token the vendor refused, a
                 // replacement's included.
                 _tokens!.Refuse(token.Issued);
-                if (token.Again && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
-                    return (Error.Unavailable(LeveeErrors.ProviderUnavailable, "Its token was refused."), true);
+                    return token.Again
+                        ? (call.CredentialRefused(response.StatusCode, "its client-credentials token, which is had again"), true)
+                        : (call.CredentialRefused(response.StatusCode, "a client-credentials token had afresh"), false);
                 }
             }
             return (read(new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct))), false);
@@ -271,6 +341,9 @@ public sealed class ProviderClient<TClient>
     {
         public override string ToString() => "a bearer token";
     }
+
+    /// <summary>One send's end: its result, whether its credential was refused and is had again, its call's id and its billed send's.</summary>
+    private sealed record Sent<TResponse>(Result<TResponse> Result, bool Refused, string Call, Guid? SendId);
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)
         where TResponse : notnull =>

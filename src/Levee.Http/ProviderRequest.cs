@@ -18,6 +18,7 @@ public sealed class ProviderRequest
     private KeyValuePair<string, string>[] _headers = [];
     private string? _key;
     private ProviderCredential? _credential;
+    private ProviderCredentialExchange? _exchange;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -30,12 +31,13 @@ public sealed class ProviderRequest
 
     /// <summary>This request with what's named changed: a request is never changed in place, so one kept and sent twice is the same.</summary>
     private ProviderRequest Copy(KeyValuePair<string, string>[]? query = null, KeyValuePair<string, string>[]? headers = null, string? key = null,
-        ProviderCredential? credential = null) => new(_method, _path, _body, _bodyType, _form)
+        ProviderCredential? credential = null, ProviderCredentialExchange? exchange = null) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = query ?? _query,
         _headers = headers ?? _headers,
         _key = key ?? _key,
         _credential = credential ?? _credential,
+        _exchange = exchange ?? _exchange,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -102,13 +104,48 @@ public sealed class ProviderRequest
     public ProviderRequest WithCredential(ProviderCredential credential)
     {
         ArgumentNullException.ThrowIfNull(credential);
-        return _credential is null
-            ? Copy(credential: credential)
-            : throw new InvalidOperationException(ProviderChecks.CredentialTwice.Format(credential.Connection, _credential.Connection));
+        Once(credential.Connection);
+        return Copy(credential: credential);
     }
 
-    /// <summary>Whether it carries a credential of the action's own: one <see cref="WithCredential"/> made, or an Authorization header set by hand.</summary>
-    internal bool Authenticated => _credential is not null || _headers.Any(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// The same request authenticated by what <paramref name="exchange"/> has, the app's own exchange for the call's
+    /// credential (a token per connection, its connections in its own database): had before the send, and when the action's
+    /// read answers <see cref="ProviderReply.CredentialRefused"/>, had again and the request sent once more, the second
+    /// recorded as a retry of the first. Each credential it has is held as <see cref="WithCredential(ProviderCredential)"/>
+    /// holds one.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "No optional parameter: a credential and an exchange are told apart by their type.")]
+    public ProviderRequest WithCredential(ProviderCredentialExchange exchange)
+    {
+        ArgumentNullException.ThrowIfNull(exchange);
+        Once("an exchange");
+        return Copy(exchange: exchange);
+    }
+
+    private void Once(string another)
+    {
+        if (_credential is not null || _exchange is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialTwice.Format(another, _credential?.Connection ?? "an exchange"));
+        }
+    }
+
+    /// <summary>The app's exchange for the call's credential, where it's had per send.</summary>
+    internal ProviderCredentialExchange? Exchange => _exchange;
+
+    /// <summary>The request with the credential its exchange had for one send.</summary>
+    internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
+    {
+        _query = _query, _headers = _headers, _key = _key, _credential = credential,
+    };
+
+    /// <summary>
+    /// Whether it carries a credential of the action's own: one <see cref="WithCredential(ProviderCredential)"/> made, an
+    /// exchange, or an Authorization header set by hand.
+    /// </summary>
+    internal bool Authenticated => _credential is not null || _exchange is not null
+        || _headers.Any(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
 
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
         where TBody : notnull
@@ -149,7 +186,8 @@ public sealed class ProviderRequest
             throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, held.Name));
         }
         var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
-        var target = new Uri(baseAddress, query.Length == 0 ? _path : $"{_path}{(_path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}");
+        string Addressed(string path) => query.Length == 0 ? path : $"{path}{(path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}";
+        var target = new Uri(baseAddress, Addressed(Pathed(action, provider)));
         if (!ProviderSnapshot.OnOrigin(target, baseAddress))
         {
             throw new InvalidOperationException(
@@ -169,7 +207,31 @@ public sealed class ProviderRequest
         }
         var body = written ?? Written(wire);
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer);
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer,
+            _credential is { Place: CredentialPlace.Path } ? new Uri(baseAddress, Addressed(_path)) : target);
+    }
+
+    /// <summary>
+    /// The path with a path credential put where it names <c>{credential}</c>, once and before any query, escaped as a
+    /// segment's data so it can't add a segment, a query or a fragment; a placeholder with no path credential to fill it,
+    /// or a path credential with no placeholder, is refused.
+    /// </summary>
+    private string Pathed(ProviderAction action, string provider)
+    {
+        var end = _path.IndexOfAny(['?', '#']) is var at and >= 0 ? at : _path.Length;
+        var named = 0;
+        for (var i = _path.IndexOf(ProviderCredential.InPath, StringComparison.Ordinal); i >= 0;
+            i = _path.IndexOf(ProviderCredential.InPath, i + 1, StringComparison.Ordinal))
+        {
+            named += i < end ? 1 : 2;
+        }
+        return (_credential, named) switch
+        {
+            ({ Place: CredentialPlace.Path } held, 1) => _path.Replace(ProviderCredential.InPath, Uri.EscapeDataString(held.Value), StringComparison.Ordinal),
+            ({ Place: CredentialPlace.Path } held, _) => throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, held.Connection)),
+            (_, 0) => _path,
+            _ => throw new InvalidOperationException(ProviderChecks.CredentialPlaceholderUnfilled.Format(provider, action.Name)),
+        };
     }
 
     /// <summary>Its body, one of the vendor's records, as the provider's wire writes it: held to the rule for a body, then written once.</summary>

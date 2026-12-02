@@ -940,14 +940,15 @@ What an action's read (`SendAsync(request, read, ct)`) is handed came after Leve
 rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next time. A read that answers
 `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
 and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
-overload with one.
+overload with one. A key or a client the vendor refuses is `reply.CredentialRefused(why)` (`provider.credential_refused`),
+told apart from an answer the platform didn't expect, `reply.Unexpected(why)`.
 
 ```csharp
 // Wrong: Acme refused the key; a retry is refused again, and billed again
 HttpStatusCode.Forbidden => Error.Unavailable("acme.refused", "Acme refused our key."),
 
 // Right: never transient, by what it is
-HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+HttpStatusCode.Forbidden => reply.CredentialRefused("Acme refused our key"),
 HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that area."),
 HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
 ```
@@ -956,7 +957,10 @@ A vendor's SDK that builds its own transport isn't seen, so it isn't refused, an
 handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
 its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that
 gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
-nowhere but the adapter's mapping.
+nowhere but the adapter's mapping. Nor a key interpolated into a path by hand (`$"{apiKey}/info.json"`): a key is a
+string like a part number, by its type, and a rule that judged by names would refuse `keyword` and miss `k`. Send a key
+the vendor reads in its path as `ProviderCredential.Path`, into the segment the path names `{credential}`
+([Vendor calls](providers.md#which-connection-it-was-made-with)).
 
 ## LEVEE025: A web renders on the server, statically
 
