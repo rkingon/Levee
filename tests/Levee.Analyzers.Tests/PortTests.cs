@@ -13,6 +13,16 @@ public sealed class PortTests
     private static Task<Probe.Output> Compile(string role, string source, string assembly, params MetadataReference[] more) =>
         Probe.CompileAsync(role, Usings + source, assembly, [Levee, Di, Configuration, .. more]);
 
+    private static Task<Probe.Output> CompileAgainstLevee(string role, string source, string assembly = "App", params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing Levee;\n" + source, assembly, [Levee, .. more]);
+
+    private static Task<Probe.Output> CompileNamedByRole(string role, string code, string assembly = "App", params MetadataReference[] more) =>
+        Probe.CompileAsync(role, code, assembly + "." + role, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
+
+    private static Task<Probe.Output> CompileWithTasks(string role, string source, string assembly, params MetadataReference[] more) =>
+        Probe.CompileAsync(role, "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\n" + source,
+            assembly, [Levee, Di, Configuration, .. more]);
+
     /// <summary>An Application declaring <paramref name="ports"/>, adapters over it, and a Host over both.</summary>
     private static async Task<Probe.Output> Host(string ports, params string[] adapters)
     {
@@ -282,5 +292,141 @@ public sealed class PortTests
         var host = await Compile("Host", "public static class Program { public static int Go() => Inner.Thing.Value; }", "App.Host", inner.Reference());
 
         Assert.Equal(refused, host.Ids.Contains("LEVEE013"));
+    }
+
+    [Fact]
+    public async Task A_port_through_an_interface_of_its_own_is_still_a_port()
+    {
+        var output = await CompileAgainstLevee("Application", "[Port] public interface IPrices;\npublic interface ILocalPrices : IPrices;\ninternal sealed class Prices : ILocalPrices;");
+
+        Assert.Contains("LEVEE011", output.Ids);
+    }
+
+    [Theory]
+    [InlineData("public interface ICredentials<TSelf> where TSelf : ICredentials<TSelf> { static abstract TSelf Empty { get; } }", "Vendor : App.Kernel.ICredentials<Vendor> { public static Vendor Empty => new(); }", false)]
+    [InlineData("public interface IMigrator { void Migrate(); }", "Vendor : App.Kernel.IMigrator { public void Migrate() { } }", true)]
+    public async Task An_interface_of_static_members_is_no_way_in(string kernel, string adapter, bool refused)
+    {
+        var shared = await CompileAgainstLevee("Kernel", $"namespace App.Kernel;\n{kernel}", "App.Kernel");
+        var output = await CompileAgainstLevee("Adapter", $"namespace App;\ninternal sealed class {adapter}", "App.Adapters", shared.Reference());
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE011"));
+    }
+
+    [Theory]
+    [InlineData("App.Kernel.IMigrator", true)]
+    [InlineData("App.IOwnThing", false)]
+    public async Task An_adapter_implements_ports_not_shared_interfaces(string contract, bool refused)
+    {
+        var kernel = await Compile("Kernel", "namespace App.Kernel;\npublic interface IMigrator { void Migrate(); }", "App.Kernel");
+        var adapter = await Compile("Adapter", $$"""
+            namespace App;
+            internal interface IOwnThing { void Migrate(); }
+            internal sealed class EfMigrator : {{contract}} { public void Migrate() { } }
+            """, "App.Adapters", kernel.Reference());
+
+        Assert.Equal(refused, adapter.Ids.Contains("LEVEE011"));
+    }
+
+    [Theory]
+    [InlineData("[Port(Many = true, Default = \"missing\")]", true)]
+    [InlineData("[Port(Many = true)]", false)]
+    public async Task A_set_port_has_no_fallback(string port, bool refused)
+    {
+        var application = await CompileNamedByRole("Application", $"using Levee;\n{port} public interface IChannels;");
+        Assert.Empty(application.Errors);
+
+        var host = await CompileNamedByRole("Host", "public static class Program;", "App", application.Reference());
+
+        Assert.Equal(refused, host.Ids.Contains("LEVEE108"));
+    }
+
+    [Fact]
+    public async Task A_routed_set_of_singletons_is_a_singleton()
+    {
+        var application = await CompileWithTasks("Application", "namespace App;\n[Port(Many = true)] public interface ILauncher;", "App.Application");
+        var adapters = await CompileWithTasks("Adapter", """
+            using App;
+            [Adapter("docker", Lifetime = AdapterLifetime.Singleton)] internal sealed class Docker : ILauncher;
+            [Adapter("ecs", Lifetime = AdapterLifetime.Singleton)] internal sealed class Ecs : ILauncher;
+            """, "App.Adapters", application.Reference());
+        var host = await CompileWithTasks("Host", "public static class Program;", "App.Host", application.Reference(), adapters.Reference());
+
+        Assert.Empty(host.Errors);
+        Assert.Contains("AddSingleton<global::Levee.IAdapters<global::App.ILauncher>>", host.Generated("Levee.Composition.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("[Adapter]", true)]
+    public async Task A_test_composes_only_the_fakes_it_marks_as_adapters(string marked, bool composed)
+    {
+        var application = await CompileWithTasks("Application", "using Levee;\nnamespace App;\n[Port] public interface IEmbedder { int Embed(); }", "App.Application");
+        var test = await CompileWithTasks("Test", $"using Levee;\nnamespace App.Tests;\n{marked} internal sealed class FakeEmbedder : App.IEmbedder {{ public int Embed() => 1; }}",
+            "App.Tests", application.Reference());
+
+        Assert.Equal(composed, test.Generated("Levee.Assembly.g.cs").Contains("FakeEmbedder", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Application", "Guid.CreateVersion7()", "LEVEE003")]
+    [InlineData("Application", "Guid.CreateVersion7(DateTimeOffset.UnixEpoch)", null)]
+    [InlineData("Application", "new System.IO.StreamReader(\"rates.json\")", "LEVEE012")]
+    [InlineData("Application", "new System.IO.StreamReader(new System.IO.MemoryStream())", null)]
+    [InlineData("Application", "System.Xml.Linq.XDocument.Load(\"rates.xml\")", "LEVEE012")]
+    [InlineData("Application", "System.IO.Path.GetTempFileName()", "LEVEE012")]
+    [InlineData("Application", "Environment.ExpandEnvironmentVariables(\"%HOME%\")", "LEVEE012")]
+    [InlineData("Contracts", "System.Net.Http.HttpMethod.Get", null)]
+    [InlineData("Contracts", "new System.Net.Http.Headers.MediaTypeHeaderValue(\"application/json\")", null)]
+    public async Task Clock_and_IO_have_no_side_doors(string role, string expression, string? expected)
+    {
+        var output = await Probe.CompileAsync(role, $"using System;\nusing Levee;\npublic static class Probe {{ public static object Go() => {expression}; }}", "App",
+            Levee, MetadataReference.CreateFromFile(typeof(System.Xml.Linq.XDocument).Assembly.Location));
+
+        Assert.Equal(expected is null ? [] : new[] { expected }, output.Ids.Distinct());
+    }
+
+    [Fact]
+    public async Task A_member_named_without_its_type_is_its_types_IO()
+    {
+        var output = await Probe.CompileAsync("Application", "using static System.IO.File;\npublic static class Reader { public static string Go() => ReadAllText(\"x\"); }", "App", Levee);
+
+        Assert.Contains("LEVEE012", output.Ids);
+    }
+
+    [Theory]
+    [InlineData("System.IO.Compression.ZipFile.OpenRead(\"x.zip\")")]
+    [InlineData("System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificateFromFile(\"x.pem\")")]
+    [InlineData("new System.Xml.XmlTextReader(\"https://example.com/x.xml\")")]
+    [InlineData("System.Reflection.Assembly.LoadFrom(\"x.dll\")")]
+    public async Task The_core_does_no_IO_by_these_doors_either(string expression)
+    {
+        var output = await CompileAgainstLevee("Application", $"public static class Probe {{ public static object Go() => {expression}; }}", "App",
+            MetadataReference.CreateFromFile(typeof(System.IO.Compression.ZipFile).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(System.IO.Compression.ZipArchive).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(System.Xml.XmlTextReader).Assembly.Location));
+
+        Assert.Contains("LEVEE012", output.Ids);
+    }
+
+    [Fact]
+    public async Task Native_code_in_the_core_is_IO()
+    {
+        var output = await CompileAgainstLevee("Application", """public static partial class Native { [System.Runtime.InteropServices.DllImport("libc")] public static extern int getpid(); }""");
+
+        Assert.Contains("LEVEE012", output.Ids);
+    }
+
+    [Fact]
+    public async Task A_doc_comment_naming_an_IO_type_does_no_IO()
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Application", Documented: true), """
+            using Levee;
+            namespace App;
+            /// <summary>Reads like <see cref="System.IO.File"/>, through a port.</summary>
+            public static class Reader;
+            """, "App", Levee);
+
+        Assert.DoesNotContain("LEVEE012", output.Ids);
     }
 }

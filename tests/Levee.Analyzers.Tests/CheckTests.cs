@@ -1,8 +1,12 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 
 namespace Levee.Analyzers.Tests;
 
-/// <summary>An access policy or an admission decides whether a call runs: it holds nothing that acts (LEVEE117).</summary>
+/// <summary>
+/// An access policy or an admission decides whether a call runs: it holds nothing that acts (LEVEE117), and a policy decides
+/// by the scope it authorizes (LEVEE113).
+/// </summary>
 public sealed class CheckTests
 {
     private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
@@ -22,6 +26,12 @@ public sealed class CheckTests
     private const string Admits = "public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null);";
 
     private static string[] Checks(Probe.Output output) => [.. output.Errors.Where(d => d.Id == "LEVEE117").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
+
+    private static Task<Probe.Output> CompileNamedByRole(string role, string code, string assembly = "App", params MetadataReference[] more) =>
+        Probe.CompileAsync(role, code, assembly + "." + role, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
+
+    private static string Message(Probe.Output output, string id) =>
+        output.Errors.First(e => e.Id == id).GetMessage(CultureInfo.InvariantCulture);
 
     [Theory]
     [InlineData("internal sealed class Gate(Dispatcher dispatcher) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }", "dispatcher (Dispatcher)")]
@@ -144,5 +154,109 @@ public sealed class CheckTests
         var output = await Compile(role, check);
 
         Assert.Empty(Checks(output));
+    }
+
+    [Theory]
+    [InlineData("ValueTask.FromResult<Error?>(request.Principal is SystemPrincipal ? null : Error.Forbidden(\"access.denied\", \"No.\"))", true)]
+    [InlineData("ValueTask.FromResult<Error?>(request.Scope.Key == \"acme\" ? null : Error.Forbidden(\"access.denied\", \"No.\"))", false)]
+    [InlineData("ValueTask.FromResult<Error?>(request is { Scope.Key: \"acme\" } ? null : Error.Forbidden(\"access.denied\", \"No.\"))", false)]
+    [InlineData("ValueTask.FromResult(Decide(request)); private static Error? Decide(AccessRequest request) => request.Scope.Key is null ? Error.Forbidden(\"access.denied\", \"No.\") : null", false)]
+    [InlineData("ValueTask.FromResult(Elsewhere.Decide(request))", true)]
+    public async Task An_access_policy_reads_the_scope_it_authorizes(string body, bool refused)
+    {
+        var output = await CompileNamedByRole("Composition", $$"""
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            internal static class Elsewhere { public static Error? Decide(AccessRequest request) => request.Scope.Platform ? null : Error.Forbidden("access.denied", "No."); }
+            [Refuses("access.denied")]
+            internal sealed class Access : IAccessPolicy
+            {
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => {{body}};
+            }
+            """);
+
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Theory]
+    // Platform alone: refuses the platform's scope, then grants any member any tenant.
+    [InlineData("""
+        request.Operation.Access switch
+        {
+            "member" when request.Scope.Platform => Error.Forbidden("access.denied", "Members act in a tenant."),
+            "member" => request.Principal is Member ? null : Error.Forbidden("access.denied", "Sign in."),
+            _ => Error.Forbidden("access.denied", "No."),
+        }
+        """, true)]
+    [InlineData("request is { Scope.Platform: false } ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
+    [InlineData("request.Scope is { Key: _ } ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
+    [InlineData("request.Scope is (_, false) ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
+    [InlineData("request.Principal is Member m && request.Scope.Key == m.Tenant ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("request is { Principal: Member m, Scope.Key: var key } && key == m.Tenant ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("request.Principal is Member m && request.Scope is (var key, _) && key == m.Tenant ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("Mine(request.Scope, request.Principal) ? null : Error.Forbidden(\"access.denied\", \"No.\")", false,
+        "private static bool Mine(WorkScope scope, Principal principal) { var (key, _) = scope; return principal is Member m && key == m.Tenant; }")]
+    [InlineData("Mine(request.Scope, request.Principal) ? null : Error.Forbidden(\"access.denied\", \"No.\")", true,
+        "private static bool Mine(WorkScope scope, Principal principal) { var (_, readOnly) = scope; return principal is Member && !readOnly; }")]
+    // A policy that grants nothing reaches no scope.
+    [InlineData("Error.Forbidden(\"access.denied\", \"Closed.\")", false)]
+    [InlineData("request.Principal is Member ? Error.Forbidden(\"access.denied\", \"Not yet.\") : Error.Unauthenticated(\"Sign in.\")", false)]
+    [InlineData("request.Operation.Access switch { \"member\" => Error.Forbidden(\"access.denied\", \"Not yet.\"), _ => throw new System.InvalidOperationException() }", false)]
+    [InlineData("request.Principal is Member ? null : Error.Unauthenticated(\"Sign in.\")", true)]
+    public async Task An_access_policy_reads_the_key_of_the_scope_it_authorizes(string decision, bool refused, string helper = "")
+    {
+        var output = await CompileNamedByRole("Host", $$"""
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+            [Refuses("access.denied")]
+            internal sealed class Access : IAccessPolicy
+            {
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>({{decision}});
+                {{helper}}
+            }
+            public static class Program { public static void Main() { } }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+        if (refused)
+        {
+            Assert.Contains("request.Scope.Key == m.<YourTenant>", Message(output, "LEVEE113"), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Returning_a_cached_maintenance_error_is_a_deny_all_policy()
+    {
+        var output = await Probe.CompileAsync("Composition", """
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            [Refuses("access.maintenance")]
+            internal sealed class Maintenance : IAccessPolicy
+            {
+                private static readonly Error Closed = Error.Forbidden("access.maintenance", "Temporarily closed.");
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+                    ValueTask.FromResult<Error?>(Closed);
+            }
+            """, "Third.Composition", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_tests_policy_is_held_to_no_scope()
+    {
+        var output = await Probe.CompileAsync("Test", """
+            using Levee;
+            internal sealed class LetAll : IAccessPolicy
+            {
+                public System.Threading.Tasks.ValueTask<Error?> AuthorizeAsync(AccessRequest request, System.Threading.CancellationToken ct) => default;
+            }
+            """, "App.Tests", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
+
+        Assert.DoesNotContain("LEVEE113", output.Ids);
     }
 }
