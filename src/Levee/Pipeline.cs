@@ -255,10 +255,22 @@ public sealed record AccessRequest(Principal Principal, OperationDescriptor Oper
     Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and its scope (request.Scope.Key), and declares what it refuses with [Refuses]. Handlers never authorize.",
     Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
+[Brief("An agent's tools, or a client's list of operations, showing only what its caller may call",
+    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the operation to the principal, by the same access words, with no input or scope to judge. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants, since every call is still AuthorizeAsync's, refused as before.",
+    Index = "`ListsAsync` on the app's `IAccessPolicy`",
+    Doc = "docs/security.md#What a caller is shown")]
 public interface IAccessPolicy
 {
     /// <returns>Null to allow; the refusal otherwise.</returns>
     ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct);
+
+    /// <summary>
+    /// Whether a listing of what <paramref name="principal"/> may call (MCP's <c>tools/list</c>, <c>GET /ops</c>) shows
+    /// <paramref name="operation"/>: false when no scope and no input would grant it to them. A listing has neither, so it's
+    /// asked by the principal and the operation alone. It only hides: a call is still <see cref="AuthorizeAsync"/>'s, so an
+    /// operation listed and refused, or called unlisted, answers as it always did. Unanswered, every operation is listed.
+    /// </summary>
+    ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
 }
 
 /// <summary>

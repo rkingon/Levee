@@ -48,6 +48,10 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
   schema, `[secret]` in the audit, outcomes and events, sealed in a job, no unkeyed digest of it kept, never answered.
   The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
   ([held](docs/decisions/an-input-only-the-handler-reads.md)).
+- `IAccessPolicy.ListsAsync(principal, operation)`: whether a listing shows the caller an operation, asked by the
+  principal and the operation alone, since a listing has no input or scope for `AuthorizeAsync` to judge. A default
+  member answering true, so a policy that doesn't answer it lists every operation, as before. It only hides: every call
+  is still `AuthorizeAsync`'s, and an operation hidden and called anyway is refused exactly as it would be listed.
 
 ### Levee.Oxbow
 - **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
@@ -65,6 +69,20 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
   PUBLIC holds nothing it revokes nothing; what PUBLIC still holds after is refused, naming who granted it. A role that
   owns `public` or the database is refused as one of the app's, as the role running it was
   ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
+
+### Levee.Mcp
+- `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to them: an agent holding one narrow
+  grant was handed every public operation as a tool it could never call, spending its tool budget and context, and
+  seeing the platform's whole surface. The `Principal` delegate is asked on each listing (with no tool's parameters)
+  only where the policy answers `ListsAsync`; a caller it answers null for is shown none of the catalog's tools, and a
+  lookup or policy that fails answers an error, never every tool. The listing answers `cacheScope: private`, and the
+  server's tools stay the same for every session, so no listing is kept for, or notifies, another caller. A server with
+  no dispatcher (`Send`) lists as before.
+
+### Levee.AspNetCore
+- `GET /ops` lists what the access policy's `ListsAsync` lists to the caller, the same as MCP's `tools/list`, and answers
+  `Cache-Control: private`, keeping what the host already set against caching (`no-store`) and dropping `public` and
+  `s-maxage`. The catalog a developer reads whole is the published `catalog.json`.
 
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
@@ -136,6 +154,9 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
   takes.
 - The security page: an input only the handler reads, compiled (`secret-input`, a `TaxId` value object in Kernel); its
   table lists the hashes kept and a cached read's key. The value-objects page points a secret value there.
+- The security page's [What a caller is shown](docs/security.md#what-a-caller-is-shown): a listing by the caller's
+  grants, what it hides and what it never grants; the examples' access policy answers `ListsAsync`, and the brief names
+  it as a need of its own.
 
 ### Decisions
 - Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
@@ -151,6 +172,8 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
   `[property: Secret]` on the member, no input-only marker; built with it, no kept hash is an unkeyed digest of a secret; declined, a rule
   refusing a value object whose converter refuses to write.
+- Built: [MCP's tools/list shows every operation, whatever the caller's grants](docs/decisions/tools-listed-by-the-callers-grants.md):
+  the policy's `ListsAsync`, asked by principal and operation, which hides and never grants; `GET /ops` follows it.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 

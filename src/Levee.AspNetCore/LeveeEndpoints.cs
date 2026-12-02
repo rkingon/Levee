@@ -26,10 +26,11 @@ internal sealed record OperationView(string Name, string Summary, string Access,
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// <c>GET {prefix}</c> lists the catalog; <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write
-    /// sent again with the same <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and
-    /// kept no key, so a retry runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to
-    /// repeat, as it declares (<see cref="Idempotency.Idempotent"/>, LEVEE105).
+    /// <c>GET {prefix}</c> lists the catalog, as the access policy lists it to the caller (<see cref="IAccessPolicy.ListsAsync"/>);
+    /// <c>POST {prefix}/{name}</c> runs an operation with the body as its input. A write sent again with the same
+    /// <c>Idempotency-Key</c> header answers the result it committed. One that failed rolled back and kept no key, so a retry
+    /// runs it again: what it did outside the platform (<see cref="Effects.External"/>) is harmless to repeat, as it declares
+    /// (<see cref="Idempotency.Idempotent"/>, LEVEE105).
     /// Both need a caller: <paramref name="principal"/> is the host's authentication, who the request runs as, or null for no one.
     /// Internal operations are neither listed nor run.
     /// </summary>
@@ -57,9 +58,29 @@ public static class LeveeEndpointRouteBuilderExtensions
                 return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
             }
         }
-        group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) => await Identify(http) is { Failure: { } failure }
-            ? Fail(failure, http, options)
-            : Results.Json(dispatcher.Catalog.All.Where(d => !d.Internal).Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options));
+        group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
+        {
+            var identified = await Identify(http);
+            if (identified.Caller is not { } caller)
+            {
+                return Fail(identified.Failure!, http, options);
+            }
+            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted);
+            if (!listed.IsSuccess)
+            {
+                return Fail(listed.Error, http, options);
+            }
+            // What the policy lists is this caller's: a shared cache mustn't answer it to another. What the host already
+            // forbids (no-store) stands.
+            var cache = Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var set)
+                ? set
+                : new Microsoft.Net.Http.Headers.CacheControlHeaderValue();
+            cache.Public = false;
+            cache.SharedMaxAge = null;
+            cache.Private = true;
+            http.Response.Headers.CacheControl = cache.ToString();
+            return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
+        });
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);

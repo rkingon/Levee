@@ -47,7 +47,8 @@ internal static class Authentication
 ```
 <!-- end-snippet -->
 
-Who may do what, in one place, by the operation's access word and its scope:
+Who may do what, in one place, by the operation's access word and its scope, and what a caller is shown, by the same
+words ([below](#what-a-caller-is-shown)):
 
 <!-- snippet: access-policy -->
 ```csharp
@@ -62,6 +63,15 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
+        });
+
+    // What a caller's tools/list and GET /ops show: what some scope grants them, by the same words. It only hides; each call
+    // is still AuthorizeAsync's.
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
+        ValueTask.FromResult((operation.Access, principal) switch
+        {
+            ("member", Member) or ("platform-admin", Operator) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            _ => false,
         });
 }
 ```
@@ -227,6 +237,32 @@ and no read answers it (LEVEE116). Its value object is written by its own conver
 member's, so the converter needn't refuse to write it, and one that does can't be sent by `LeveeClient`, enqueued or
 retried. What it prints is the value object's own (`ToString`), for a log line of the app's.
 
+## What a caller is shown
+
+A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
+input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
+would grant the operation to them, by the same access words `AuthorizeAsync` grants. A policy that doesn't answer it
+lists every operation, as before, and `Levee.Mcp` asks no one who's listing.
+
+It hides; it never grants. Every call is still `AuthorizeAsync`'s: an operation listed and refused in the scope the call
+names answers the policy's refusal, and one hidden and called anyway answers exactly as it would listed, never as an
+unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
+one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
+
+- **Each caller's own.** Where the policy answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
+  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+  doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
+  directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
+  never sends another a `list_changed`.
+- **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
+  added shows at the next listing.
+- **No caller, no tools.** Where the policy answers `ListsAsync`, a `Principal` that answers null is shown none of the
+  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
+- **A failure fails the listing.** Where the policy answers `ListsAsync`, a lookup or a policy that throws answers an
+  error (`caller.unconfirmed`, `internal`), never every operation.
+- **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
+  leaves.
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
@@ -248,6 +284,8 @@ retried. What it prints is the value object's own (`ToString`), for a log line o
   ([run-time checks](reference/run-time-checks.md#security)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
   and any change to an audit record (no grant of it).
+- **Every call is authorized, listed or not:** the projections ask `ListsAsync` only to list, and a tool or an operation
+  it hides, called anyway, is refused by `AuthorizeAsync` as before.
 - **Where it stops:**
   - **Hostile code and leaked credentials**, as [above](#footholds).
   - **A surface of the app's own** that picks an operation by a name it was handed (a `switch` over strings, a dictionary
@@ -259,6 +297,9 @@ retried. What it prints is the value object's own (`ToString`), for a log line o
     session's `search_path` changed mid-operation, and raw SQL or a set-based write of a root's table are outside it.
     The ordinary shapes are refused: a callback that tracks or moves a root or a child once the save writes, a save
     interceptor registered after Levee's, a flush inside a save, a set-based write of a child table.
+  - **What a caller is shown against what they're granted:** no rule can hold `ListsAsync` to `AuthorizeAsync`. Listing
+    what the policy refuses only shows it, and hiding what it grants only hides it; the policy's tests hold the two
+    together (`AccessRequests.For(...).Operation` is the operation to ask `ListsAsync` about).
   - **SQL of the app's own that runs as someone else:** a `security definer` function a migration creates runs with its
     owner's rights, which row-level security may not bind. Levee's own (`levee_audit_write`) is held by the audit's
     insert policy when the schema's owner is an ordinary role (no superuser, not bypassing row-level security); an
@@ -274,9 +315,10 @@ retried. What it prints is the value object's own (`ToString`), for a log line o
   ([Webs](web.md#signing-in)). In production it's an identity provider's, never a scheme of the app's own
   ([Sign-in](sign-in.md)).
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
-  needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. No rule knows the app's tenancy,
-  so the policy's own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an
-  anonymous caller each refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
+  needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
+  same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
+  own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
+  refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **What's personal and what's secret:** `[Personal]` and `[Secret]`, on the contract.
 
