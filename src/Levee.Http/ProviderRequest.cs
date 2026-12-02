@@ -219,17 +219,13 @@ public sealed class ProviderRequest
     private string Pathed(ProviderAction action, string provider)
     {
         var end = _path.IndexOfAny(['?', '#']) is var at and >= 0 ? at : _path.Length;
-        var named = 0;
-        for (var i = _path.IndexOf(ProviderCredential.InPath, StringComparison.Ordinal); i >= 0;
-            i = _path.IndexOf(ProviderCredential.InPath, i + 1, StringComparison.Ordinal))
+        var first = _path.IndexOf(ProviderCredential.InPath, StringComparison.Ordinal);
+        var once = first >= 0 && first < end && _path.IndexOf(ProviderCredential.InPath, first + 1, StringComparison.Ordinal) < 0;
+        return (_credential, first >= 0) switch
         {
-            named += i < end ? 1 : 2;
-        }
-        return (_credential, named) switch
-        {
-            ({ Place: CredentialPlace.Path } held, 1) => _path.Replace(ProviderCredential.InPath, Uri.EscapeDataString(held.Value), StringComparison.Ordinal),
+            ({ Place: CredentialPlace.Path } held, _) when once => _path.Replace(ProviderCredential.InPath, Uri.EscapeDataString(held.Value), StringComparison.Ordinal),
             ({ Place: CredentialPlace.Path } held, _) => throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, held.Connection)),
-            (_, 0) => _path,
+            (_, false) => _path,
             _ => throw new InvalidOperationException(ProviderChecks.CredentialPlaceholderUnfilled.Format(provider, action.Name)),
         };
     }
