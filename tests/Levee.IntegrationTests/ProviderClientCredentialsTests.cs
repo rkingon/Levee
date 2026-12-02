@@ -353,8 +353,8 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var refused = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
         var next = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
 
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error?.Code);
-        Assert.Contains("refused the app's client id or secret", refused.Error?.Message ?? "", StringComparison.Ordinal);
+        Assert.Equal((LeveeErrors.ProviderCredentialRefused, ErrorKind.Forbidden, false), (refused.Error?.Code, refused.Error?.Kind, refused.Error?.Transient));
+        Assert.Contains("the token endpoint refused the app's client, invalid_client", refused.Error?.Message ?? "", StringComparison.Ordinal);
         Assert.True(next.IsSuccess);
         Assert.Equal(2, _wire.Exchanges.Count());
         Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("bad secret", StringComparison.Ordinal));
@@ -377,7 +377,9 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.Equal(7m, statement.Value!.Balance);
         Assert.Equal(["Bearer token-1", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
         Assert.Equal(2, _wire.Exchanges.Count());
-        Assert.Equal([(BilledOutcome.Answered, (int?)401), (BilledOutcome.Answered, 200)], recorder.Sends.Select(s => (s.Outcome, s.Status)));
+        Assert.Equal([(BilledOutcome.Answered, (int?)401, LeveeErrors.ProviderCredentialRefused), (BilledOutcome.Answered, 200, null)],
+            recorder.Sends.Select(s => (s.Outcome, s.Status, s.Failure)));
+        Assert.Equal([null, recorder.Sends[0].Id], recorder.Sends.Select(s => s.RetryOf));
         Assert.Contains(_logs.Entries, e => e.Message.Contains("ledger statement was answered 401 to its client-credentials token", StringComparison.Ordinal));
     }
 
@@ -405,8 +407,9 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.Equal([(int?)401, 200], recorder.Sends.Select(s => s.Status));
     }
 
+    /// <summary>A token had afresh and refused too is the client refused: Levee answers it, never the action's read.</summary>
     [Fact]
-    public async Task A_second_401_is_the_actions_to_read()
+    public async Task A_second_401_is_the_credential_refused()
     {
         await using var services = Build();
         var issued = 0;
@@ -415,7 +418,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
 
         var balance = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
 
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, balance.Error?.Code);
+        Assert.Equal((LeveeErrors.ProviderCredentialRefused, ErrorKind.Forbidden), (balance.Error?.Code, balance.Error?.Kind));
         Assert.Equal(["Bearer token-1", "Bearer token-2"], _wire.Calls.Select(c => c.Authorization));
         Assert.Equal(2, _wire.Exchanges.Count());
     }
@@ -847,7 +850,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.DoesNotContain("client-secret-value", body, StringComparison.Ordinal);
     }
 
-    /// <summary>A replacement the vendor answers 401 to is the action's to read, and let go: the next call has another.</summary>
+    /// <summary>A replacement the vendor answers 401 to is the client refused, and let go: the next call has another.</summary>
     [Fact]
     public async Task A_replacement_the_vendor_refuses_too_is_kept_for_no_later_call()
     {
@@ -862,7 +865,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var refused = await ledger.BalanceAsync(Ct);
         var next = await ledger.BalanceAsync(Ct);
 
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error?.Code);
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, refused.Error?.Code);
         Assert.True(next.IsSuccess);
         Assert.Equal(["Bearer token-1", "Bearer token-2", "Bearer token-3"], _wire.Calls.Select(c => c.Authorization));
     }

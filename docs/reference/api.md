@@ -66,12 +66,13 @@ there to write it with.
 - `BilledSend(System.Guid Id, System.DateTimeOffset At, string! Provider, string! Action, string! Operation, string! Subject, Levee.BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, System.TimeSpan? Elapsed) -> void`
 - `Connection { get; init; } -> string?`: The connection it was authenticated with, as its credential named it (`ProviderCredential`): the app's id for a credential (a tenant's own, the platform's), never the credential; null when it was sent with the provider's own credentials.
 - `Elapsed { get; init; } -> System.TimeSpan?`: From its record to its outcome, when its outcome was recorded.
-- `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did.
+- `Failure { get; init; } -> string?`: Levee's code for how it failed (`provider.unavailable`, `operation.cancelled`, `internal`), when it did; for one answered, `provider.credential_refused` where the vendor refused its credential.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
 - `MayHaveReached { get; init; } -> bool`: Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.
 - `Operation { get; init; } -> string!`: The operation whose handler sent it.
 - `Outcome { get; init; } -> Levee.BilledOutcome`: How it ended, as far as the app knows.
 - `Provider { get; init; } -> string!`: The provider's name, as `[Provider]` declares it.
+- `RetryOf { get; init; } -> System.Guid?`: The send this one was sent again after, when the vendor refused that one's credential and the credential was had afresh for one more (`ProviderCredentialExchange`, or Levee's own client credentials): the pair is one call the app made, the first refused (`BilledSend.Failure``provider.credential_refused`). Null for any other send.
 - `Status { get; init; } -> int?`: The vendor's status, when it answered.
 - `Subject { get; init; } -> string!`: Who that operation ran for (`Principal.Subject`).
 
@@ -317,6 +318,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
+- `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -900,7 +902,13 @@ there to write it with.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `const InPath = "{credential}" -> string!`: The segment of an action's path a `ProviderCredential.Path` credential is put in, `{credential}`, written into the path as it's interpolated: `ProviderRequest.Get($"{ProviderCredential.InPath}/info.json/{zip}")`.
+- `static Path(string! connection, string! value) -> Levee.Http.ProviderCredential!`: A key in the URL's path, where the vendor takes it there alone: put where the action's path names `ProviderCredential.InPath`, once, escaped as a segment's data. The path Levee shows (a test's `VendorSend.Path`) keeps the placeholder.
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
+
+**`Levee.Http.ProviderCredentialExchange`**: The app's own exchange for a call's credential (a token for one of its connections, which live in its database, so no registration's): had before the send, and had again, once, when the action's read answers `ProviderReply.CredentialRefused`, the request then sent once more and recorded as a retry of the refused send. `refused` is the credential the vendor refused, which the exchange never hands back; null for the call's first. A failure it answers is the call's, nothing sent.
+
+- `virtual Invoke(Levee.Http.ProviderCredential? refused, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderCredential!>>!`
 
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
@@ -912,6 +920,7 @@ there to write it with.
 
 **`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
 
+- `CredentialRefused(string? why = null) -> Levee.Error!`: The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it disabled, as its documentation says): `LeveeErrors.ProviderCredentialRefused`, never transient, the call's span and its billed send's record saying so. Where the request's credential is had by an exchange (`ProviderRequest.WithCredential`), it's had again and the request sent once more, which this read then reads.
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`
@@ -927,6 +936,7 @@ there to write it with.
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
+- `WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!`: The same request authenticated by what `exchange` has, the app's own exchange for the call's credential (a token per connection, its connections in its own database): had before the send, and when the action's read answers `ProviderReply.CredentialRefused`, had again and the request sent once more, the second recorded as a retry of the first. Each credential it has is held as `ProviderRequest.WithCredential` holds one.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.
@@ -1049,7 +1059,7 @@ there to write it with.
 - `Key { get; } -> string?`: The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
-- `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`.
+- `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
 

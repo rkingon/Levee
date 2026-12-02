@@ -31,6 +31,10 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
     public Task<Result<PartRecord>> PricedAsync(ProviderCredential credential, CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Get("prices/p-1").WithCredential(credential), ct);
 
+    [ProviderAction("parts.info", Acts.Reads)]
+    public Task<Result<PartRecord>> InfoAsync(string number, ProviderCredential key, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Get($"{ProviderCredential.InPath}/info/{Uri.EscapeDataString(number)}").WithCredential(key), ct);
+
     [ProviderAction("parts.quote", Acts.Reads, Billed = true)]
     public Task<Result<PartRecord>> QuoteAsync(string number, CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(number)}"), ct);
@@ -234,6 +238,25 @@ public sealed class VendorWireTests
         Assert.Contains("Fix: compare it, Assert.True(sent.Carries(\"Authorization\", expected))", header.Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => sent.Query("api_key"));
         Assert.DoesNotContain(Secret, $"{sent} {string.Join(", ", wire.Sent)}", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_credential_in_the_path_is_shown_as_its_placeholder_and_compared_never_read()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+        var tenants = ProviderCredential.Path("tenant-7", $"{Secret}/x");
+
+        await services.GetRequiredService<PartsApi>().InfoAsync("p 1", tenants, Ct);
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.Equal("{credential}/info/p%201", sent.Path);
+        Assert.True(sent.Carries(tenants));
+        Assert.False(sent.Carries(ProviderCredential.Path("tenant-7", "another")));
+        Assert.False(sent.Carries(ProviderCredential.Query("tenant-7", "key", $"{Secret}/x")));
+        Assert.Equal("tenant-7", sent.Connection);
+        Assert.DoesNotContain(Secret, $"{sent} {sent.Path} {string.Join(", ", wire.Sent)}", StringComparison.Ordinal);
     }
 
     [Fact]

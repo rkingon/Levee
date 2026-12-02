@@ -134,4 +134,66 @@ public sealed class TransportResendTests
         Assert.Equal([(1, send.Id.ToString()), (2, send.Id.ToString())], quotes.Select(r => (r.Connection, r.SendId)));
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
     }
+
+    /// <summary>
+    /// .NET's own handler, the transport the factory makes, traces and reports a request by its address whole where it's
+    /// listened to: a key in the path would be there. The provider's handler writes none of it.
+    /// </summary>
+    [Fact]
+    public async Task A_key_in_the_path_reaches_the_vendor_and_no_span_or_diagnostic_event_of_dotnets_own()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new ClosingServer();
+        var told = new ConcurrentQueue<string>();
+        using var spans = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = _ => true,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a => told.Enqueue($"{a.DisplayName} {string.Join(" ", a.TagObjects.Select(t => $"{t.Value}"))}"),
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(spans);
+        using var events = System.Diagnostics.DiagnosticListener.AllListeners.Subscribe(new Heard(told));
+        using var http = new HttpEvents(told);
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeProvider<Vendor>(http => http.BaseAddress = server.Address, o => o.RetryDelay = TimeSpan.Zero);
+        await using var provider = services.BuildServiceProvider();
+        var vendor = provider.GetRequiredService<Vendor>();
+
+        var quote = await vendor.PathedAsync("{credential}/info.json", ProviderCredential.Path("conn-zip", "key-mark"), ct);
+
+        Assert.True(quote.IsSuccess, quote.IsSuccess ? null : quote.Error.Message);
+        Assert.Equal("/v1/key-mark/info.json", Assert.Single(server.Received).Path);
+        Assert.Contains(told, t => t.StartsWith("RequestStart", StringComparison.Ordinal) && t.Contains("%7Bcredential%7D", StringComparison.Ordinal));
+        Assert.All(told, t => Assert.DoesNotContain("key-mark", t, StringComparison.Ordinal));
+    }
+
+    /// <summary>.NET's <c>System.Net.Http</c> events, every level: the client's request start logs its path whole.</summary>
+    private sealed class HttpEvents(ConcurrentQueue<string> told) : System.Diagnostics.Tracing.EventListener
+    {
+        protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource eventSource)
+        {
+            if (eventSource.Name == "System.Net.Http")
+            {
+                EnableEvents(eventSource, System.Diagnostics.Tracing.EventLevel.LogAlways, System.Diagnostics.Tracing.EventKeywords.All);
+            }
+        }
+
+        protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs eventData) =>
+            told.Enqueue($"{eventData.EventName} {string.Join(" ", eventData.Payload ?? [])}");
+    }
+
+    private sealed class Heard(ConcurrentQueue<string> told) : IObserver<System.Diagnostics.DiagnosticListener>, IObserver<KeyValuePair<string, object?>>
+    {
+        public void OnNext(System.Diagnostics.DiagnosticListener value) => value.Subscribe(this);
+
+        public void OnNext(KeyValuePair<string, object?> value) => told.Enqueue($"{value.Key} {value.Value}");
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
 }
