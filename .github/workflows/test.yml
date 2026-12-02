@@ -1,0 +1,96 @@
+name: Test
+
+# Every suite, called by CI and by Publish, so a suite added here gates both.
+on:
+  workflow_call:
+    inputs:
+      cli:
+        type: boolean
+        default: true
+      web:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  playwright:
+    if: inputs.web
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The web job's image must carry the browsers of the Playwright the tests reference, so its tag comes from there.
+      - id: version
+        run: |
+          version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Each Postgres version runs what reaches the database; the CLI's and the web's suites don't vary by it, so run once.
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["postgres:16-alpine", "postgres:17-alpine"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build Levee.slnx -c Release
+      - run: dotnet test tests/Levee.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
+      - run: dotnet test tests/Sample/Sample.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet test docs/Examples/Examples.Tests -c Release --no-build
+        env:
+          LEVEE_POSTGRES_IMAGE: ${{ matrix.postgres }}
+      - run: dotnet pack Levee.slnx -c Release --no-build -o artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.postgres == 'postgres:17-alpine'
+        with:
+          name: packages
+          path: artifacts/*
+
+  cli:
+    if: inputs.cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build Levee.slnx -c Release
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
+
+  web:
+    needs: playwright
+    if: inputs.web
+    runs-on: ubuntu-latest
+    # Browsers and their system libraries come baked in: `playwright install --with-deps` took 40s to 18 minutes on apt.
+    container:
+      image: mcr.microsoft.com/playwright/dotnet:v${{ needs.playwright.outputs.version }}-noble
+      # Playwright's recommended flags: Chromium's shared memory outgrows Docker's 64MB /dev/shm.
+      options: --init --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # The image has no Node; without it the Vite builds, and every browser test with them, skip rather than fail.
+      # 24 still ships corepack, which runs the pnpm the webs pin.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: dotnet build Levee.slnx -c Release
+      - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
+        env:
+          LEVEE_BROWSERS: required
+          # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
+          HOME: /root

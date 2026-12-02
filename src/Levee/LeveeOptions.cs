@@ -1,0 +1,39 @@
+namespace Levee;
+
+public sealed class LeveeOptions
+{
+    /// <summary>
+    /// A handler failing with a code its operation doesn't declare is a bug, answered <c>internal</c>, rather than only
+    /// logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
+    /// </summary>
+    public bool RefuseUndeclaredErrors { get; set; }
+
+    /// <summary>How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.</summary>
+    public TimeSpan SubscriptionKeepAlive { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost
+    /// membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
+    /// </summary>
+    public TimeSpan SubscriptionRecheck { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long the <see cref="IOperationOutcome"/> recorders, together, have to record how an operation ended: built,
+    /// recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left
+    /// running, unawaited.
+    /// </summary>
+    public TimeSpan OutcomeTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
+    /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
+    /// process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
+    /// </summary>
+    public TimeSpan IdempotencyKeyLifetime { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The release writing the audit and product events: the entry assembly's informational version by default, so a fact
+    /// says which build made it, during a rolling deploy too.
+    /// </summary>
+    public string? AppVersion { get; set; } = EventFacts.EntryVersion();
+}

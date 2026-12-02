@@ -44,9 +44,48 @@ Fixes from the alpha.5 published trial.
 
 ## 0.0.1-alpha.7
 
+### Web
+
 - **A component's images are the component's.** An image beside a `.razor` component (`Features/Tickets/TicketCard.razor`,
   `empty-state.png`) is built by Vite like a script (hashed, compressed, a few widths in modern formats, in the manifest),
   and the component gains a typed member for it (`TicketCard.Images.EmptyState`, carrying its URL, variants and intrinsic
   size), so a renamed or deleted image fails the build wherever it's used. `<Picture>` renders it (`<picture>`, `srcset`,
   `sizes`, `width` and `height`, so nothing shifts as it loads); an `<img src>` naming a co-located file by hand is
   refused with a LEVEE id and its `Fix:`. A shared Web project's images reach every web, as its elements do.
+
+### Identity
+
+- **Sign-in composed, not assembled.** ASP.NET Core Identity and OpenIddict keep the crypto and the protocol (hashing
+  and rehash, lockout, 2FA, passkeys, external logins, the token endpoints, client credentials); Levee composes them
+  into the Host the same way every time, as `[Cached]` composes HybridCache. Their tables live in their own context and
+  role, so a handler's connection can't read a password hash. A tenant's membership (user, tenant, role) is Levee's
+  table under row-level security, since Identity's users are global. The claims-to-`IScopedPrincipal` mapping is
+  generated. `UserManager` or `SignInManager` in a handler or adapter is refused with a LEVEE id and its `Fix:`: sign-in
+  is the Host's, and an operation sees only a principal. Reopens
+  [the held decision](decisions/production-sign-in-through-an-identity-provider.md), whose page didn't hold the shape.
+- **API keys built.** ASP.NET has no key store or key handler, so every app writes its own. A conventional key table
+  (prefix, SHA-256 hash, tenant, scopes, `expires_at`, `revoked_at`, `last_used_at`); issuing returns the key once as a
+  `[Secret]` result; an authentication scheme in the Host resolves it by prefix through an internal operation into an
+  `IScopedPrincipal`, the path client credentials already takes. A key is high-entropy, so a fast hash is the right
+  one, not a hand-rolled password store.
+
+### Testing
+
+- **What the catalog declares, a test asserts.** Strictness holds the shape; nothing yet holds that behavior survives an
+  agent deleting its tests. What must be tested follows from what's declared: each operation sent through the
+  dispatcher, each error code it declares asserted by its kind and code, and each status a vendor action maps answered
+  by `AddLeveeVendorWire`. A rule in the test project's compilation reads the operations and adapters of the projects
+  it references and fails the build naming each declared outcome no test asserts, with its `Fix:`. Coverage is read
+  from what a test asserts through `Levee.Testing` (the operation sent, the code compared), never from a label an
+  agent can keep while deleting the test. A test project deleted whole fires nothing, so coverage is in the catalog
+  too, and `levee diff` fails when it drops, as a removed public member is a deliberate diff.
+
+### Housekeeping
+
+- **Every open decision decided.** Each decision still `open` is slotted into a release, held or declined, with why.
+- **The roadmap is what's next.** A shipped release's section leaves it; what shipped is in the changelog and the
+  decisions.
+- **The changelog by release.** `CHANGELOG.md` keeps the current release and the one before; earlier ones move to a
+  file per release under `docs/changelog/`.
+- **The repository's sample apps under `tests/Fixtures`.** `tests/Sample`, the sample web and the identity stand-in move
+  out from among the test suites; the brief and the guides that point an agent at `tests/Sample` follow it.

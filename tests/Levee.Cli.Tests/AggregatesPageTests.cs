@@ -15,7 +15,13 @@ public sealed class AggregatesPageTests
     /// <summary>The page as prose reads, however its lines wrap.</summary>
     private static readonly string Page = Regex.Replace(Source, @"\s+", " ");
 
-    private static string Tests(string name) => File.ReadAllText(Path.Combine(BriefTests.Repo, "tests", "Levee.IntegrationTests", $"{name}.cs"));
+    /// <summary>A test class's source, its partial files (<c>ChildRowTests.Scopes.cs</c>) with it.</summary>
+    private static string Tests(string name)
+    {
+        var directory = Path.Combine(BriefTests.Repo, "tests", "Levee.IntegrationTests");
+        string[] files = [Path.Combine(directory, $"{name}.cs"), .. Directory.GetFiles(directory, $"{name}.*.cs").Order(StringComparer.Ordinal)];
+        return string.Join("\n", files.Select(File.ReadAllText));
+    }
 
     private const string Rows = "ChildRowTests";
     private const string Shapes = "ChildRowShapeTests";

@@ -114,6 +114,19 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
         }
     }
 
+    [Fact]
+    public async Task A_schema_owner_can_bootstrap_beside_an_independently_owned_store()
+    {
+        await postgres.ExecuteAsync("create role review_owner login password 'review'; create role review_runtime; " +
+            "create schema review_product authorization review_owner; create schema review_directory;");
+        var login = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "review_owner", Password = "review" };
+        await using var owner = NpgsqlDataSource.Create(login.ConnectionString);
+        await using var install = owner.CreateCommand(LeveeSchema.Create("review_product"));
+        await install.ExecuteNonQueryAsync(Ct);
+        await using var grant = owner.CreateCommand(LeveeSchema.Grants("review_runtime", "review_product"));
+        await grant.ExecuteNonQueryAsync(Ct);
+    }
+
     /// <summary>A database as RDS has one: its master, which owns it and made its owner, which owns public, and a deputy the master made.</summary>
     private sealed record Rds(string Master, string Owner, string Deputy, string App, string Jobs, string Database, string AsMaster, string Superuser);
 

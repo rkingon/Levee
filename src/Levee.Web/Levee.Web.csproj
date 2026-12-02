@@ -24,6 +24,10 @@
     <None Include="ui/runtime/**/*.ts" Pack="true" PackagePath="ui/runtime/" Visible="false" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The CLI's dev installs a web's packages as its host does. -->
+    <Compile Include="../Shared/PackageManager.cs" Link="Vite/PackageManager.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
   </ItemGroup>

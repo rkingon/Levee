@@ -1,0 +1,259 @@
+using System.Globalization;
+using System.Text;
+
+namespace Levee.Cli;
+
+internal static partial class GenerateAdapter
+{
+    /// <summary>The files of one vendor's adapter of one port, written as the provider docs' own integration is.</summary>
+    private sealed class Scaffold(string name, Port port, string adaptersNamespace, string? testsNamespace, bool billed, bool xunitImported)
+    {
+        private static readonly string[] AdapterUsings = ["Levee", "Levee.Http", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
+
+        private static readonly string[] TestUsings =
+            ["System.Net", "Levee.Generated", "Levee.Testing", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
+
+        public string Namespace => adaptersNamespace;
+
+        public string AdapterName { get; } = Snake(name);
+
+        private string Api => $"{name}Api";
+
+        public string AdapterClass => $"{name}{Bare(port.Name)}";
+
+        public string Vendor => name;
+
+        private string Field => char.ToLowerInvariant(name[0]) + name[1..];
+
+        private static string Action(PortMethod method) => Snake(Verb(method));
+
+        private static string Verb(PortMethod method) => GenerateAdapter.Verb(method.Name);
+
+        private string Answer(PortMethod method) => $"{name}{Verb(method)}Response";
+
+        private string Unmapped(PortMethod method) => Literal($"{name}'s answer isn't mapped into {method.Result.Replace("global::", "", StringComparison.Ordinal)} yet.");
+
+        /// <summary>Every type the files name of Levee's, .NET's and the test's, each written in full where the port's namespaces shadow it.</summary>
+        public static readonly string[] Named =
+        [
+            "Levee.Result", "Levee.Error", "Levee.LeveeErrors", "Levee.AdapterAttribute", "Levee.AdapterSetupAttribute", "Levee.IAdapters", "Levee.SettingsAttribute",
+            "Levee.SecretAttribute",
+            "Levee.Http.ProviderAttribute", "Levee.Http.ProviderActionAttribute", "Levee.Http.Acts", "Levee.Http.ProviderClient", "Levee.Http.ProviderRequest",
+            "System.Threading.Tasks.Task", "System.Threading.Tasks.ValueTask", "System.Threading.CancellationToken", "System.Uri", "System.InvalidOperationException",
+            "System.IAsyncDisposable", "System.Func", "System.Net.Http.DelegatingHandler", "System.Net.Http.HttpRequestMessage", "System.Net.Http.HttpResponseMessage",
+            "System.Net.Http.HttpMethod", "System.Net.HttpStatusCode", "System.Collections.Generic.Dictionary", "Microsoft.Extensions.DependencyInjection.IServiceCollection",
+            "Microsoft.Extensions.DependencyInjection.ServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceProvider",
+            "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder", "Levee.Testing.VendorWire",
+            "Levee.Testing.BilledSendRecorder",
+        ];
+
+        /// <summary>A type of <see cref="Named"/> as the files write it: by its simple name (an attribute's without its suffix), unless it's shadowed.</summary>
+        private string Q(string full)
+        {
+            var written = full.EndsWith("Attribute", StringComparison.Ordinal) ? full[..^"Attribute".Length] : full;
+            return port.Shadowed.Contains(full) ? $"global::{written}" : written[(written.LastIndexOf('.') + 1)..];
+        }
+
+        public string Adapter()
+        {
+            var usings = AdapterUsings
+                .Concat(port.Namespaces.Where(n => n != adaptersNamespace))
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            var text = new StringBuilder();
+            foreach (var u in usings)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"using {u};\n");
+            }
+            var (task, ct, result) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("Levee.Result"));
+            text.Append(CultureInfo.InvariantCulture, $$"""
+
+                namespace {{adaptersNamespace}};
+
+                /// <summary>{{name}}'s API as {{name}} writes it: its records and its actions, read strictly, seen nowhere past this project.</summary>
+                [{{Q("Levee.Http.ProviderAttribute")}}({{Literal(AdapterName)}})]
+                internal sealed class {{Api}}({{Q("Levee.Http.ProviderClient")}}<{{Api}}> {{Field}})
+                {
+                """);
+            text.Append('\n');
+            text.Append(string.Join("\n", port.Methods.Select(m => $$"""
+                    [{{Q("Levee.Http.ProviderActionAttribute")}}({{Literal(Action(m))}}, {{Q("Levee.Http.Acts")}}.Reads{{(billed ? ", Billed = true" : "")}})]
+                    public {{task}}<{{result}}<{{Answer(m)}}>> {{m.Name}}({{ct}} ct) =>
+                        {{Field}}.SendAsync<{{Answer(m)}}>({{Q("Levee.Http.ProviderRequest")}}.Get({{Literal(Action(m))}}), ct);
+
+                """)));
+            text.Append("}\n\n");
+            foreach (var m in port.Methods)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"internal sealed record {Answer(m)}();\n\n");
+            }
+            var selected = port.Selected || port.Many ? $"[{Q("Levee.AdapterAttribute")}({Literal(AdapterName)})]\n" : "";
+            text.Append(CultureInfo.InvariantCulture, $$"""
+                /// <summary>{{port.Name}} by {{name}}, its answers mapped into the app's own types.</summary>
+                {{selected}}internal sealed class {{AdapterClass}}({{Api}} {{Field}}) : {{port.Name}}
+                {
+                """);
+            text.Append('\n');
+            text.Append(string.Join("\n", port.Methods.Select(m =>
+            {
+                var cancellation = m.Parameters.FirstOrDefault(p => p.Cancellation)?.Name ?? $"{ct}.None";
+                return $$"""
+                        public async {{m.Returns}} {{m.Name}}({{string.Join(", ", m.Parameters.Select(p => $"{p.Type} {p.Name}"))}}) =>
+                            (await {{Field}}.{{m.Name}}({{cancellation}})).Bind<{{m.Result}}>(answer =>
+                                {{Q("Levee.Error")}}.Unavailable({{Q("Levee.LeveeErrors")}}.NotImplemented, {{Unmapped(m)}}));
+
+                    """;
+            })));
+            text.Append("}\n\n");
+            var (services, configuration) = (Q("Microsoft.Extensions.DependencyInjection.IServiceCollection"), Q("Microsoft.Extensions.Configuration.IConfiguration"));
+            var (request, response) = (Q("System.Net.Http.HttpRequestMessage"), Q("System.Net.Http.HttpResponseMessage"));
+            // Asked for only where the port's setting chooses this adapter, so a deployment that doesn't use the vendor sets neither.
+            var (chosen, where) = port.SelectedBy is { } setting && !port.Many
+                ? ($", Adapter = typeof({AdapterClass})", $", needed only wherever {setting} is {AdapterName}")
+                : ("", "");
+            text.Append(CultureInfo.InvariantCulture, $$"""
+                /// <summary>{{name}}'s address and API key, checked with every other setting as the Host starts{{where}}.</summary>
+                [{{Q("Levee.SettingsAttribute")}}({{Literal(name)}}{{chosen}})]
+                internal sealed partial record {{name}}Settings({{Q("System.Uri")}} Url, [property: {{Q("Levee.SecretAttribute")}}] string Key);
+
+                internal static class {{name}}Setup
+                {
+                    /// <summary>
+                    /// {{name}}'s typed client, registered wherever the app composes: its address and key from {{name}}Settings, and its calls'
+                    /// timeouts and retries from <c>{{name}}:Calls</c>.
+                    /// </summary>
+                    [{{Q("Levee.AdapterSetupAttribute")}}]
+                    internal static void Add{{name}}({{services}} services, {{configuration}}? configuration)
+                    {
+                        services.AddTransient<{{name}}Key>();
+                        services.AddLeveeProvider<{{Api}}, {{name}}Settings>(settings => settings.Url, options => configuration?.GetSection("{{name}}:Calls").Bind(options))
+                            .AddHttpMessageHandler<{{name}}Key>();
+                    }
+                }
+
+                internal sealed class {{name}}Key({{name}}Settings settings) : {{Q("System.Net.Http.DelegatingHandler")}}
+                {
+                    protected override {{task}}<{{response}}> SendAsync({{request}} request, {{ct}} cancellationToken)
+                    {
+                        request.Headers.Authorization = new("Bearer", settings.Key);
+                        return base.SendAsync(request, cancellationToken);
+                    }
+                }
+
+                """);
+            return Files.Lf(text.ToString());
+        }
+
+        public string Test()
+        {
+            var usings = TestUsings
+                .Concat(port.Many || billed ? ["Levee"] : [])
+                .Concat(xunitImported ? [] : ["Xunit"])
+                .Concat(port.Namespaces)
+                .Append(adaptersNamespace)
+                .Where(n => n.Length > 0 && n != testsNamespace)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(n => n.StartsWith("System", StringComparison.Ordinal) ? 0 : 1).ThenBy(n => n, StringComparer.Ordinal);
+            var resolve = port.Many
+                ? $"GetRequiredService<{Q("Levee.IAdapters")}<{port.Name}>>().Get({Literal(AdapterName)})"
+                : $"GetRequiredService<{port.Name}>()";
+            var selection = port.SelectedBy is { } setting ? $"\n            [{Literal(setting)}] = {Literal(AdapterName)}," : "";
+            var (task, ct, status, provider) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("System.Net.HttpStatusCode"),
+                Q("Microsoft.Extensions.DependencyInjection.ServiceProvider"));
+            var text = new StringBuilder();
+            foreach (var u in usings)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"using {u};\n");
+            }
+            text.Append(CultureInfo.InvariantCulture, $$"""
+
+                namespace {{testsNamespace}};
+
+                /// <summary>
+                /// {{port.Name}} through its {{name}} adapter, as the app composes it, over a fake of {{name}}'s wire: everything above the
+                /// wire (the typed client, its retries, its reading of {{name}}'s answers, the adapter's mapping) is what runs in production.
+                /// </summary>
+                public sealed class {{name}}Tests : {{Q("System.IAsyncDisposable")}}
+                {
+                    private readonly {{provider}} _services;
+
+                    // Each send takes the next answer queued here, in order, and is kept to assert; a send with none left is thrown.
+                    private readonly {{Q("Levee.Testing.VendorWire")}} _wire;
+                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private readonly {Q("Levee.Testing.BilledSendRecorder")} _billed;\n" : "")}}
+                    public {{name}}Tests()
+                    {
+                        var configuration = new {{Q("Microsoft.Extensions.Configuration.ConfigurationBuilder")}}().AddInMemoryCollection(new {{Q("System.Collections.Generic.Dictionary")}}<string, string?>
+                        {{{selection}}
+                            ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
+                            ["{{name}}:Key"] = "key-1",
+                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",
+                        }).Build();
+                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);
+                        _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
+                        _services = services.BuildServiceProvider();
+                    }
+
+                    private static {{ct}} Ct => TestContext.Current.CancellationToken;
+
+                    public {{Q("System.Threading.Tasks.ValueTask")}} DisposeAsync() => _services.DisposeAsync();
+
+                    private async {{task}}<T> AskAsync<T>({{Q("System.Func")}}<{{port.Name}}, {{task}}<T>> ask)
+                    {
+                        await using var scope = _services.CreateAsyncScope();
+                        return await ask(scope.ServiceProvider.{{resolve}});
+                    }
+
+                    private static T Unwritten<T>(string what) => throw new {{Q("System.InvalidOperationException")}}($"Write {what}.");
+
+                """);
+            text.Append('\n');
+            text.Append(string.Join("\n", port.Methods.Select(m =>
+            {
+                var arguments = string.Join(", ", m.Parameters.Select(p => p.Cancellation ? "Ct" : "default!"));
+                return $$"""
+                        [Fact]
+                        public async {{task}} {{Verb(m)}}_answers_what_{{name}}_answered()
+                        {
+                            // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
+                            // red until both are written and the adapter maps the one to the other.
+                            _wire.AnswersJson({{status}}.OK, "{}");
+                            {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});
+
+                            var answered = await AskAsync(port => port.{{m.Name}}({{arguments}}){{(m.ValueTask ? ".AsTask()" : "")}});
+
+                            Assert.True(answered.IsSuccess, answered.Error?.Message);
+                            Assert.Equal(expected, answered.Value);
+                            var sent = Assert.Single(_wire.Sent);
+                            Assert.Equal(({{Q("System.Net.Http.HttpMethod")}}.Get, {{Literal(Action(m))}}), (sent.Method, sent.Path));
+                            Assert.True(sent.Carries("Authorization", "Bearer key-1"));{{(billed ? "\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")}}
+                        }
+
+                    """;
+            })));
+            text.Append("}\n");
+            return Files.Lf(text.ToString());
+        }
+
+        public IEnumerable<string> Left(string file, bool tested)
+        {
+            yield return $"{Api} ({file}): each action's request (its method, path and query) and its answer's members, as {name} documents them, "
+                + "and Naming if they aren't camelCase; an answer it documents beyond 2xx (a 404, a refusal) is read with SendAsync's reply overload.";
+            foreach (var m in port.Methods)
+            {
+                yield return $"{AdapterClass}.{m.Name}: what {port.Name}'s arguments send {name}, and its answer mapped into {m.Result}; "
+                    + $"an answer {m.Result} can't hold is {name} breaking its contract (Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)).";
+            }
+            yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
+            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the key in the environment "
+                + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
+                + $"{name}:Calls tunes its timeouts and retries.";
+            if (!billed)
+            {
+                yield return $"Whether {name} bills each call: if it does, Billed = true on its actions (--billed writes it).";
+            }
+            if (tested)
+            {
+                yield return $"{name}Tests: the arguments each asks with, {name}'s answer to them, and the value that answer means (expected); each is red until both are written and the mapping makes the one the other.";
+            }
+        }
+    }
+}

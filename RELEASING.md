@@ -10,3 +10,21 @@ From alpha.3.1: a trial is the gate's measure, in two kinds. Before a tag, on th
 feed with its docs at that commit; after the release, on NuGet and the deployed site, as a consumer finds it. A gap
 only the second finds is the release's (a site not yet deployed), not Levee's. A fix release ships what a trial found in
 what the last release built; new shapes wait for the next alpha.
+
+## Cutting one
+
+A release is a branch whose pull request into main is squashed as `Release <version>: <what it is>`, then tagged.
+
+1. **Trial the branch** packed into a local feed (`dotnet pack Levee.slnx -c Release -p:Version=<version> -o <feed>`),
+   with its docs at that commit. What it finds is fixed on the branch.
+2. **Ship the public API:** move each package's `PublicAPI.Unshipped.txt` entries into its `PublicAPI.Shipped.txt`,
+   leaving `#nullable enable` alone in Unshipped.
+3. **Snapshot the release before it** into `tests/Levee.IntegrationTests/Upgrades/<previous>/`: `schema.sql` and
+   `grants.sql`, as that tag's `dotnet levee db schema` and `db grants` print them, so a test can upgrade from it.
+4. **Date the CHANGELOG:** `## Unreleased` becomes `## <version> (<date>)`, opening with what the release is and, where
+   an app has anything to do, **Upgrading:**.
+5. **Retire the roadmap's items:** each one built becomes a decision in `docs/decisions/`, `release: <version>`.
+6. **Merge, then tag main** `v<version>`. Publish runs every suite and pushes to nuget.org by Trusted Publishing,
+   which is bound to `publish.yml` and the `nuget` environment: rename neither. The site workflow then builds the tag's
+   docs at `/v/<version>/`, and at the root when it's the latest.
+7. **Trial the published release** from NuGet and the deployed site. What only it finds is the next fix release's.

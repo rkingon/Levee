@@ -580,3 +580,52 @@ internal sealed class EditLateHandler(INotes notes, IFlush flush) : IOperationHa
         return Unit.Value;
     }
 }
+
+[Operation("review.ping", "platform", Platform = true)]
+public sealed record ReviewPing : IOperation<string>;
+
+internal sealed class ReviewPingHandler : IOperationHandler<ReviewPing, string>
+{
+    public Task<Result<string>> HandleAsync(ReviewPing operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<string>>("ok");
+}
+
+[Operation("review.emit_platform", "platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record EmitPlatformReview : IOperation<Unit>;
+
+[Operation("review.emit_unscoped", "platform", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record EmitUnscopedReview : IOperation<Unit>;
+
+internal sealed class EmitPlatformReviewHandler(IChangeSignals signals) : IOperationHandler<EmitPlatformReview, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EmitPlatformReview operation, OperationContext context, CancellationToken ct)
+    {
+        await signals.RaiseAsync("review.changed", "version", "review-tenant", ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class EmitUnscopedReviewHandler(IChangeSignals signals) : IOperationHandler<EmitUnscopedReview, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EmitUnscopedReview operation, OperationContext context, CancellationToken ct)
+    {
+        await signals.RaiseAsync("review.changed", "version", ct);
+        return Unit.Value;
+    }
+}
+
+[Operation("review.observe", "platform", Platform = true)]
+public sealed record ObserveReview : ISubscription<ChangeSignal>;
+
+internal sealed class ObserveReviewHandler(IChangeSignals signals) : ISubscriptionHandler<ObserveReview, ChangeSignal>
+{
+    public async IAsyncEnumerable<ChangeSignal> SubscribeAsync(ObserveReview subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var watch = await signals.WatchAsync("review.changed", ct);
+        yield return new ChangeSignal("ready", null, null);
+        await foreach (var signal in watch.WithCancellation(ct))
+        {
+            yield return signal;
+        }
+    }
+}

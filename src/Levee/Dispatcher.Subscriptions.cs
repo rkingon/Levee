@@ -1,0 +1,414 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee;
+
+public sealed partial class Dispatcher
+{
+    public async Task<Result<IAsyncEnumerable<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, Principal principal, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        if (catalog.Find(subscription.GetType()) is not { } descriptor)
+        {
+            return Error.NotFound(LeveeErrors.UnknownOperation, $"{subscription.GetType().Name} isn't in the catalog.");
+        }
+        using var observed = Observe(Call.Open, descriptor, principal, entry: null);
+        // Taken once, as a typed send's input is: what its scope, admissions, outcome and handler read is the same.
+        var snapshot = Snapshot(descriptor, subscription);
+        if (!snapshot.IsSuccess)
+        {
+            // Refused as a typed send's input is, and told as one.
+            await RecordOutcomeAsync(new OperationOutcome(descriptor, SafeRedact(subscription), null, principal, snapshot.Error), ct);
+            observed.End(snapshot.Error);
+            return snapshot.Error;
+        }
+        var opened = await OpenAsync(descriptor, snapshot.Value.Read, principal, observed, ct);
+        return opened.IsSuccess ? Result<IAsyncEnumerable<TItem>>.Success(Items<TItem>(opened.Value, CancellationToken.None)) : opened.Error;
+    }
+
+    /// <summary>A subscription by name, its input and items as JSON, in-process.</summary>
+    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeJsonAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SubscribeFoundAsync(entry, Find(name, fromClient: false), input, principal, ct);
+
+    /// <summary>As <see cref="SubscribeJsonAsync"/>, for a client. Internal subscriptions aren't there.</summary>
+    internal Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
+        SubscribeFoundAsync(entry, Find(name, fromClient: true), input, principal, ct);
+
+    /// <summary>
+    /// As <see cref="SubscribeFromClientAsync"/>, remembering who it opened for and in which scope, so a projection's recheck
+    /// (<see cref="RecheckAsync"/>) asks about that same stream, not about where its caller is now.
+    /// </summary>
+    internal async Task<Result<OpenedSubscription>> OpenFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct,
+        HttpArrival? http = null)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        var found = Find(name, fromClient: true);
+        if (!found.IsSuccess)
+        {
+            return found.Error;
+        }
+        var descriptor = found.Value;
+        using var observed = Observe(Call.Open, descriptor, principal, entry, http: http);
+        var subscription = ReadInput(descriptor, input, observed);
+        if (!subscription.IsSuccess)
+        {
+            return subscription.Error;
+        }
+        var subject = principal.Subject;
+        var scoped = Confine(ScopeOf(descriptor, subscription.Value, principal), descriptor, principal);
+        var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct);
+        return opened.IsSuccess
+            ? new OpenedSubscription(Json(Marked(opened.Value), descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
+            : opened.Error;
+    }
+
+    /// <summary>
+    /// Whether the stream may go on: <paramref name="now"/> is the same subject, in the scope it opened in, and the access
+    /// policy and admissions still allow that scope.
+    /// </summary>
+    internal async Task<Error?> RecheckAsync(OpenedSubscription opened, Principal? now, CancellationToken ct)
+    {
+        using var observed = Observe(Call.Recheck, opened.Descriptor, now, Entry.App);
+        Error? refused;
+        try
+        {
+            refused = await RecheckCoreAsync(opened, now, observed, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            observed.End(Error.Unavailable(LeveeErrors.Cancelled, $"{opened.Descriptor.Name}'s recheck was cancelled by its caller."));
+            throw;
+        }
+        observed.End(refused);
+        return refused;
+    }
+
+    private async Task<Error?> RecheckCoreAsync(OpenedSubscription opened, Principal? now, Observation observed, CancellationToken ct)
+    {
+        if (now is null)
+        {
+            return Error.Unauthenticated("The caller's credentials no longer hold.");
+        }
+        if (now.Subject != opened.Subject)
+        {
+            return Error.Unauthenticated("The stream's caller changed: open it again.");
+        }
+        var scope = ScopeOf(opened.Descriptor, opened.Subscription, now, opened.Scope.Key);
+        if (!scope.IsSuccess)
+        {
+            return scope.Error;
+        }
+        observed.Scoped(opened.Scope);
+        try
+        {
+            return await AuthorizeAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct)
+                ?? await AdmitAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct);
+        }
+        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            return Unexpected(e, opened.Descriptor);
+        }
+    }
+
+    private async Task<Result<IAsyncEnumerable<JsonElement>>> SubscribeFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input,
+        Principal principal, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (!found.IsSuccess)
+        {
+            return found.Error;
+        }
+        var descriptor = found.Value;
+        using var observed = Observe(Call.Open, descriptor, principal, entry);
+        var subscription = ReadInput(descriptor, input, observed);
+        if (!subscription.IsSuccess)
+        {
+            return subscription.Error;
+        }
+        var opened = await OpenAsync(descriptor, subscription.Value, principal, observed, ct);
+        return opened.IsSuccess ? Result<IAsyncEnumerable<JsonElement>>.Success(Json(opened.Value, descriptor, CancellationToken.None)) : opened.Error;
+    }
+
+    /// <summary>A stream's items, and <see cref="Following"/> where its handler starts following what changes, for a projection to say.</summary>
+    private static IAsyncEnumerable<object?> Marked(IAsyncEnumerable<object?> items)
+    {
+        var end = Ends.TryGetValue(items, out var opened) ? opened : throw new InvalidOperationException("Only a stream the dispatcher opened is marked.");
+        var marked = Marking(items, end.Follow, CancellationToken.None);
+        // The same stream's end, which a wrapper reading it sets when it can't write an item.
+        Ends.AddOrUpdate(marked, end);
+        return marked;
+    }
+
+    private static async IAsyncEnumerable<object?> Marking(IAsyncEnumerable<object?> items, SubscriptionFollowing follow,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var told = false;
+        var reading = items.GetAsyncEnumerator(ct);
+        Task<bool>? next = null;
+        try
+        {
+            while (true)
+            {
+                // Awaited as the stream's reader, outside it: the handler's own code stays where its subscription is current.
+                next = reading.MoveNextAsync().AsTask();
+                if (!told && !next.IsCompleted)
+                {
+                    await Task.WhenAny(next, follow.Following);
+                    if (!next.IsCompleted)
+                    {
+                        told = true;
+                        yield return Following;
+                    }
+                }
+                if (!await next)
+                {
+                    yield break;
+                }
+                next = null;
+                if (!told && follow.Follows)
+                {
+                    told = true;
+                    yield return Following;
+                }
+                yield return reading.Current;
+            }
+        }
+        finally
+        {
+            // A reader that stops at the marker leaves the stream mid-read: it ends (cancelled with its reader) before it's disposed.
+            if (next is { IsCompleted: false })
+            {
+                try
+                {
+                    await next;
+                }
+                catch (Exception e) when (e is OperationCanceledException or OperationFailedException)
+                {
+                }
+            }
+            await reading.DisposeAsync();
+        }
+    }
+
+    /// <summary>What <see cref="Marked"/> yields where the handler starts following, which no item is.</summary>
+    private static readonly object Following = new();
+
+    // Each wrapper passes its reader's cancellation through, or a stream stopped by its reader would leave its handler running.
+    private async IAsyncEnumerable<JsonElement> Json(IAsyncEnumerable<object?> items, OperationDescriptor descriptor,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await foreach (var item in items.WithCancellation(ct))
+        {
+            // As a JSON element of no value (OpenedSubscription.IsFollowing), which no item is.
+            if (item == Following)
+            {
+                yield return default;
+                continue;
+            }
+            JsonElement json;
+            try
+            {
+                json = ContractWire.WriteResult(descriptor, item);
+                // Read back as a result sent as JSON is: one its own contract can't read is the handler's bug, told here.
+                _ = Read(descriptor, json);
+            }
+            catch (Exception e)
+            {
+                // An item that can't be written ends the stream as a handler's bug would: logged, and told as one last error. The
+                // write is synchronous, so a cancellation thrown here is the converter's own, not the reader's.
+                var failed = Unexpected(e, descriptor);
+                if (Ends.TryGetValue(items, out var end))
+                {
+                    end.Error ??= failed;
+                }
+                throw new OperationFailedException(failed, e);
+            }
+            yield return json;
+        }
+    }
+
+    private static async IAsyncEnumerable<TItem> Items<TItem>(IAsyncEnumerable<object?> items,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await foreach (var item in items.WithCancellation(ct))
+        {
+            yield return (TItem)item!;
+        }
+    }
+
+    /// <summary>Scoped and authorized now; its items come from a DI scope of its own that lives as long as they're read.</summary>
+    private Task<Result<IAsyncEnumerable<object?>>> OpenAsync(OperationDescriptor descriptor, IOperation subscription, Principal principal,
+        Observation observed, CancellationToken ct) =>
+        OpenAsync(descriptor, subscription, principal, Confine(ScopeOf(descriptor, subscription, principal), descriptor, principal), observed, ct);
+
+    private async Task<Result<IAsyncEnumerable<object?>>> OpenAsync(OperationDescriptor descriptor, IOperation subscription, Principal principal,
+        Result<WorkScope> scoped, Observation observed, CancellationToken ct)
+    {
+        observed.Input = SafeRedact(subscription);
+        if (scoped.IsSuccess)
+        {
+            observed.Scoped(scoped.Value);
+        }
+        Error? denied;
+        try
+        {
+            HoldToSender(descriptor, observed);
+            denied = scoped.IsSuccess ? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct) : scoped.Error;
+            if (denied is null && scoped.IsSuccess)
+            {
+                denied = await AdmitAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            var cancelled = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its caller as it opened.");
+            await RecordOutcomeAsync(new OperationOutcome(descriptor, SafeRedact(subscription), scoped.IsSuccess ? scoped.Value : null, principal, cancelled),
+                CancellationToken.None);
+            observed.End(cancelled);
+            throw;
+        }
+        catch (Exception e)
+        {
+            // A policy or an admission that throws is a bug, answered as one, the same as in an operation.
+            denied = Unexpected(e, descriptor);
+        }
+        await RecordOutcomeAsync(new OperationOutcome(descriptor, SafeRedact(subscription), scoped.IsSuccess ? scoped.Value : null, principal, denied), ct);
+        observed.End(denied);
+        return denied is null
+            ? Result<IAsyncEnumerable<object?>>.Success(Streaming(descriptor, subscription, new SubscriptionContext(principal, descriptor, scoped.Value),
+                observed))
+            : denied;
+    }
+
+    /// <summary>
+    /// A handler that throws mid-stream ends it with <see cref="OperationFailedException"/>, logged like a failed operation. However
+    /// it ends, its close is observed.
+    /// </summary>
+    private IAsyncEnumerable<object?> Streaming(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Observation opened)
+    {
+        var end = new StreamEnd();
+        var items = Stream(descriptor, subscription, context, new StreamFacts(opened.Entry, opened.TraceId, opened.Credential, opened.Http), end, CancellationToken.None);
+        Ends.AddOrUpdate(items, end);
+        return items;
+    }
+
+    // How each stream ended, as its reader's wrapper saw it too: an item it couldn't write ends the stream there, past the
+    // stream's own code.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAsyncEnumerable<object?>, StreamEnd> Ends = [];
+
+    private sealed class StreamEnd
+    {
+        public SubscriptionFollowing Follow { get; } = new();
+
+        public Error? Error { get; set; }
+
+        /// <summary>Takes the failure unless the stream had one already; never catches it.</summary>
+        public bool Failed(Func<Error> failure)
+        {
+            Error ??= failure();
+            return false;
+        }
+    }
+
+    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, StreamFacts facts,
+        StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var opened = time.GetTimestamp();
+        await using var closed = new Closing(() => Close(context, facts, opened, end.Error));
+        await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
+        var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
+        current.Context = context;
+        current.Follow = end.Follow;
+        // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
+        // pulls it's the reader's code that runs.
+        IAsyncEnumerator<object?> items;
+        using (AmbientOperation.Enter(context))
+        {
+            items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
+        }
+        try
+        {
+            while (true)
+            {
+                bool more;
+                try
+                {
+                    using (AmbientOperation.Enter(context))
+                    {
+                        more = await items.MoveNextAsync();
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    end.Error = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    end.Error = Unexpected(e, descriptor);
+                    throw new OperationFailedException(end.Error, e);
+                }
+                if (!more)
+                {
+                    yield break;
+                }
+                var item = items.Current;
+                try
+                {
+                    ContractWire.Check(descriptor, item);
+                }
+                catch (InvalidOperationException e)
+                {
+                    end.Error = Unexpected(e, descriptor);
+                    throw new OperationFailedException(end.Error, e);
+                }
+                yield return item;
+            }
+        }
+        finally
+        {
+            using (AmbientOperation.Enter(context))
+            {
+                try
+                {
+                    await items.DisposeAsync();
+                }
+                // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so, and
+                // left to propagate.
+                catch (Exception e) when (end.Failed(() => Unexpected(e, descriptor)))
+                {
+                }
+            }
+        }
+    }
+
+    private void Close(SubscriptionContext context, StreamFacts facts, long opened, Error? ended)
+    {
+        if (Events is not { } events)
+        {
+            return;
+        }
+        try
+        {
+            var open = time.GetElapsedTime(opened);
+            if (ObservedFacts.Closed(context, facts, time.GetUtcNow() - open, open, ended, events.AppVersion) is { } close)
+            {
+                events.Publish(close);
+            }
+        }
+        catch (Exception e)
+        {
+            Telemetry.ObservedFailed(log, e, context.Descriptor.Name);
+        }
+    }
+
+    /// <summary>Runs as an iterator is disposed, however it ends: a stream's close.</summary>
+    private sealed class Closing(Action close) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            close();
+            return ValueTask.CompletedTask;
+        }
+    }
+}
