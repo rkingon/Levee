@@ -88,15 +88,6 @@ action's read.
 - `levee_billed_send.retry_of` and the writer that keeps it, `levee_billed_send_begin(..., p_retry_of uuid)`; alpha.6.1's
   and alpha.6's writers are kept, forwarding none, and granted where they're there, so a rolling deploy records
   throughout. The start check names an installation from before 0.0.1-alpha.6.2.
-
-### Levee.Oxbow
-- **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
-  them, or sealing with no `ArgsEncryptionOptions.UniqueKeySecret`, refuses the start, its fix the shape. Oxbow asks for
-  the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
-  first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
-  start too. The jobs and security pages name it.
-
-### Levee.EntityFrameworkCore
 - `LeveeSchema.Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database
   as the role that made it (the owner's as the owner), so a managed database's master that makes the roles but doesn't
   own `public` (RDS's, the app's owner owning it) runs it: as that role, a member inheriting it, or one that can `set
@@ -105,6 +96,13 @@ action's read.
   PUBLIC holds nothing it revokes nothing; what PUBLIC still holds after is refused, naming who granted it. A role that
   owns `public` or the database is refused as one of the app's, as the role running it was
   ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
+
+### Levee.Oxbow
+- **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
+  them, or sealing with no `ArgsEncryptionOptions.UniqueKeySecret`, refuses the start, its fix the shape. Oxbow asks for
+  the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
+  first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
+  start too. The jobs and security pages name it.
 
 ### Levee.Mcp
 - `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to them: an agent holding one narrow
@@ -123,6 +121,23 @@ action's read.
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
   side. Each packed the whole solution, one after another, which with their builds was most of the suite's time.
+- `dotnet levee token sub=ada tenant=acme`: a Development token for curl, an MCP client or anything with no web to sign
+  in through, each claim in order, honored only by a Host's `AddLeveeDevelopment()`.
+- `dotnet levee new`'s `PipelineFixture` adds `TestOutputLogs` to the Host.
+- `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
+  job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
+- `levee diff` holds an internal read that's no product event now as breaking no report.
+- `catalog.json` carries each member's term as its `description`; `levee diff` lists a term added, changed or gone as it
+  lists a description's, never breaking. A catalog of an app with no vocabulary is unchanged.
+- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
+  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
+  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
+- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
+  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
+  `dotnet levee docs <page>#<heading>` rather than a page of the site
+  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
+- `dotnet levee db roles` says who runs it: a role that makes roles, the owner or a managed database's master, and the
+  grant a master that isn't the owner of `public` needs.
 
 ### Levee.Web
 - A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
@@ -157,25 +172,6 @@ action's read.
   makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller. Its format was internal.
 - `VendorSend.Path` shows a path credential as `{credential}`, and `Carries(credential)` compares one;
   `AddLeveeBilledSendRecorder()`'s sends carry `RetryOf`.
-
-### Levee.Cli
-- `dotnet levee token sub=ada tenant=acme`: a Development token for curl, an MCP client or anything with no web to sign
-  in through, each claim in order, honored only by a Host's `AddLeveeDevelopment()`.
-- `dotnet levee new`'s `PipelineFixture` adds `TestOutputLogs` to the Host.
-- `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
-  job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
-- `levee diff` holds an internal read that's no product event now as breaking no report.
-- `catalog.json` carries each member's term as its `description`; `levee diff` lists a term added, changed or gone as it
-  lists a description's, never breaking. A catalog of an app with no vocabulary is unchanged.
-- `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
-  and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
-  (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
-- `dotnet levee brief` carries what every need sits in (the shape of an app, an operation's path through the pipeline,
-  every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
-  `dotnet levee docs <page>#<heading>` rather than a page of the site
-  ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
-- `dotnet levee db roles` says who runs it: a role that makes roles, the owner or a managed database's master, and the
-  grant a master that isn't the owner of `public` needs.
 
 ### Documentation
 - [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
