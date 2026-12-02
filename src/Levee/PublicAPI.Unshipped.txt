@@ -1,4 +1,5 @@
 #nullable enable
+Levee.IAccessPolicy.ListsAsync(Levee.Principal! principal, Levee.OperationDescriptor! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
 Levee.PortAttribute.OfferedBy.get -> string?
 Levee.PortAttribute.OfferedBy.set -> void
 static Levee.PortSelection.Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!

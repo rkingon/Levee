@@ -18,12 +18,15 @@ using Npgsql;
 
 namespace Examples.Tests;
 
-/// <summary>The app's policy, as this test composes it: the session's agent may run what anyone may.</summary>
+/// <summary>The app's policy, as this test composes it: the session's agent may run, and is shown, what anyone may.</summary>
 [Refuses("access.denied")]
 internal sealed class AgentsRead : IAccessPolicy
 {
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult(
         request.Principal is Agent && request.Operation.Access == "anyone" ? null : Error.Forbidden("access.denied", "Not for agents."));
+
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
+        ValueTask.FromResult(principal is Agent && operation.Access == "anyone");
 }
 
 /// <summary>The guide's MCP server answers tools/call: the session's agent, through the dispatcher, against Postgres.</summary>
@@ -97,10 +100,14 @@ public sealed class AgentToolsTests : IAsyncLifetime
         await Line(send, """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
         await Answer(answers, 1);
         await Line(send, """{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        await Line(send, """{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}""");
+        var tools = (await Answer(answers, 3)).GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
         await Line(send, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"players_get","arguments":{"id":""" + $"\"{id}\"" + "}}}");
         var called = await Answer(answers, 2);
 
         var result = called.GetProperty("result");
+        Assert.Contains("players_get", tools);
+        Assert.DoesNotContain("notes_get", tools);
         Assert.False(result.TryGetProperty("isError", out var error) && error.GetBoolean(), string.Join("\n", logs.Lines));
         Assert.Equal(id.ToString(), result.GetProperty("structuredContent").GetProperty("id").GetString());
         await toServer.Writer.CompleteAsync();
