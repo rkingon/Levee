@@ -1,11 +1,97 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.2 (unreleased)
+
+What a trial's two apps, built on alpha.6.1 from its packages and its site, had to find out the hard way: sealed jobs'
+unique key, a test's failure behind `internal`, a web's request spans, production sign-in, the development token, a
+set's adapters a deployment doesn't offer, firsts, flushing, a Tool under test, what a keyed answer keeps, and how to
+prove a billed send was recorded.
+
+**Upgrading:** a Host with `AddLeveeJobs(sealSecrets: true)` doesn't start without `AddArgsEncryption` and its
+`UniqueKeySecret`: set it (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`,
+32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
+is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
+diff` holds its going as breaking no report; `dotnet levee catalog --write` records it. A drain filtered `On<T>()` to
+one is refused at start until it's marked.
+
+### Levee
+- `[Port(Many = true, OfferedBy = "Texting:Offered")]`: the setting listing the adapters of a set a deployment offers
+  (`sandbox, acme`, or an array). One it doesn't list isn't registered, `IAdapters<TPort>` doesn't name it, and its
+  `[Settings(Adapter = ...)]` record isn't bound or checked, so a deployment that never offers a vendor sets nothing of
+  it, and a deployment that does is held to its settings at start. Unset, it offers none; a name the set doesn't have
+  refuses the start. Without `OfferedBy` every adapter is offered, as before. A set's adapter settings were required in
+  every deployment.
+- An internal read is no product event unless it's marked `[ProductEvent]`: the platform sends it itself (a credential
+  checked before there's a caller, a lookup on every request), so each request added one to the warehouse. An internal
+  write is an event as any write is.
+- A `[ProductEvent]` record's brief and the events page say a first (a subject's first invoice sent) is derived, never
+  tracked: the warehouse reads it as the earliest event of its kind, so no first is tracked and no table of milestones
+  kept. The brief's example was "First Invoice Sent".
+- `IFlush`'s brief: taken by a handler too, which flushes when its answer carries what the save writes (a versioned
+  edit's new `Version`), or it answers the version the edit started from and its caller's next edit is refused
+  `store.stale`. It read "taken by the adapter".
+
+### Levee.Oxbow
+- **Sealed jobs are checked as the Host starts:** with `AddLeveeJobs(sealSecrets: true)`, nothing registered to seal
+  them, or sealing with no `ArgsEncryptionOptions.UniqueKeySecret`, refuses the start, its fix the shape. Oxbow asks for
+  the secret only as the first unique sealed job is inserted, and every process is sealed under `sealSecrets`, so the
+  first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
+  start too. The jobs and security pages name it.
 
 ### Levee.Web
+- A web's request spans are held to the Host's allowlist: `AddLeveeWeb` makes the listener `AddLevee` makes, so a
+  Web project's ASP.NET Core spans no longer export the client's address, its user agent or a query.
 - The web tests: a build they run leaves no MSBuild node or compiler server behind. A node the sample web's build
   started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner
   the suite took 15 minutes instead of under one.
+
+### Levee.Analyzers
+- A Host or Tool that composes the app and grants `InternalsVisibleTo` (to the tests that reach its owner work) keeps its
+  generated `LeveeComposition` in a namespace of its own (`Levee.Generated.Own_<Assembly>`), imported only in that
+  assembly. A test project referencing it no longer sees two compositions (CS0433 beside a Composition project's,
+  CS0436 beside its own). The assembly's own code is unchanged unless it names `Levee.Generated.LeveeComposition` fully
+  qualified.
+- LEVEE108: `OfferedBy` on a port that isn't a set, empty, or on a set whose adapters aren't named.
+
+### Levee.Testing
+- `TestOutputLogs`, an `ILoggerProvider` writing a Host's logs, exceptions and stacks included, to the running test's
+  output, so a pipeline test whose handler throws shows what threw, not only `internal` and a trace to quote. A line
+  written after its test has ended is dropped, never failing the Host's work.
+- `LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme"))`: a Development token, as a web's Development sign-in
+  makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller. Its format was internal.
+
+### Levee.Cli
+- `dotnet levee token sub=ada tenant=acme`: a Development token for curl, an MCP client or anything with no web to sign
+  in through, each claim in order, honored only by a Host's `AddLeveeDevelopment()`.
+- `dotnet levee new`'s `PipelineFixture` adds `TestOutputLogs` to the Host.
+- `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
+  job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
+- `levee diff` holds an internal read that's no product event now as breaking no report.
+
+### Documentation
+- [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
+  cookie over OpenID Connect, the Host validating the token and making the principal from its claims, and the app's own
+  provider (ASP.NET Core Identity's users and OpenIddict's server, each library's tables a separate context). The web's
+  sign-in no longer slides its cookie past its tokens (`SlidingExpiration = false`, `UseTokenLifetime = true`). The
+  brief names "Signing people in, in production" as a need of its own.
+- The testing page: a pipeline test's failure in its output; a vendor a job or process calls faked in the fixture's own
+  Host, the one that works the queue; and an interrupted process's test, compiled (`process-resume-test`): a vendor down
+  for one step, the run resumed there under the key it first sent.
+- How a test proves a billed send was recorded: over the vendor's adapter and `AddLeveeVendorWire`, reading
+  `IBilledSends`, or alone over `AddLeveeBilledSendRecorder()`, never through a development stand-in, which never
+  reaches `Levee.Http` (the vendor-calls and testing pages, and the billed brief).
+- The security page's table of where values go lists `levee_idempotency`: a keyed write's answer kept as answered,
+  `[Personal]` values included, for the key's lifetime and until the owner's `SweepExpiredKeys`.
+- The aggregates page: when a handler flushes, compiled (`versioned-edit-flush`). The examples' `TeamId` is in Kernel,
+  so a versioned contract names its root by it.
+
+### Decisions
+- Held: [production sign-in the app writes itself](docs/decisions/production-sign-in-through-an-identity-provider.md):
+  an identity provider's, external or the app's own in the Host, never a credential table, tokens hashed by hand, or an
+  operation that verifies them.
+- Held: [a keyed write's answer kept in the clear](docs/decisions/a-keyed-answer-kept-as-answered.md), `[Personal]`
+  values included: a replay is the first answer, and sealing it would need a key ring every node shares, which a Host
+  isn't required to have; a write whose answer needn't carry a personal value answers its id.
 
 ## 0.0.1-alpha.6.1 (2026-12-01)
 
