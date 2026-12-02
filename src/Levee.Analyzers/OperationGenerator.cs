@@ -845,7 +845,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
             if (Known.OfferedBy(port) is not null)
             {
-                problem = $"OfferedBy lists which adapters of a set a deployment offers, and it isn't a set. Fix: remove OfferedBy; SelectedBy = \"Providers:{Short(port)}\" chooses its one adapter, or declare [Port(Many = true, OfferedBy = ...)] if all may serve at once";
+                problem = $"OfferedBy lists which adapters of a set a deployment offers, and it isn't a set. Fix: remove OfferedBy; SelectedBy = \"Providers:{Short(port)}\" chooses its one adapter, or declare [Port(Many = true, OfferedBy = \"<YourSection>:<YourSet>\")] if all may serve at once";
             }
             else if (setting is null && Known.DefaultAdapter(port) is not null)
             {
