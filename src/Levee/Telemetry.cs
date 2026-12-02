@@ -164,6 +164,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public void Ran() => HandlerRan = true;
 
+    /// <summary>The handler that sent it, if one did: told when this reads beyond what that handler's kept result is under.</summary>
+    public OperationContext? SentBy { get; set; }
+
     /// <summary>A [Cached] read's: whether a kept result answered it. Null for a read nothing keeps.</summary>
     public bool? CacheHit { get; private set; }
 

@@ -113,7 +113,8 @@ public static class LeveeSchema
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema) + "\n" + ReadGenerations(schema);
+        // Generations before the billed sends' writers, which count in them.
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
     }
 
     /// <summary>
@@ -130,23 +131,27 @@ public static class LeveeSchema
               writes bigint not null
             );
             create index if not exists {{ReadGenerationTable}}_partition on {{schema}}.{{ReadGenerationTable}} (partition);
-            -- What's before the scope's first ':' (a tenant, whose modes share it), as LeveeSchema.PartitionIsolation reads it;
-            -- '' for a write in no tenant's scope, which every read's key holds too.
-            create or replace function {{schema}}.levee_read_generation_bump() returns trigger language plpgsql security definer
+            -- A write in p_scope's partition, counted in this transaction: what's before the scope's first ':' (a tenant, whose
+            -- modes share it), as LeveeSchema.PartitionIsolation reads it; '' for a write in no tenant's scope, which every
+            -- read's key holds too. Every sixteenth transaction folds the rows no other holds, by its id, so how often is
+            -- the same on every run.
+            create or replace function {{schema}}.levee_read_generation_count(p_scope text) returns void language plpgsql
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_partition text := coalesce(split_part(new.scope, '{{WorkScope.PartitionSeparator}}', 1), '');
+              declare v_partition text := coalesce(split_part(p_scope, '{{WorkScope.PartitionSeparator}}', 1), '');
               begin
                 insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) values (v_partition, 1);
-                if random() < 0.0625 then
+                if pg_current_xact_id()::text::bigint % 16 = 0 then
                   with folded as (
                     delete from {{schema}}.{{ReadGenerationTable}} g where g.ctid = any (array(
                       select f.ctid from {{schema}}.{{ReadGenerationTable}} f where f.partition = v_partition for update skip locked))
                     returning g.writes)
                   insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) select v_partition, sum(writes) from folded having count(*) > 0;
                 end if;
-                return null;
               end $$;
+            create or replace function {{schema}}.levee_read_generation_bump() returns trigger language plpgsql security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ begin perform {{schema}}.levee_read_generation_count(new.scope); return null; end $$;
             drop trigger if exists {{AuditTable}}_read_generation on {{schema}}.{{AuditTable}};
             create trigger {{AuditTable}}_read_generation after insert on {{schema}}.{{AuditTable}}
               for each row execute function {{schema}}.levee_read_generation_bump();
@@ -162,6 +167,7 @@ public static class LeveeSchema
               $$;
             revoke all on table {{schema}}.{{ReadGenerationTable}} from public;
             revoke all on function {{schema}}.levee_read_generation_bump() from public;
+            revoke all on function {{schema}}.levee_read_generation_count(text) from public;
             revoke all on function {{schema}}.levee_read_generations() from public;
             do $levee$
             begin
@@ -234,6 +240,8 @@ public static class LeveeSchema
                 insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection)
                   values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection)
                   returning id into v_id;
+                -- A record a handler reads (IBilledSends), committed apart from any audit: a kept read of it is dropped as it commits.
+                perform {schema}.levee_read_generation_count(v_scope);
                 return v_id;
               end $$;
             -- Once: an outcome recorded is never changed, and a send of another scope's is never reached. Answers whether it closed one.
@@ -247,6 +255,9 @@ public static class LeveeSchema
                   set outcome = p_outcome, status = p_status, failure = p_failure, may_have_reached = p_may_have_reached, attempts = p_attempts,
                     ended_at = clock_timestamp()
                   where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
+                if found then
+                  perform {schema}.levee_read_generation_count({schema}.levee_billed_send_scope());
+                end if;
                 return found;
               end $$;
             -- alpha.6's writer, kept as one that names no connection: an instance of alpha.6 still running as the owner upgrades

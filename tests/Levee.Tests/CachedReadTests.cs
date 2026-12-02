@@ -169,6 +169,45 @@ public sealed class CachedReadTests
         Assert.Equal(2, again.Value.Run);
     }
 
+    [Fact]
+    public async Task What_an_admission_reads_is_kept_under_the_generation_from_before_it()
+    {
+        var tag = Tag();
+        var dispatcher = Build(s => s.AddScoped<IAdmission>(_ => new CommitsMeanwhile(_store, "acme")));
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var again = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(2, again.Value.Run);
+    }
+
+    [Fact]
+    public async Task A_read_that_sends_one_beyond_its_partition_isnt_kept()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var (tag, near) = (Tag(), Tag());
+
+        await dispatcher.SendAsync(new KeptOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task Two_callers_of_one_subject_are_answered_their_own()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new KeptTally(tag, "acme"), new Member("ada", "acme"), CancellationToken.None);
+        var admin = await dispatcher.SendAsync(new KeptTally(tag, "acme"), new Member("ada", "acme", Admin: true), CancellationToken.None);
+
+        Assert.Equal(2, admin.Value);
+    }
+
     [Theory]
     [InlineData(Effects.Write, false, 60, "it writes")]
     [InlineData(Effects.Read, true, 60, "it reads every scope's rows")]
@@ -208,6 +247,23 @@ internal sealed class KeptReads : IReadCache
         _kept[key] = result;
         Sets.Enqueue((key, expiry, local));
         return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A write that commits in <paramref name="partition"/> while the call's admissions run, after its generation was read.</summary>
+internal sealed class CommitsMeanwhile(Store store, string partition) : IAdmission
+{
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        lock (store)
+        {
+            if (!store.Generations.ContainsKey($"admitted:{partition}"))
+            {
+                store.Generations[$"admitted:{partition}"] = 1;
+                store.Generations[partition] = store.Generations.GetValueOrDefault(partition) + 1;
+            }
+        }
+        return Task.FromResult<Error?>(null);
     }
 }
 
@@ -251,4 +307,33 @@ internal sealed class KeptProfileHandler : IOperationHandler<KeptProfile, KeptPr
 {
     public Task<Result<KeptProfileView>> HandleAsync(KeptProfile operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<KeptProfileView>>(new KeptProfileView(operation.Tag, "ada@example.com"));
+}
+
+[Operation("probe.kept_tally", "member")]
+[Cached(Seconds = 60)]
+public sealed record KeptTally(string Tag, string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.kept_overview", "member")]
+[Cached(Seconds = 60)]
+public sealed record KeptOverview(string Tag, string Tenant, string Other) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class KeptTallyHandler : IOperationHandler<KeptTally, int>
+{
+    public Task<Result<int>> HandleAsync(KeptTally operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<int>>(Runs.Next($"tally:{operation.Tag}"));
+}
+
+internal sealed class KeptOverviewHandler(Dispatcher dispatcher) : IOperationHandler<KeptOverview, int>
+{
+    public async Task<Result<int>> HandleAsync(KeptOverview operation, OperationContext context, CancellationToken ct)
+    {
+        await dispatcher.SendAsync(new KeptTally(operation.Tag, operation.Other), context.Principal, ct);
+        return Runs.Next($"overview:{operation.Tag}");
+    }
 }

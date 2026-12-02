@@ -77,6 +77,18 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         return new Guid(bytes, bigEndian: true);
     }
 
+    /// <summary>
+    /// Whether it sent a read whose rows its own scope's generation doesn't cover (another partition's, every scope's): its
+    /// result, if it's [Cached], isn't kept. Set by the call it sent, which may run on another task.
+    /// </summary>
+    internal bool ReadsBeyondItsPartition
+    {
+        get => Volatile.Read(ref _readsBeyond);
+        set => Volatile.Write(ref _readsBeyond, value);
+    }
+
+    private bool _readsBeyond;
+
     /// <summary>The caller as the app's own principal type.</summary>
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>

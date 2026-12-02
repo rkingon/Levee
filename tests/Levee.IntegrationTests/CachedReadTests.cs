@@ -232,6 +232,36 @@ public sealed class CachedReadTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task A_billed_sends_record_and_its_outcome_each_count_as_they_commit()
+    {
+        var (acme, _) = NewTenant();
+        var id = Guid.CreateVersion7();
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+
+        async Task SendAsync(string sql)
+        {
+            await using var write = await app.BeginTransactionAsync(Ct);
+            await using (var scoped = new NpgsqlCommand("select set_config('levee.scope', $1, true)", app, write))
+            {
+                scoped.Parameters.Add(new NpgsqlParameter { Value = acme });
+                await scoped.ExecuteNonQueryAsync(Ct);
+            }
+            await using var command = new NpgsqlCommand(sql, app, write);
+            command.Parameters.Add(new NpgsqlParameter { Value = id });
+            command.Parameters.Add(new NpgsqlParameter { Value = acme });
+            await command.ExecuteNonQueryAsync(Ct);
+            await write.CommitAsync(Ct);
+        }
+
+        await SendAsync("select levee_billed_send_begin($1, $2, 'ada', 'quotes.get', 'acme_quotes', 'quote', null)");
+        var begun = await GenerationAsync(acme);
+        await SendAsync("select levee_billed_send_end($1, 'answered', 200, null, true, 1) where $2 is not null");
+
+        Assert.Equal((1L, 2L), (begun, await GenerationAsync(acme)));
+    }
+
+    [Fact]
     public async Task Folded_writes_count_as_many_as_were_made()
     {
         var (acme, _) = NewTenant();

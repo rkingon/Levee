@@ -29,7 +29,8 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
             }
             if (role == Role.Application)
             {
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnCaller(c)), OperationKind.PropertyReference);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnCaller(c)), OperationKind.PropertyReference, OperationKind.Invocation,
+                    OperationKind.MethodReference);
             }
             // What runs as an operation's handler or under it: Infrastructure sees nothing of the application's, and what
             // composes registers the cache rather than reading it.
@@ -136,24 +137,40 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// <c>context.Principal</c> read in the handler of a read [Cached(Shared = true)]: its lambdas and local functions included,
-    /// since they run as the handler does. What it hands the context to is out of sight, and the rule's page says so.
+    /// The caller read (<c>context.Principal</c>, <c>context.PrincipalAs&lt;T&gt;()</c>) in the handler of a read
+    /// [Cached(Shared = true)]: in the method that handles it, its lambdas and local functions included, or in a helper of a
+    /// class that handles no other operation. A class handling a per-caller read beside it may read the caller there. What
+    /// it hands the context to is out of sight, and the rule's page says so.
     /// </summary>
     private static void OnCaller(OperationAnalysisContext context)
     {
-        var reference = (IPropertyReferenceOperation)context.Operation;
-        if (reference.Property.Name != "Principal" || reference.Property.ContainingType?.ToDisplayString() != "Levee.OperationContext"
-            || context.ContainingSymbol.ContainingType is not { } handler)
+        var member = context.Operation switch
+        {
+            IPropertyReferenceOperation { Property: { Name: "Principal" } property } => property,
+            IInvocationOperation { TargetMethod: { Name: "PrincipalAs" } invoked } => invoked,
+            IMethodReferenceOperation { Method: { Name: "PrincipalAs" } referenced } => (ISymbol)referenced,
+            _ => null,
+        };
+        if (member?.ContainingType?.ToDisplayString() != "Levee.OperationContext" || context.ContainingSymbol.ContainingType is not { } handler)
         {
             return;
         }
-        foreach (var handled in handler.AllInterfaces.Where(i => i is { Name: "IOperationHandler", TypeArguments.Length: 2 } && i.ContainingNamespace?.ToDisplayString() == "Levee")
-            .Select(i => i.TypeArguments[0]))
+        var handled = handler.AllInterfaces.Where(i => i is { Name: "IOperationHandler", TypeArguments.Length: 2 } && i.ContainingNamespace?.ToDisplayString() == "Levee")
+            .Select(i => i.TypeArguments[0]).ToList();
+        var enclosing = context.ContainingSymbol;
+        while (enclosing is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction } && enclosing.ContainingSymbol is { } outer)
         {
-            if (handled.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
-                && cached.NamedArguments.Any(a => a.Key == "Shared" && a.Value.Value is true))
+            enclosing = outer;
+        }
+        var takes = (enclosing as IMethodSymbol)?.Parameters.Select(p => p.Type).Where(t => handled.Contains(t, SymbolEqualityComparer.Default)).ToList() ?? [];
+        foreach (var operation in takes.Count > 0 ? takes : handled)
+        {
+            if (operation.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
+                && cached.NamedArguments.Any(a => a.Key == "Shared" && a.Value.Value is true)
+                && (takes.Count > 0 || handled.Count == 1))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.SharedReadsCaller, reference.Syntax.GetLocation(), handler.Name, handled.Name, reference.Syntax.ToString()));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.SharedReadsCaller, context.Operation.Syntax.GetLocation(), handler.Name, operation.Name,
+                    context.Operation.Syntax.ToString()));
                 return;
             }
         }

@@ -172,8 +172,8 @@ public static class LeveeOwner
         moved.Transaction = transaction;
         moved.CommandText = $"""
             do $levee$ begin
-              if to_regclass('{schema}.{LeveeSchema.ReadGenerationTable}') is not null then
-                insert into {schema}.{LeveeSchema.ReadGenerationTable} (partition, writes) values ('', 1);
+              if to_regprocedure('{schema}.levee_read_generation_count(text)') is not null then
+                perform {schema}.levee_read_generation_count(null);
               end if;
             end $levee$
             """;
@@ -1004,7 +1004,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public async Task<Beside> BesideAsync(CancellationToken ct) => new(await BesideConnectionAsync(db, ct), Schema, target);
 
-    // Installations whose runtime role reads generations, by connection and schema: once it does, it does.
+    // Installations whose runtime role reads generations, by where the transaction resolves names: once it does, it does.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Generations = new(StringComparer.Ordinal);
 
     // Each installation said once to keep nothing, so its log isn't a line per read.
@@ -1016,7 +1016,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// </summary>
     public async Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct)
     {
-        var installation = $"{db.Database.GetConnectionString()}|{Schema}";
+        var installation = $"{target}|{Schema}";
         if (!Generations.ContainsKey(installation))
         {
             if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(

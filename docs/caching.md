@@ -44,12 +44,16 @@ none, each process keeps its own.
 
 - **Its input**, written canonically, so a dictionary in any order or a member added since with its default is the same
   read.
-- **Its caller**, unless the read is `Shared = true`, which keeps one result for everyone in the scope (a tenant's totals,
-  a price list) and is refused where its handler reads who's asking ([LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller)).
+- **Its caller**, the whole principal as its public members write it, since two credentials of one subject may be
+  answered differently; unless the read is `Shared = true`, which keeps one result for everyone in the scope (a tenant's
+  totals, a price list) and is refused where its handler reads who's asking
+  ([LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller)). A principal that can't be written as
+  JSON keeps nothing, logged.
 - **Its scope** and **the database it read**: the server, database, role and search path its transaction resolved, so a
   replica's result is never the primary's.
-- **The build that answered it**: its handler's and contracts' assemblies and the app's version, so a deploy never answers
-  what the release before computed.
+- **The build that answered it**: every assembly of the app's the process runs (its handler's, its contracts', its
+  adapters'), and the app's version, so a deploy never answers what the release before computed. A deployment's settings
+  aren't: one that changes what a read answers (another adapter chosen) is a deploy of its own, or waits out the seconds.
 - **Its partition's generation**, and the one every scope shares: how many writes have committed there, as its
   transaction sees them.
 
@@ -63,8 +67,13 @@ exactly when the write commits. A write that rolls back counts nothing, and one 
 it committed. Postgres makes commits visible in one order, so two transactions that count as many of a partition's
 writes see the same ones: the count names what a read saw. A cached read counts first, in its own transaction, then runs
 its handler, so what it keeps is at least as new as the generation it's kept under, and a result filled while a write
-commits is kept under the generation that write left behind, where no reader looks again. No write waits on another's
-row; now and then one folds the rows no other transaction holds into one, so a read sums a few.
+commits is kept under the generation that write left behind, where no reader looks again. The generation is read before
+the admissions, so nothing they load (and the handler then finds tracked) is older than it. No write waits on another's
+row; every sixteenth transaction folds the rows no other holds into one, so a read sums a few.
+
+A billed send's record and its outcome count as they commit too: a handler reads them (`IBilledSends`), and they commit
+apart from any audit. A read that sends another read beyond its own partition (another tenant's, every scope's) keeps
+nothing, since its key holds no generation of what that one read.
 
 A write of no tenant's (a platform operation's, an unscoped one's) and the owner's work across scopes
 (`LeveeOwner.AcrossScopesAsync`) move the generation every scope shares, which every kept result holds too. A result is

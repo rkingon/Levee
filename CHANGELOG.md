@@ -54,10 +54,11 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
 
 - **A read's result cached by declaring it:** `[Cached(Seconds = n)]` on a read's `[Operation]` record. The dispatcher
   answers a kept result after the access policy and admissions allow the call, without running the handler, and keeps a
-  result once its read-only transaction ends, keyed by its input (canonically), its caller (unless `Shared = true`, one
-  result for every caller in the scope), its scope, the database its transaction read (server, database, role, search
-  path), the build that answered it (its handler's and contracts' assemblies, `LeveeOptions.AppVersion`) and its
-  partition's generation with the one every scope shares; hashed, so no input or subject is in a key. A result holding
+  result once its read-only transaction ends, keyed by its input (canonically), its caller as the whole principal (unless
+  `Shared = true`, one result for every caller in the scope), its scope, the database its transaction read (server,
+  database, role, search path), the build that answered it (the app's assemblies the process runs, `LeveeOptions.AppVersion`)
+  and its partition's generation with the one every scope shares, read before the admissions; hashed, so no input or
+  subject is in a key. A read that sends another beyond its partition keeps nothing. A result holding
   `[Personal]` data is kept in the process alone. A store that fails is logged and answered as a miss; the read stands.
   The span says `levee.read_cache` (`hit`, `miss`). The catalog refuses `[Cached]` on a write, a subscription, a platform
   read, or for under a second or over a day, as LEVEE121 does.
@@ -160,7 +161,8 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
 - **What a cached read is kept under:** `levee_read_generation`, the writes committed in each partition (what's before a
   scope key's first `:`, `''` for a write of no tenant's), a row added by a trigger on `levee_audit` in each write's own
   transaction, so it counts exactly when a write commits and never when one rolls back, and no write waits on another's;
-  now and then a write folds the rows no other transaction holds into one (`for update skip locked`). The generation is
+  every sixteenth transaction folds the rows no other holds into one (`for update skip locked`). A billed send's record
+  and its outcome count too, as `IBilledSends` reads them. The generation is
   their sum, as the reading transaction sees them. The runtime role reads only its own transaction's, through
   `levee_read_generations()`, and reaches the table not at all. `LeveeOwner.AcrossScopesAsync` counts in the shared
   generation, so the owner's work drops every kept read as it commits. `AddLeveePostgres` stores kept results in .NET's
@@ -211,8 +213,8 @@ the host's environment (`AddApp(configuration, environment)`), and a Tool compos
 - LEVEE038: a cache keyed by a string alone (`IMemoryCache`, `IDistributedCache`, `HybridCache`, `ObjectCache`)
   declared, made or reached in Kernel, Contracts, Domain, Application or an Adapter fails the build, its fix `[Cached]`
   on the read.
-- LEVEE041: `context.Principal` read in the handler of a `[Cached(Shared = true)]` read, its lambdas and local functions
-  included, fails the build: the first caller's result would be every caller's.
+- LEVEE041: `context.Principal` or `context.PrincipalAs<T>()` read in the method handling a `[Cached(Shared = true)]`
+  read, its lambdas and local functions included, fails the build: the first caller's result would be every caller's.
 - LEVEE121: `[Cached]` on a write, a subscription or a platform read, or for under a second or over a day (86400).
 
 ### Levee.Cli

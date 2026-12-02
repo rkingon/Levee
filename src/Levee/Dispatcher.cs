@@ -189,8 +189,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         HttpArrival? http = null)
     {
         var sender = SenderOf(principal);
-        return Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
+        var sentBy = AmbientOperation.Current as OperationContext;
+        var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
+        observed.SentBy = sentBy;
+        return observed;
     }
 
     // How each job's or process's run was established: its enqueuer's, kept with it, whoever the run is restored as.
@@ -678,6 +681,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
+            if (observed.SentBy is { } sender && !ReadCacheKeys.Covers(sender.Scope, scoped.Value))
+            {
+                sender.ReadsBeyondItsPartition = true;
+            }
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -972,6 +979,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             var context = new OperationContext(principal, descriptor, scope, Now()) { Unit = unit };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
+            // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
+            // otherwise keep it under a generation a write since has moved.
+            var keeping = await KeepingAsync(descriptor, operation, scope, principal, unit, services.ServiceProvider, ct);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
                 if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
@@ -981,7 +991,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
             }
             // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
-            var keeping = await KeepingAsync(descriptor, operation, scope, principal, unit, services.ServiceProvider, ct);
             if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, ct) is { } answered)
             {
                 await unit.CommitAsync(ct);
@@ -1102,7 +1111,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.Tracked = context.Tracked;
             }
             await unit.CommitAsync(ct);
-            if (keeping is { } keeper && keep is not null)
+            // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
+            if (keeping is { } keeper && keep is not null && !context.ReadsBeyondItsPartition)
             {
                 await KeepAsync(descriptor, keeper, keep);
             }
@@ -1174,8 +1184,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return null;
         }
-        return new Keeping(store, cached, ReadCacheKeys.Of(descriptor, cached, operation, scope, principal, generation, () => descriptor.HandlerType(services),
-            options.AppVersion));
+        if (ReadCacheKeys.Of(descriptor, cached, operation, scope, principal, generation, () => descriptor.HandlerType(services), options.AppVersion) is not { } key)
+        {
+            LogCallerUnkeyed(log, descriptor.Name, principal.GetType().Name);
+            return null;
+        }
+        return new Keeping(store, cached, key);
     }
 
     /// <summary>
@@ -1369,6 +1383,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract, so it was read again")]
     private static partial void LogKeptUnreadable(ILogger logger, Exception exception, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result isn't kept: its caller, a {Principal}, can't be written as JSON, which is what tells one caller's result from another's")]
+    private static partial void LogCallerUnkeyed(ILogger logger, string operation, string principal);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result couldn't be kept; the read stands")]
     private static partial void LogKeepFailed(ILogger logger, Exception exception, string operation);

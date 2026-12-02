@@ -70,6 +70,13 @@ public sealed class CachedReadRuleTests
         null)]
     [InlineData("internal sealed class MineHandler : IOperationHandler<Mine, PlanView> { public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Mine operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"mine\", context.Principal.Subject)); }",
         null)]
+    [InlineData("internal sealed class BoardHandler : IOperationHandler<Board, PlanView> { public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Board operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"board\", context.PrincipalAs<Principal>().Subject)); }",
+        "BoardHandler answers Board, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads context.PrincipalAs<Principal>()")]
+    // One class handling a per-caller read beside the shared one reads the caller in that read's method alone.
+    [InlineData("internal sealed class PlansHandler : IOperationHandler<Board, PlanView>, IOperationHandler<Mine, PlanView> { public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Board operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"board\", \"\")); public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Mine operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"mine\", context.Principal.Subject)); }",
+        null)]
+    [InlineData("internal sealed class PlansHandler : IOperationHandler<Board, PlanView>, IOperationHandler<Mine, PlanView> { public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Board operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"board\", context.Principal.Subject)); public System.Threading.Tasks.Task<Result<PlanView>> HandleAsync(Mine operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<PlanView>>(new PlanView(\"mine\", \"\")); }",
+        "PlansHandler answers Board")]
     public async Task A_read_cached_for_every_caller_reads_nothing_of_its_caller(string handler, string? saying)
     {
         var contracts = await Probe.CompileAsync(new Probe.Settings("Contracts"), Plans, "App.Contracts", GeneratorTests.Levee);

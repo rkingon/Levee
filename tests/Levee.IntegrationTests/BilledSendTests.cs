@@ -720,7 +720,9 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'public.levee_billed_send', 'select')"));
         // Owned by an ordinary role, as production's are, so row-level security holds the writers too.
         const string objects = "table public.levee_billed_send, function public.levee_billed_send_begin(uuid,text,text,text,text,text,text), "
-            + "function public.levee_billed_send_end(uuid,text,integer,text,boolean,integer)";
+            + "function public.levee_billed_send_end(uuid,text,integer,text,boolean,integer), "
+            // What the writers count each send in: one owner's, as the writers are.
+            + "table public.levee_read_generation, function public.levee_read_generation_count(text)";
         await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to billed_definer;")));
         try

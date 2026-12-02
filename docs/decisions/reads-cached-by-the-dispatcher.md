@@ -10,7 +10,9 @@ Built: `[Cached(Seconds = n)]` on a read's operation. The dispatcher keeps its r
 admissions allow each call, keyed by its input, its caller (unless `Shared = true`), its scope, the database its
 transaction read and the build that answered it, under its scope's partition's generation: how many writes have committed
 there, as the reading transaction sees them, each counted by a row a trigger on the audit adds in the write's own
-transaction. A write of no tenant's, and the owner's work across scopes, count in the one every scope shares. HybridCache stores the results, in each process and the app's
+transaction, and by Levee's billed-send writers, whose records a handler reads. A write of no tenant's, and the owner's
+work across scopes, count in the one every scope shares. The generation is read before the admissions; a read that sends
+another beyond its partition keeps nothing. HybridCache stores the results, in each process and the app's
 `IDistributedCache`; Levee runs the read itself, so it's never run outside its handler's transaction. Held by LEVEE038
 (no string-keyed cache where a handler or adapter runs), LEVEE041 (a shared read reads nothing of its caller) and
 LEVEE121 (a scope's read alone, a second to a day), and by the Host's start, which refuses a `[Cached]` read on an

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Levee;
 
@@ -37,21 +39,77 @@ internal static class ReadCacheKeys
     private static readonly ConcurrentDictionary<Type, bool> Personal = new();
 
     /// <summary>
-    /// The key of <paramref name="operation"/>'s result: its name and input as written canonically, the build that answers it
-    /// (its handler's assembly and its contracts'), the app's version, the scope, the database and generation it's read at, and
-    /// the caller unless the read is <see cref="CachedAttribute.Shared"/>. Hashed, so no input or subject is in the store's keys.
+    /// The app's own assemblies the process runs, by what each was built as: those the entry assembly references, at any depth,
+    /// that carry a role. An adapter rebuilt answers differently from the same handler, so it's another build too.
     /// </summary>
-    public static string Of(OperationDescriptor descriptor, CachedAttribute cached, IOperation operation, WorkScope scope, Principal principal,
+    private static readonly Lazy<string> App = new(() =>
+    {
+        var built = new SortedSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<Assembly>();
+        if (Assembly.GetEntryAssembly() is { } entry)
+        {
+            pending.Push(entry);
+        }
+        while (pending.TryPop(out var assembly))
+        {
+            if (!seen.Add(assembly.FullName ?? ""))
+            {
+                continue;
+            }
+            if (assembly.IsDefined(typeof(LeveeRoleAttribute), inherit: false) || assembly == Assembly.GetEntryAssembly())
+            {
+                built.Add(assembly.ManifestModule.ModuleVersionId.ToString("N"));
+            }
+            foreach (var name in assembly.GetReferencedAssemblies())
+            {
+                try
+                {
+                    pending.Push(Assembly.Load(name));
+                }
+                catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
+                {
+                    // One the process can't load is one it never runs.
+                }
+            }
+        }
+        return string.Join(",", built);
+    });
+
+    /// <summary>
+    /// The key of <paramref name="operation"/>'s result: its name and input as written canonically, the build that answers it
+    /// (the app's assemblies, its handler's and its contracts'), the app's version, the scope, the database and generation it's
+    /// read at, and the caller unless the read is <see cref="CachedAttribute.Shared"/>, as the whole principal, since two
+    /// credentials of one subject may be answered differently. Hashed, so no input or subject is in the store's keys. Null where
+    /// the caller can't be written, so its result isn't told from another's.
+    /// </summary>
+    public static string? Of(OperationDescriptor descriptor, CachedAttribute cached, IOperation operation, WorkScope scope, Principal principal,
         ReadGeneration generation, Func<Type> handler, string? appVersion)
     {
+        string caller;
+        try
+        {
+            caller = cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}";
+        }
+        catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
         var build = Builds.GetOrAdd(descriptor, d => string.Join(",", new[] { d.InputType, d.ResultType, handler() }
             .Select(t => t.Assembly.ManifestModule.ModuleVersionId.ToString("N")).Distinct().Order(StringComparer.Ordinal)));
         var input = Convert.ToHexString(Dispatcher.StepHash(scope, operation, descriptor.InputType));
         // As a JSON array, so no part's text can run into the next's.
-        var parts = System.Text.Json.JsonSerializer.Serialize(new[] { generation.Target, generation.Generation, build, appVersion ?? "", scope.Key ?? "",
-            scope.Unscoped ? "unscoped" : "scoped", cached.Shared ? "" : principal.Subject, input });
+        var parts = JsonSerializer.Serialize(new[] { generation.Target, generation.Generation, App.Value, build, appVersion ?? "", scope.Key ?? "",
+            scope.Unscoped ? "unscoped" : "scoped", caller, input });
         return $"levee:read:{descriptor.Name}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(parts)))}";
     }
+
+    /// <summary>
+    /// Whether what <paramref name="sent"/> reads is under the generation a read in <paramref name="sender"/>'s scope is kept
+    /// under: its own partition's, or what every scope shares, which every key holds. Never every scope's.
+    /// </summary>
+    public static bool Covers(WorkScope sender, WorkScope sent) =>
+        !sent.Platform && (sent.Unscoped || (sent.Key is not null && sent.Partition == sender.Partition));
 
     /// <summary>
     /// Whether a result of <paramref name="type"/> holds personal data, kept then in this process alone: a read answers no
