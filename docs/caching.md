@@ -94,8 +94,8 @@ store's largest entry (1 MB by default) is answered and not kept.
   `HybridCache` where a handler or adapter runs.
 - [LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller): a shared read reads nothing of its
   caller.
-- [LEVEE121](rules.md#levee121-only-a-scopes-read-is-cached): only a scope's read, from a second to a day; the catalog
-  refuses the same as it's made.
+- [LEVEE121](rules.md#levee121-only-a-scopes-read-is-cached): only a scope's read, from a second to a day, and none
+  whose input holds a `[Secret]`; the catalog refuses the same as it's made.
 - The catalog: a `[Cached]` operation that isn't a scope's read refuses to be made, as LEVEE121 refuses it
   ([startup checks](reference/startup-checks.md#caching)).
 - An installation from before 0.0.1-alpha.6.1, or a runtime role not granted `levee_read_generations()`, keeps nothing:

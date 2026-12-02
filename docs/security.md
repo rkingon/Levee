@@ -186,6 +186,8 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
+| A hash that's kept: a key's input (`levee_idempotency`), a process step's key | Hashed as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |
+| A kept read's key (`[Cached]`) | Refused: a read whose input holds one isn't cached (LEVEE121) | Hashed as it is |
 | A keyed write's kept answer (`levee_idempotency`), so a retry with the key gets it back | Never kept: a keyed repeat is 409 `idempotency.replayed` | Kept as answered, in its scope and for its subject alone, for the key's lifetime (`IdempotencyKeyLifetime`, 24 hours), until the key is claimed afresh or the owner's `LeveeSchema.SweepExpiredKeys()` runs ([held](decisions/a-keyed-answer-kept-as-answered.md)) |
 | A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
 
@@ -199,13 +201,39 @@ A denial's log names the operation and the reason, never the caller.
 - **Not a key.** The audit names every row it writes by its key, in the clear, so a marked key, a root's or a child's, is
   refused at start: key it by an id of its own and mark the value's column.
 
+### An input only the handler reads
+
+A sensitive identifier the handler sends on and nothing else may keep (a tax id for a credit pull) is `[property: Secret]`
+on the input member, whatever its type:
+
+<!-- snippet: secret-input -->
+```csharp
+// The handler reads the tax id and sends it on to the bureau; nothing else keeps it.
+[Operation("credit.pull", "member", Summary = "Pulls an applicant's credit file.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record PullCredit(Guid Applicant, string Tenant, [property: Secret] TaxId TaxId) : IOperation<CreditPulled>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record CreditPulled(Guid Applicant, string LastFour);
+```
+<!-- end-snippet -->
+
+The handler reads it as it was sent, through `LeveeClient`, HTTP, MCP or a job. Every schema shows it write-only; the
+audit, outcomes and product events keep `[secret]`; a job carrying it is sealed; every hash that's kept holds its marker;
+and no read answers it (LEVEE116). Its value object is written by its own converter as any other is: the mark is the
+member's, so the converter needn't refuse to write it, and one that does can't be sent by `LeveeClient`, enqueued or
+retried. What it prints is the value object's own (`ToString`), for a log line of the app's.
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
   connection of its own, setting the scope settings, writing the audit, locating services, I/O in the core, calling the
   application from a Host, making or holding a principal outside where the app composes (LEVEE004, LEVEE005, LEVEE012,
   LEVEE013, LEVEE018, LEVEE021). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
-  declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116). Turning the rules
+  declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
+  secret isn't cached (LEVEE121). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
 - **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
@@ -272,3 +300,5 @@ How each decision is enforced (once, before the handler; isolation by the databa
   carry a personal value answers its id, and the caller reads the rest; the owner's sweep bounds how long a row stays.
 - [Handing a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which
   commits with the operation.
+- [An input-only marker, or a value object that refuses to be written](decisions/an-input-only-the-handler-reads.md):
+  `[property: Secret]` on the input member ([above](#an-input-only-the-handler-reads)).

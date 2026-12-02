@@ -19,6 +19,9 @@ public sealed class CachedReadRuleTests
     [InlineData("""[Operation("plans.watch", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op : ISubscription<int>;""", "it streams")]
     [InlineData("""[Operation("plans.list", "member", CallerScoped = true)] [Cached] public sealed record Op : IOperation<int>;""", "it keeps its result 0 seconds")]
     [InlineData("""[Operation("plans.list", "member", CallerScoped = true)] [Cached(Seconds = 86401)] public sealed record Op : IOperation<int>;""", "it keeps its result 86401 seconds")]
+    // Its key would hold the secret's digest, found again by trying each value.
+    [InlineData("""[Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op([property: Secret] string TaxId) : IOperation<int>;""", "its input's")]
+    [InlineData("""[Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(string Name, [property: Personal] string Email) : IOperation<int>;""", null)]
     public async Task Only_a_scopes_read_is_cached(string operation, string? why)
     {
         var name = $"Cached{operation.GetHashCode(StringComparison.Ordinal):x8}";

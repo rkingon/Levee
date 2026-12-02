@@ -156,7 +156,7 @@ What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha
 dotnet levee db roles <role> [--jobs-role JOBS]
 ```
 
-The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked: before the grants, every deploy.
+The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked, each as its object's owner: run before the grants, every deploy, by a role that makes roles, the owner or a managed database's master; a master that isn't the owner of public is granted it to set role to (grant &lt;owner> to &lt;master> with inherit false, set true), or is refused naming that grant.
 
 ## db isolate
 

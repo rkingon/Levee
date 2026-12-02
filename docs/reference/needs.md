@@ -30,7 +30,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A fact the operation itself doesn't say (a trial converted, a quota crossed)](#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
-- [A key, a password or a token](#a-key-a-password-or-a-token) → `[Secret]` on the property
+- [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
@@ -120,9 +120,9 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
 
-### A key, a password or a token
+### A key, a password, a token, or an identifier only the handler reads (a tax id)
 
-- `[Secret]`: [Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+- `[Secret]`: [Secret] on the property ([property: Secret] on a positional record), an input's of any type, a value object's included: the handler reads it as sent, write-only in every schema, [secret] in the audit, outcomes and events, its marker in every hash kept, a job carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it. Its value object's converter writes it as any other; the mark is the member's. ([Security: Redaction](../security.md#redaction))
 
 ### A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)
 

@@ -1007,7 +1007,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : key is not null && !scope.ReadOnly
-                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
+                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
                     : null;
             if (claimed is not null)
@@ -1179,7 +1179,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Keeping?> KeepingAsync(OperationDescriptor descriptor, IOperation operation, WorkScope scope, Principal principal, IUnitOfWork unit,
         IServiceProvider services, CancellationToken ct)
     {
+        // A secret only its value's own type declares (behind an interface) is past what start refused (LEVEE121): its key would
+        // hold the secret's digest, or, hashed as its marker, answer one secret's read to another's.
         if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || services.GetService<IReadCache>() is not { } store
+            || LeveeJson.FindSecretIn(operation, descriptor.InputType, LeveeJson.Options) is not null
             || await unit.ReadGenerationAsync(ct) is not { } generation)
         {
             return null;
@@ -1316,11 +1319,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
+    /// What a key's repeat is compared by, as the key keeps it: <see cref="Hash"/> of the wire, or, where the input carries a
+    /// [Secret], of the input with each secret as its marker, so a repeat that differs only in a secret is the same request.
+    /// </summary>
+    private static byte[] KeptHash(WorkScope scope, IOperation operation, Type type, JsonElement sent) =>
+        LeveeJson.WithoutSecrets(operation, type) is { } unsecret ? Hash(scope, unsecret, byValue: true) : Hash(scope, sent);
+
+    /// <summary>
     /// What a process's step's write is: its input read as it was read, written canonically (<see cref="LeveeJson.Canonical"/>),
-    /// so an equal value however it was written, and a member added since with its default, is the same write.
+    /// so an equal value however it was written, and a member added since with its default, is the same write. A [Secret] in
+    /// it is its marker: the step's key is kept.
     /// </summary>
     internal static byte[] StepHash(WorkScope scope, object input, Type type) =>
-        Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical), byValue: true);
+        Hash(scope, LeveeJson.WithoutSecrets(input, type) ?? JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical), byValue: true);
 
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);

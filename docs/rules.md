@@ -2158,6 +2158,10 @@ of those alone, kept from 1 second to a day (86400):
 - **Not a subscription:** a stream holds no one result, and its items already follow what changes.
 - **Not a platform read:** it reads every scope's rows, so any write anywhere would drop it, each write contending to say
   so. Make it a read of one scope's (`CallerScoped`, `IScopedOperation`) or of what every scope shares (`Unscoped`).
+- **Not found by a secret:** a kept result is found by a hash of its input, and a `[Secret]` in it (a tax id) would be in
+  that hash, found again by trying each value; hashed as its marker instead, one secret's result would answer another's.
+  A read found by a secret is answered each time it's asked. One whose value's own type declares a secret behind an
+  interface isn't kept either.
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge.
 

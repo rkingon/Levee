@@ -148,6 +148,64 @@ internal sealed class WithSecretHandler : IOperationHandler<WithSecret, Unit>
     public Task<Result<Unit>> HandleAsync(WithSecret operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>A tax id, written and read by its own converter: a contract carries it <c>[property: Secret]</c>.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(TaxIdJson))]
+[ValueObject(typeof(string), Pattern = "^[0-9]{3}-?[0-9]{2}-?[0-9]{4}$")]
+public readonly record struct TaxId
+{
+    private readonly string _digits;
+
+    private TaxId(string digits) => _digits = digits;
+
+    public static TaxId Parse(string text) => new(text.Replace("-", "", StringComparison.Ordinal));
+
+    public string Digits() => _digits;
+
+    public override string ToString() => "[secret]";
+}
+
+internal sealed class TaxIdJson : System.Text.Json.Serialization.JsonConverter<TaxId>
+{
+    public override TaxId Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        TaxId.Parse(reader.GetString()!);
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, TaxId value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Digits());
+}
+
+[Operation("probe.pull_credit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PullCredit(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>Takes the tax id in, and pulls the credit file in a job of its own.</summary>
+[Operation("probe.pull_credit_later", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PullCreditLater(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PullCreditHandler : IOperationHandler<PullCredit, Unit>
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, string> Read { get; } = new(StringComparer.Ordinal);
+
+    public Task<Result<Unit>> HandleAsync(PullCredit operation, OperationContext context, CancellationToken ct)
+    {
+        Read[operation.Tenant] = operation.TaxId.Digits();
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class PullCreditLaterHandler(IJobs jobs) : IOperationHandler<PullCreditLater, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PullCreditLater operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new PullCredit(operation.Tenant, operation.TaxId), null, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+
 /// <summary>A job kind of the app's own, inserted by hand: the app's role enqueues only Levee's envelopes, so Postgres refuses it.</summary>
 [JobKind("probe_ping")]
 public sealed record Ping(string Tenant) : IJobArgs;

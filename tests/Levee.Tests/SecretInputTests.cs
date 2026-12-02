@@ -1,0 +1,184 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Levee.AspNetCore;
+using Levee.Client;
+using Levee.Generated;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+/// <summary>A tax id, as an app's Kernel declares one: written and read by its own converter, printed as nothing of it.</summary>
+[JsonConverter(typeof(TaxIdJson))]
+[ValueObject(typeof(string), Pattern = Format)]
+public readonly record struct TaxId
+{
+    public const string Format = "^[0-9]{3}-?[0-9]{2}-?[0-9]{4}$";
+
+    private readonly string _digits;
+
+    private TaxId(string digits) => _digits = digits;
+
+    public static TaxId Parse(string text) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text, Format) ? new(text.Replace("-", "", StringComparison.Ordinal)) : throw new FormatException("Not a tax id.");
+
+    public string Digits() => _digits;
+
+    public override string ToString() => "[secret]";
+}
+
+internal sealed class TaxIdJson : JsonConverter<TaxId>
+{
+    public override TaxId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => TaxId.Parse(reader.GetString()!);
+
+    public override void Write(Utf8JsonWriter writer, TaxId value, JsonSerializerOptions options) => writer.WriteStringValue(value.Digits());
+}
+
+public sealed record CreditFile(string Name, string LastFour);
+
+[Operation("probe.pull_credit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.no_file"])]
+public sealed record PullCredit(string Tenant, string Name, [property: Secret] TaxId TaxId) : IOperation<CreditFile>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PullCreditHandler : IOperationHandler<PullCredit, CreditFile>
+{
+    public static ConcurrentDictionary<string, string> Read { get; } = new(StringComparer.Ordinal);
+
+    public Task<Result<CreditFile>> HandleAsync(PullCredit operation, OperationContext context, CancellationToken ct)
+    {
+        Read[operation.Name] = operation.TaxId.Digits();
+        return Task.FromResult<Result<CreditFile>>(operation.Name == "nobody"
+            ? Error.Validation("probe.no_file", "No file.")
+            : new CreditFile(operation.Name, operation.TaxId.Digits()[5..]));
+    }
+}
+
+/// <summary>
+/// An input the handler reads and nothing else keeps, a value object's own converter writing it: <c>[property: Secret]</c>
+/// on the member, so the value object needn't refuse to be written.
+/// </summary>
+public sealed class SecretInputTests : IAsyncDisposable
+{
+    private static readonly Member Ada = new("ada", "acme");
+    private readonly Store _store = new();
+    private readonly Outcomes _outcomes = new();
+    private readonly ObservedBuffer _buffer = new("test", 100);
+    private WebApplication? _app;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string Name() => $"n{Guid.NewGuid():N}";
+
+    private Dispatcher Build() =>
+        DispatcherTests.Services(_store, _outcomes, more: s => s.AddSingleton(new ObservedEvents([_buffer], "9.9.9"))).GetRequiredService<Dispatcher>();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_app is not null)
+        {
+            await _app.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task The_handler_reads_it_and_the_audit_and_outcomes_keep_its_marker()
+    {
+        var name = Name();
+
+        var pulled = await Build().SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ada, Ct);
+
+        Assert.Equal("6789", pulled.Value.LastFour);
+        Assert.Equal("123456789", PullCreditHandler.Read[name]);
+        Assert.Equal($$"""{"tenant":"acme","name":"{{name}}","taxId":"[secret]"}""", Assert.Single(_store.Audited).Input);
+        Assert.Equal($$"""{"tenant":"acme","name":"{{name}}","taxId":"[secret]"}""", Assert.Single(_outcomes.Seen).Input);
+    }
+
+    [Fact]
+    public async Task Sent_as_json_the_handler_reads_it_and_a_refusals_event_keeps_its_marker()
+    {
+        var dispatcher = Build();
+        var wire = JsonDocument.Parse("""{"tenant":"acme","name":"nobody","taxId":"987-65-4321"}""").RootElement;
+
+        var refused = await dispatcher.SendFromClientAsync(Entry.Http, "probe.pull_credit", wire, Ada, Ct);
+
+        Assert.Equal("probe.no_file", refused.Error!.Code);
+        Assert.Equal("987654321", PullCreditHandler.Read["nobody"]);
+        Assert.True(_buffer.Reader.TryRead(out var observed));
+        Assert.Equal("[secret]", observed.Input!.Value.GetProperty("taxId").GetString());
+        Assert.DoesNotContain("4321", observed.Input.Value.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_schema_shows_it_write_only_as_the_scalar_its_converter_writes()
+    {
+        var schema = LeveeJson.Schema(typeof(PullCredit))["properties"]!["taxId"]!;
+
+        Assert.Equal((true, "string", TaxId.Format), (schema["writeOnly"]!.GetValue<bool>(), schema["type"]!.GetValue<string>(), schema["pattern"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void A_job_carrying_it_is_sealed()
+    {
+        Assert.Equal("taxId", LeveeJson.FindSecretIn(new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit), LeveeJson.Options));
+    }
+
+    [Fact]
+    public async Task A_keys_kept_hash_holds_nothing_of_it()
+    {
+        var dispatcher = Build();
+        var name = Name();
+
+        var first = await dispatcher.SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
+        // Its hash is the input's with the secret as its marker: the same whatever the secret, so a repeat differing only in it
+        // is the same request.
+        var other = await dispatcher.SendAsync(new PullCredit("acme", name, TaxId.Parse("111-22-3333")), Ada, "key-1", Ct);
+        var mismatched = await dispatcher.SendAsync(new PullCredit("acme", Name(), TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
+
+        Assert.Equal(first.Value, other.Value);
+        Assert.Equal(LeveeErrors.IdempotencyMismatch, mismatched.Error!.Code);
+        var kept = Assert.Single(_store.Keys).Value.Hash;
+        var secret = JsonDocument.Parse($$"""{"tenant":"acme","name":"{{name}}","taxId":"123456789"}""").RootElement;
+        Assert.False(kept.AsSpan().SequenceEqual(Dispatcher.Hash(new WorkScope("acme", false), secret)));
+        Assert.False(kept.AsSpan().SequenceEqual(Dispatcher.Hash(new WorkScope("acme", false), secret, byValue: true)));
+    }
+
+    [Fact]
+    public void A_process_steps_key_holds_nothing_of_it()
+    {
+        var scope = new WorkScope("acme", false);
+
+        Assert.Equal(
+            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit)),
+            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("111223333")), typeof(PullCredit)));
+        Assert.NotEqual(
+            Dispatcher.StepHash(scope, new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit)),
+            Dispatcher.StepHash(scope, new PullCredit("acme", "y", TaxId.Parse("123456789")), typeof(PullCredit)));
+    }
+
+    [Fact]
+    public async Task A_client_sends_it_and_the_handler_reads_it()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(_store)
+            .AddSingleton<IAccessPolicy, TestAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration);
+        _app = builder.Build();
+        _app.MapLeveeOperations(_ => Ada);
+        await _app.StartAsync(Ct);
+        var client = new LeveeClient(new HttpClient(_app.GetTestServer().CreateHandler()) { BaseAddress = new Uri("http://platform") }, LeveeComposition.Catalog);
+        var name = Name();
+
+        var pulled = await client.SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ct);
+
+        Assert.Equal("6789", pulled.Value.LastFour);
+        Assert.Equal("123456789", PullCreditHandler.Read[name]);
+        Assert.DoesNotContain("123456789", Assert.Single(_store.Audited).Input, StringComparison.Ordinal);
+    }
+}
