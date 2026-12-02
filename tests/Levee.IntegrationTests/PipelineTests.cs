@@ -621,12 +621,15 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     {
         using var host = Build(seal: true);
         var (acme, ada) = NewTenant();
+        // A sealed job's tenant isn't readable, and other tests seal jobs into the same table: this one's is the one it adds.
+        const string Sealed = "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text not like '%1234%'";
+        var before = await postgres.CountAsync(Sealed);
 
         var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EnqueueUnfit(acme, Unfit.Secret), ada, Ct);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(1, await postgres.CountAsync(
-            "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text not like '%1234%'"));
+        Assert.Equal(before + 1, await postgres.CountAsync(Sealed));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind like 'levee_operation%' and args::text like '%1234%'"));
     }
 
     [Fact]
