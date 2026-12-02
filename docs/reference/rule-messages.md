@@ -634,3 +634,17 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```text wrap
 … is [Cached], but …. Fix: …
 ```
+
+## LEVEE122: A contract's vocabulary describes its members
+
+```text wrap
+… is written as …, which … describes as "…", but its own [Description] says "…": one wire name would mean two things in one contract. Fix: take [Description] off …, so its term describes it; where it means something else, name it for what it is, a wire name of its own
+```
+
+```text wrap
+… is written as …, which … has no term for, and the vocabulary is Required: every contract member's wire name is one of its terms. Fix: add the term to …, …; where … means one of its terms already, name it as that term is
+```
+
+```text wrap
+…, this assembly's [assembly: Vocabulary], …
+```

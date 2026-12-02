@@ -127,7 +127,7 @@ internal sealed class ContractShape
         {
             var fallback = p.HasExplicitDefaultValue ? $",\"default\":{Default(p)}" : "";
             var wire = WireName(type, p);
-            var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault());
+            var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault()) ?? VocabularyOf(type.ContainingAssembly)?.Describe(wire);
             var description = said is null ? "" : $",\"description\":{Json(said)}";
             return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}}}";
         });
@@ -136,8 +136,19 @@ internal sealed class ContractShape
         return $"{{\"kind\":\"record\",\"members\":[{string.Join(",", members)}]{history}}}";
     }
 
+    private readonly Dictionary<IAssemblySymbol, Vocabulary?> _vocabularies = new(SymbolEqualityComparer.Default);
+
+    private Vocabulary? VocabularyOf(IAssemblySymbol assembly)
+    {
+        if (!_vocabularies.TryGetValue(assembly, out var vocabulary))
+        {
+            _vocabularies[assembly] = vocabulary = Vocabulary.Of(assembly);
+        }
+        return vocabulary;
+    }
+
     /// <summary>A member's own <c>[Description]</c>, as the schemas read it: an empty one says nothing.</summary>
-    private static string? Described(ISymbol? symbol) =>
+    internal static string? Described(ISymbol? symbol) =>
         symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")?.ConstructorArguments
             .FirstOrDefault().Value is string { Length: > 0 } text ? text : null;
 
@@ -224,7 +235,7 @@ internal sealed class ContractShape
         value.Value is int number ? number.ToString(CultureInfo.InvariantCulture) : Json(value.Value as string ?? "");
 
     /// <summary>System.Text.Json's camel case (<c>JsonNamingPolicy.CamelCase</c>), the wire's: <c>URLValue</c> is <c>urlValue</c>.</summary>
-    private static string CamelCase(string name)
+    internal static string CamelCase(string name)
     {
         if (name.Length == 0 || !char.IsUpper(name[0]))
         {

@@ -2189,3 +2189,56 @@ public sealed record NoteSummary(string Tenant) : IOperation<NoteSummaryView>, I
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE122: A contract's vocabulary describes its members
+
+An app that keeps one vocabulary of fields declares it once, `[assembly: Vocabulary(typeof(Terms))]` on its Contracts
+project, and each term describes every member of that project's contract written under its wire name, in `catalog.json`
+and every schema, so no member repeats its description. A wire name then means one thing across the contract:
+
+- **A member's own `[Description]` agrees with its term, or is left off.** One that says otherwise would show a client
+  and an agent two meanings for one name. A member that means something else is named for what it is, under a wire name
+  of its own.
+- **`Required = true` closes the vocabulary:** every member the contract reaches (an operation's input and result, at any
+  depth, and each product event) is written under one of its terms, so a new member names its term or adds one.
+- **A vocabulary is a static class of `const string`s, in the project it describes,** each named as the member it
+  describes is (its name camel cased, or its `[JsonPropertyName]`), each saying something, one per wire name whatever
+  its case. A field that isn't a `const string` would read as a term and be none. Another project's class would be read
+  from its metadata, which has none of its private terms, and the running app may load a later build of it than the
+  catalog was written from.
+
+The schemas read the same terms from the assembly as the generator reads them from the source, so `catalog.json`, MCP's
+tools and `/ops` say the same of each member. A term changed is a description changed: `levee diff` lists it, never as
+breaking.
+
+Wrong: a member that says otherwise than its term.
+
+<!-- snippet: levee122-wrong -->
+```csharp
+// tenant means one thing across the contract; here it says another.
+[Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
+public sealed record CountNotes([property: Description("The tenant to count.")] string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Right: the term describes it.
+
+<!-- snippet: vocabulary -->
+```csharp
+// Every member of this project's contract written as tenant or importedFrom is described by its term, in catalog.json and
+// every schema, with no [Description] of its own.
+[assembly: Vocabulary(typeof(Examples.Contracts.Terms))]
+
+namespace Examples.Contracts;
+
+public static class Terms
+{
+    public const string Tenant = "The tenant's key: whose rows the call reads and writes.";
+
+    public const string ImportedFrom = "Where the notes came from, as the caller names it.";
+}
+```
+<!-- end-snippet -->

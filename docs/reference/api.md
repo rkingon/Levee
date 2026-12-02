@@ -691,6 +691,12 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
+**`Levee.VocabularyAttribute`**: The terms that describe this assembly's contract members, by wire name: a static class of `const string`s, each named as a member is (its name camel cased, or its `[JsonPropertyName]`) and saying what every member written under that name is. A member with no `[Description]` of its own is described by its term in `catalog.json` and in every schema; one whose own says otherwise is refused (LEVEE122), so a wire name means one thing across the contract.
+
+- `Required { get; set; } -> bool`: Every contract member's wire name is a term: one with none is refused (LEVEE122), so the vocabulary stays closed.
+- `Terms { get; } -> System.Type!`
+- `VocabularyAttribute(System.Type! terms) -> void`
+
 **`Levee.WorkScope`**: What a unit of work may see and do. A null `WorkScope.Key` is platform scope, or no scope at all when `WorkScope.Unscoped`. A key may have two parts, `partition:subscope` (a tenant and its mode): a table isolated by partition (`EnableScopePartitionIsolation`) is shared by every subscope of one partition, and read here as `WorkScope.Partition` and `WorkScope.Subscope`, never parsed by hand.
 
 - `Key { get; init; } -> string?`: The scope row-level security holds the operation to; null when it's every scope's or none's.

@@ -48,6 +48,10 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
   schema, `[secret]` in the audit, outcomes and events, sealed in a job, no unkeyed digest of it kept, never answered.
   The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
   ([held](docs/decisions/an-input-only-the-handler-reads.md)).
+- `[assembly: Vocabulary(typeof(Terms))]` on a Contracts project: a static class of `const string`s, each named as the
+  member it describes (its name camel cased, or its `[JsonPropertyName]`), describes every member of that project's
+  contract written under its wire name, with no `[Description]` on each. The schemas `/ops` and MCP show read the terms
+  from the assembly as the generator reads them for `catalog.json`. `Required = true` refuses a member with no term.
 - `IAccessPolicy.ListsAsync(principal, operation)`: whether a listing shows the caller an operation, asked by the
   principal and the operation alone, since a listing has no input or scope for `AuthorizeAsync` to judge. A default
   member answering true, so a policy that doesn't answer it lists every operation, as before. It only hides: every call
@@ -104,6 +108,11 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - LEVEE108: `OfferedBy` on a port that isn't a set, empty, or on a set whose adapters aren't named.
 - LEVEE121: a `[Cached]` read whose input holds a `[Secret]`, whose kept key would hold the secret's digest or, hashed
   as its marker, answer one secret's read to another's.
+- LEVEE122: a contract member whose own `[Description]` says otherwise than its wire name's term, a member with no term
+  under a `Required` vocabulary (every member an operation's input or result reaches, and each product event), and a
+  vocabulary that isn't a static class of `const string`s, each saying something, one per wire name.
+- The generator writes a member's term into the build's contract as its `description` when it has no `[Description]`
+  of its own.
 
 ### Levee.Testing
 - `TestOutputLogs`, an `ILoggerProvider` writing a Host's logs, exceptions and stacks included, to the running test's
@@ -119,6 +128,8 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
   job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
 - `levee diff` holds an internal read that's no product event now as breaking no report.
+- `catalog.json` carries each member's term as its `description`; `levee diff` lists a term added, changed or gone as it
+  lists a description's, never breaking. A catalog of an app with no vocabulary is unchanged.
 - `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page
   and its sections; `dotnet levee docs jobs#steps` prints one section and what's under it. A link in a page
   (`../web.md#failures-and-422`) and a URL of the site, any version's, read the same way, and a rule's is `explain`'s.
@@ -172,6 +183,12 @@ whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[
 - Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
   `[property: Secret]` on the member, no input-only marker; built with it, no kept hash is an unkeyed digest of a secret; declined, a rule
   refusing a value object whose converter refuses to write.
+- Built: [field descriptions kept in one vocabulary](docs/decisions/vocabulary-describes-members-by-wire-name.md), read by
+  wire name, superseding alpha.6.1's held decision; a term's synonyms in the catalog and the schemas declined, since no
+  schema has a keyword a client reads for them.
+- Held: [an error code an operation stops declaring, recorded as replaced by another](docs/decisions/removed-error-code-replaced-by.md):
+  the change stays breaking for every client built on the old code, and a `Projection` that keeps it maps the new one
+  back in its own code.
 - Built: [MCP's tools/list shows every operation, whatever the caller's grants](docs/decisions/tools-listed-by-the-callers-grants.md):
   the policy's `ListsAsync`, asked by principal and operation, which hides and never grants; `GET /ops` follows it.
 
