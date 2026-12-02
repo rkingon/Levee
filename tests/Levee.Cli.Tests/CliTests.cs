@@ -774,6 +774,15 @@ public sealed class CliTests : IDisposable
         using var changes = System.Text.Json.JsonDocument.Parse(json);
         Assert.Equal([("notes.create", true), ("notes.edit", false)],
             changes.RootElement.EnumerateArray().Select(c => (c.GetProperty("operation").GetString()!, c.GetProperty("breaking").GetBoolean())));
+
+        // Written over it, without a diff first: what it records as breaking is said as it's written.
+        var (rewritten, rewrittenOutput, _) = await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal(0, rewritten);
+        Assert.Contains("It records a breaking change: each strands a client built on the catalog it replaced", rewrittenOutput, StringComparison.Ordinal);
+        Assert.Contains("  notes.create: input.priority is gone", rewrittenOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("notes.edit", rewrittenOutput, StringComparison.Ordinal);
+        var (again, againOutput, _) = await Run(_dir, "catalog", project, "--no-build", "--write");
+        Assert.Equal((0, false), (again, againOutput.Contains("breaking", StringComparison.Ordinal)));
     }
 
     [Fact]

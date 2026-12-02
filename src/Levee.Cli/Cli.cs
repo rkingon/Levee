@@ -65,7 +65,7 @@ internal static class Cli
                 return 0;
             }),
         new(["dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]"],
-            "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project.",
+            "Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project, naming each change it records over the one there that strands a client or a queued job, as diff would.",
             async (a, call) =>
             {
                 await CatalogCommand.RunAsync(a, call.Directory, call.Output, call.Cancelled);
