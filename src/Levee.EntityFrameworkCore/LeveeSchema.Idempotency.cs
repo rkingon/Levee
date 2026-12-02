@@ -1,0 +1,157 @@
+namespace Levee.EntityFrameworkCore;
+
+public static partial class LeveeSchema
+{
+    private const string IdempotencyTable = "levee_idempotency";
+
+    /// <summary>
+    /// The keys retried writes are sent with, and the first result each one committed. The runtime role reaches them only
+    /// through its functions, which read the transaction's own scope, so a key is claimed, a result replayed, and a
+    /// process's keys released, only in the scope and for the subject that sent them.
+    /// </summary>
+    private static string Idempotency(string schema) => $"""
+            create table if not exists {schema}.{IdempotencyTable} (
+              scope text not null,
+              subject text not null,
+              operation text not null,
+              key text not null,
+              input_hash bytea not null,
+              result text,
+              expires_at timestamptz not null,
+              primary key (scope, subject, operation, key)
+            );
+            create index if not exists {IdempotencyTable}_expires_at on {schema}.{IdempotencyTable} (expires_at);
+            alter table {schema}.{IdempotencyTable} enable row level security;
+            alter table {schema}.{IdempotencyTable} force row level security;
+            drop policy if exists levee_idempotency_scope on {schema}.{IdempotencyTable};
+            create policy levee_idempotency_scope on {schema}.{IdempotencyTable}
+              using ({schema}.levee_platform() or scope = {schema}.levee_scope())
+              with check (scope = {schema}.levee_scope());
+            -- Claims the key for this transaction, or says what an earlier request with it committed. An equal claim still in
+            -- flight is waited for: if it commits, this one reads its row; if it rolls back, this one takes the key. A row that
+            -- goes between the two (swept, or rolled back) is claimed again. Time is the clock's, not the transaction's start. A
+            -- result that may not be replayed (its contract declares a secret) isn't read, whatever was kept.
+            drop function if exists {schema}.levee_idempotency_claim(text, text, text, bytea);
+            create or replace function {schema}.levee_idempotency_claim(p_subject text, p_operation text, p_key text, p_hash bytea, p_replayable boolean)
+              returns jsonb language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              declare v_scope text := {schema}.levee_scope();
+              declare r record;
+              begin
+                loop
+                  delete from {schema}.{IdempotencyTable} i
+                    where i.scope = v_scope and i.subject = p_subject and i.operation = p_operation and i.key = p_key
+                      and i.expires_at <= clock_timestamp();
+                  -- Until it commits it holds no lifetime: one counts from when its result is kept.
+                  insert into {schema}.{IdempotencyTable} (scope, subject, operation, key, input_hash, expires_at)
+                    values (v_scope, p_subject, p_operation, p_key, p_hash, 'infinity')
+                    on conflict do nothing;
+                  if found then
+                    return jsonb_build_object('state', 'claimed');
+                  end if;
+                  -- One read of the row: its result only when it may be replayed.
+                  select i.input_hash, case when p_replayable then i.result end as result into r from {schema}.{IdempotencyTable} i
+                    where i.scope = v_scope and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
+                  if found then
+                    return case when r.input_hash <> p_hash then jsonb_build_object('state', 'mismatch')
+                                when r.result is null then jsonb_build_object('state', 'replayed')
+                                else jsonb_build_object('state', 'kept', 'result', r.result) end;
+                  end if;
+                end loop;
+              end $$;
+            -- The result the claimed key's request commits with, as the wire wrote it (text, so what jsonb refuses, a \u0000,
+            -- is kept too), null when it isn't kept (it carries a secret, shown once); and the key's lifetime from now, the
+            -- last thing before its commit. Without one, a process's step's: held until the process releases it.
+            create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text, p_lifetime interval)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = clock_timestamp() + p_lifetime
+                    where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
+            create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text)
+              returns void language sql security definer set search_path = {schema}, pg_temp
+              as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
+                    where scope = {schema}.levee_scope() and subject = p_subject and operation = p_operation and key = p_key $$;
+            -- The job tables whose processes' keys the sweep may release: the owner's to name (ProcessJobTable), as it installs
+            -- Oxbow's tables, so the sweep reads no table the owner didn't.
+            create table if not exists {schema}.levee_process_job_table (job_table regclass primary key);
+            {DefaultJobTable(schema)}
+            -- A process's keys, released once its job's row is gone: Oxbow may run a job again in any state it keeps, completed
+            -- included. A process's key begins 'process', a unit separator (which no caller's key holds), its job table and its
+            -- job's id. Read as the owner, so the runtime role reads nothing of the job table and is told nothing; refused
+            -- rather than guessed when row-level security would hide a job from the owner, which would read as gone.
+            create or replace function {schema}.levee_idempotency_sweep_processes(p_jobs regclass)
+              returns void language plpgsql security definer set search_path = {schema}, pg_temp
+              as $$
+              declare v_table text;
+              begin
+                select n.nspname || '.' || c.relname into v_table from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                  where c.oid = p_jobs;
+                if not exists (select 1 from {schema}.levee_process_job_table t where t.job_table = p_jobs) then
+                  raise exception '% isn''t a job table the schema''s owner named for processes'' keys', v_table
+                    using hint = 'Run LeveeSchema.ProcessJobTable(''' || v_table || ''') as the owner, after Oxbow''s tables.';
+                end if;
+                if pg_catalog.row_security_active(p_jobs) then
+                  raise exception 'Row-level security hides rows of % from %, so a job it hides would read as gone', v_table, current_user
+                    using hint = 'Own the job table with the role that owns Levee''s functions, without forcing row-level security on it.';
+                end if;
+                execute format('delete from {schema}.{IdempotencyTable} i where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) '
+                  || 'and starts_with(i.key, $1) and not exists (select 1 from %s j where j.id = split_part(i.key, chr(31), 3)::bigint)', p_jobs)
+                  using 'process' || chr(31) || v_table || chr(31);
+              end $$;
+            revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
+            revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;
+            revoke all on function {schema}.levee_idempotency_complete(text, text, text, text) from public;
+            revoke all on function {schema}.levee_idempotency_sweep_processes(regclass) from public;
+            do $levee$
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                execute format('grant execute on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean), '
+                  || '{schema}.levee_idempotency_complete(text, text, text, text, interval), '
+                  || '{schema}.levee_idempotency_complete(text, text, text, text), '
+                  || '{schema}.levee_idempotency_sweep_processes(regclass) to %I', {schema}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
+
+    /// <summary>
+    /// Oxbow's own job table, as <c>dotnet levee db schema --jobs</c> installs it, named where it's already there: what an
+    /// upgrade of an installation with jobs, and a test's database with jobs, register however their tables were made.
+    /// </summary>
+    internal static string DefaultJobTable(string schema) => $"""
+        do $levee$
+        begin
+          if to_regclass('public.oxbow_job') is not null and to_regclass('{schema}.levee_process_job_table') is not null then
+            insert into {schema}.levee_process_job_table (job_table) values ('public.oxbow_job'::regclass) on conflict do nothing;
+          end if;
+        end $levee$;
+        """;
+
+    /// <summary>
+    /// Names Oxbow's job table <paramref name="jobs"/> as one whose processes' keys Levee's sweep releases, once each job's
+    /// row is gone: run by the owner after Oxbow's tables (<c>dotnet levee db schema --jobs</c> does; <see cref="Upgrade"/>
+    /// names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a
+    /// process's keys stay until it is.
+    /// </summary>
+    public static string ProcessJobTable(string jobs = "public.oxbow_job", string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        jobs = Relation(jobs, nameof(jobs));
+        return $"insert into {schema}.levee_process_job_table (job_table) values ('{jobs}'::regclass) on conflict do nothing;";
+    }
+
+    /// <summary>
+    /// Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key
+    /// past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's
+    /// key has none: Levee's jobs sweep it once its process's job is gone.
+    /// </summary>
+    public static string SweepExpiredKeys(string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        return $"""
+            do $levee$
+            begin
+              perform set_config('levee.platform', 'on', true);
+              delete from {schema}.{IdempotencyTable} where expires_at <= clock_timestamp();
+            end $levee$;
+            """;
+    }
+}

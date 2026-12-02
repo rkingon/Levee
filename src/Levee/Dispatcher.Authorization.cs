@@ -1,0 +1,228 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee;
+
+public sealed partial class Dispatcher
+{
+    /// <summary>
+    /// Whether <paramref name="principal"/> may run <paramref name="operation"/>, without running it: its scope, then the
+    /// access policy. What every call is checked by first, and what a job's enqueue is checked by, as its caller. Asked alone
+    /// it's no call (the job is one when it runs), so it isn't observed; but its policy runs as no operation, as every call's
+    /// does, even when a handler asks (enqueuing).
+    /// </summary>
+    /// <returns>Null to allow; the refusal otherwise.</returns>
+    internal async Task<Error?> AuthorizeAsync(IOperation operation, Principal principal, CancellationToken ct)
+    {
+        using var alone = AmbientOperation.Suspend();
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+        }
+        var scope = ScopeOf(descriptor, operation, principal);
+        return scope.IsSuccess ? await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) : scope.Error;
+    }
+
+    /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, with the scope it authorized: what a job stores to run in.</summary>
+    internal async Task<Result<WorkScope>> AuthorizeScopeAsync(IOperation operation, Principal principal, CancellationToken ct)
+    {
+        using var alone = AmbientOperation.Suspend();
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+        }
+        // A confined process's enqueue is held to its scope as its own steps are.
+        var scope = Confine(ScopeOf(descriptor, operation, principal), descriptor, principal);
+        if (!scope.IsSuccess)
+        {
+            return scope.Error;
+        }
+        return await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) is { } denied ? denied : scope.Value;
+    }
+
+    /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, by name and JSON, for a client.</summary>
+    internal async Task<Error?> AuthorizeFromClientAsync(string name, JsonElement input, Principal principal, CancellationToken ct)
+    {
+        using var alone = AmbientOperation.Suspend();
+        ArgumentNullException.ThrowIfNull(principal);
+        var found = Find(name, fromClient: true);
+        if (!found.IsSuccess)
+        {
+            return found.Error;
+        }
+        var operation = ContractWire.ReadInput(found.Value, input, e => LogInputRefused(log, e, found.Value.Name));
+        if (!operation.IsSuccess)
+        {
+            return operation.Error;
+        }
+        var scope = ScopeOf(found.Value, operation.Value, principal);
+        if (!scope.IsSuccess)
+        {
+            return scope.Error;
+        }
+        try
+        {
+            return await AuthorizeAsync(found.Value, operation.Value, principal, scope.Value, observed: null, ct)
+                ?? await AdmitAsync(found.Value, operation.Value, principal, scope.Value, observed: null, ct);
+        }
+        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            return Unexpected(e, found.Value);
+        }
+    }
+
+    private bool? _listsByCaller;
+
+    /// <summary>
+    /// Whether the app's policy answers <see cref="IAccessPolicy.ListsAsync"/>. A projection lists by caller only then, so one
+    /// whose policy doesn't lists as it always did, without resolving a caller it never needed.
+    /// </summary>
+    internal bool ListsByCaller => _listsByCaller ??= Answers(access);
+
+    private static bool Answers(IAccessPolicy policy)
+    {
+        var map = policy.GetType().GetInterfaceMap(typeof(IAccessPolicy));
+        var at = Array.FindIndex(map.InterfaceMethods, m => m.Name == nameof(IAccessPolicy.ListsAsync));
+        return map.TargetMethods[at].DeclaringType != typeof(IAccessPolicy);
+    }
+
+    /// <summary>
+    /// Which of <paramref name="operations"/> the access policy lists to <paramref name="principal"/>, in their order. A
+    /// policy that throws fails the listing, as it fails a call: answered internal, never as every operation.
+    /// </summary>
+    internal async Task<Result<IReadOnlyList<OperationDescriptor>>> ListedAsync(Principal principal, IEnumerable<OperationDescriptor> operations,
+        CancellationToken ct)
+    {
+        using var alone = AmbientOperation.Suspend();
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(operations);
+        List<OperationDescriptor> listed = [];
+        foreach (var operation in operations)
+        {
+            bool lists;
+            try
+            {
+                using (AmbientOperation.Check())
+                {
+                    lists = await access.ListsAsync(principal, operation, ct);
+                }
+            }
+            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                return Unexpected(e, operation);
+            }
+            if (lists)
+            {
+                listed.Add(operation);
+            }
+        }
+        return Result<IReadOnlyList<OperationDescriptor>>.Success(listed);
+    }
+
+    /// <summary>
+    /// The admissions alone, in a read-only unit of work of their own: what a subscription, which holds no transaction while it
+    /// streams, is admitted by as it opens and each time a projection checks it again.
+    /// </summary>
+    private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
+        CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
+        var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
+        if (admissions.Count == 0)
+        {
+            return null;
+        }
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        try
+        {
+            var reading = scope with { ReadOnly = true };
+            await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            var context = new OperationContext(principal, descriptor, reading, Now());
+            services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
+            foreach (var admission in admissions)
+            {
+                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
+                {
+                    observed?.Refused(Refuser.Admission, admission.GetType(), refused);
+                    return refused;
+                }
+            }
+            return null;
+        }
+        catch (Exception e) when (factory.Classify(e) is { } error)
+        {
+            return error;
+        }
+    }
+
+    /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
+    private static async Task<Error?> AdmitOneAsync(IAdmission admission, IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        using (AmbientOperation.Check())
+        {
+            return await admission.AdmitAsync(operation, context, ct);
+        }
+    }
+
+    private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
+        Observation? observed, CancellationToken ct)
+    {
+        Error? denied;
+        using (AmbientOperation.Check())
+        {
+            denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);
+        }
+        if (denied is not null)
+        {
+            LogDenied(log, descriptor.Name, denied.Code);
+            observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
+        }
+        return denied;
+    }
+
+    /// <summary>
+    /// Where the operation runs, as it declares: its input's scope, its caller's, or every scope (platform). A scope it needs
+    /// and lacks is a refusal, never the platform's by default.
+    /// </summary>
+    /// <summary>A scope key the app computes (a getter that parses an id) may throw: a bug, answered as one.</summary>
+    // pinned: the caller's scope as it was when the work was asked for (a job's enqueue, a stream's opening). A caller-scoped
+    // operation whose caller is now scoped elsewhere is refused, not moved there.
+    private Result<WorkScope> ScopeOf(OperationDescriptor descriptor, IOperation operation, Principal principal, string? pinned = null)
+    {
+        try
+        {
+            // Read once: every decision in the call is about the same scope, however the principal computes it.
+            var caller = (principal as IScopedPrincipal)?.ScopeKey;
+            if (pinned is not null && descriptor.CallerScoped && caller != pinned)
+            {
+                return Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}'s caller is now scoped elsewhere than when it was asked for.");
+            }
+            var scoped = Scoping(descriptor, operation, caller);
+            return principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
+                ? Error.Unauthenticated($"{descriptor.Name} runs in its caller's own scope: sign in first.")
+                // Every tenant's rows are never what anyone may do, whatever the policy grants: that's Unscoped, which sees none.
+                : principal is AnonymousPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
+                    ? Error.Unauthenticated($"{descriptor.Name} runs across every scope: sign in first.")
+                    : scoped;
+        }
+        catch (Exception e)
+        {
+            return Unexpected(e, descriptor);
+        }
+    }
+
+    private static Result<WorkScope> Scoping(OperationDescriptor descriptor, IOperation operation, string? caller) =>
+        (descriptor.Platform || descriptor.Unscoped, descriptor.CallerScoped, operation) switch
+        {
+            (true, false, not IScopedOperation) when !(descriptor.Platform && descriptor.Unscoped) =>
+                new WorkScope(null, descriptor.ReadOnly) { Unscoped = descriptor.Unscoped },
+            (false, true, not IScopedOperation) => caller is { } key && !string.IsNullOrWhiteSpace(key)
+                ? new WorkScope(key, descriptor.ReadOnly)
+                : Error.Forbidden(LeveeErrors.CallerUnscoped, $"{descriptor.Name} runs in its caller's scope, and this caller has none."),
+            (false, false, IScopedOperation { ScopeKey: { } key }) when !string.IsNullOrWhiteSpace(key) => new WorkScope(key, descriptor.ReadOnly),
+            (false, false, IScopedOperation) => Error.Validation(LeveeErrors.ScopeMissing, $"{descriptor.Name} needs its scope."),
+            _ => Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, none, or the platform's."),
+        };
+}

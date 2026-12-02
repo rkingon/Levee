@@ -1,0 +1,168 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Levee.Analyzers;
+
+public sealed partial class CodeRules
+{
+    /// <summary>What's wrong with a type a job keeps, as LEVEE104 judges an operation's: outside the contract language, it's read back as something else.</summary>
+    private static string? Stored(ITypeSymbol type, Compilation compilation) =>
+        OperationGenerator.Shapeless(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "", input: true, compilation, stored: true) is { } shapeless
+            ? $"its {shapeless.Path} {shapeless.Problem}"
+            : null;
+
+    /// <summary>
+    /// A process holding the Dispatcher: whatever it sends steps out of its starter's identity and scope. And its input, which
+    /// its job keeps and reads back on every run, in the contract language.
+    /// </summary>
+    private static void OnProcess(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        var processes = type.AllInterfaces.Where(i => Known.Is(i, "IProcess", 1)).ToList();
+        if (processes.Count == 0)
+        {
+            return;
+        }
+        // Every input it's registered for. A generic base's input is judged where it's closed, by each process that names it.
+        if (type.Locations.FirstOrDefault() is { IsInSource: true } at)
+        {
+            foreach (var input in processes.Select(p => p.TypeArguments[0]).Where(i => i is not ITypeParameterSymbol))
+            {
+                if (Stored(input, context.Compilation) is { } problem)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.StoredShape, at, $"{type.Name}'s input {input.Name}", problem));
+                }
+            }
+        }
+        var held = type.InstanceConstructors.SelectMany(c => c.Parameters).Select(p => ((ISymbol)p, p.Type))
+            .Concat(type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsImplicitlyDeclared).Select(f => ((ISymbol)f, f.Type)))
+            .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
+        foreach (var (symbol, heldType) in held)
+        {
+            if (Holds(heldType, "Dispatcher") && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ProcessSends, location, type.Name));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A handler holding a clock reads a time that isn't its operation's: injected, it's TimeProvider.System in production,
+    /// the wall clock by another name. An adapter's or a process's clock, taken the same way, is theirs to hold.
+    /// </summary>
+    private static void OnHandlerClock(SymbolAnalysisContext context, Role role)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        var handler = type.AllInterfaces.Any(i => Known.Is(i, "IOperationHandler", 2) || Known.Is(i, "ISubscriptionHandler", 2));
+        // In Application a clock is a process's alone: a helper holding one hands the wall clock to whatever handler takes it.
+        var helper = !handler && role == Role.Application && type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.AllInterfaces.Any(i => Known.Is(i, "IProcess", 1))
+            && Clock(type) is null;
+        if (!handler && !helper)
+        {
+            return;
+        }
+        var held = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).SelectMany(c => c.Parameters).Select(p => ((ISymbol)p, p.Type))
+            .Concat(type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsImplicitlyDeclared && !f.IsStatic).Select(f => ((ISymbol)f, f.Type)))
+            .Concat(type.GetMembers().OfType<IPropertySymbol>().Where(p => !p.IsStatic).Select(p => ((ISymbol)p, p.Type)));
+        foreach (var (symbol, heldType) in held)
+        {
+            if (Clock(heldType) is { } clock && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(handler ? Descriptors.HandlerClock : Descriptors.HelperClock, location, type.Name, clock.Name));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// TimeProvider or NodaTime's IClock (or what implements it), a port or delegate that answers a time at once without
+    /// being handed one (a port wrapping TimeProvider is the wall clock by another name, whatever else it's asked: a time
+    /// zone, a calendar), or one wrapped (Lazy&lt;T&gt;, an array). A vendor's time is awaited; a time worked out from another
+    /// is handed that one.
+    /// </summary>
+    private static INamedTypeSymbol? Clock(ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol named when Derives(named.OriginalDefinition, "System.TimeProvider")
+            || named.OriginalDefinition.AllInterfaces.Prepend(named.OriginalDefinition).Any(i => i.ToDisplayString() == "NodaTime.IClock") => named,
+        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } named when TellsTime(invoke) => named,
+        INamedTypeSymbol { TypeKind: TypeKind.Interface } named when Known.IsPort(named) && named.AllInterfaces.Prepend(named).SelectMany(i => i.GetMembers()).Any(m => m switch
+        {
+            IMethodSymbol { MethodKind: MethodKind.Ordinary } method => TellsTime(method),
+            IPropertySymbol property => IsTime(property.Type) && !property.Parameters.Any(p => IsTime(p.Type)),
+            _ => false,
+        }) => named,
+        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(Clock).FirstOrDefault(c => c is not null),
+        IArrayTypeSymbol array => Clock(array.ElementType),
+        _ => null,
+    };
+
+    private static bool TellsTime(IMethodSymbol method) => IsTime(method.ReturnType) && !method.Parameters.Any(p => IsTime(p.Type));
+
+    private static bool IsTime(ITypeSymbol type) =>
+        (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : type).ToDisplayString() is
+            "System.DateTime" or "System.DateTimeOffset" or "System.DateOnly" or "System.TimeOnly" or "NodaTime.Instant" or "NodaTime.ZonedDateTime"
+            or "NodaTime.OffsetDateTime" or "NodaTime.LocalDateTime" or "NodaTime.LocalDate" or "NodaTime.LocalTime";
+
+    /// <summary>Levee's <paramref name="name"/>, or one wrapped (Lazy&lt;T&gt;, Func&lt;T&gt;, an array).</summary>
+    private static bool Holds(ITypeSymbol type, string name) => type switch
+    {
+        INamedTypeSymbol named when IsLevee(named, name) => true,
+        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Any(t => Holds(t, name)),
+        IArrayTypeSymbol array => Holds(array.ElementType, name),
+        _ => false,
+    };
+
+    /// <summary>A principal made in the app's core or an adapter: who an operation runs as is decided where the app composes.</summary>
+    private static void OnPrincipalMade(OperationAnalysisContext context, Role role)
+    {
+        if (context.Operation.Type is INamedTypeSymbol type && Derives(type, "Levee.Principal"))
+        {
+            context.ReportDiagnostic(role == Role.Projection
+                ? Diagnostic.Create(Descriptors.ProjectionCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made")
+                : Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role));
+        }
+    }
+
+    /// <summary>
+    /// A principal held in the core or an adapter, handed over by the container or whoever made it: what holds one sends as
+    /// it, not as the caller its context names, and the process or handler that holds the holder escapes its starter's scope.
+    /// </summary>
+    private static void OnPrincipalHeld(SymbolAnalysisContext context, Role role)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        var held = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).SelectMany(c => c.Parameters).Select(p => ((ISymbol)p, p.Type))
+            .Concat(type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsImplicitlyDeclared).Select(f => ((ISymbol)f, f.Type)))
+            .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
+        foreach (var (symbol, heldType) in held)
+        {
+            // A Projection keeps the caller hook its Host or Composition supplies: a delegate asked per request, never a principal.
+            if (role == Role.Projection && heldType.TypeKind == TypeKind.Delegate)
+            {
+                continue;
+            }
+            if (HeldPrincipal(heldType) is { } principal && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+            {
+                context.ReportDiagnostic(role == Role.Projection
+                    ? Diagnostic.Create(Descriptors.ProjectionCaller, location, $"{type.Name}.{symbol.Name} holds a {principal.Name}")
+                    : Diagnostic.Create(Descriptors.PrincipalHeld, location, $"{type.Name}.{symbol.Name}", principal.Name, role));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A principal type, or one wrapped (Lazy&lt;T&gt;, Func&lt;T&gt;, an array). A delegate holds only what it hands back: one
+    /// that takes a principal (Action&lt;Principal&gt;) is given the caller's, and gives none.
+    /// </summary>
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal") => named,
+        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => invoke.Parameters
+            .Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
+            .Select(HeldPrincipal).FirstOrDefault(p => p is not null),
+        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(HeldPrincipal).FirstOrDefault(p => p is not null),
+        IArrayTypeSymbol array => HeldPrincipal(array.ElementType),
+        _ => null,
+    };
+}

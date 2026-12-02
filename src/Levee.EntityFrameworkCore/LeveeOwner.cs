@@ -1,0 +1,87 @@
+using System.Runtime.CompilerServices;
+
+namespace Levee.EntityFrameworkCore;
+
+/// <summary>
+/// Work as the database's owner, outside any operation: a Tool's migrations and role bootstrap. Everything else reaches the
+/// database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
+/// </summary>
+public static class LeveeOwner
+{
+    // A count, not a flag: runs may nest and end in any order, and owner work lasts until the last has ended.
+    private static readonly AsyncLocal<StrongBox<int>> Depth = new();
+
+    internal static bool IsActive => Depth.Value is { Value: > 0 };
+
+    /// <summary>
+    /// Holds <paramref name="transaction"/>, the owner's own, across every scope until it ends, as a platform operation's is.
+    /// Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first
+    /// operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
+    /// </summary>
+    public static Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, CancellationToken ct) => AcrossScopesAsync(transaction, "public", ct);
+
+    /// <summary>As <see cref="AcrossScopesAsync(System.Data.Common.DbTransaction, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task AcrossScopesAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(schema, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(schema, nameof(schema)), nameof(schema));
+        }
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
+        // The owner's is the most privileged connection there is; the Tool's environment was judged where its data source was made.
+        if (!DatabaseTls.Relaxed.ContainsKey(DatabaseTls.Key(connection.ConnectionString)) && DatabaseTls.Weakness(connection.ConnectionString) is { } weak)
+        {
+            throw new InvalidOperationException(DataSourceChecks.OwnerUnverified.Format(weak));
+        }
+        await using var platform = connection.CreateCommand();
+        platform.Transaction = transaction;
+        // The owner's alone, by name: a runtime role's transaction across scopes would be a platform operation no access policy
+        // decided, and a member of the owner's role may hold it without its rights (granted with neither inherit nor set).
+        // Local to the transaction: its commit or rollback ends it, so nothing after runs across scopes unasked.
+        platform.CommandText = $"""
+            select set_config('levee.platform', 'on', true), current_user::text
+            from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = '{schema}' and c.relname = 'levee_audit' and c.relowner = (select oid from pg_catalog.pg_roles where rolname = current_user)
+            """;
+        if (await platform.ExecuteScalarAsync(ct) is null)
+        {
+            throw new InvalidOperationException(PostgresChecks.AcrossScopesNotOwner.Format(schema));
+        }
+        // What the owner writes across scopes is no operation's, so no audit record moves a partition's generation: the one
+        // every kept read is under moves instead, as this transaction commits.
+        await using var moved = connection.CreateCommand();
+        moved.Transaction = transaction;
+        moved.CommandText = $"""
+            do $levee$ begin
+              if to_regprocedure('{schema}.levee_read_generation_count(text)') is not null then
+                perform {schema}.levee_read_generation_count(null);
+              end if;
+            end $levee$
+            """;
+        await moved.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Lets the context run commands outside an operation until disposed.</summary>
+    public static IDisposable Run()
+    {
+        var depth = Depth.Value ??= new StrongBox<int>();
+        depth.Value++;
+        return new Scope(depth);
+    }
+
+    private sealed class Scope(StrongBox<int> depth) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                depth.Value--;
+            }
+        }
+    }
+}

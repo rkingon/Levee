@@ -1,0 +1,60 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Levee.EntityFrameworkCore;
+
+public static class LeveePostgresServiceCollectionExtensions
+{
+    /// <summary>
+    /// Each operation's unit of work is the scoped <typeparamref name="TContext"/> and a transaction on it: read-only if the
+    /// operation declares only reads, with its scope in <c>levee.scope</c> and <c>levee.platform</c> for row-level security,
+    /// both local to the transaction. The context must connect as a role that owns nothing and doesn't bypass RLS.
+    /// </summary>
+    public static IServiceCollection AddLeveePostgres<TContext>(this IServiceCollection services)
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddScoped<IUnitOfWorkFactory, PostgresUnitOfWorkFactory<TContext>>();
+        services.TryAddSingleton<IsolationChecked>();
+        services.AddScoped<IFlush, EfFlush<TContext>>();
+        services.AddScoped<AmbientTransaction>();
+        services.AddScoped<IAmbientTransaction>(provider => provider.GetRequiredService<AmbientTransaction>());
+        services.AddSingleton<SignalHub<TContext>>();
+        services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
+        services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
+        services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
+        services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
+        services.AddHybridCache();
+        services.TryAddSingleton<IReadCache, HybridReadCache>();
+        services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
+            .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
+        // The guard is on TContext alone: a second context would reach the database around every operation.
+        services.AddSingleton<IValidateOptions<OneContext>>(provider =>
+            new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
+        services.AddOptions<OneContext>().ValidateOnStart();
+        // Apart from OneContext, which the first operation also validates: a test's host may share one catalog across contexts,
+        // and each versioned operation is checked again as it runs.
+        services.AddSingleton<IValidateOptions<VersionedOperations>>(provider =>
+            new VersionedOperationsValidation(typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
+        services.AddOptions<VersionedOperations>().ValidateOnStart();
+        // Beside the unit of work's own checks, since Levee's core holds no hosting: every port's setting and settings record, at a
+        // Host's start, before anything listens.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PortSettings>, PortSettingsValidation>());
+        services.AddOptions<PortSettings>().ValidateOnStart();
+        // Verified TLS first, before anything connects; then the database as the app's role finds it.
+        HeldConnection.Add(services, new HeldConnection(typeof(TContext), $"{typeof(TContext).Name}, the app's role", Held<TContext>));
+        services.TryAddSingleton(provider => new TlsChecked(provider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+        StartChecks.Add(services, new TlsAtStart());
+        StartChecks.Add(services, new IsolationAtStart<TContext>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
+        return services;
+    }
+
+    internal static HeldDatabase Held<TContext>(IServiceProvider services) where TContext : DbContext =>
+        DatabaseTls.Of(services.GetRequiredService<TContext>());
+}
