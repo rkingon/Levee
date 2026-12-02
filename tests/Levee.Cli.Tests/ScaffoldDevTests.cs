@@ -19,6 +19,21 @@ public sealed partial class ScaffoldDevTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>
+    /// Every restore of the app, the watches' included, into the run's own folder, everything else from the machine's. A
+    /// property, not nuget.config's globalPackagesFolder: dev runs in this process, so its builds inherit any NUGET_PACKAGES,
+    /// which outranks the config and would put Levee's packages, at the version every scaffold test shares, in the machine's.
+    /// </summary>
+    private async Task RestoreApart(string app)
+    {
+        await Edit(Path.Combine(app, "Directory.Build.props"), "<TargetFramework>", $"<RestorePackagesPath>{Path.Combine(_dir, "restored")}</RestorePackagesPath>\n    <TargetFramework>");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+    }
+
     internal const int Timeout = 35 * 60_000;
 
     // dev's own steps: the webs' install, the solution's build on a cold cache, three watches building and starting.
@@ -69,13 +84,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         var app = Path.Combine(_dir, _name);
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
-        // Every restore of the app, the watches' included, into the run's own folder, everything else from the machine's.
-        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
-            <config><add key="globalPackagesFolder" value="{Path.Combine(_dir, "restored")}" /></config>
-              <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
-              <packageSources>
-            """);
+        await RestoreApart(app);
         // A member's operation, scoped to their tenant, answering from its transaction on the database.
         await File.WriteAllTextAsync(Path.Combine(app, "src", $"{_name}.Contracts", "Health", "Greeting.cs"),
             $"namespace {_name}.Contracts.Health;\n\npublic sealed record Greeting(string Text, DateTimeOffset At);\n", Ct);
