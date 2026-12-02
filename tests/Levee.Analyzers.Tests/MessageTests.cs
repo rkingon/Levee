@@ -231,7 +231,7 @@ public sealed class MessageTests
     }
 
     [Fact]
-    public async Task A_missing_terms_fix_pastes_into_the_vocabulary_and_describes_the_member()
+    public async Task A_missing_terms_fix_pastes_into_the_vocabulary_and_builds_clean()
     {
         const string Contracts = "[assembly: Vocabulary(typeof(App.Contracts.Words), Required = true)]\nnamespace App.Contracts;\n"
             + "public static class Words\n{{\n    {0}\n}}\n[Operation(\"people.find\", \"member\", Platform = true)]\npublic sealed record FindPerson(string Nickname) : IOperation<int>;";

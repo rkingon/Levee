@@ -21,7 +21,7 @@ internal sealed class Vocabulary
         _terms = Vocabularies.Terms(fields.Select(f => (f.Wire, f.Text)));
     }
 
-    public AttributeData Declared { get; }
+    private AttributeData Declared { get; }
 
     public INamedTypeSymbol Type { get; }
 
@@ -33,7 +33,7 @@ internal sealed class Vocabulary
     public static Vocabulary? Of(IAssemblySymbol assembly)
     {
         var declared = assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Attribute);
-        if (declared?.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol type)
+        if (declared?.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol type || type.TypeKind == TypeKind.Error)
         {
             return null;
         }
