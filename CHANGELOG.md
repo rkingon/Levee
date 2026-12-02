@@ -13,7 +13,12 @@ and `llms-full.txt`, too large for any agent's context, is gone.
 32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
 is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
 diff` holds its going as breaking no report; `dotnet levee catalog --write` records it. A drain filtered `On<T>()` to
-one is refused at start until it's marked. A Host with a billed vendor action doesn't start until the schema's owner
+one is refused at start until it's marked. A keyed write whose input carries a `[Secret]` is hashed with the secret as
+its marker: a retry across the upgrade of one sent before it is refused `idempotency.mismatch`. A step's write carrying
+one is keyed by the seal's keyed hash: sent before the upgrade, in a process resumed after it, it's sent again; and an
+unsealed process sending one from a step is refused (seal jobs: `AddLeveeJobs(sealSecrets: true)`). A `[Cached]` read
+whose input holds a `[Secret]` fails the build (LEVEE121) and the start: take `[Cached]` off.
+A Host with a billed vendor action doesn't start until the schema's owner
 runs `LeveeSchema.Upgrade` and the runtime role's grants (`levee_billed_send.retry_of` and the writer that keeps it); an
 instance of alpha.6.1 or alpha.6 still running through the upgrade keeps recording. A vendor refusing a client-credentials
 client (`invalid_client`, `unauthorized_client`), or a 401 to a token had afresh, is now `provider.credential_refused`
@@ -36,6 +41,19 @@ action's read.
 - `IFlush`'s brief: taken by a handler too, which flushes when its answer carries what the save writes (a versioned
   edit's new `Version`), or it answers the version the edit started from and its caller's next edit is refused
   `store.stale`. It read "taken by the adapter".
+- **No kept hash is an unkeyed digest of a `[Secret]` input.** A key's comparison (`levee_idempotency.input_hash`) and a
+  process step's write's key were a plain SHA-256 of the input, so a secret of few values (a nine-digit tax id) was found
+  from the kept digest by trying each, the input's other members read from the audit. A key's now hashes the wire as
+  received with each secret as its marker, so a repeat under the key that differs only in a secret is the same request.
+  A step's write carrying one is keyed by the seal's keyed hash (Oxbow's `UniqueKeySecret`), so two writes that differ
+  only in it stay two; an unsealed process sending one from a step is refused before its handler runs. A `[Cached]` read
+  whose input holds one is refused as the catalog is made, and one whose value's own type declares one at run time isn't
+  kept.
+- `[Secret]`'s brief and summary: on an input of any type, a value object written by its own converter included, it's
+  the shape for an identifier only the handler reads (a tax id for a credit pull): read as sent, write-only in every
+  schema, `[secret]` in the audit, outcomes and events, sealed in a job, no unkeyed digest of it kept, never answered.
+  The value object needn't refuse to be written, which kept the operation out of `LeveeClient` and the queue
+  ([held](docs/decisions/an-input-only-the-handler-reads.md)).
 - `LeveeErrors.ProviderCredentialRefused`, `provider.credential_refused`: a vendor refused the credential a call was sent
   with. `Forbidden` (403), never transient, so no client's or job's retry sends it again, and its own code apart from
   `provider.unexpected_response`, which a refused key had to be answered as, a 409 to the tenant.
@@ -78,6 +96,16 @@ action's read.
   first process started `Unique` threw, long after the start. A secret under 32 bytes is Oxbow's own refusal, at the
   start too. The jobs and security pages name it.
 
+### Levee.EntityFrameworkCore
+- `LeveeSchema.Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database
+  as the role that made it (the owner's as the owner), so a managed database's master that makes the roles but doesn't
+  own `public` (RDS's, the app's owner owning it) runs it: as that role, a member inheriting it, or one that can `set
+  role` to it (`grant <owner> to <master> with inherit false, set true`), for that revoke alone. Run by the master, it was
+  refused outright once PUBLIC's `usage` on `public` was gone, and before that only warned and revoked nothing. Where
+  PUBLIC holds nothing it revokes nothing; what PUBLIC still holds after is refused, naming who granted it. A role that
+  owns `public` or the database is refused as one of the app's, as the role running it was
+  ([built](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md)).
+
 ### Levee.Mcp
 - `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to them: an agent holding one narrow
   grant was handed every public operation as a tool it could never call, spending its tool budget and context, and
@@ -110,6 +138,8 @@ action's read.
   CS0436 beside its own). The assembly's own code is unchanged unless it names `Levee.Generated.LeveeComposition` fully
   qualified.
 - LEVEE108: `OfferedBy` on a port that isn't a set, empty, or on a set whose adapters aren't named.
+- LEVEE121: a `[Cached]` read whose input holds a `[Secret]`, whose kept key would hold the secret's digest or, hashed
+  as its marker, answer one secret's read to another's.
 - LEVEE023's fix for an `Error.Unavailable` in a read names `reply.CredentialRefused(...)` for a credential the vendor
   refused, apart from `reply.Unexpected(...)`. No rule refuses a key interpolated into a path by hand: it's a string like
   any segment, and the rules page says to send it as `ProviderCredential.Path`.
@@ -144,6 +174,8 @@ action's read.
   every kind of failure and Levee's error codes) after its index, and each need's entry names its section as
   `dotnet levee docs <page>#<heading>` rather than a page of the site
   ([the decision](docs/decisions/brief-is-the-agents-one-read.md)). The scaffold's `AGENTS.md` says the same.
+- `dotnet levee db roles` says who runs it: a role that makes roles, the owner or a managed database's master, and the
+  grant a master that isn't the owner of `public` needs.
 
 ### Documentation
 - [Sign-in](docs/sign-in.md), a new guide: production sign-in end to end, compiled from `docs/Examples`: the web's
@@ -166,6 +198,10 @@ action's read.
   keep the files it shipped.
 - The API reference has `Levee.Web`: its components, fragments, live events and form refusals were on no page but the
   web guide's examples.
+- The Postgres page: a master that isn't the owner, the managed database's shape, who runs `Roles` and the grant it
+  takes.
+- The security page: an input only the handler reads, compiled (`secret-input`, a `TaxId` value object in Kernel); its
+  table lists the hashes kept and a cached read's key. The value-objects page points a secret value there.
 - The vendor-calls page: a key in the path (`provider-path-credential`), a refused credential in the read and the
   failures table, and "A token the app exchanges itself" (`provider-credential-exchange`), compiled; the failures page
   and the error codes reference name `provider.credential_refused`. The brief has needs for a per-call credential and an
@@ -183,6 +219,11 @@ action's read.
   isn't required to have; a write whose answer needn't carry a personal value answers its id.
 - Built: [the brief is an agent's one read](docs/decisions/brief-is-the-agents-one-read.md), its depth
   `dotnet levee docs`, superseding `llms-full.txt`.
+- Built: [the app's roles made by a managed database's master](docs/decisions/app-roles-made-by-a-master-that-isnt-the-owner.md),
+  which doesn't own `public`: each of PUBLIC's grants revoked as the role that made it, what's left refused.
+- Held: [an input the handler reads but nothing may keep](docs/decisions/an-input-only-the-handler-reads.md) is
+  `[property: Secret]` on the member, no input-only marker; built with it, no kept hash is an unkeyed digest of a secret; declined, a rule
+  refusing a value object whose converter refuses to write.
 - Built: [a vendor's key in the URL's path](docs/decisions/a-vendor-key-in-the-urls-path.md), held in alpha.6.1:
   .NET's own HTTP spans, which would carry the address, aren't made for a provider.
 - Built: [a refused vendor credential has its own code](docs/decisions/a-refused-vendor-credential-has-its-own-code.md),

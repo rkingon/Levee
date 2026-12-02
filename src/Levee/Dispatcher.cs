@@ -721,7 +721,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
                 && ReferenceEquals(current.Run, run))
             {
-                step = current.KeyOf(descriptor.Name, scoped.Value, key, StepHash(scoped.Value, operation, descriptor.InputType));
+                step = current.KeyOf(descriptor.Name, scoped.Value, key, StepInput(descriptor, current, scoped.Value, operation, run.Seal));
             }
             // Twice in one run of a step, the second would only be answered as the first: a loop that sends the same write is a bug.
             if (step is not null && !(taken = step.Step.Take(step)))
@@ -1055,7 +1055,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : key is not null && !scope.ReadOnly
-                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, Hash(scope, sent), options.IdempotencyKeyLifetime,
+                    ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
                     : null;
             if (claimed is not null)
@@ -1227,7 +1227,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     private async Task<Keeping?> KeepingAsync(OperationDescriptor descriptor, IOperation operation, WorkScope scope, Principal principal, IUnitOfWork unit,
         IServiceProvider services, CancellationToken ct)
     {
+        // A secret only its value's own type declares (behind an interface) is past what start refused (LEVEE121): its key would
+        // hold the secret's digest.
         if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || services.GetService<IReadCache>() is not { } store
+            || LeveeJson.FindSecretIn(operation, descriptor.InputType, LeveeJson.Options) is not null
             || await unit.ReadGenerationAsync(ct) is not { } generation)
         {
             return null;
@@ -1308,7 +1311,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// written again, so a converter that writes something new each time can't make a repeat another request.
     /// </summary>
     // byValue: each number written by its value, whoever wrote it (a value object's own converter), as the canonical form's are.
-    internal static byte[] Hash(WorkScope scope, JsonElement input, bool byValue = false)
+    // keyed: the run's keyed hash, in place of SHA-256, where what's hashed holds a secret.
+    internal static byte[] Hash(WorkScope scope, JsonElement input, bool byValue = false, Func<byte[], byte[]>? keyed = null)
     {
         // From the element, not a JsonObject: members that differ only in case ("ABC", "abc") are two members on the wire.
         void Write(Utf8JsonWriter writer, JsonElement element)
@@ -1360,7 +1364,90 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             writer.WriteEndArray();
         }
-        return System.Security.Cryptography.SHA256.HashData(buffer.WrittenSpan);
+        return keyed is null ? System.Security.Cryptography.SHA256.HashData(buffer.WrittenSpan) : keyed(buffer.WrittenSpan.ToArray());
+    }
+
+    /// <summary>
+    /// What a key's repeat is compared by, as the key keeps it: <see cref="Hash"/> of the wire, each value a [Secret] is at
+    /// written as its marker, so no digest of a secret is kept to try values against, and a repeat that differs only in a
+    /// secret is the same request. Where a secret's place isn't in the wire (left to its default), the input as written.
+    /// </summary>
+    private static byte[] KeptHash(WorkScope scope, IOperation operation, Type type, JsonElement sent) =>
+        LeveeJson.WithoutSecrets(operation, type) is not { } unsecret ? Hash(scope, sent)
+        : Unsecret(sent, unsecret) is { } masked ? Hash(scope, masked)
+        : Hash(scope, unsecret, byValue: true);
+
+    /// <summary>
+    /// <paramref name="sent"/> as it was received, each value <paramref name="unsecret"/> holds a marker at written as that
+    /// marker, members matched case-blind as they're read; null unless every marker found its place.
+    /// </summary>
+    private static JsonElement? Unsecret(JsonElement sent, JsonElement unsecret)
+    {
+        const string Marker = "[secret]";
+        var placed = 0;
+        void Write(Utf8JsonWriter writer, JsonElement value, JsonElement? marked)
+        {
+            if (marked is { ValueKind: JsonValueKind.String } mark && mark.ValueEquals(Marker))
+            {
+                writer.WriteStringValue(Marker);
+                placed++;
+                return;
+            }
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    writer.WriteStartObject();
+                    foreach (var member in value.EnumerateObject())
+                    {
+                        writer.WritePropertyName(member.Name);
+                        Write(writer, member.Value, marked is { ValueKind: JsonValueKind.Object } holder ? Member(holder, member.Name) : null);
+                    }
+                    writer.WriteEndObject();
+                    break;
+                case JsonValueKind.Array:
+                    writer.WriteStartArray();
+                    var at = 0;
+                    foreach (var item in value.EnumerateArray())
+                    {
+                        Write(writer, item, marked is { ValueKind: JsonValueKind.Array } items && at < items.GetArrayLength() ? items[at] : null);
+                        at++;
+                    }
+                    writer.WriteEndArray();
+                    break;
+                default:
+                    value.WriteTo(writer);
+                    break;
+            }
+        }
+        static JsonElement? Member(JsonElement holder, string name)
+        {
+            foreach (var member in holder.EnumerateObject())
+            {
+                if (string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return member.Value;
+                }
+            }
+            return null;
+        }
+        static int Markers(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.String => element.ValueEquals(Marker) ? 1 : 0,
+            JsonValueKind.Object => element.EnumerateObject().Sum(m => Markers(m.Value)),
+            JsonValueKind.Array => element.EnumerateArray().Sum(Markers),
+            _ => 0,
+        };
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            Write(writer, sent, unsecret);
+        }
+        if (placed != Markers(unsecret))
+        {
+            return null;
+        }
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
     }
 
     /// <summary>
@@ -1369,6 +1456,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static byte[] StepHash(WorkScope scope, object input, Type type) =>
         Hash(scope, JsonSerializer.SerializeToElement(input, type, LeveeJson.Canonical), byValue: true);
+
+    /// <summary>
+    /// What a step's write is keyed by: <see cref="StepHash"/>, or, where its input carries a [Secret], the run's keyed hash
+    /// of it, so two writes that differ only in a secret stay two and no digest of one is kept to try values against.
+    /// </summary>
+    private static byte[] StepInput(OperationDescriptor descriptor, ProcessStep step, WorkScope scope, IOperation operation, ResultSeal? seal)
+    {
+        if (LeveeJson.FindSecretIn(operation, descriptor.InputType, LeveeJson.Options) is not { } secret)
+        {
+            return StepHash(scope, operation, descriptor.InputType);
+        }
+        return seal is null
+            ? throw new InvalidOperationException(ProcessChecks.StepWriteSecretInputUnsealed.Format(descriptor.Name, step.Name, secret))
+            : Hash(scope, JsonSerializer.SerializeToElement(operation, descriptor.InputType, LeveeJson.Canonical), byValue: true, seal.Key);
+    }
 
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);

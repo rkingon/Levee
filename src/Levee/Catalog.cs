@@ -307,7 +307,7 @@ public sealed class OperationCatalog
     private static void RefuseUncacheable(IEnumerable<OperationDescriptor> operations)
     {
         var refused = operations.Where(o => o.Cached is not null)
-            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds)))
+            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds, LeveeJson.FindSecret(o.InputType, LeveeJson.Options))))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)
         {

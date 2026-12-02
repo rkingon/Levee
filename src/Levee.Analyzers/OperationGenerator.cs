@@ -748,7 +748,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadSecret, location, name, streams ? "item" : "result", shown));
         }
         if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
-            && Uncacheable.Of(streams, (effects & ~1) != 0, platform, cached.NamedArguments.FirstOrDefault(a => a.Key == "Seconds").Value.Value as int? ?? 0) is { } uncacheable)
+            && Uncacheable.Of(streams, (effects & ~1) != 0, platform, cached.NamedArguments.FirstOrDefault(a => a.Key == "Seconds").Value.Value as int? ?? 0,
+                SecretIn(type, Walked(), "")) is { } uncacheable)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.Uncacheable, cached.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location, name,
                 uncacheable.Why, uncacheable.Fix));

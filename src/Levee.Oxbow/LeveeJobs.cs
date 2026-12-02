@@ -364,7 +364,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value,
-                new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p))),
+                new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 }
 

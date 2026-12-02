@@ -630,6 +630,32 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_value_object_secret_input_reaches_its_handler_through_a_sealed_job_and_is_kept_nowhere()
+    {
+        using var host = Build(work: true, seal: true);
+        await host.StartAsync(Ct);
+        var (acme, ada) = NewTenant();
+
+        var later = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PullCreditLater(acme, TaxId.Parse("123-45-6789")), ada, "pull-1", Ct);
+
+        Assert.True(later.IsSuccess);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!PullCreditHandler.Read.ContainsKey(acme) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        Assert.Equal("123456789", PullCreditHandler.Read[acme]);
+        await host.StopAsync(Ct);
+        Assert.Equal(2, await postgres.CountAsync(
+            "select count(*) from levee_audit where scope = $1 and input->>'taxId' = '[secret]' and input::text not like '%6789%'", acme));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%6789%'"));
+        // The key's hash is the input's with the secret as its marker, never a digest of the tax id.
+        var kept = await postgres.TextAsync("select encode(input_hash, 'hex') from levee_idempotency where scope = $1 and key = 'pull-1'", acme);
+        var unsecret = LeveeJson.WithoutSecrets(new PullCreditLater(acme, TaxId.Parse("111-22-3333")), typeof(PullCreditLater))!.Value;
+        Assert.Equal(Convert.ToHexStringLower(Dispatcher.Hash(new WorkScope(acme, false), unsecret, byValue: true)), kept);
+    }
+
+    [Fact]
     public async Task A_job_runs_through_the_pipeline_for_whoever_enqueued_it()
     {
         using var host = Build(work: true);

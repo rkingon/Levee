@@ -19,6 +19,25 @@ public sealed class CachedReadRuleTests
     [InlineData("""[Operation("plans.watch", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op : ISubscription<int>;""", "it streams")]
     [InlineData("""[Operation("plans.list", "member", CallerScoped = true)] [Cached] public sealed record Op : IOperation<int>;""", "it keeps its result 0 seconds")]
     [InlineData("""[Operation("plans.list", "member", CallerScoped = true)] [Cached(Seconds = 86401)] public sealed record Op : IOperation<int>;""", "it keeps its result 86401 seconds")]
+    // Its key would hold the secret's digest, found again by trying each value.
+    [InlineData("""[Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op([property: Secret] string TaxId) : IOperation<int>;""", "its input's")]
+    [InlineData("""public sealed record Who([property: Secret] string TaxId); [Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(Who Who) : IOperation<int>;""", "its input's")]
+    [InlineData("""
+        [System.Text.Json.Serialization.JsonConverter(typeof(TaxIdJson))] [ValueObject(typeof(string))] public readonly record struct TaxId(string Digits);
+        public sealed class TaxIdJson : System.Text.Json.Serialization.JsonConverter<TaxId>
+        {
+            public override TaxId Read(ref System.Text.Json.Utf8JsonReader reader, System.Type type, System.Text.Json.JsonSerializerOptions options) => new(reader.GetString()!);
+            public override void Write(System.Text.Json.Utf8JsonWriter writer, TaxId value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value.Digits);
+        }
+        [Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op([property: Secret] TaxId TaxId) : IOperation<int>;
+        """, "its input's")]
+    [InlineData("""
+        [System.Text.Json.Serialization.JsonDerivedType(typeof(ByTaxId), "taxId")] [System.Text.Json.Serialization.JsonDerivedType(typeof(ByName), "name")] public abstract record Lookup;
+        public sealed record ByTaxId([property: Secret] string TaxId) : Lookup;
+        public sealed record ByName(string Name) : Lookup;
+        [Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(Lookup By) : IOperation<int>;
+        """, "its input's")]
+    [InlineData("""[Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(string Name, [property: Personal] string Email) : IOperation<int>;""", null)]
     public async Task Only_a_scopes_read_is_cached(string operation, string? why)
     {
         var name = $"Cached{operation.GetHashCode(StringComparison.Ordinal):x8}";

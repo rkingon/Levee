@@ -117,7 +117,8 @@
       "fragments": {
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails",
         "a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted": "reference/needs/#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed",
-        "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version"
+        "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version",
+        "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id"
       }
     }
   }

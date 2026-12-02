@@ -94,8 +94,9 @@ public async Task<long> CountAsync(CancellationToken ct)
 
 ## Setup, as the owner
 
-The owner (the role that owns the schema; never the app's) makes the app's roles, runs Levee's schema, each table's
-policy, then the runtime role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
+The owner (the role that owns the schema; never the app's) makes the app's roles (or a managed database's master does:
+[a master that isn't the owner](#a-master-that-isnt-the-owner)), runs Levee's schema, each table's policy, then the
+runtime role's grants (and, with jobs, the jobs role's). The tool prints each, for a migration or a script:
 
 ```sh
 dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made or held to what the grants accept: LeveeSchema.Roles
@@ -188,6 +189,25 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
+
+### A master that isn't the owner
+
+On a managed database (RDS and the like) the role that makes roles is the master the hosting made: no superuser, owning
+the database it was given but not `public` once the app's owner does, while the owner, which runs the migrations and the
+grants, makes no roles. There the master runs `LeveeSchema.Roles`, and the owner everything after it. Postgres takes a
+privilege back only as the role that granted it, and refuses a revoke outright from a role holding nothing on the object,
+so `Roles` revokes each of PUBLIC's grants of `create` and `usage` on `public` and `temporary` on the database as the role
+that made it: the owner's as `public`'s owner (or the database's), a grant the master made as the master. The role
+running it is that role, inherits its privileges, or sets role to it for that revoke alone and back. A master that made
+the owner may grant itself the owner to set role to, without holding the owner's privileges outside it:
+
+```sql
+grant app_owner to master_role with inherit false, set true;
+```
+
+What PUBLIC still holds after is refused, naming who granted it and that grant; where PUBLIC holds nothing there (a
+rerun, or an owner that revoked it itself) there's nothing to revoke, and making roles is all it needs. A role that owns
+`public` or the database, or the one running `Roles`, is never one of the app's: `Roles` refuses to name it.
 
 ## In development
 
@@ -328,8 +348,9 @@ The app connects as a role that is no superuser, owns nothing and doesn't bypass
 `LeveeSchema.Grants(role)` prints. `LeveeSchema.Roles(app, jobs)` (`dotnet levee db roles`) makes each such role where
 it isn't, a login with no password, and holds one that is to what the grants accept (no superuser, `bypassrls`,
 `createrole`, `createdb` or `replication`), refusing the owner itself; it also revokes what every role gets by default,
-as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, so a login Levee's
-grants don't name can't use `public` through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
+as the tested setup does: `create` and `usage` on schema `public` and `temporary` on the database, each as the role that granted it
+([a master that isn't the owner](#a-master-that-isnt-the-owner)), so a login Levee's grants don't name can't use `public`
+through PUBLIC. Run it before the grants, each deploy: dev and `Levee.Testing` run the
 same definition, so a database the app's tests passed against and production's are made one way. Each role's
 password, or the hosting's own way in (an IAM token, a managed identity), is the Tool's to set from its secrets: Levee
 never holds one. Revoking PUBLIC's `connect` on the database, or a role's `search_path`, is the app's own hardening

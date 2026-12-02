@@ -489,23 +489,44 @@ public static class LeveeJson
         return found;
     }
 
+    /// <summary>
+    /// <paramref name="value"/> written canonically (<see cref="Canonical"/>) with each <see cref="SecretAttribute"/> value as
+    /// its marker, or null where it carries none: where a key's kept hash takes a secret's place from, since a secret of few
+    /// values (a tax id, a PIN) is found from its digest by trying each.
+    /// </summary>
+    internal static JsonElement? WithoutSecrets(object value, Type type)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        FoundSecret = null;
+        var written = JsonSerializer.SerializeToElement(value, type, RedactingOf(Canonical, secretsOnly: true));
+        var found = FoundSecret;
+        FoundSecret = null;
+        return found is null ? null : written;
+    }
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Redacting = [];
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> Unsecreting = [];
 
     /// <summary>
     /// The same options, each marked member written as its marker by its own contract, and each value a converter writes
-    /// whole (a value object's own converter) written as its marker when its type carries one.
+    /// whole (a value object's own converter) written as its marker when its type carries one; with
+    /// <paramref name="secretsOnly"/>, a <see cref="PersonalAttribute"/> value is written as it is.
     /// </summary>
-    private static JsonSerializerOptions RedactingOf(JsonSerializerOptions json) => Redacting.GetValue(json, o =>
-    {
-        var redacting = new JsonSerializerOptions(o)
+    private static JsonSerializerOptions RedactingOf(JsonSerializerOptions json, bool secretsOnly = false) =>
+        (secretsOnly ? Unsecreting : Redacting).GetValue(json, o =>
         {
-            TypeInfoResolver = (o.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(info => MarkMembers(info, o)),
-        };
-        // Ahead of the app's converters and the types' own: an opaque value that carries a mark is written as its marker.
-        redacting.Converters.Insert(0, new OpaqueMarkedFactory(o));
-        redacting.MakeReadOnly();
-        return redacting;
-    });
+            var redacting = new JsonSerializerOptions(o)
+            {
+                TypeInfoResolver = (o.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver()).WithAddedModifier(info => MarkMembers(info, o, secretsOnly)),
+            };
+            // Ahead of the app's converters and the types' own: an opaque value that carries a mark is written as its marker.
+            redacting.Converters.Insert(0, new OpaqueMarkedFactory(o, secretsOnly));
+            redacting.MakeReadOnly();
+            return redacting;
+        });
+
+    private static string? Kept(string? mark, bool secretsOnly) => secretsOnly && mark != "[secret]" ? null : mark;
 
     // The member about to be written, when its mark depends on the value's own type: set by its getter, taken by its converter,
     // which the serializer calls right after, on the same thread.
@@ -516,10 +537,10 @@ public static class LeveeJson
     private static string? FoundSecret;
 
     /// <summary>A value whose contract shows no members (a converter writes it whole) and whose type carries a mark.</summary>
-    private static bool Opaque(Type type, JsonSerializerOptions json) =>
-        CarriedMark(type) is not null && json.GetTypeInfo(type).Kind == JsonTypeInfoKind.None;
+    private static bool Opaque(Type type, JsonSerializerOptions json, bool secretsOnly) =>
+        Kept(CarriedMark(type), secretsOnly) is not null && json.GetTypeInfo(type).Kind == JsonTypeInfoKind.None;
 
-    private static void MarkMembers(JsonTypeInfo info, JsonSerializerOptions json)
+    private static void MarkMembers(JsonTypeInfo info, JsonSerializerOptions json, bool secretsOnly)
     {
         if (info.Kind != JsonTypeInfoKind.Object)
         {
@@ -527,12 +548,12 @@ public static class LeveeJson
         }
         foreach (var property in info.Properties.Where(p => !p.IsExtensionData))
         {
-            if (Mark(property.AttributeProvider, info.Type) is { } mark)
+            if (Kept(Mark(property.AttributeProvider, info.Type), secretsOnly) is { } mark)
             {
                 property.CustomConverter = Marker(property.PropertyType, mark, property.Name);
             }
             // The property's own converter writes the value whole: what its type carries can't be told apart, so all of it is.
-            else if (property.CustomConverter is not null && CarriedMark(property.PropertyType) is { } carried)
+            else if (property.CustomConverter is not null && Kept(CarriedMark(property.PropertyType), secretsOnly) is { } carried)
             {
                 property.CustomConverter = Marker(property.PropertyType, carried, property.Name);
             }
@@ -548,7 +569,7 @@ public static class LeveeJson
                 var provider = property.AttributeProvider;
                 property.Get = owner =>
                 {
-                    _pending = owner is null ? null : Mark(provider, owner.GetType());
+                    _pending = owner is null ? null : Kept(Mark(provider, owner.GetType()), secretsOnly);
                     return get(owner!);
                 };
                 property.CustomConverter = (JsonConverter)Activator.CreateInstance(typeof(OwnTypeConverter<>).MakeGenericType(property.PropertyType),
@@ -642,9 +663,9 @@ public static class LeveeJson
                 || t == typeof(ulong) || t == typeof(ushort) || t == typeof(float) || t == typeof(double) || t == typeof(decimal));
     }
 
-    private sealed class OpaqueMarkedFactory(JsonSerializerOptions json) : JsonConverterFactory
+    private sealed class OpaqueMarkedFactory(JsonSerializerOptions json, bool secretsOnly) : JsonConverterFactory
     {
-        public override bool CanConvert(Type typeToConvert) => Opaque(typeToConvert, json);
+        public override bool CanConvert(Type typeToConvert) => Opaque(typeToConvert, json, secretsOnly);
 
         public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
             Marker(typeToConvert, CarriedMark(typeToConvert)!, typeToConvert.Name);

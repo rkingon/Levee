@@ -156,8 +156,11 @@ internal sealed class ProcessRun(string jobs, long job, Func<IServiceProvider, C
     public string KeyPrefix { get; } = $"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}";
 }
 
-/// <summary>Seals a kept result and opens it again: the protector the process's step results are sealed with.</summary>
-internal sealed record ResultSeal(Func<string, string> Seal, Func<string, string> Open);
+/// <summary>
+/// Seals a kept result and opens it again: the protector the process's step results are sealed with. <see cref="Key"/> is its
+/// keyed hash, the same on every node, which a step's write carrying a secret is keyed by.
+/// </summary>
+internal sealed record ResultSeal(Func<string, string> Seal, Func<string, string> Open, Func<byte[], byte[]> Key);
 
 /// <summary>
 /// The step a process's run is in, flowing with what it runs: each write the run's principal sends in it, by its context or a
