@@ -221,16 +221,17 @@ names answers the policy's refusal, and one hidden and called anyway answers exa
 unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** `tools/list` asks the `Principal` delegate on each request, with no tool's parameters, and
-  keeps nothing per session; it answers `cacheScope: private`, so a shared gateway doesn't answer it to another caller.
-  `GET /ops` answers `Cache-Control: private`. The server's tools stay the same for every session, so one caller's
-  listing never sends another a `list_changed`.
+- **Each caller's own.** Where the policy answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
+  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+  doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
+  directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
+  never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** A `Principal` that answers null is shown none of the catalog's tools (every call would answer
-  `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** A lookup or a policy that throws answers an error (`caller.unconfirmed`, `internal`),
-  never every operation.
+- **No caller, no tools.** Where the policy answers `ListsAsync`, a `Principal` that answers null is shown none of the
+  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
+- **A failure fails the listing.** Where the policy answers `ListsAsync`, a lookup or a policy that throws answers an
+  error (`caller.unconfirmed`, `internal`), never every operation.
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
   leaves.
 

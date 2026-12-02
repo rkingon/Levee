@@ -43,6 +43,36 @@ internal sealed class BrokenListing : IAccessPolicy
         throw new InvalidOperationException("The policy's bug.");
 }
 
+/// <summary>Lists every operation and grants none: a listing can't grant a call.</summary>
+[Refuses("access.unknown")]
+internal sealed class ListsAllGrantsNone : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>(Error.Forbidden("access.unknown", "Not granted."));
+
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
+}
+
+[Refuses("access.unknown")]
+internal sealed class ExplicitListing : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>(null);
+
+    ValueTask<bool> IAccessPolicy.ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(false);
+}
+
+[Refuses("access.unknown")]
+internal class ListingBase : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>(null);
+
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(false);
+}
+
+internal sealed class InheritedListing : ListingBase;
+
+/// <summary>A scoped service the caller is made from, as a host's identity lookup is.</summary>
+internal sealed record Grant(string Operation);
+
 /// <summary>tools/list over a real MCP session: what the caller's grants list, and nothing a listing could leak to another.</summary>
 public sealed class McpListingTests
 {
@@ -104,7 +134,65 @@ public sealed class McpListingTests
         Assert.Contains("\"code\":\"internal\"", policy[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_tool_listed_is_still_refused_by_the_policys_decision_on_the_call()
+    {
+        var answers = await Exchange(new ListsAllGrantsNone(), _ => ValueTask.FromResult<Principal?>(new Granted("agent")), List(), Call("platform_reset"));
+
+        Assert.Contains("platform_reset", Names(answers[0].GetProperty("result")));
+        Assert.Equal("access.unknown", Problem(answers[1]));
+    }
+
+    [Fact]
+    public async Task The_caller_is_made_from_the_requests_user_items_and_scoped_services_as_a_call_is()
+    {
+        await using var provider = Provider(new ListingAccess(), request => ValueTask.FromResult<Principal?>(
+                new Granted(request.User!.FindFirst("sub")!.Value, (string)request.Items["grant"]!, request.Services!.GetRequiredService<Grant>().Operation)),
+            options => options.Filters.Message.IncomingFilters.Add(next => async (context, ct) =>
+            {
+                context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new("sub", "agent")], "test"));
+                context.Items["grant"] = "probe.echo";
+                await next(context, ct);
+            }),
+            services => services.AddScoped(_ => new Grant("probe.sneak")));
+
+        var (answers, _) = await Session(provider, "client", List());
+
+        Assert.Equal(["probe_echo", "probe_sneak"], Names(answers[0].GetProperty("result")).Where(Ours.Contains).Order());
+    }
+
+    [Fact]
+    public async Task Sessions_sharing_one_server_are_each_listed_their_own_and_none_is_told_the_list_changed()
+    {
+        Dictionary<string, Granted> callers = new() { ["a"] = new("a", "probe.echo"), ["b"] = new("b", "probe.sneak") };
+        await using var provider = Provider(new ListingAccess(), request => ValueTask.FromResult<Principal?>(callers[request.Server.ClientInfo!.Name]),
+            options => options.ToolCollection = [McpServerTool.Create(() => "the app's own", new McpServerToolCreateOptions { Name = "app_own" })]);
+
+        var sessions = await Task.WhenAll(Session(provider, "a", List(), List(), Ping()), Session(provider, "b", List(), List(), Ping()));
+
+        foreach (var (name, (answers, lines)) in new[] { ("probe_echo", sessions[0]), ("probe_sneak", sessions[1]) })
+        {
+            Assert.All(answers.Take(2), listed => Assert.Equal([name], Names(listed.GetProperty("result")).Where(Ours.Contains)));
+            Assert.All(answers.Take(2), listed => Assert.Contains("app_own", Names(listed.GetProperty("result"))));
+            Assert.DoesNotContain(lines, line => line.Contains("list_changed", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void A_policy_answers_listing_whether_it_implements_it_explicitly_or_inherits_it()
+    {
+        static bool ListsByCaller(IAccessPolicy policy) =>
+            DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddSingleton(policy)).GetRequiredService<Dispatcher>().ListsByCaller;
+
+        Assert.True(ListsByCaller(new ListingAccess()));
+        Assert.True(ListsByCaller(new ExplicitListing()));
+        Assert.True(ListsByCaller(new InheritedListing()));
+        Assert.False(ListsByCaller(new GrantingAccess()));
+    }
+
     private static string List() => """{"method":"tools/list","params":{}}""";
+
+    private static string Ping() => """{"method":"ping","params":{}}""";
 
     private static string Call(string tool) => """{"method":"tools/call","params":{"name":""" + JsonSerializer.Serialize(tool) + ""","arguments":{}}}""";
 
@@ -117,9 +205,15 @@ public sealed class McpListingTests
         return JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement.GetProperty("code").GetString();
     }
 
-    /// <summary>Each request in one session, answered in order, after the handshake.</summary>
     private static async Task<List<JsonElement>> Exchange(IAccessPolicy policy, Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>> principal,
         params string[] requests)
+    {
+        await using var provider = Provider(policy, principal);
+        return (await Session(provider, "client", requests)).Answers;
+    }
+
+    private static ServiceProvider Provider(IAccessPolicy policy, Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>> principal,
+        Action<McpServerOptions>? options = null, Action<IServiceCollection>? more = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(new Store())
@@ -127,8 +221,14 @@ public sealed class McpListingTests
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(new ConfigurationBuilder().AddInMemoryCollection([new("Probe:Greeter", "en")]).Build());
         services.AddLogging();
-        services.AddMcpServer().WithLeveeOperations(principal);
-        await using var provider = services.BuildServiceProvider();
+        more?.Invoke(services);
+        services.AddMcpServer(o => options?.Invoke(o)).WithLeveeOperations(principal);
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>Each request in one session of the provider's server, answered in order after the handshake, and every line it sent.</summary>
+    private static async Task<(List<JsonElement> Answers, List<string> Lines)> Session(IServiceProvider provider, string client, params string[] requests)
+    {
         var toServer = new Pipe();
         var toClient = new Pipe();
         await using var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()),
@@ -136,19 +236,21 @@ public sealed class McpListingTests
         var running = server.RunAsync(Ct);
         var send = toServer.Writer.AsStream();
         var answers = new StreamReader(toClient.Reader.AsStream(), Encoding.UTF8);
+        List<string> lines = [];
 
-        await Line(send, """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
-        await Answer(answers, 0);
+        await Line(send, """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":""" +
+            JsonSerializer.Serialize(client) + ""","version":"1"}}}""");
+        await Answer(answers, 0, lines);
         await Line(send, """{"jsonrpc":"2.0","method":"notifications/initialized"}""");
         List<JsonElement> answered = [];
         for (var i = 0; i < requests.Length; i++)
         {
             await Line(send, $$"""{"jsonrpc":"2.0","id":{{i + 1}},{{requests[i][1..]}}""");
-            answered.Add(await Answer(answers, i + 1));
+            answered.Add(await Answer(answers, i + 1, lines));
         }
         await toServer.Writer.CompleteAsync();
         await running;
-        return answered;
+        return (answered, lines);
     }
 
     private static async Task Line(Stream to, string json)
@@ -157,10 +259,11 @@ public sealed class McpListingTests
         await to.FlushAsync(Ct);
     }
 
-    private static async Task<JsonElement> Answer(StreamReader from, int id)
+    private static async Task<JsonElement> Answer(StreamReader from, int id, List<string> lines)
     {
         while (await from.ReadLineAsync(Ct) is { } line)
         {
+            lines.Add(line);
             var message = JsonDocument.Parse(line).RootElement;
             if (message.TryGetProperty("id", out var answered) && answered.GetInt32() == id)
             {

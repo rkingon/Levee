@@ -54,7 +54,8 @@ one is refused at start until it's marked.
 
 ### Levee.AspNetCore
 - `GET /ops` lists what the access policy's `ListsAsync` lists to the caller, the same as MCP's `tools/list`, and answers
-  `Cache-Control: private`. The catalog a developer reads whole is the published `catalog.json`.
+  `Cache-Control: private`, keeping what the host already set against caching (`no-store`) and dropping `public` and
+  `s-maxage`. The catalog a developer reads whole is the published `catalog.json`.
 
 ### Levee.Cli
 - The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by

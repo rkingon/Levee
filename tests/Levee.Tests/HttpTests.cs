@@ -204,16 +204,7 @@ public sealed class HttpTests : IAsyncDisposable
     [Fact]
     public async Task The_catalog_lists_a_caller_what_the_policy_lists_them_and_no_shared_cache_keeps_it()
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Configuration["Probe:Greeter"] = "en";
-        builder.Services.AddSingleton(new Store())
-            .AddSingleton<IAccessPolicy, ListingAccess>()
-            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
-            .AddLeveeOperations(builder.Configuration);
-        await using var app = builder.Build();
-        app.MapLeveeOperations(_ => new Granted("agent", "probe.echo"));
-        await app.StartAsync(TestContext.Current.CancellationToken);
+        await using var app = await Listing(new ListingAccess());
         using var http = app.GetTestClient();
 
         using var listed = await http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
@@ -223,6 +214,58 @@ public sealed class HttpTests : IAsyncDisposable
         Assert.Equal(["probe.echo"], operations.EnumerateArray().Select(o => o.GetProperty("name").GetString()));
         Assert.True(listed.Headers.CacheControl?.Private);
         Assert.Equal(HttpStatusCode.Forbidden, hidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_catalogs_listing_keeps_what_the_host_forbids_caches_and_drops_what_it_shares()
+    {
+        await using var app = await Listing(new ListingAccess(), "no-store, public, s-maxage=60");
+        using var http = app.GetTestClient();
+
+        using var listed = await http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        var cache = listed.Headers.CacheControl!;
+        Assert.True(cache.NoStore);
+        Assert.True(cache.Private);
+        Assert.False(cache.Public);
+        Assert.Null(cache.SharedMaxAge);
+    }
+
+    [Fact]
+    public async Task A_listing_policy_that_throws_answers_internal_never_every_operation()
+    {
+        await using var app = await Listing(new BrokenListing());
+        using var http = app.GetTestClient();
+
+        using var listed = await http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        var problem = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+
+        Assert.Equal(HttpStatusCode.InternalServerError, listed.StatusCode);
+        Assert.Equal("internal", problem.GetProperty("code").GetString());
+    }
+
+    /// <summary>The catalog over HTTP as <c>agent</c>, granted <c>probe.echo</c>, behind a host that may set its own caching first.</summary>
+    private static async Task<WebApplication> Listing(IAccessPolicy policy, string? cacheControl = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton(policy)
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration);
+        var app = builder.Build();
+        if (cacheControl is not null)
+        {
+            app.Use((http, next) =>
+            {
+                http.Response.Headers.CacheControl = cacheControl;
+                return next(http);
+            });
+        }
+        app.MapLeveeOperations(_ => new Granted("agent", "probe.echo"));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        return app;
     }
 
     [Fact]

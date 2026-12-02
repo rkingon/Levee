@@ -70,8 +70,15 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(listed.Error, http, options);
             }
-            // What the policy lists is this caller's: a shared cache mustn't answer it to another.
-            http.Response.Headers.CacheControl = "private";
+            // What the policy lists is this caller's: a shared cache mustn't answer it to another. What the host already
+            // forbids (no-store) stands.
+            var cache = Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var set)
+                ? set
+                : new Microsoft.Net.Http.Headers.CacheControlHeaderValue();
+            cache.Public = false;
+            cache.SharedMaxAge = null;
+            cache.Private = true;
+            http.Response.Headers.CacheControl = cache.ToString();
             return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
         });
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
