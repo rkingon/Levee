@@ -44,7 +44,8 @@ ASP.NET Core's request logs name the path at `Information` (`Microsoft.AspNetCor
 A path holds what's the caller's (a link's token in `GET /shared/{token}`, an id), a query holds a subscription's input,
 and OpenTelemetry's ASP.NET Core instrumentation records both, the user agent and the Host header too, as ASP.NET Core
 does itself with its `Microsoft.AspNetCore.Hosting.SuppressActivityOpenTelemetryData` switch off. So in a Levee app every
-server span of ASP.NET Core's source, on Levee's routes and the app's own alike, ends with these attributes and no others:
+server span of ASP.NET Core's source, on Levee's routes and the app's own alike, in a Host (`AddLevee`, which
+`AddLeveeOperations` calls) and a Web (`AddLeveeWeb`) alike, ends with these attributes and no others:
 
 | Attribute | What it says |
 |---|---|

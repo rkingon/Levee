@@ -28,6 +28,8 @@ public static class LeveeWebServiceCollectionExtensions
     public static IServiceCollection AddLeveeWeb(this IServiceCollection services, Action<LeveeWebOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
+        // A web serves a browser as the Host serves its callers: its request spans are held to the same tags, before any exporter is made.
+        RequestSpans.Listen();
         var options = services.AddOptions<LeveeWebOptions>();
         if (configure is not null)
         {
