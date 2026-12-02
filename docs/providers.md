@@ -648,6 +648,13 @@ prints, holds a credential. A billed action's send, outside any operation there,
 keeps in production (`generate adapter --billed` writes it so). `tests/Sample/Sample.Tests/TranslationTests.cs` is a
 test of an adapter.
 
+A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
+adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
+`Levee.Http`, so nothing it does is a send, billed or recorded, and a test through it proves nothing of the record. Point
+the port at the vendor's adapter, fake its wire with `AddLeveeVendorWire`, and read the record where the test runs: in a
+pipeline test, through `IBilledSends` (an operation of the app's that reads them, or the owner's connection), as
+production keeps it; in a test of the adapter alone, `AddLeveeBilledSendRecorder()`'s `Sends`.
+
 A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials`, faked the same
 way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
 configuration. An `Authorization` is only compared, whoever set it, and a token exchange's `Body` has its client secret

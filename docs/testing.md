@@ -209,6 +209,10 @@ A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotentl
 operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside
 `AdapterOperation.Enter()` (`Levee.Testing`): what follows runs as such a handler would, and the key is held as in
 production. A billed send there is recorded by `services.AddLeveeBilledSendRecorder()`, whose `Sends` the test asserts.
+A test that a billed send is recorded (kept even when what follows it fails) goes through the vendor's adapter over
+`AddLeveeVendorWire`, in a pipeline test reading `IBilledSends`, or alone over `AddLeveeBilledSendRecorder()`: a
+development stand-in chosen by the port's setting never reaches `Levee.Http`, so a test through it records nothing
+([Vendor calls](providers.md#testing-an-adapter)).
 
 <!-- snippet: adapter-keyed-test -->
 ```csharp
