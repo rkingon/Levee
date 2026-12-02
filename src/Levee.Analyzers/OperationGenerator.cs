@@ -814,7 +814,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             {
                 var named = mine.Where(a => a.Name is not null).ToList();
                 problem = setting is not null ? "a set (Many) is served by every adapter, so no setting chooses one. Fix: remove SelectedBy, or drop Many if one adapter serves at a time; a deployment that offers only some lists them in OfferedBy's setting"
-                    : Known.OfferedBy(port) is { } offeredBy && (string.IsNullOrWhiteSpace(offeredBy) || named.Count == 0)
+                    : Known.OfferedBy(port) is { } offeredBy && (string.IsNullOrWhiteSpace(offeredBy) || (named.Count == 0 && mine.Count > 0))
                         ? string.IsNullOrWhiteSpace(offeredBy) ? $"OfferedBy is empty. Fix: name the configuration key that lists the adapters a deployment offers, like Offered:{Short(port)}"
                         : $"OfferedBy lists the adapters a deployment offers by name, and its adapters have none. Fix: name each [Adapter(\"<your-adapter>\")], or remove OfferedBy"
                     : Known.DefaultAdapter(port) is { } fallback ? $"a set (Many) is served by every adapter, so there's no one adapter for Default '{fallback}' to stand in for. Fix: remove Default, or drop Many and add SelectedBy if one adapter serves at a time"

@@ -97,7 +97,9 @@ internal sealed class ImportNotesHandler(INotes notes) : IOperationHandler<Impor
 <!-- end-snippet -->
 
 An operation's events go by its catalog name, or the name `[ProductEvent("...")]` gives them; a poll or a history read
-that would drown the rest is left out.
+that would drown the rest is left out. An internal read (`Internal = true`) is no event unless it's marked
+`[ProductEvent]`: the platform sends it itself (a credential checked before there's a caller, a lookup made on every
+request), so it's no step of anyone's, and every request would add one. An internal write is an event as any write is.
 
 <!-- snippet: event-ignored -->
 ```csharp

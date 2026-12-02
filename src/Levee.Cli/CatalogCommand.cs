@@ -344,12 +344,13 @@ internal static partial class CatalogCommand
     /// What an operation's events are called, as the dispatcher reads its <c>[ProductEvent]</c>: written only where it isn't the
     /// operation's own name, so a catalog with no event renamed or left out reads as it did before events.
     /// </summary>
-    private static OperationEvent? EventOf(Type type, string name)
+    private static OperationEvent? EventOf(Type type, string name, bool internalRead)
     {
         var declared = type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.ProductEventAttribute");
         if (declared is null)
         {
-            return null;
+            // What the platform sends itself is no event until it's marked one, as the dispatcher reads it.
+            return internalRead ? OperationEvent.None : null;
         }
         if (declared.NamedArguments.Any(a => a.MemberName == "Ignore" && a.TypedValue.Value is true))
         {
@@ -410,7 +411,7 @@ internal static partial class CatalogCommand
             errors,
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
-            EventOf(type, name),
+            EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"));
     }
 

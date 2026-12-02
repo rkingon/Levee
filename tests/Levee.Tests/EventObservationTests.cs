@@ -33,6 +33,24 @@ internal sealed class PolledHandler : IOperationHandler<Polled, Unit>
     public Task<Result<Unit>> HandleAsync(Polled operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>A lookup the platform sends itself on every request (a credential checked): no step of a caller's.</summary>
+[Operation("probe.lookup", "member", Platform = true, Internal = true)]
+public sealed record Lookup : IOperation<Unit>;
+
+internal sealed class LookupHandler : IOperationHandler<Lookup, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Lookup operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+[ProductEvent]
+[Operation("probe.lookup_counted", "member", Platform = true, Internal = true)]
+public sealed record CountedLookup : IOperation<Unit>;
+
+internal sealed class CountedLookupHandler : IOperationHandler<CountedLookup, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(CountedLookup operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
 /// <summary>A read whose answer can be enumerated once: what a caller gets is what's kept of it, not what was left.</summary>
 [Operation("probe.read_once", "member", Platform = true)]
 public sealed record ReadOnce : IOperation<IEnumerable<int>>;
@@ -179,6 +197,18 @@ public sealed class EventObservationTests
         var crashed = Assert.Single(observed, e => e.Operation == "probe.crash");
         Assert.Equal(("failed", "internal", "internal"), (crashed.Outcome, crashed.ErrorKind, crashed.ErrorCode));
         Assert.DoesNotContain(observed, e => e.Operation == "probe.polled");
+    }
+
+    [Fact]
+    public async Task An_internal_read_is_no_event_unless_its_marked_one()
+    {
+        var dispatcher = Build();
+        await dispatcher.SendAsync(new Lookup(), Ada, Ct);
+        await dispatcher.SendAsync(new CountedLookup(), Ada, Ct);
+
+        var observed = Observed();
+        Assert.DoesNotContain(observed, e => e.Operation == "probe.lookup");
+        Assert.Single(observed, e => e.Operation == "probe.lookup_counted");
     }
 
     /// <summary>A bug failed, whether or not the same call would meet it again; only what the platform said no to is refused.</summary>
