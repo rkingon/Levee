@@ -22,21 +22,13 @@ public sealed partial class ScaffoldDevTests
             Assert.Skip($"dev provisions the app's database in Docker: {why}.");
         }
         var steps = MigrationPlan();
-        var version = $"0.0.0-dev-{Guid.NewGuid():N}";
-        var packages = Path.Combine(_dir, "packages");
-        var pack = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", packages, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], steps.Next("pack"), Ct);
-        Assert.True(pack.Code == 0, pack.Output);
+        var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
         // A Tool, which dev runs as the owner to migrate: the scaffold's way to apply a migration without dotnet ef.
         await Levee(_dir, "new", _name, "--tool", "--package-source", packages, "--no-build");
         var app = Path.Combine(_dir, _name);
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
-        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
-            <config><add key="globalPackagesFolder" value="{Path.Combine(_dir, "restored")}" /></config>
-              <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
-              <packageSources>
-            """);
+        await RestoreApart(app);
 
         var first = await DevUntilListening(app, steps.Next("dev"));
         Assert.Matches(@"migrated \(Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted\)", first);
