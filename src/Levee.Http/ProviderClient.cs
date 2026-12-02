@@ -146,12 +146,18 @@ public sealed class ProviderClient<TClient>
         {
             return again.Error;
         }
-        if (again.Value.Place == had.Value.Place && again.Value.Name == had.Value.Name && string.Equals(again.Value.Value, had.Value.Value, StringComparison.Ordinal))
+        if (Same(again.Value, had.Value))
         {
             return first.Result;
         }
         return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
     }
+
+    /// <summary>The same credential where the vendor reads it: a header's name in any case, as HTTP reads it.</summary>
+    private static bool Same(ProviderCredential one, ProviderCredential other) =>
+        one.Place == other.Place
+        && string.Equals(one.Name, other.Name, one.Place == CredentialPlace.Header ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+        && string.Equals(one.Value, other.Value, StringComparison.Ordinal);
 
     private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
     {
@@ -336,7 +342,7 @@ public sealed class ProviderClient<TClient>
             operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
     }
 
-    /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or read as the action reads it (the second).</summary>
+    /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or the client refused (the second).</summary>
     private sealed record BearerToken(ClientCredentialsToken Issued, bool Again)
     {
         public override string ToString() => "a bearer token";

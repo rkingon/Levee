@@ -516,6 +516,18 @@ internal sealed class Reroute : DelegatingHandler
     }
 }
 
+/// <summary>A handler of the app's that keeps each address it's handed, as one that logs them would.</summary>
+internal sealed class Addresses : DelegatingHandler
+{
+    public ConcurrentQueue<string> Seen { get; } = new();
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Seen.Enqueue(request.RequestUri!.AbsoluteUri);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
 /// <summary>A handler that sends a request to another path on its origin, as one that "normalizes" a path might.</summary>
 internal sealed class Repath : DelegatingHandler
 {
@@ -1105,14 +1117,21 @@ public sealed class ProviderTests : IDisposable
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
 
+        var addresses = new Addresses();
+        var seen = Vendor(client: c => c.AddHttpMessageHandler(() => addresses));
+
         var quote = await Charging(() => vendor.InfoAsync("90210", ProviderCredential.Path("conn-zip", "path/mark?x#y"), Ct));
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var handed = await seen.PathedAsync("{credential}/info.json", ProviderCredential.Path("conn-zip", "handed-mark"), Ct);
         _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var retried = await vendor.PathedAsync("{credential}/info.json", ProviderCredential.Path("conn-zip", "retried-mark"), Ct);
 
         Assert.True(quote.IsSuccess);
         Assert.True(retried.IsSuccess);
-        Assert.Equal(["https://vendor.test/v1/path%2Fmark%3Fx%23y/info.json/90210", "https://vendor.test/v1/retried-mark/info.json", "https://vendor.test/v1/retried-mark/info.json"],
-            _transport.Sent.Select(s => s.Uri.AbsoluteUri));
+        Assert.True(handed.IsSuccess);
+        Assert.Equal(["https://vendor.test/v1/path%2Fmark%3Fx%23y/info.json/90210", "https://vendor.test/v1/handed-mark/info.json",
+            "https://vendor.test/v1/retried-mark/info.json", "https://vendor.test/v1/retried-mark/info.json"], _transport.Sent.Select(s => s.Uri.AbsoluteUri));
+        Assert.Equal(["https://vendor.test/v1/%7Bcredential%7D/info.json"], addresses.Seen);
         Assert.Equal("conn-zip", Assert.Single(ledger.Started).Send.Connection);
         Assert.Equal("conn-zip", heard.Stopped.First(s => s.DisplayName == "vendor info").GetTagItem("levee.provider.connection"));
         var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
@@ -1130,11 +1149,13 @@ public sealed class ProviderTests : IDisposable
         var queried = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PathedAsync("info.json?key={credential}", key, Ct));
         var unfilled = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PathedAsync("{credential}/info.json", null, Ct));
         var header = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PathedAsync("{credential}/info.json", ProviderCredential.Header("conn-zip", "X-Api-Key", "k"), Ct));
+        var dropped = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PathedAsync("{credential}/../open", key, Ct));
+        var droppedEscaped = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PathedAsync("{credential}/%2E%2E/open", key, Ct));
 
         Assert.Empty(_transport.Sent);
-        Assert.All([unplaced, twice, queried], e => Assert.Contains("vendor info.as sends conn-zip's credential in the path, and its path doesn't name {credential} once", e.Message, StringComparison.Ordinal));
+        Assert.All([unplaced, twice, queried, dropped, droppedEscaped], e => Assert.Contains("vendor info.as sends conn-zip's credential in the path, and its path doesn't name {credential} once", e.Message, StringComparison.Ordinal));
         Assert.All([unfilled, header], e => Assert.Contains("vendor info.as's path names {credential}, and it's sent with no credential in the path", e.Message, StringComparison.Ordinal));
-        Assert.All([unplaced, twice, queried, unfilled, header], e => Assert.DoesNotContain("mark", e.Message, StringComparison.Ordinal));
+        Assert.All([unplaced, twice, queried, unfilled, header, dropped, droppedEscaped], e => Assert.DoesNotContain("mark", e.Message, StringComparison.Ordinal));
         Assert.All(new[] { ".", ".." }, dots => Assert.Throws<ArgumentException>(() => ProviderCredential.Path("conn-zip", dots)));
     }
 
@@ -1204,8 +1225,9 @@ public sealed class ProviderTests : IDisposable
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.Unauthorized);
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+        // The same header in another case is the same credential: HTTP reads a header's name in any case.
         Task<Result<ProviderCredential>> Same(ProviderCredential? refused, CancellationToken ct) =>
-            Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Bearer("conn-acme", "same-mark")));
+            Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Header("conn-acme", refused is null ? "authorization" : "Authorization", "same-mark")));
         var tokens = 0;
         Task<Result<ProviderCredential>> Fresh(ProviderCredential? refused, CancellationToken ct) =>
             Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Bearer("conn-acme", $"token-{++tokens}")));

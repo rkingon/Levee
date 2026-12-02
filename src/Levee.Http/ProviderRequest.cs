@@ -207,8 +207,19 @@ public sealed class ProviderRequest
         }
         var body = written ?? Written(wire);
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer,
-            _credential is { Place: CredentialPlace.Path } ? new Uri(baseAddress, Addressed(_path)) : null);
+        Uri? shown = null;
+        if (_credential is { Place: CredentialPlace.Path } inPath)
+        {
+            // Resolved, a path can lose its segment (one of dots after it climbs over it): held to the address it sends.
+            shown = new Uri(baseAddress, Addressed(_path));
+            var placeholder = Uri.EscapeDataString(ProviderCredential.InPath);
+            if (shown.AbsoluteUri.Split(placeholder).Length != 2
+                || !string.Equals(shown.AbsoluteUri.Replace(placeholder, Uri.EscapeDataString(inPath.Value), StringComparison.Ordinal), target.AbsoluteUri, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, inPath.Connection));
+            }
+        }
+        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer, shown);
     }
 
     /// <summary>

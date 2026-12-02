@@ -86,7 +86,13 @@ internal sealed class AcmeConnectionTokens(AcmeAuthApi auth)
 
     public ProviderCredentialExchange For(string connection, string assertion) => async (refused, ct) =>
     {
-        if (_held.TryGetValue(connection, out var held) && held != refused)
+        // Let go before it's had again, so a failed exchange leaves no refused token for the next call; one another call
+        // already put in its place is kept, and sent.
+        if (refused is not null)
+        {
+            _held.TryRemove(KeyValuePair.Create(connection, refused));
+        }
+        if (_held.TryGetValue(connection, out var held))
         {
             return held;
         }

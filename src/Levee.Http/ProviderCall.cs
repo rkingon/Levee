@@ -250,8 +250,8 @@ internal sealed partial class ProviderCall
     });
 
     /// <summary>
-    /// The read answered the call's credential refused, and its exchange has it again for one more send, as a call of its
-    /// own: no failure of this one's.
+    /// The read answered the call's credential refused, and its exchange is asked for another, for one more send as a call
+    /// of its own: no failure of this one's.
     /// </summary>
     public void Rehad() => Tell(() =>
     {
@@ -325,7 +325,7 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its client-credentials token, which is let go: a token is had again for one more send (call {Call}, operation {Operation})")]
     private static partial void LogTokenRefused(ILogger logger, string provider, string action, string call, string operation);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action}'s credential was refused, and its exchange has another for one more send (call {Call}, operation {Operation})")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action}'s credential was refused, and its exchange is asked for another for one more send (call {Call}, operation {Operation})")]
     private static partial void LogRehad(ILogger logger, string provider, string action, string call, string operation);
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its credential's exchange answered {Code} (operation {Operation})")]

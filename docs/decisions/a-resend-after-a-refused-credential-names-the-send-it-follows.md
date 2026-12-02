@@ -16,6 +16,10 @@ client-credentials 401 resend links its pair the same way. An installation upgra
 column and the writer that keeps it; alpha.6.1's writer and alpha.6's are kept, forwarding no send retried, so an instance
 of either still running records through the upgrade.
 
+Held: a replacement refused too is the call's answer, and the exchange isn't asked again within the call, which would be
+a third exchange for one call; the app's cache keeps it until the next call's first send is refused, one send more than
+Levee's own client credentials spend.
+
 Declined: a `RetryOf(sendId)` the adapter sets on its own resend. The send id is Levee's, made as the send is recorded,
 so the adapter would have to be handed it to hand it back, and a resend it forgot to mark, or marked against another
 send, would be a link reconciliation trusts. The shape every app converges on is the one Levee already runs for its own

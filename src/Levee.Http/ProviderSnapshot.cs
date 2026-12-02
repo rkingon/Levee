@@ -10,10 +10,14 @@ namespace Levee.Http;
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null)
 {
-    /// <summary>The address as its action made it, its credential's query or path segment included, before any handler of the provider's.</summary>
+    /// <summary>The address as it leaves for the vendor, its credential's query or path segment included.</summary>
     public Uri Target => target;
 
-    /// <summary>The address as it may be shown: a path credential's segment left as the action's path names it, <c>{credential}</c>.</summary>
+    /// <summary>
+    /// The address every handler of the provider's, and .NET's own telemetry of the send (its <c>System.Net.Http</c>
+    /// events log the path whole), is handed: a path credential's segment as the action's path names it,
+    /// <c>{credential}</c>, put in only by <see cref="Place"/>, directly before the transport.
+    /// </summary>
     public Uri Shown => shown ?? target;
 
     /// <summary>The provider's base address, which an action's path is under.</summary>
@@ -34,7 +38,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
     {
-        var message = new HttpRequestMessage(method, target) { Content = Content() };
+        var message = new HttpRequestMessage(method, Shown) { Content = Content() };
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         foreach (var (name, value) in headers)
         {
@@ -89,16 +93,26 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     /// <summary>
     /// Whether <paramref name="request"/> carries the per-call credential as it was taken: its header's one value, or the
-    /// address it was resolved to, which holds it in the query or the path. A handler that authenticates the provider's own way and
-    /// rewrites it would have the vendor authenticate another connection than the record names.
+    /// address it was resolved to, which holds it in the query, or its segment in the path, still where the path named it.
+    /// A handler that authenticates the provider's own way and rewrites it would have the vendor authenticate another
+    /// connection than the record names.
     /// </summary>
     public bool CredentialHeld(HttpRequestMessage request) => credential switch
     {
         null => true,
         { Place: CredentialPlace.Header } header => request.Headers.TryGetValues(header.Name, out var sent) && sent.ToArray() is [var only]
             && string.Equals(only, header.Value, StringComparison.Ordinal),
-        _ => string.Equals(request.RequestUri?.AbsoluteUri, target.AbsoluteUri, StringComparison.Ordinal),
+        _ => string.Equals(request.RequestUri?.AbsoluteUri, Shown.AbsoluteUri, StringComparison.Ordinal),
     };
+
+    /// <summary>A path credential put into the address it leaves on, once it was held as it was taken.</summary>
+    public void Place(HttpRequestMessage request)
+    {
+        if (credential is { Place: CredentialPlace.Path })
+        {
+            request.RequestUri = target;
+        }
+    }
 
     /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
     public string? CredentialName => credential switch

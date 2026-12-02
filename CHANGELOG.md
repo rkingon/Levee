@@ -47,7 +47,8 @@ action's read.
 
 ### Levee.Http
 - `ProviderCredential.Path(connection, key)`: a key the vendor reads from the URL's path alone, put where the action's
-  path names `ProviderCredential.InPath` (`{credential}`), escaped as one segment's data, held at the wire, its connection
+  path names `ProviderCredential.InPath` (`{credential}`), escaped as one segment's data, put in only at the last
+  handler before the wire (every handler above, and .NET's own `System.Net.Http` events, see `{credential}`), its connection
   on the billed record and the span; a test's `VendorSend.Path` shows `{credential}`. Such a key was interpolated into the
   path by hand, so its billed sends named no connection. A path naming the segment with nothing to fill it, or a path
   credential with no segment, is refused before anything is sent.

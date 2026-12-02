@@ -978,6 +978,20 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
         await AsOwner(LeveeSchema.Upgrade());
+        // The upgrade alone grants every writer to the runtime role it names: an instance of any release keeps recording
+        // before the grants are run again.
+        await using (var upgraded = new NpgsqlConnection(tls.Verified(container.GetConnectionString())))
+        {
+            await upgraded.OpenAsync(ct);
+            await using var writers = new NpgsqlCommand("""
+                select bool_and(has_function_privilege('app', to_regprocedure(w), 'execute')) from unnest(array[
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)',
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text, text)',
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text)',
+                  'public.levee_billed_send_end(uuid, text, integer, text, boolean, integer)']) as w
+                """, upgraded);
+            Assert.Equal(true, await writers.ExecuteScalarAsync(ct));
+        }
         await AsOwner(PostgresFixture.Grants);
         var after = await dispatcher.SendAsync(new ReadMeter("acme", "p-1", Connection: "conn-1"), ada, ct);
 

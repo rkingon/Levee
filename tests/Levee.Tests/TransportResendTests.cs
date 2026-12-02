@@ -153,6 +153,7 @@ public sealed class TransportResendTests
         };
         System.Diagnostics.ActivitySource.AddActivityListener(spans);
         using var events = System.Diagnostics.DiagnosticListener.AllListeners.Subscribe(new Heard(told));
+        using var http = new HttpEvents(told);
         var services = new ServiceCollection().AddLogging();
         services.AddLeveeProvider<Vendor>(http => http.BaseAddress = server.Address, o => o.RetryDelay = TimeSpan.Zero);
         await using var provider = services.BuildServiceProvider();
@@ -162,8 +163,23 @@ public sealed class TransportResendTests
 
         Assert.True(quote.IsSuccess, quote.IsSuccess ? null : quote.Error.Message);
         Assert.Equal("/v1/key-mark/info.json", Assert.Single(server.Received).Path);
-        Assert.NotEmpty(told);
+        Assert.Contains(told, t => t.StartsWith("RequestStart", StringComparison.Ordinal) && t.Contains("%7Bcredential%7D", StringComparison.Ordinal));
         Assert.All(told, t => Assert.DoesNotContain("key-mark", t, StringComparison.Ordinal));
+    }
+
+    /// <summary>.NET's <c>System.Net.Http</c> events, every level: the client's request start logs its path whole.</summary>
+    private sealed class HttpEvents(ConcurrentQueue<string> told) : System.Diagnostics.Tracing.EventListener
+    {
+        protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource eventSource)
+        {
+            if (eventSource.Name == "System.Net.Http")
+            {
+                EnableEvents(eventSource, System.Diagnostics.Tracing.EventLevel.LogAlways, System.Diagnostics.Tracing.EventKeywords.All);
+            }
+        }
+
+        protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs eventData) =>
+            told.Enqueue($"{eventData.EventName} {string.Join(" ", eventData.Payload ?? [])}");
     }
 
     private sealed class Heard(ConcurrentQueue<string> told) : IObserver<System.Diagnostics.DiagnosticListener>, IObserver<KeyValuePair<string, object?>>

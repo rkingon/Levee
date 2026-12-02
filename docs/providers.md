@@ -352,10 +352,12 @@ public Task<Result<AcmeArea?>> AreaAsync(string zip, ProviderCredential key, Can
 ```
 <!-- end-snippet -->
 
-The key is escaped as one segment's data, so it adds no segment, query or fragment, and a key of dots is refused where
-it's made. It's held as any per-call credential is: the address it was resolved to, at the last handler before the wire,
-on every attempt. Levee logs and traces a call by its provider and action, never its address; the factory's request logs
-are off for a provider, and .NET's own span of each attempt, which would carry the address whole, isn't made
+The key is escaped as one segment's data, so it adds no segment, query or fragment, and a key of dots, or a path whose
+segment its resolution drops (`{credential}/../open`), is refused before anything is sent. Every handler of the
+provider's, and .NET's own telemetry of the send (its `System.Net.Http` events, which log a path whole), is handed the
+address with `{credential}` in it: the key is put in only at the last handler before the wire, once the address was held
+as it was taken, on every attempt. Levee logs and traces a call by its provider and action, never its address, the
+factory's request logs are off for a provider, and .NET's own span of each attempt isn't made
 ([below](#logs-and-events)), so the key reaches the wire and nothing else of the app's. A test's `VendorSend.Path` shows
 the segment as `{credential}`, and `Carries(key)` compares it. A path that names the segment with no path credential to
 put there, or a path credential with no segment named, is refused before anything is sent. A key interpolated into the
@@ -620,7 +622,13 @@ internal sealed class AcmeConnectionTokens(AcmeAuthApi auth)
 
     public ProviderCredentialExchange For(string connection, string assertion) => async (refused, ct) =>
     {
-        if (_held.TryGetValue(connection, out var held) && held != refused)
+        // Let go before it's had again, so a failed exchange leaves no refused token for the next call; one another call
+        // already put in its place is kept, and sent.
+        if (refused is not null)
+        {
+            _held.TryRemove(KeyValuePair.Create(connection, refused));
+        }
+        if (_held.TryGetValue(connection, out var held))
         {
             return held;
         }
@@ -635,9 +643,11 @@ Levee has the credential before anything is recorded or sent, and when the read 
 sends once more, the same bytes under the same key, as Levee does for its own client credentials: two sends, each
 recorded where the action is billed, the first's failure `provider.credential_refused`, the second's `RetryOf` the first's
 id, so reconciliation pairs them by the record, never by a status. Its span is tagged `levee.provider.credential_refused`,
-the second's `levee.provider.retry_of` the first's call id. A second refusal is the call's answer; an exchange that hands
-back the credential refused is sent nothing more, since the vendor would refuse it again, a charge for nothing; an
-exchange that fails (its token endpoint down, its client refused) is the call's answer, nothing sent. No loop of the
+the second's `levee.provider.retry_of` the first's call id. A second refusal is the call's answer, and the exchange isn't
+asked again within the call: the app's cache keeps that replacement until the next call's first send is refused, one send
+more than Levee's own client credentials spend, since it lets a refused token go itself. An exchange that hands back the
+credential refused is sent nothing more, since the vendor would refuse it again, a charge for nothing; one that fails (its
+token endpoint down, its client refused) is the call's answer, nothing sent. No loop of the
 adapter's own around the action, and no second call to it.
 
 ## Logs and events
