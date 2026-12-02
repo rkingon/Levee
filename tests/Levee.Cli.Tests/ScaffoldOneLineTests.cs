@@ -8,7 +8,6 @@ namespace Levee.Cli.Tests;
 /// give, pinned (<c>Levee.Cli@version</c>) and the newest prerelease, on Levee's packages packed from this build at a
 /// version no restore has seen; then every command of the quickstart's marked blocks, read from the page, in its order.
 /// </summary>
-[Collection(ScaffoldBuilds.Name)]
 public sealed class ScaffoldOneLineTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("levee-one-line-").FullName;
@@ -49,11 +48,14 @@ public sealed class ScaffoldOneLineTests : IDisposable
     [Fact(Timeout = Timeout)]
     public async Task The_one_line_writes_restores_and_builds_an_app_pinned_to_the_version_that_ran_named_or_newest()
     {
-        var version = $"0.0.0-oneline-{Guid.NewGuid():N}";
-        var feed = Path.Combine(_dir, "feed");
+        var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
+        // Its own copy of the feed: the tool packed below replaces the one packed with the rest.
+        var feed = Directory.CreateDirectory(Path.Combine(_dir, "feed")).FullName;
+        foreach (var package in Directory.EnumerateFiles(packages))
+        {
+            File.Copy(package, Path.Combine(feed, Path.GetFileName(package)));
+        }
         string[] quiet = ["-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"];
-        var packages = await Processes.DotnetAsync(RepoRoot(), ["pack", "Levee.slnx", "-c", Configuration, "--no-build", $"-p:Version={version}", "-o", feed, .. quiet], _steps.Next("pack"), Ct);
-        Assert.True(packages.Code == 0, packages.Output);
         // The tool built again at this version, apart from the repo's outputs: the version it pins is the one its own build
         // says, which a pack of this build without building it wouldn't change.
         var tool = await Processes.DotnetAsync(RepoRoot(), ["pack", Path.Combine("src", "Levee.Cli", "Levee.Cli.csproj"), "-c", Configuration, $"-p:Version={version}",

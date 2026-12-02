@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Levee.Cli
+- The Cli tests: Levee's packages are packed once per run, and the scaffold tests that restore from them run side by
+  side. Each packed the whole solution, one after another, which with their builds was most of the suite's time.
+
 ### Levee.Web
 - The web tests: a build they run leaves no MSBuild node or compiler server behind. A node the sample web's build
   started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner
