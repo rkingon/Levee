@@ -61,8 +61,8 @@ Fixes from the alpha.5 published trial.
   role, so a handler's connection can't read a password hash. A tenant's membership (user, tenant, role) is Levee's
   table under row-level security, since Identity's users are global. The claims-to-`IScopedPrincipal` mapping is
   generated. `UserManager` or `SignInManager` in a handler or adapter is refused with a LEVEE id and its `Fix:`: sign-in
-  is the Host's, and an operation sees only a principal. Reopens `production-sign-in-through-an-identity-provider`,
-  whose page didn't hold the shape.
+  is the Host's, and an operation sees only a principal. Reopens
+  [the held decision](decisions/production-sign-in-through-an-identity-provider.md), whose page didn't hold the shape.
 - **API keys built.** ASP.NET has no key store or key handler, so every app writes its own. A conventional key table
   (prefix, SHA-256 hash, tenant, scopes, `expires_at`, `revoked_at`, `last_used_at`); issuing returns the key once as a
   `[Secret]` result; an authentication scheme in the Host resolves it by prefix through an internal operation into an
