@@ -1,13 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
-static Levee.EntityFrameworkCore.LeveeSchema.Roles(params string![]! roles) -> string!
-Levee.EntityFrameworkCore.LeveeDataSource
-Levee.EntityFrameworkCore.LeveeDataSourceOptions
-Levee.EntityFrameworkCore.LeveeDataSourceOptions.Builder.get -> System.Action<Npgsql.NpgsqlDataSourceBuilder!>?
-Levee.EntityFrameworkCore.LeveeDataSourceOptions.Builder.set -> void
-Levee.EntityFrameworkCore.LeveeDataSourceOptions.LeveeDataSourceOptions() -> void
-Levee.EntityFrameworkCore.LeveeDataSourceOptions.VerifiedElsewhere.get -> string?
-Levee.EntityFrameworkCore.LeveeDataSourceOptions.VerifiedElsewhere.set -> void
-static Levee.EntityFrameworkCore.LeveeDataSource.Create(Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, string! login, System.Action<Levee.EntityFrameworkCore.LeveeDataSourceOptions!>? configure = null) -> Npgsql.NpgsqlDataSource!
-static Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions.AddLeveeSeparateContext<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.IServiceProvider!, Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

@@ -49,3 +49,30 @@ static Levee.Testing.LeveePostgresOptions.operator !=(Levee.Testing.LeveePostgre
 static Levee.Testing.LeveePostgresOptions.operator ==(Levee.Testing.LeveePostgresOptions? left, Levee.Testing.LeveePostgresOptions? right) -> bool
 Levee.Testing.AccessRequests
 static Levee.Testing.AccessRequests.For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!
+Levee.Testing.VendorSend
+Levee.Testing.VendorSend.Action.get -> string!
+Levee.Testing.VendorSend.Attempt.get -> int
+Levee.Testing.VendorSend.Body.get -> string!
+Levee.Testing.VendorSend.Carries(Levee.Http.ProviderCredential! credential) -> bool
+Levee.Testing.VendorSend.Carries(string! header, string! value) -> bool
+Levee.Testing.VendorSend.Connection.get -> string?
+Levee.Testing.VendorSend.Header(string! name) -> string?
+Levee.Testing.VendorSend.Key.get -> string?
+Levee.Testing.VendorSend.Method.get -> System.Net.Http.HttpMethod!
+Levee.Testing.VendorSend.Operation.get -> string!
+Levee.Testing.VendorSend.Path.get -> string!
+Levee.Testing.VendorSend.Query(string! name) -> string?
+Levee.Testing.VendorSend.Read<T>() -> T!
+Levee.Testing.VendorWire
+Levee.Testing.VendorWire.Answers(System.Net.HttpStatusCode status, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.Answers<TRecord>(System.Net.HttpStatusCode status, TRecord! record) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.AnswersJson(System.Net.HttpStatusCode status, string! json, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.EveryTime() -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.Sent.get -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!
+Levee.Testing.VendorWire.TimesOut() -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.Unreachable() -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWireServiceCollectionExtensions
+override Levee.Testing.VendorSend.ToString() -> string!
+static Levee.Testing.VendorWireServiceCollectionExtensions.AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!
+Levee.Testing.LeveePostgres.RootCertificate.get -> string!
+Levee.Testing.LeveePostgres.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string?>!

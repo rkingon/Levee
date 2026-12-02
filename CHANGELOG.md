@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1-alpha.6.1 (unreleased)
+## 0.0.1-alpha.6.1 (2026-12-01)
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the
 app's settings declared as a schema and checked whole at start, a vendor's OAuth 2.0 client-credentials token made Levee's,

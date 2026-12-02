@@ -4,6 +4,8 @@ Levee.Oxbow.LeveeEventOptions.BatchSize.get -> int
 Levee.Oxbow.LeveeEventOptions.BatchSize.set -> void
 Levee.Oxbow.LeveeEventOptions.ConnectionString.get -> string?
 Levee.Oxbow.LeveeEventOptions.ConnectionString.set -> void
+Levee.Oxbow.LeveeEventOptions.DataSource.get -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?
+Levee.Oxbow.LeveeEventOptions.DataSource.set -> void
 Levee.Oxbow.LeveeEventOptions.Filter.get -> Levee.DrainFilter!
 Levee.Oxbow.LeveeEventOptions.Interval.get -> System.TimeSpan
 Levee.Oxbow.LeveeEventOptions.Interval.set -> void
