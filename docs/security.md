@@ -186,6 +186,7 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
+| A keyed write's kept answer (`levee_idempotency`), so a retry with the key gets it back | Never kept: a keyed repeat is 409 `idempotency.replayed` | Kept as answered, in its scope and for its subject alone, for the key's lifetime (`IdempotencyKeyLifetime`, 24 hours), until the key is claimed afresh or the owner's `LeveeSchema.SweepExpiredKeys()` runs ([held](decisions/a-keyed-answer-kept-as-answered.md)) |
 | A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
 
 A denial's log names the operation and the reason, never the caller.
@@ -264,5 +265,7 @@ How each decision is enforced (once, before the handler; isolation by the databa
   token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
+- [A keyed write's answer kept in the clear](decisions/a-keyed-answer-kept-as-answered.md): a write whose answer needn't
+  carry a personal value answers its id, and the caller reads the rest; the owner's sweep bounds how long a row stays.
 - [Handing a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): a job, which
   commits with the operation.

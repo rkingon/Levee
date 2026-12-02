@@ -355,7 +355,8 @@ The grants are an allow-list:
 - **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
   `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
   is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
-  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's. A process's step's key has no
+  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's: a kept answer holds what was
+  answered, `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key has no
   lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
