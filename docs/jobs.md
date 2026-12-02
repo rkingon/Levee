@@ -96,7 +96,11 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
-  (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`).
+  (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption`, over a Data Protection key ring every node
+  shares). Sealed, a unique job's key is a keyed hash of its input, so sealing takes `ArgsEncryptionOptions.UniqueKeySecret`
+  too: 32 random bytes or more, the same on every node, a `[Secret]` of a settings record
+  (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`). Every process is
+  sealed once jobs seal, so a process started `Unique` needs it; the Host refuses to start without it.
 - **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
   backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`

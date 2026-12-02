@@ -93,7 +93,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
     /// <see cref="IJobs"/>: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them.
     /// With <paramref name="sealSecrets"/>, an operation with <see cref="SecretAttribute"/> inputs may be enqueued too, its
     /// whole input encrypted at rest by Oxbow's args encryption (<c>AddArgsEncryption</c>, Oxbow.DataProtection), which the app
-    /// registers with a key ring every node shares. Without it, such an operation is refused.
+    /// registers with a key ring every node shares and a <c>UniqueKeySecret</c> (a unique job's key is a keyed hash of its
+    /// sealed input; every process is sealed then, and a process is unique by its input), both checked as the Host starts.
+    /// Without it, such an operation is refused.
     /// </summary>
     public static IOxbowBuilder AddLeveeJobs(this IOxbowBuilder oxbow, bool sealSecrets = false)
     {
@@ -119,6 +121,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         {
             oxbow.AddWorker<SealedOperationJob, SealedOperationJobWorker>();
             oxbow.AddWorker<SealedProcessJob, SealedProcessJobWorker>();
+            StartChecks.Add(oxbow.Services, SealedAtStart.Instance);
         }
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
         oxbow.Services.AddScoped<IJobs, OxbowJobs>();

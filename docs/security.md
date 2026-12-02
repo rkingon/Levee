@@ -185,7 +185,7 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | A product event, observed or committed ([Events](events.md#redaction-and-erasure)) | `[secret]` | `[personal]` |
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
 | Every schema the catalog shows | Write-only on an input | As it is |
-| A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption()`) | As it is |
+| A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
 | A result | Answered by the write that makes it, never replayed (a keyed repeat is 409 `idempotency.replayed`); a read answering one fails the build (LEVEE116) | Answered to its caller as it is; its copy in the audit, a product event and `OperationOutcome.Result` is `[personal]` ([built](decisions/personal-on-a-result.md)) |
 
 A denial's log names the operation and the reason, never the caller.

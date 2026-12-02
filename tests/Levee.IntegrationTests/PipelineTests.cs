@@ -44,7 +44,7 @@ public sealed class PipelineTests(PostgresFixture postgres) : IClassFixture<Post
             })
             .AddLeveeJobs(sealSecrets: seal)
             .AddWorker<Ping, PingWorker>()
-            .AddArgsEncryption();
+            .AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         services.AddSingleton<IAccessPolicy, TenantAccess>();
         services.AddScoped<IJobPrincipals, RestoreMembers>();
         more?.Invoke(services);

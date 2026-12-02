@@ -503,7 +503,7 @@ internal static class StepHosts
             {
                 o.TablePrefix = prefix;
             }
-        }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption();
+        }).AddLeveeJobs(sealSecrets: seal).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         if (holdAfterRun)
         {
             oxbow.AddWorkMiddleware<HoldAfterRun>();

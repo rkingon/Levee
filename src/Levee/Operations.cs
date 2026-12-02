@@ -187,7 +187,7 @@ public sealed class CachedAttribute : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("A key, a password or a token",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed, and answered only by the write that issues it.",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record): write-only in every schema, kept out of the audit and outcomes, a job carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32 random bytes or more and a [Secret] of a settings record: the Host refuses to start without it), and answered only by the write that issues it.",
     Index = "`[Secret]` on the property",
     Doc = "LEVEE116")]
 public sealed class SecretAttribute : Attribute;
