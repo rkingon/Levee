@@ -1,0 +1,89 @@
+namespace Levee.Cli.Tests;
+
+public sealed partial class CliTests
+{
+    [Theory]
+    [InlineData("public")]
+    [InlineData("current_user")]
+    public async Task Db_grants_refuses_a_jobs_role_postgres_reads_as_someone_else(string jobs)
+    {
+        var refused = await Run(_dir, "db", "grants", "app", "--jobs-role", jobs);
+
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains($"\"{jobs}\" isn't a role a grant can name", refused.Error, StringComparison.Ordinal);
+        Assert.Empty(refused.Output);
+    }
+
+    [Fact]
+    public async Task Db_prints_what_the_owner_runs()
+    {
+        var schema = (await Run(_dir, "db", "schema")).Output;
+        var withJobs = (await Run(_dir, "db", "schema", "--jobs")).Output;
+        var isolate = (await Run(_dir, "db", "isolate", "notes", "tenant_id", "--type", "uuid")).Output;
+        var grants = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs")).Output;
+
+        Assert.Contains("create table if not exists public.levee_audit", schema, StringComparison.Ordinal);
+        // Oxbow's tables only with --jobs (the schema names Oxbow's job table for processes' keys only where it's there).
+        Assert.DoesNotMatch(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_", schema);
+        Assert.Matches(@"(?i)create\s+table\s+(if\s+not\s+exists\s+)?(public\.)?oxbow_job\b", withJobs);
+        Assert.Contains("insert into public.levee_process_job_table (job_table) values ('\"public\".\"oxbow_job\"'::regclass)", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue before insert on public.oxbow_job", withJobs, StringComparison.Ordinal);
+        Assert.Contains("create trigger levee_oxbow_enqueue", (await Run(_dir, "db", "jobs-guard")).Output, StringComparison.Ordinal);
+        Assert.Contains("\"tenant_id\" = nullif(public.levee_scope(), '')::uuid", isolate, StringComparison.Ordinal);
+        Assert.Contains("create table if not exists elsewhere.levee_audit", (await Run(_dir, "db", "schema", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        Assert.Contains("grant usage on schema elsewhere to app", (await Run(_dir, "db", "grants", "app", "--schema", "elsewhere")).Output, StringComparison.Ordinal);
+        Assert.Contains("then 'grant select on %s to app'", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("commit;", grants, StringComparison.Ordinal);
+        Assert.Contains("grant execute on function public.levee_audit_write", grants, StringComparison.Ordinal);
+        // The app's role enqueues; the jobs role works the queue.
+        Assert.Contains("create policy levee_oxbow_enqueue on public.oxbow_job for insert to app", grants, StringComparison.Ordinal);
+        Assert.Contains("revoke insert, update, delete on public.oxbow_migration from jobs;", grants, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_oxbow_worker on public.oxbow_job to jobs using (true)", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("on public.oxbow_job_step to app", grants, StringComparison.Ordinal);
+        Assert.Contains("grant insert (args, kind, max_attempts, metadata, priority, queue, scheduled_at, state, tags, unique_key, unique_states, batch_id, sequence_key, sequence_continue_on, partition_key) on public.oxbow_job to app;", grants, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee_oxbow_live_job(bytea, bytea) to", grants, StringComparison.Ordinal);
+        // Oxbow's tables stay in public whatever the app's schema is; the policy reads Levee's functions where they are.
+        var elsewhere = (await Run(_dir, "db", "grants", "app", "--jobs-role", "jobs", "--schema", "elsewhere")).Output;
+        Assert.Contains("on public.oxbow_migration from jobs;", elsewhere, StringComparison.Ordinal);
+        Assert.Contains("elsewhere.levee_platform()", elsewhere, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
+        // The drains' own role: the audit, every scope's, through a policy of its own, and nothing of the app's.
+        var drain = (await Run(_dir, "db", "drain", "levee_drain")).Output;
+        Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true)", drain, StringComparison.Ordinal);
+        Assert.Contains("grant select, insert, update on public.levee_event_cursor to levee_drain", drain, StringComparison.Ordinal);
+        // Reset to exactly that, as the runtime role's grants are.
+        Assert.Contains("revoke all on %s from levee_drain", drain, StringComparison.Ordinal);
+        // EF's names, case kept.
+        var pascal = (await Run(_dir, "db", "isolate", "Tickets", "TeamId", "--type", "uuid")).Output;
+        Assert.Contains("create policy levee_scope on \"public\".\"Tickets\"", pascal, StringComparison.Ordinal);
+        Assert.Contains("\"TeamId\" = nullif(public.levee_scope(), '')::uuid", pascal, StringComparison.Ordinal);
+        // A table in a schema of its own, its policy calling Levee's functions where they are.
+        var billing = (await Run(_dir, "db", "isolate", "billing.invoices", "tenant_id", "--schema", "levee")).Output;
+        Assert.Contains("on \"billing\".\"invoices\"", billing, StringComparison.Ordinal);
+        Assert.Contains("levee.levee_scope()", billing, StringComparison.Ordinal);
+        Assert.Contains("on \"billing\".\"plans\" for select", (await Run(_dir, "db", "share", "billing.plans")).Output, StringComparison.Ordinal);
+        // Every subscope of the key's partition, the part before its first ':'.
+        var partition = (await Run(_dir, "db", "isolate", "tenant_connections", "tenant_id", "--partition")).Output;
+        Assert.Contains("\"tenant_id\" = nullif(split_part(public.levee_scope(), ':', 1), '')::text", partition, StringComparison.Ordinal);
+        Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
+        // The app's roles, made or held to what the grants accept, never with a password of Levee's.
+        var roles = (await Run(_dir, "db", "roles", "app", "--jobs-role", "jobs")).Output;
+        Assert.Contains("create role app login;", roles, StringComparison.Ordinal);
+        Assert.Contains("if r.rolbypassrls then alter role jobs nobypassrls; end if;", roles, StringComparison.Ordinal);
+        Assert.Contains("revoke create, usage on schema public from public;", roles, StringComparison.Ordinal);
+        // As each grantor of what PUBLIC holds, which the role running it may not be (a managed database's master).
+        Assert.Contains("perform pg_catalog.set_config('role', granted_by, true);", roles, StringComparison.Ordinal);
+        Assert.DoesNotContain("password", roles, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--jobs", "Jobs are worked by a role of their own: --jobs-role <jobs_role>")]
+    [InlineData("--jobs-role=app", "app can't be both")]
+    public async Task Db_grants_refuse_jobs_without_a_role_of_their_own(string jobs, string refusal)
+    {
+        var (code, _, error) = await Run(_dir, ["db", "grants", "app", .. jobs.Split('=')]);
+
+        Assert.NotEqual(0, code);
+        Assert.Contains(refusal, error, StringComparison.Ordinal);
+    }
+}
