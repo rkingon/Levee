@@ -204,7 +204,7 @@ there to write it with.
 
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
-**`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them. It never commits: the dispatcher commits once, and outside an operation this refuses. What an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
+**`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
 
 - `FlushAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
@@ -490,6 +490,7 @@ there to write it with.
 
 - `Default { get; set; } -> string?`: The adapter that serves this port when `PortAttribute.SelectedBy` isn't set: for an optional port, its null object (`"none"`), so a deployment that doesn't use it needn't say so.
 - `Many { get; set; } -> bool`: A set, not a choice: every adapter serves it, and the application takes them all (`IEnumerable<TPort>`): integrations, channels, modules. Whatever routes among them is the application's.
+- `OfferedBy { get; set; } -> string?`: For a set (`PortAttribute.Many`) of named adapters: the setting listing those this deployment offers (`Texting:Offered` = `sandbox, acme`, or an array), so one it doesn't offer is neither registered nor asked for its settings, and `IAdapters` names only those offered. Unset, it offers none. A name the set doesn't have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
 - `PortAttribute() -> void`
 - `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:HomePrices` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
 
@@ -497,6 +498,8 @@ there to write it with.
 
 - `static Bind<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyDictionary<string!, Levee.AdapterLifetime>! adapters, string? fallback) -> void`
 - `static Chooses(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: Whether `setting` (or `fallback`, when it isn't set) names `adapter`: unlike `PortSelection.Wants`, an unset setting chooses none, so an adapter's settings aren't asked for until the port's own setting, refused first, says which.
+- `static Offer<TPort>(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! port, System.Collections.Generic.IReadOnlyCollection<string!>! adapters) -> System.Collections.Generic.IReadOnlyCollection<string!>!`
+- `static Offers(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool`: Whether `setting` offers `adapter` of a set (`PortAttribute.OfferedBy`): none where it's unset, so a deployment offers only what it says. With no configuration at all, every one may be, as `PortSelection.Wants` registers them.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter) -> bool`: Whether `adapter` is the one `setting` chooses, or may be: with no configuration or no setting, every adapter is registered, and the port's first resolution (or the Host's start) reports the missing setting.
 - `static Wants(Microsoft.Extensions.Configuration.IConfiguration? configuration, string! setting, string! adapter, string? fallback) -> bool`: As `PortSelection.Wants`, with `fallback` chosen when the setting isn't set.
 
@@ -571,7 +574,7 @@ there to write it with.
 - `VersionFrom { get; init; } -> long?`: Its version as the write found it; null when the write added it.
 - `VersionTo { get; init; } -> long?`: Its version as the write left it; null when the write removed it.
 
-**`Levee.ProductEventAttribute`**: On an operation: the name its events go by downstream (`[ProductEvent("Invoice Created")]`), or none at all (`[ProductEvent(Ignore = true)]`, for a poll or a history read). On a record in Contracts: an event of the app's own, tracked from a handler with `OperationContext.Track`, named by its argument or its type. Either way it's in the catalog, so `dotnet levee diff` holds a change to it as it holds an operation's (LEVEE119).
+**`Levee.ProductEventAttribute`**: On an operation: the name its events go by downstream (`[ProductEvent("Invoice Created")]`), or none at all (`[ProductEvent(Ignore = true)]`, for a poll or a history read). An internal read is none unless it's marked: the platform sends it itself (`[ProductEvent]` makes it an event). On a record in Contracts: an event of the app's own, tracked from a handler with `OperationContext.Track`, named by its argument or its type. Either way it's in the catalog, so `dotnet levee diff` holds a change to it as it holds an operation's (LEVEE119).
 
 - `Ignore { get; set; } -> bool`: On an operation: it's no product event, observed or committed.
 - `Name { get; } -> string?`
@@ -643,7 +646,7 @@ there to write it with.
 
 **`Levee.SettingsAttribute`**: A record of settings, its parameters its schema: each read from `Section:Parameter`, required unless nullable or defaulted, converted to its type, and a `SecretAttribute` one never printed. The project's generated registration binds it and registers it as itself, so whatever needs it takes the record by constructor; every record is checked as a Host starts, every problem named at once.
 
-- `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several: the record is bound and checked only where that adapter is the one chosen, so a deployment that doesn't use the vendor needn't set its key.
+- `Adapter { get; set; } -> System.Type?`: The adapter of this project that needs it, where a port's setting chooses among several or a set's offers some: the record is bound and checked only where that adapter is the one chosen, or offered (`PortAttribute.OfferedBy`), so a deployment that doesn't use the vendor needn't set its key.
 - `Section { get; } -> string!`
 - `SettingsAttribute(string! section) -> void`
 
@@ -836,7 +839,7 @@ there to write it with.
 
 **`Levee.Oxbow.LeveeOxbowServiceCollectionExtensions`**
 
-- `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares. Without it, such an operation is refused.
+- `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares and a `UniqueKeySecret` (a unique job's key is a keyed hash of its sealed input; every process is sealed then, and a process is unique by its input), both checked as the Host starts. Without it, such an operation is refused.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
 
 ## Levee.Http
@@ -988,6 +991,10 @@ there to write it with.
 **`Levee.Testing.BilledSendRecorderServiceCollectionExtensions`**
 
 - `static AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!`: Records the billed vendor sends of what `services` composes in memory, in place of the database's record, and returns the recorder to assert: for a test of an adapter alone, whose billed sends are otherwise refused outside any operation's handler.
+
+**`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada tenant=acme` prints one.
+
+- `static For(params (string! Claim, string! Value)[]! claims) -> string!`: A token carrying `claims`, each named as the app's identity provider names it (`("sub", "ada")`, `("tenant", "acme")`), in order: at least one, each named once, none blank.
 
 **`Levee.Testing.LeveePostgres`**: Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 

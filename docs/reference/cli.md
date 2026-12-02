@@ -84,7 +84,7 @@ A vendor's adapter of a port, read from its build: the typed client, the adapter
 dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --write]
 ```
 
-Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project.
+Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project, naming each change it records over the one there that strands a client or a queued job, as diff would.
 
 ## diff
 
@@ -101,6 +101,14 @@ dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build] [--no-database | -
 ```
 
 Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch, after one build of the solution, each watch started once the one before it has built (each builds what its project references first, so two started at once would build what they share together): each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each listens on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so. Each web is given the Host's URL as its Levee:Platform (the variable Levee__Platform: none dev sets is named as an MSBuild property, which every variable a build runs with is), and once every process listens, dev lists where. A process that fails before it listens is reported at once, its last lines together: one whose app exited or whose build failed under its watch, which the watch starts again on the save that fixes it, while the rest go on; or one whose watch ended, which stops them all. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). A Host it runs in Development with no Postgres:Host of its own is given a database: a Postgres in Docker named for the app (levee-&lt;app>-dev), its data in a volume of that name, kept between runs on a port remembered beside the others (from 5433 up); made as production's owner makes one, every run (the app's role app and the jobs role jobs, Levee's schema and Oxbow's tables unless the app's migrations make them, the app's migrations by its Tool, else by dotnet ef, as the owner, then the grants), each step safe to run again; and given the Postgres settings LeveeDataSource.Create reads (the server, SslMode Disable, and the logins app and, with jobs, jobs), as those roles; its Tool, the owner's. A table no policy holds is named, with the commands that print its policy. Docker not running fails the run with its fix; a database a Host names is its own; --no-database provisions none; --reset-database removes the container and its volume first. Its watches run until it's stopped.
+
+## token
+
+```sh
+dotnet levee token <NAME=VALUE>...
+```
+
+A Development token carrying each claim, in order, the first who signed in, as a web's Development sign-in makes one: send it as Authorization: Bearer &lt;token> from curl, an MCP client or anything else with no web to sign in through, and the Host's AddLeveeDevelopment() makes each a claim of its name, its principal made by the delegate production's token goes through (dotnet levee token sub=ada tenant=acme). Unsigned, so honored only in Development; a test makes one with Levee.Testing's LeveeDevelopmentToken.For.
 
 ## check
 
