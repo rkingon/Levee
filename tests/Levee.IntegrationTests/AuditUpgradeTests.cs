@@ -9,7 +9,11 @@ using Npgsql;
 
 namespace Levee.IntegrationTests;
 
-public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+/// <summary>
+/// An audit installed as an earlier release made it, upgraded as the docs say. A fixture of its own: it makes the roles and
+/// schema <see cref="AggregateHistoryTests"/>' alpha.1 upgrade makes.
+/// </summary>
+public sealed class AuditUpgradeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -64,37 +68,6 @@ public sealed class Alpha2UpgradeReviewTests(PostgresFixture postgres) : IClassF
         var after = await dispatcher.SendAsync(new EmitUnscopedReview(), principal, Ct);
         Assert.True(after.IsSuccess, after.Error?.Message);
         Assert.Equal(2, await postgres.CountAsync("select count(*) from review_legacy.levee_audit where subject=$1", principal.Subject));
-    }
-
-    private sealed class PingDb(DbContextOptions<PingDb> options) : DbContext(options);
-
-    [Fact]
-    public async Task The_first_dispatch_refuses_bypass_and_inherited_ownership_and_accepts_the_repaired_role()
-    {
-        // Granted as it should be, then changed: Grants refuses a role that bypasses row-level security, so this is drift the
-        // first dispatch must catch.
-        await postgres.ExecuteAsync("create role review_guard_app login password 'audit'; create role review_guard_owner; " +
-            "create schema review_guard; " + LeveeSchema.Create("review_guard") + LeveeSchema.Grants("review_guard_app", "review_guard")
-            + "alter role review_guard_app bypassrls;");
-
-        async Task Refuses(string connection, string reason)
-        {
-            using var logs = new Logs();
-            using var host = Build<PingDb>(connection, logs);
-            var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReviewPing(), new SystemPrincipal("guard-review"), Ct);
-            Assert.False(result.IsSuccess);
-            Assert.Contains(logs.Entries, e => e.Exception is InvalidOperationException && e.Exception.Message.Contains(reason, StringComparison.Ordinal));
-        }
-
-        await Refuses(postgres.Owner, "is a superuser");
-        await Refuses(Login("review_guard_app"), "bypasses row-level security");
-        await postgres.ExecuteAsync("alter role review_guard_app nobypassrls; alter table review_guard.levee_audit owner to review_guard_owner; " +
-            "grant review_guard_owner to review_guard_app;");
-        await Refuses(Login("review_guard_app"), "owns review_guard.levee_audit");
-        await postgres.ExecuteAsync("revoke review_guard_owner from review_guard_app;");
-        using var fixedHost = Build<PingDb>(Login("review_guard_app"));
-        var ok = await fixedHost.Services.GetRequiredService<Dispatcher>().SendAsync(new ReviewPing(), new SystemPrincipal("guard-review"), Ct);
-        Assert.True(ok.IsSuccess, ok.Error?.Message);
     }
 
     // Exact schema and grants emitted by the v0.0.1-alpha.1 CLI for review_legacy and legacy_app.

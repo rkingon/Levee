@@ -305,4 +305,164 @@ public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<Pos
         Assert.Contains("app is the app's runtime role", runtime.MessageText, StringComparison.Ordinal);
         Assert.StartsWith("Fix: ", runtime.Hint, StringComparison.Ordinal);
     }
+
+    private NpgsqlDataSource LoginWithAuditPassword(string role) => NpgsqlDataSource.Create(
+        new NpgsqlConnectionStringBuilder(postgres.App) { Username = role, Password = "audit" }.ConnectionString);
+
+    [Theory]
+    [InlineData("review_lower", "review_lower_schema", "review_lower_app")]
+    [InlineData("Review Owner", "review_mixed_schema", "review_mixed_app")]
+    public async Task A_migration_owner_can_reconcile_its_own_defaults(string ownerRole, string schema, string runtime)
+    {
+        await postgres.ExecuteAsync($"create role \"{ownerRole}\" login password 'audit'; create role {runtime}; " +
+            $"create schema {schema} authorization \"{ownerRole}\";");
+        await using var owner = LoginWithAuditPassword(ownerRole);
+        await using var install = owner.CreateCommand(LeveeSchema.Create(schema) +
+            $"alter default privileges in schema {schema} grant select on tables to {runtime};");
+        await install.ExecuteNonQueryAsync(Ct);
+        await using var reset = owner.CreateCommand(LeveeSchema.Grants(runtime, schema));
+        await reset.ExecuteNonQueryAsync(Ct);
+        await using var remaining = owner.CreateCommand("""
+            select count(*) from pg_default_acl a cross join lateral aclexplode(a.defaclacl) g
+            where g.grantee = $1::regrole and g.privilege_type = 'SELECT'
+            """);
+        remaining.Parameters.AddWithValue(runtime);
+        Assert.Equal(0L, await remaining.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public async Task An_existing_role_membership_is_accounted_for_by_the_installation_allow_list()
+    {
+        await postgres.ExecuteAsync("""
+            create role review_group_app login password 'audit';
+            create role review_catalog_readers;
+            grant review_catalog_readers to review_group_app;
+            create schema review_catalog;
+            create schema review_group_product;
+            """ + LeveeSchema.Create("review_catalog") + LeveeSchema.Create("review_group_product") +
+            "create table review_catalog.plans(id int);" + LeveeSchema.Shared("review_catalog.plans", "review_catalog") +
+            "grant usage on schema review_catalog to review_catalog_readers; grant select on review_catalog.plans to review_catalog_readers;");
+        // Refused, naming the role it belongs to: whatever that holds, it holds.
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.Grants("review_group_app", "review_group_product")));
+        Assert.Contains("belongs to review_catalog_readers", refused.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_remaining_grant_from_an_independent_owner_is_named_and_setup_can_be_retried()
+    {
+        await postgres.ExecuteAsync("""
+            create role review_installer login password 'audit';
+            create role review_supplier login password 'audit';
+            create role review_retry_app;
+            create schema review_product authorization review_installer;
+            create schema review_supplier_data authorization review_supplier;
+            """);
+        await using var supplier = LoginWithAuditPassword("review_supplier");
+        await using var legacy = supplier.CreateCommand("""
+            create table review_supplier_data.prices(id int);
+            grant select(id) on review_supplier_data.prices to review_retry_app;
+            alter default privileges in schema review_supplier_data grant select on tables to review_retry_app;
+            """);
+        await legacy.ExecuteNonQueryAsync(Ct);
+        await using var owner = LoginWithAuditPassword("review_installer");
+        await using var install = owner.CreateCommand(LeveeSchema.Create("review_product"));
+        await install.ExecuteNonQueryAsync(Ct);
+        await using var reset = owner.CreateCommand(LeveeSchema.Grants("review_retry_app", "review_product"));
+        var error = await Assert.ThrowsAsync<PostgresException>(() => reset.ExecuteNonQueryAsync(Ct));
+        Assert.Contains("review_supplier_data.prices", error.MessageText, StringComparison.Ordinal);
+        Assert.Contains("default privileges on new relations belonging to role review_supplier", error.MessageText, StringComparison.Ordinal);
+        await using var repair = supplier.CreateCommand("""
+            revoke select(id) on review_supplier_data.prices from review_retry_app;
+            alter default privileges in schema review_supplier_data revoke select on tables from review_retry_app;
+            """);
+        await repair.ExecuteNonQueryAsync(Ct);
+        await reset.ExecuteNonQueryAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Reapplying_grants_removes_a_legacy_table_grant_in_a_second_schema()
+    {
+        await postgres.ExecuteAsync("create schema audit_legacy; create table audit_legacy.lookup(id int);" +
+            " grant usage on schema audit_legacy to app; grant select on audit_legacy.lookup to app;" +
+            LeveeSchema.Grants("app"));
+        await using var app = NpgsqlDataSource.Create(postgres.App);
+        // Found by its catalog row: the schema's usage is revoked too, so its name no longer resolves for the role.
+        await using var grants = app.CreateCommand("""
+            select has_table_privilege(c.oid, 'select') or has_schema_privilege(n.oid, 'usage')
+            from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'audit_legacy' and c.relname = 'lookup'
+            """);
+        Assert.Equal(false, await grants.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Both_installations_keep_direct_audit_writes_revoked()
+    {
+        await postgres.ExecuteAsync("create schema audit_billing; create role audit_billing_app login password 'billing';" +
+            LeveeSchema.Create("audit_billing") + LeveeSchema.Grants("audit_billing_app", "audit_billing"));
+        var billing = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "audit_billing_app", Password = "billing" };
+        await using var app = NpgsqlDataSource.Create(billing.ConnectionString);
+        await using var grants = app.CreateCommand("""
+            select has_table_privilege('audit_billing_app', 'audit_billing.levee_audit', 'insert'),
+                   has_table_privilege('audit_billing_app', 'public.levee_audit', 'insert')
+            """);
+        await using var row = await grants.ExecuteReaderAsync(Ct);
+        Assert.True(await row.ReadAsync(Ct));
+        Assert.Equal((false, false), (row.GetBoolean(0), row.GetBoolean(1)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_installations_keep_their_own_audit_reads_in_either_grant_order(bool reverse)
+    {
+        var suffix = reverse ? "r" : "f";
+        var first = "review_first_" + suffix;
+        var second = "review_second_" + suffix;
+        foreach (var name in new[] { first, second })
+        {
+            await postgres.ExecuteAsync($"create schema {name}; create role {name} login password 'audit';" +
+                LeveeSchema.Create(name) + $"create table {name}.plans(id int);" + LeveeSchema.Shared($"{name}.plans", name));
+        }
+        foreach (var name in reverse ? new[] { second, first } : new[] { first, second })
+        {
+            await postgres.ExecuteAsync(LeveeSchema.Grants(name, name));
+        }
+        foreach (var (own, other) in new[] { (first, second), (second, first) })
+        {
+            var login = new NpgsqlConnectionStringBuilder(postgres.App) { Username = own, Password = "audit" };
+            await using var app = NpgsqlDataSource.Create(login.ConnectionString);
+            await using var query = app.CreateCommand("""
+                select s.nspname, c.relname, has_table_privilege(c.oid, 'select'), has_table_privilege(c.oid, 'insert')
+                from pg_class c join pg_namespace s on c.relnamespace = s.oid
+                where s.nspname in ($1, $2) and c.relname in ('plans','levee_audit')
+                """);
+            query.Parameters.AddWithValue(own);
+            query.Parameters.AddWithValue(other);
+            var count = 0;
+            await using var rows = await query.ExecuteReaderAsync(Ct);
+            while (await rows.ReadAsync(Ct))
+            {
+                var ours = rows.GetString(0) == own;
+                Assert.Equal(ours, rows.GetBoolean(2));
+                Assert.Equal(ours && rows.GetString(1) == "plans", rows.GetBoolean(3));
+                count++;
+            }
+            Assert.Equal(4, count);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_reconciles_database_wide_relation_defaults()
+    {
+        await postgres.ExecuteAsync("create schema review_defaults; create role review_app; " +
+            "alter default privileges grant select on tables to review_app;" +
+            LeveeSchema.Create("review_defaults") + LeveeSchema.Grants("review_app", "review_defaults"));
+        await using var app = NpgsqlDataSource.Create(postgres.App);
+        await using var sql = app.CreateCommand("""
+            select exists(select from pg_default_acl a cross join lateral aclexplode(a.defaclacl) g
+              where g.grantee = 'review_app'::regrole and a.defaclobjtype = 'r'
+                and a.defaclnamespace = 0 and g.privilege_type = 'SELECT')
+            """);
+        Assert.Equal(false, await sql.ExecuteScalarAsync(Ct));
+    }
 }
