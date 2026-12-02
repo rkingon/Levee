@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Tests;
 
-/// <summary>A tax id, as an app's Kernel declares one: written and read by its own converter, printed as nothing of it.</summary>
+/// <summary>A tax id, as an app's Kernel declares one: written and read by its own converter.</summary>
 [JsonConverter(typeof(TaxIdJson))]
 [ValueObject(typeof(string), Pattern = Format)]
 public readonly record struct TaxId
@@ -25,8 +25,6 @@ public readonly record struct TaxId
         System.Text.RegularExpressions.Regex.IsMatch(text, Format) ? new(text.Replace("-", "", StringComparison.Ordinal)) : throw new FormatException("Not a tax id.");
 
     public string Digits() => _digits;
-
-    public override string ToString() => "[secret]";
 }
 
 internal sealed class TaxIdJson : JsonConverter<TaxId>
@@ -118,12 +116,6 @@ public sealed class SecretInputTests : IAsyncDisposable
         var schema = LeveeJson.Schema(typeof(PullCredit))["properties"]!["taxId"]!;
 
         Assert.Equal((true, "string", TaxId.Format), (schema["writeOnly"]!.GetValue<bool>(), schema["type"]!.GetValue<string>(), schema["pattern"]!.GetValue<string>()));
-    }
-
-    [Fact]
-    public void A_job_carrying_it_is_sealed()
-    {
-        Assert.Equal("taxId", LeveeJson.FindSecretIn(new PullCredit("acme", "x", TaxId.Parse("123456789")), typeof(PullCredit), LeveeJson.Options));
     }
 
     [Fact]

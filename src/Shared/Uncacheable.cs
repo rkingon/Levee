@@ -6,7 +6,6 @@ namespace Levee;
 /// </summary>
 internal static class Uncacheable
 {
-    // secret: where its input holds a [Secret], or null.
     public static (string Why, string Fix)? Of(bool streams, bool writes, bool platform, int seconds, string? secret) => (streams, writes, platform, seconds, secret) switch
     {
         (true, _, _, _, _) => ("it streams, and a stream holds no one result to keep", "remove [Cached]; a subscription's items follow what changes"),

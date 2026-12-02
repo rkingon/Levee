@@ -160,8 +160,6 @@ public readonly record struct TaxId
     public static TaxId Parse(string text) => new(text.Replace("-", "", StringComparison.Ordinal));
 
     public string Digits() => _digits;
-
-    public override string ToString() => "[secret]";
 }
 
 internal sealed class TaxIdJson : System.Text.Json.Serialization.JsonConverter<TaxId>

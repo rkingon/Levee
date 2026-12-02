@@ -690,9 +690,7 @@ public static class LeveeSchema
             do $levee$
             declare r record;
             begin
-              if '{role}' in (current_user,
-                              (select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'),
-                              (select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database())) then
+              if '{role}' in (current_user, ({PublicOwner}), ({DatabaseOwner})) then
                 raise exception '{role} is the owner, or the role running Levee''s roles: the app''s roles own nothing.'
                   using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
               end if;
@@ -712,15 +710,19 @@ public static class LeveeSchema
             """))
             + RevokedFromPublic(
                 "create and usage on schema public",
-                "select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'",
-                "pg_catalog.pg_namespace o, pg_catalog.aclexplode(coalesce(o.nspacl, pg_catalog.acldefault('n', o.nspowner))) a where o.nspname = 'public' and a.privilege_type in ('CREATE', 'USAGE')",
+                PublicOwner,
+                "pg_catalog.pg_namespace o, pg_catalog.aclexplode(coalesce(o.nspacl, pg_catalog.acldefault('n', o.nspowner))) a where o.nspname = 'public' and a.grantee = 0 and a.privilege_type in ('CREATE', 'USAGE')",
                 "revoke create, usage on schema public from public")
             + RevokedFromPublic(
                 "temporary on the database",
-                "select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database()",
-                "pg_catalog.pg_database o, pg_catalog.aclexplode(coalesce(o.datacl, pg_catalog.acldefault('d', o.datdba))) a where o.datname = pg_catalog.current_database() and a.privilege_type = 'TEMPORARY'",
+                DatabaseOwner,
+                "pg_catalog.pg_database o, pg_catalog.aclexplode(coalesce(o.datacl, pg_catalog.acldefault('d', o.datdba))) a where o.datname = pg_catalog.current_database() and a.grantee = 0 and a.privilege_type = 'TEMPORARY'",
                 "execute format('revoke temporary on database %I from public', pg_catalog.current_database())");
     }
+
+    private const string PublicOwner = "select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'";
+
+    private const string DatabaseOwner = "select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database()";
 
     /// <summary>
     /// A revoke from PUBLIC, as the object's owner: Postgres takes back only what the revoking role granted, so anyone else's
@@ -733,7 +735,7 @@ public static class LeveeSchema
           owner text := ({owner});
           was text := pg_catalog.current_setting('role');
         begin
-          if owner is null or not exists (select 1 from {held} and a.grantee = 0) then
+          if owner is null or not exists (select 1 from {held}) then
             return;
           end if;
           if not pg_catalog.pg_has_role(owner, 'USAGE') then
