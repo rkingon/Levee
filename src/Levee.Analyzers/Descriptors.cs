@@ -251,7 +251,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VendorReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); a credential or an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
+        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); the call's credential refused (a key revoked, a client disabled), reply.CredentialRefused(\"<your-reason>\"); an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

@@ -350,7 +350,7 @@ public sealed class ProviderTests
                         HttpStatusCode.OK => reply.Read<Quote>(),
                         HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
                         HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme can't price that."),
-                        HttpStatusCode.Forbidden => reply.Unexpected("Acme refused our key"),
+                        HttpStatusCode.Forbidden => reply.CredentialRefused("Acme refused our key"),
                         _ => reply.Unexpected(),
                     }, ct);
             }

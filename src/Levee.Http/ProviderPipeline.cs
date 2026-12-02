@@ -272,6 +272,7 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             request.Headers.Remove(field);
         }
+        call.Request.Place(request);
         call.Leaving();
         HttpResponseMessage response;
         try

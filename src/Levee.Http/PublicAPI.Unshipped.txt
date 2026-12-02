@@ -1,1 +1,7 @@
 #nullable enable
+Levee.Http.ProviderCredentialExchange
+virtual Levee.Http.ProviderCredentialExchange.Invoke(Levee.Http.ProviderCredential? refused, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderCredential!>>!
+static Levee.Http.ProviderCredential.Path(string! connection, string! value) -> Levee.Http.ProviderCredential!
+Levee.Http.ProviderReply.CredentialRefused(string? why = null) -> Levee.Error!
+Levee.Http.ProviderRequest.WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!
+const Levee.Http.ProviderCredential.InPath = "{credential}" -> string!
