@@ -1,0 +1,254 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// A [Cached] read's result is answered again until a write commits in its partition, held to its caller, its input, its
+/// scope and the database it read, and only after the access policy and admissions allow the call.
+/// </summary>
+public sealed class CachedReadTests
+{
+    private readonly Store _store = new();
+    private readonly Outcomes _outcomes = new();
+    private readonly KeptReads _kept = new();
+
+    private Dispatcher Build(Action<IServiceCollection>? more = null) =>
+        DispatcherTests.Services(_store, _outcomes, more: s =>
+        {
+            s.AddSingleton<IReadCache>(_kept);
+            more?.Invoke(s);
+        }).GetRequiredService<Dispatcher>();
+
+    private static string Tag() => Guid.NewGuid().ToString("N");
+
+    private static readonly Key Live = new("ada", "acme:live");
+
+    [Fact]
+    public async Task A_read_asked_again_is_answered_what_was_kept_without_its_handler()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        var first = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var again = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal((1, 1), (first.Value.Run, again.Value.Run));
+        var kept = Assert.Single(_kept.Sets);
+        Assert.Equal((TimeSpan.FromSeconds(60), false), (kept.Expiry, kept.Local));
+        Assert.DoesNotContain(tag, kept.Key, StringComparison.Ordinal);
+        Assert.DoesNotContain("ada", kept.Key, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Another_caller_is_answered_their_own_unless_the_read_is_shared()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var grace = new Key("grace", "acme:live");
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var theirs = await dispatcher.SendAsync(new Board(tag), grace, CancellationToken.None);
+        await dispatcher.SendAsync(new SharedBoard(tag), Live, CancellationToken.None);
+        var shared = await dispatcher.SendAsync(new SharedBoard(tag), grace, CancellationToken.None);
+
+        Assert.Equal((2, "grace"), (theirs.Value.Run, theirs.Value.Subject));
+        Assert.Equal((1, "ada"), (shared.Value.Run, shared.Value.Subject));
+    }
+
+    [Fact]
+    public async Task Another_input_or_scope_is_another_result()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var other = await dispatcher.SendAsync(new Board(tag + "x"), Live, CancellationToken.None);
+        var globex = await dispatcher.SendAsync(new Board(tag), new Key("ada", "globex"), CancellationToken.None);
+
+        Assert.Equal((1, 2), (other.Value.Run, globex.Value.Run));
+    }
+
+    [Fact]
+    public async Task A_write_that_commits_in_the_partition_drops_every_subscopes_result()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var root = new Member("root", null, Admin: true);
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        await dispatcher.SendAsync(new Remember("globex", "elsewhere", "1"), root, CancellationToken.None);
+        var kept = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        await dispatcher.SendAsync(new Remember("acme:test", "milk", "1"), root, CancellationToken.None);
+        var after = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal((1, 2), (kept.Value.Run, after.Value.Run));
+    }
+
+    [Fact]
+    public async Task A_platform_write_drops_every_partitions_result()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        await dispatcher.SendAsync(new Reset(), new Member("root", null, Admin: true), CancellationToken.None);
+        var after = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(2, after.Value.Run);
+    }
+
+    [Fact]
+    public async Task A_write_that_fails_drops_nothing()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var refused = await dispatcher.SendAsync(new Refuse(), new Member("root", null, Admin: true), CancellationToken.None);
+        var after = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(("probe.refused", 1), (refused.Error!.Code, after.Value.Run));
+    }
+
+    [Fact]
+    public async Task Another_database_is_another_result()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        _store.Target = "replica";
+        var replica = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(2, replica.Value.Run);
+    }
+
+    [Fact]
+    public async Task A_kept_result_is_answered_only_to_a_call_the_admissions_allow()
+    {
+        var tag = Tag();
+        await Build().SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        var refused = await Build(s => s.AddScoped<IAdmission, RefuseEverything>()).SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal("admission.closed", refused.Error!.Code);
+        Assert.Equal(0, _kept.Hits);
+    }
+
+    [Fact]
+    public async Task A_result_holding_personal_data_is_kept_in_the_process_alone()
+    {
+        await Build().SendAsync(new KeptProfile(Tag()), Live, CancellationToken.None);
+
+        Assert.True(Assert.Single(_kept.Sets).Local);
+    }
+
+    [Fact]
+    public async Task A_kept_result_is_answered_as_the_wire_to_a_call_by_name()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var input = System.Text.Json.JsonSerializer.SerializeToElement(new { tag });
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var json = await dispatcher.SendJsonAsync(Entry.App, "probe.board", input, Live, CancellationToken.None);
+
+        Assert.Equal(1, json.Value.GetProperty("run").GetInt32());
+    }
+
+    [Fact]
+    public async Task Nothing_is_kept_without_a_store()
+    {
+        var dispatcher = DispatcherTests.Services(_store, _outcomes).GetRequiredService<Dispatcher>();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var again = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(2, again.Value.Run);
+    }
+
+    [Theory]
+    [InlineData(Effects.Write, false, 60, "it writes")]
+    [InlineData(Effects.Read, true, 60, "it reads every scope's rows")]
+    [InlineData(Effects.Read, false, 0, "it keeps its result 0 seconds")]
+    [InlineData(Effects.Read, false, 86401, "it keeps its result 86401 seconds")]
+    public void The_catalog_refuses_a_cached_operation_that_isnt_a_scopes_read(Effects effects, bool platform, int seconds, string why)
+    {
+        var descriptor = OperationDescriptor.Create<Board, BoardView>("probe.wrong", "", "member", effects,
+            effects == Effects.Read ? Idempotency.Safe : Idempotency.Idempotent, platform, metadata: [new CachedAttribute { Seconds = seconds }]);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([descriptor]));
+
+        Assert.StartsWith($"probe.wrong is [Cached], but {why}", refused.Message, StringComparison.Ordinal);
+    }
+}
+
+internal sealed class KeptReads : IReadCache
+{
+    private readonly ConcurrentDictionary<string, string> _kept = new(StringComparer.Ordinal);
+
+    public ConcurrentQueue<(string Key, TimeSpan Expiry, bool Local)> Sets { get; } = new();
+
+    public int Hits;
+
+    public ValueTask<string?> GetAsync(string key, CancellationToken ct)
+    {
+        if (_kept.TryGetValue(key, out var kept))
+        {
+            Interlocked.Increment(ref Hits);
+            return ValueTask.FromResult<string?>(kept);
+        }
+        return ValueTask.FromResult<string?>(null);
+    }
+
+    public ValueTask SetAsync(string key, string result, TimeSpan expiry, bool local, CancellationToken ct)
+    {
+        _kept[key] = result;
+        Sets.Enqueue((key, expiry, local));
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal static class Runs
+{
+    private static readonly ConcurrentDictionary<string, int> Counted = new(StringComparer.Ordinal);
+
+    public static int Next(string tag) => Counted.AddOrUpdate(tag, 1, (_, n) => n + 1);
+}
+
+public sealed record BoardView(string Tag, int Run, string Subject);
+
+[Operation("probe.board", "member", CallerScoped = true)]
+[Cached(Seconds = 60)]
+public sealed record Board(string Tag) : IOperation<BoardView>;
+
+[Operation("probe.shared_board", "member", CallerScoped = true)]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record SharedBoard(string Tag) : IOperation<BoardView>;
+
+public sealed record KeptProfileView(string Tag, [property: Personal] string Email);
+
+[Operation("probe.kept_profile", "member", CallerScoped = true)]
+[Cached(Seconds = 30)]
+public sealed record KeptProfile(string Tag) : IOperation<KeptProfileView>;
+
+internal sealed class BoardHandler : IOperationHandler<Board, BoardView>
+{
+    public Task<Result<BoardView>> HandleAsync(Board operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<BoardView>>(new BoardView(operation.Tag, Runs.Next($"board:{operation.Tag}"), context.Principal.Subject));
+}
+
+internal sealed class SharedBoardHandler : IOperationHandler<SharedBoard, BoardView>
+{
+    // The first caller's subject, kept: what a shared read mustn't answer, which LEVEE041 refuses in an app's handler.
+    public Task<Result<BoardView>> HandleAsync(SharedBoard operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<BoardView>>(new BoardView(operation.Tag, Runs.Next($"shared:{operation.Tag}"), context.Principal.Subject));
+}
+
+internal sealed class KeptProfileHandler : IOperationHandler<KeptProfile, KeptProfileView>
+{
+    public Task<Result<KeptProfileView>> HandleAsync(KeptProfile operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<KeptProfileView>>(new KeptProfileView(operation.Tag, "ada@example.com"));
+}

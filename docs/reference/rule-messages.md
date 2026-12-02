@@ -449,6 +449,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … sets …, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here ("" says the key exists); set it in the environment (…) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set … <YourValue>
 ```
 
+## LEVEE038: A read is cached by the dispatcher
+
+```text wrap
+… holds …, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so
+```
+
 ## LEVEE039: A setting is read from its record, never by name
 
 ```text wrap
@@ -459,6 +465,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 
 ```text wrap
 … connects to the database from a connection string of its own, so nothing holds it to verified TLS: outside Development it can take whoever answers at the database's address for it. Fix: …
+```
+
+## LEVEE041: A shared cached read reads nothing of its caller
+
+```text wrap
+… answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller
 ```
 
 ## LEVEE101: Every operation has a handler
@@ -615,4 +627,10 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 
 ```text wrap
 … is chosen by …, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = "<YourSection>:<YourPort>")]
+```
+
+## LEVEE121: Only a scope's read is cached
+
+```text wrap
+… is [Cached], but …. Fix: …
 ```

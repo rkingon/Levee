@@ -57,6 +57,13 @@ public static class LeveeSchema
     /// <summary>Every send of a billed vendor action, recorded before it left and its outcome after (<see cref="IBilledSends"/>).</summary>
     internal const string BilledSendTable = "levee_billed_send";
 
+    /// <summary>
+    /// The writes committed in each partition, a row per write until folded (<c>''</c> for a write of no tenant's: a platform
+    /// operation's, an unscoped one's, the owner's across scopes): their sum is the generation a <see cref="CachedAttribute"/>
+    /// read's result is kept under.
+    /// </summary>
+    internal const string ReadGenerationTable = "levee_read_generation";
+
     /// <summary>Levee's objects in <c>public</c>: <see cref="Create"/>.</summary>
     public static string Sql { get; } = Create();
 
@@ -98,15 +105,71 @@ public static class LeveeSchema
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
-    /// send (0.0.1-alpha.5.1), and the page and element a web says a write came from (0.0.1-alpha.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and the generation each
+    /// partition's kept reads are under (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema);
+        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + BilledSends(schema) + "\n" + ReadGenerations(schema);
     }
+
+    /// <summary>
+    /// The generation each partition's kept reads are under (0.0.1-alpha.6.1): how many writes have committed there, as the
+    /// reading transaction sees them. Postgres makes commits visible in one order, so two snapshots that count as many of a
+    /// partition's writes see the same ones, and a count names what a read saw. Each write adds a row of its own (a trigger
+    /// on the audit, in the write's transaction), so no write waits on another's; now and then one folds the rows no other
+    /// transaction holds into one, skipping, never waiting on, any it can't take, so a read sums a few. The runtime role
+    /// reads only its own transaction's, through <c>levee_read_generations</c>, and reaches the table not at all.
+    /// </summary>
+    private static string ReadGenerations(string schema) => $$"""
+            create table if not exists {{schema}}.{{ReadGenerationTable}} (
+              partition text not null,
+              writes bigint not null
+            );
+            create index if not exists {{ReadGenerationTable}}_partition on {{schema}}.{{ReadGenerationTable}} (partition);
+            -- What's before the scope's first ':' (a tenant, whose modes share it), as LeveeSchema.PartitionIsolation reads it;
+            -- '' for a write in no tenant's scope, which every read's key holds too.
+            create or replace function {{schema}}.levee_read_generation_bump() returns trigger language plpgsql security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_partition text := coalesce(split_part(new.scope, '{{WorkScope.PartitionSeparator}}', 1), '');
+              begin
+                insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) values (v_partition, 1);
+                if random() < 0.0625 then
+                  with folded as (
+                    delete from {{schema}}.{{ReadGenerationTable}} g where g.ctid = any (array(
+                      select f.ctid from {{schema}}.{{ReadGenerationTable}} f where f.partition = v_partition for update skip locked))
+                    returning g.writes)
+                  insert into {{schema}}.{{ReadGenerationTable}} (partition, writes) select v_partition, sum(writes) from folded having count(*) > 0;
+                end if;
+                return null;
+              end $$;
+            drop trigger if exists {{AuditTable}}_read_generation on {{schema}}.{{AuditTable}};
+            create trigger {{AuditTable}}_read_generation after insert on {{schema}}.{{AuditTable}}
+              for each row execute function {{schema}}.levee_read_generation_bump();
+            -- The transaction's own partition's generation and the shared one, as '<partition>:<shared>'; null for a platform
+            -- operation's, which nothing keeps.
+            create or replace function {{schema}}.levee_read_generations() returns text language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+                select case when {{schema}}.levee_platform() then null else
+                  coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g
+                    where {{schema}}.levee_scope() <> '' and g.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)), 0)::text
+                  || ':' || coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g where g.partition = ''), 0)::text end
+              $$;
+            revoke all on table {{schema}}.{{ReadGenerationTable}} from public;
+            revoke all on function {{schema}}.levee_read_generation_bump() from public;
+            revoke all on function {{schema}}.levee_read_generations() from public;
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+                execute format('grant execute on function {{schema}}.levee_read_generations() to %I', {{schema}}.levee_runtime());
+              end if;
+            end $levee$;
+            """;
 
     /// <summary>
     /// The record of each billed vendor send. The runtime role reads it, held to its scope as the audit is, and adds to it only
@@ -712,6 +775,10 @@ public static class LeveeSchema
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_read_generations()') is not null then
+                execute 'grant execute on function {schema}.levee_read_generations() to {role}';
               end if;
               -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then

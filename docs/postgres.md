@@ -364,6 +364,9 @@ The grants are an allow-list:
   `levee_billed_send_end` (an outcome set once, never changed), each held to the transaction's own scope
   ([Vendor calls](providers.md#a-send-the-vendor-bills-for)). Its policies are its own, not an app table's, so `Grants`
   grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
+- **Kept reads' generations:** nothing of `levee_read_generation` itself, only `levee_read_generations()`, which answers
+  its own transaction's partition's and the shared one; the audit's trigger counts each write as it commits
+  ([Caching](caching.md#when-its-dropped)).
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller

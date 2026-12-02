@@ -557,14 +557,26 @@ internal static class Descriptors
         "LEVEE120", "Settings are a record the app's composition binds",
         "{0} is chosen by {1}, which is a [Secret] of a settings record, and a port's refusal quotes the value its setting holds. Fix: choose its adapter by a key of its own, [Port(SelectedBy = \"<YourSection>:<YourPort>\")]");
 
+    public static readonly DiagnosticDescriptor CacheByHand = Rule(
+        "LEVEE038", "A read is cached by the dispatcher",
+        "{0} holds {1}, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so");
+
+    public static readonly DiagnosticDescriptor SharedReadsCaller = Rule(
+        "LEVEE041", "A shared cached read reads nothing of its caller",
+        "{0} answers {1}, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads {2}, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off {1}, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller");
+
+    public static readonly DiagnosticDescriptor Uncacheable = Rule(
+        "LEVEE121", "Only a scope's read is cached",
+        "{0} is [Cached], but {1}. Fix: {2}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
         "LEVEE001", "LEVEE002", "LEVEE003", "LEVEE004", "LEVEE005", "LEVEE006", "LEVEE007", "LEVEE008", "LEVEE009",
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
-        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE039", "LEVEE040",
+        "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
-        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120",
+        "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121",
     ];
 }

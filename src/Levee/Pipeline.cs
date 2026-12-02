@@ -482,6 +482,13 @@ internal interface IUnitOfWork : IAsyncDisposable
     Task<Beside> BesideAsync(CancellationToken ct);
 
     /// <summary>
+    /// Where this read-only transaction reads, and the generation of its scope's partition and of what every scope shares,
+    /// read before the handler: a result read after it is at least as new as the generation, so it's kept under it. Null where
+    /// nothing keeps generations (a platform scope, a store without them).
+    /// </summary>
+    Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct);
+
+    /// <summary>
     /// Removes, in this transaction, the keys processes in the job table <paramref name="jobs"/> kept for their steps' writes,
     /// once each one's job has completed or is gone.
     /// </summary>
