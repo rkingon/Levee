@@ -50,6 +50,9 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
             host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+            // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
+            // written here to the output of the test whose call logged it.
+            host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
@@ -164,6 +167,13 @@ The scaffold's fixture sets `RefuseUndeclaredErrors` on the Host's own `LeveeOpt
 its operation doesn't declare is answered `internal` instead of only logged, so every path a test takes is held to the
 catalog. The build already refuses a literal undeclared code (LEVEE110); this catches the ones it can't see, from a
 domain method or a helper. Production keeps the code and logs it ([Failures](failures.md#what-holds-it)).
+
+## What threw
+
+A test sees a failure as a client does: a handler that throws is answered `internal`, with a trace to quote, and what
+threw is in the Host's logs alone. The fixture adds Levee.Testing's `TestOutputLogs` to the Host it composes, so the
+Host's logs of a test's own calls, the exception and its stack among them, are in that test's output, which the run
+prints when the test fails. Work no test started (a job the Host's worker runs) writes to no test's output.
 
 ## What the database holds
 

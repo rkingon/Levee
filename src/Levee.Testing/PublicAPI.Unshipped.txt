@@ -1,3 +1,7 @@
 #nullable enable
 Levee.Testing.LeveeDevelopmentToken
 static Levee.Testing.LeveeDevelopmentToken.For(params (string! Claim, string! Value)[]! claims) -> string!
+Levee.Testing.TestOutputLogs
+Levee.Testing.TestOutputLogs.CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!
+Levee.Testing.TestOutputLogs.Dispose() -> void
+Levee.Testing.TestOutputLogs.TestOutputLogs(System.Action<string!>! write) -> void

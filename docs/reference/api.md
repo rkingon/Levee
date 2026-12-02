@@ -1017,6 +1017,12 @@ there to write it with.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
 
+**`Levee.Testing.TestOutputLogs`**: A Host's logs in the output of the test whose call wrote them. A pipeline test sees a failure as a client does, `internal` and a trace to quote, so the exception behind it is in the Host's logs alone: the scaffold's fixture adds this to the Host it composes, and a failing test's output holds them.
+
+- `CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!`
+- `Dispose() -> void`
+- `TestOutputLogs(System.Action<string!>! write) -> void`: Each line the Host logs, to `write`: the running test's output, as its framework names it (xunit's `line => TestContext.Current.TestOutputHelper?.WriteLine(line)`), and nowhere outside a test. Work the test didn't start (a job the Host's worker runs) has no test to write to.
+
 **`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
