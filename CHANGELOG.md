@@ -12,7 +12,8 @@ and `llms-full.txt`, too large for any agent's context, is gone.
 `UniqueKeySecret`: set it (`AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret))`,
 32 random bytes or more, the same on every node). An internal read (`[Operation(..., Internal = true)]` that only reads)
 is no product event unless it's marked `[ProductEvent]`: a catalog published before lists it as an event, and `levee
-diff` holds its going as breaking no report; `dotnet levee catalog --write` records it. A drain filtered `On<T>()` to
+diff` holds its going as breaking no report; `dotnet levee catalog --write` records it, and writes `"event"` for an
+internal read that's marked. A drain filtered `On<T>()` to
 one is refused at start until it's marked. A keyed write whose input carries a `[Secret]` is hashed with the secret as
 its marker: a retry across the upgrade of one sent before it is refused `idempotency.mismatch`. A step's write carrying
 one is keyed by the seal's keyed hash: sent before the upgrade, in a process resumed after it, it's sent again; and an
@@ -34,7 +35,8 @@ action's read.
   every deployment.
 - An internal read is no product event unless it's marked `[ProductEvent]`: the platform sends it itself (a credential
   checked before there's a caller, a lookup on every request), so each request added one to the warehouse. An internal
-  write is an event as any write is.
+  write is an event as any write is. What a handler tracks (`context.Track`) is still sent from an operation that's no
+  event of its own, an internal read's or one `[ProductEvent(Ignore = true)]`; it was dropped with the operation's.
 - A `[ProductEvent]` record's brief and the events page say a first (a subject's first invoice sent) is derived, never
   tracked: the warehouse reads it as the earliest event of its kind, so no first is tracked and no table of milestones
   kept. The brief's example was "First Invoice Sent".
@@ -126,7 +128,9 @@ action's read.
 - `dotnet levee new`'s `PipelineFixture` adds `TestOutputLogs` to the Host.
 - `dotnet levee catalog --write` names each change it records over the catalog there that strands a client or a queued
   job, as `diff` would: a required member added to an operation's or a queued job's input was recorded unseen.
-- `levee diff` holds an internal read that's no product event now as breaking no report.
+- `levee diff` holds an internal read that was an event only by default, and is none now, as breaking no report; one
+  marked `[ProductEvent]`, by its own name or another, is held as any event's removal, and the catalog writes the mark
+  (`"event"`) for an internal read even under its own name.
 - `catalog.json` carries each member's term as its `description`; `levee diff` lists a term added, changed or gone as it
   lists a description's, never breaking. A catalog of an app with no vocabulary is unchanged.
 - `dotnet levee docs`: every guide and reference page, as markdown, from the tool itself. With no page it lists each page

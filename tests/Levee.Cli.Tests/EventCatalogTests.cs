@@ -103,6 +103,14 @@ public sealed class EventCatalogTests
         var change = Assert.Single(CatalogDiff.Between(published, now));
         Assert.False(change.Breaking);
         Assert.Contains("it's an internal read, which the platform sends itself", change.Message, StringComparison.Ordinal);
+
+        // One that was marked an event, by its own name or another, is held as any event's removal.
+        foreach (var marked in new[] { "[ProductEvent]", "[ProductEvent(\"Key Checked\")]" })
+        {
+            var was = Generated.Published(Was.Replace("[Operation(", $"{marked}\n[Operation(", StringComparison.Ordinal));
+            Assert.NotNull(Assert.Single(was.Operations).Event);
+            Assert.True(Assert.Single(CatalogDiff.Between(was, now)).Breaking);
+        }
     }
 
     [Fact]

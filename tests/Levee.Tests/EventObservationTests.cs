@@ -42,6 +42,19 @@ internal sealed class LookupHandler : IOperationHandler<Lookup, Unit>
     public Task<Result<Unit>> HandleAsync(Lookup operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>An internal read whose handler tracks a fact: no event of its own, the fact still sent.</summary>
+[Operation("probe.lookup_tracks", "member", Platform = true, Internal = true)]
+public sealed record TrackingLookup(string Text) : IOperation<Unit>;
+
+internal sealed class TrackingLookupHandler : IOperationHandler<TrackingLookup, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(TrackingLookup operation, OperationContext context, CancellationToken ct)
+    {
+        context.Track(new EchoHeard(operation.Text, "Ada Lovelace", "t0k3n"));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
 [ProductEvent]
 [Operation("probe.lookup_counted", "member", Platform = true, Internal = true)]
 public sealed record CountedLookup : IOperation<Unit>;
@@ -209,6 +222,16 @@ public sealed class EventObservationTests
         var observed = Observed();
         Assert.DoesNotContain(observed, e => e.Operation == "probe.lookup");
         Assert.Single(observed, e => e.Operation == "probe.lookup_counted");
+    }
+
+    [Fact]
+    public async Task An_internal_read_that_is_no_event_still_sends_what_its_handler_tracked()
+    {
+        await Build().SendAsync(new TrackingLookup("hello"), Ada, Ct);
+
+        var observed = Observed().Where(e => e.Operation == "probe.lookup_tracks").ToList();
+        var tracked = Assert.Single(observed);
+        Assert.Equal(("custom", "Echo Heard"), (tracked.Kind, tracked.Event));
     }
 
     /// <summary>A bug failed, whether or not the same call would meet it again; only what the platform said no to is refused.</summary>

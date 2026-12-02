@@ -178,14 +178,15 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 foreach (var a in adapter)
                 {
                     var port = a.Port.ToDisplayString(Global);
+                    // Each port by its own condition: an adapter chosen or offered for one port isn't another's for it.
+                    var gate = Chosen(a) is { } wants && (indent.Length == 12 || conditions.Count > 1) ? $"if ({wants}) " : "";
                     if (a.Name is null || Known.IsMany(a.Port))
                     {
-                        source.AppendLine($"{indent}{Di}.Add{lifetime}<{port}>(services, static provider => {Resolve}<{type}>(provider));");
+                        source.AppendLine($"{indent}{gate}{Di}.Add{lifetime}<{port}>(services, static provider => {Resolve}<{type}>(provider));");
                     }
                     if (a.Name is not null)
                     {
-                        var keyed = $"{Di}.AddKeyed{lifetime}<{port}>(services, {Literal(a.Name)}, static (provider, _) => {Resolve}<{type}>(provider));";
-                        source.AppendLine(Chosen(a) is { } wants && indent.Length == 12 ? $"{indent}if ({wants}) {keyed}" : $"{indent}{keyed}");
+                        source.AppendLine($"{indent}{gate}{Di}.AddKeyed{lifetime}<{port}>(services, {Literal(a.Name)}, static (provider, _) => {Resolve}<{type}>(provider));");
                     }
                 }
                 if (indent.Length > 12)

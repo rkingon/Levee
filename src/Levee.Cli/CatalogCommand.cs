@@ -370,7 +370,8 @@ internal static partial class CatalogCommand
         {
             return OperationEvent.None;
         }
-        return declared.ConstructorArguments is [{ Value: string renamed }] && renamed != name ? new(renamed) : null;
+        // An internal read marked an event says so, even by its own name: what a diff holds its unmarking to.
+        return declared.ConstructorArguments is [{ Value: string renamed }] && renamed != name ? new(renamed) : internalRead ? new(name) : null;
     }
 
     /// <summary>What the generator wrote of the operation's contract, which metadata alone can't say (a reference's nullability).</summary>

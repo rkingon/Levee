@@ -181,8 +181,11 @@ internal static partial class Docs
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
-    /// <summary>Without the docs' tooling's markers (a snippet's bounds, a generated page's note), which say nothing to a reader.</summary>
-    private static string Clean(string markdown) => Marker().Replace(markdown, "");
+    /// <summary>
+    /// Without the docs' tooling's markers (a snippet's bounds, a generated page's note), which say nothing to a reader, and with
+    /// the tool's own version where a page names it, as the site writes its own.
+    /// </summary>
+    private static string Clean(string markdown) => Marker().Replace(markdown, "").Replace("levee.cli@<version>", $"levee.cli@{Cli.Version}", StringComparison.Ordinal);
 
     [GeneratedRegex(@"^<!-- (snippet: [a-z0-9-]+|end-snippet|generated from .*?) -->\n", RegexOptions.Multiline)]
     private static partial Regex Marker();

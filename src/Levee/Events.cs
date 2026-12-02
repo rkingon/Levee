@@ -709,12 +709,13 @@ internal static class ObservedFacts
     {
         // A recheck is the stream going on, not a call; a write that committed is read from its audit record, and one answered
         // from its idempotency key did nothing new.
-        if (observed.Call == Call.Recheck || EventFacts.EventOf(observed.Operation) is not { } name
-            || (observed.Call == Call.Send && !observed.Operation.ReadOnly && observed.Error is null))
+        if (observed.Call == Call.Recheck || (observed.Call == Call.Send && !observed.Operation.ReadOnly && observed.Error is null))
         {
             yield break;
         }
-        var call = Base(observed.Operation, name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
+        // An operation that's no event of its own (Ignore, an unmarked internal read) still sends what its handler tracked.
+        var name = EventFacts.EventOf(observed.Operation);
+        var call = Base(observed.Operation, name ?? observed.Operation.Name, observed.Principal, observed.Credential, observed.Scope, observed.Entry, observed.TraceId, appVersion) with
         {
             EventId = ObservedEvents.NewId(),
             Kind = observed.Call == Call.Open ? "subscription.open" : "operation",
@@ -729,7 +730,10 @@ internal static class ObservedFacts
             Ui = observed.Http?.Ui,
             Declared = observed.Operation.InputType,
         };
-        yield return call;
+        if (name is not null)
+        {
+            yield return call;
+        }
         if (observed.Error is null)
         {
             foreach (var tracked in observed.Tracked)
