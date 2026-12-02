@@ -24,11 +24,17 @@ jobs:
     outputs:
       cli: ${{ steps.scope.outputs.cli }}
       web: ${{ steps.scope.outputs.web }}
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The merge commit and its first parent, the base it merges into.
           fetch-depth: 2
+      # The web job's image must carry the browsers of the Playwright the tests reference, so its tag comes from there.
+      - id: playwright
+        run: |
+          version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: scope
         env:
           BASE: ${{ github.base_ref }}
@@ -90,13 +96,24 @@ jobs:
     needs: scope
     if: needs.scope.outputs.web == 'true'
     runs-on: ubuntu-latest
+    # Browsers and their system libraries come baked in: `playwright install --with-deps` took 40s to 18 minutes on apt.
+    container:
+      image: mcr.microsoft.com/playwright/dotnet:v${{ needs.scope.outputs.playwright }}-noble
+      # Playwright's recommended flags: Chromium's shared memory outgrows Docker's 64MB /dev/shm.
+      options: --init --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      # The image has no Node; without it the Vite builds, and every browser test with them, skip rather than fail.
+      # 24 still ships corepack, which runs the pnpm the webs pin.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - run: dotnet build Levee.slnx -c Release
-      - run: pwsh tests/Levee.Web.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium firefox webkit
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
         env:
           LEVEE_BROWSERS: required
+          # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
+          HOME: /root

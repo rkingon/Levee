@@ -14,13 +14,13 @@ namespace Levee.Web.Tests.Browser;
 /// <summary>
 /// Playwright's three engines, each launched once, the first time a test asks for it. One that isn't installed skips its
 /// tests, saying how to install it; where <c>LEVEE_BROWSERS=required</c> (CI), it fails them. So does one whose clicks
-/// don't land where they're sent (<see cref="MisclickedAsync"/>).
+/// don't land where they're sent (<see cref="MisclickedAsync"/>), and a sample that couldn't be built (no Node.js or pnpm).
 /// </summary>
 public sealed class Browsers : IAsyncLifetime
 {
     public static TheoryData<string> Engines { get; } = new("chromium", "firefox", "webkit");
 
-    private static bool Required => Environment.GetEnvironmentVariable("LEVEE_BROWSERS") == "required";
+    internal static bool Required => Environment.GetEnvironmentVariable("LEVEE_BROWSERS") == "required";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, IBrowser> _launched = [];
@@ -141,6 +141,10 @@ internal sealed class SamplePage : IAsyncDisposable
     {
         if (built.Skipped is { } why)
         {
+            if (Browsers.Required)
+            {
+                Assert.Fail(why);
+            }
             Assert.Skip(why);
         }
         var browser = await browsers.LaunchAsync(engine);
