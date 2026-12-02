@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Levee.Web
+- The web tests: a build they run leaves no MSBuild node or compiler server behind. A node the sample web's build
+  started held its output open, so the fixture's read waited out the node's 15-minute idle timeout: on a 4-core runner
+  the suite took 15 minutes instead of under one.
+
 ## 0.0.1-alpha.6.1 (2026-12-01)
 
 What a consumer's migration onto alpha.6 had to write by hand, each a decision in [the decisions](docs/decisions/), the

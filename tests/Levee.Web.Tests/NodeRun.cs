@@ -29,6 +29,10 @@ internal static class NodeRun
             info.ArgumentList.Add(argument);
         }
         info.Environment["NO_COLOR"] = "1";
+        // No MSBuild node or compiler server a build starts outlives it: one inherits the output, and the read below waits
+        // until it idles out (15 minutes).
+        info.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        info.Environment["UseSharedCompilation"] = "false";
         foreach (var (key, value) in environment ?? new Dictionary<string, string>())
         {
             info.Environment[key] = value;
