@@ -458,8 +458,8 @@ public interface IEventDrain
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
-[Brief("A fact the operation itself doesn't say (First Invoice Sent, a trial converted)",
-    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new FirstInvoiceSent(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says (a milestone): never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event. Never a name and a bag of properties.",
+[Brief("A fact the operation itself doesn't say (a trial converted, a quota crossed)",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says: never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event, and never a first (First Invoice Sent): a subject's first of anything is the warehouse's to read, its earliest event of that kind, so no first is tracked and no table of milestones kept. Never a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
     Doc = "LEVEE119")]
 public sealed class ProductEventAttribute : Attribute

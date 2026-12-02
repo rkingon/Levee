@@ -60,10 +60,15 @@ internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
 ```
 <!-- end-snippet -->
 
-`context.Track` is only for what no operation says: a milestone (the first import, a trial converted), a record in
-Contracts, its members marked as an input's are, tracked from the handler. Never an event that restates its operation
-(`NoteCreated` tracked beside `notes.create`), which every drain already has, and never a drain filtered to declared
-events alone (`On<NotesImported>()` and nothing else) for a warehouse, which leaves every operation out of it.
+`context.Track` is only for what no operation says (a trial converted, a quota crossed): a record in Contracts, its
+members marked as an input's are, tracked from the handler. Never an event that restates its operation (`NoteCreated`
+tracked beside `notes.create`), which every drain already has, and never a drain filtered to declared events alone
+(`On<NotesImported>()` and nothing else) for a warehouse, which leaves every operation out of it.
+
+A first is derived, never tracked: a subject's first note, first invoice sent or first import is its earliest event of
+that kind, which the warehouse reads from the operation's own events (the earliest `notes.create` by that subject). So
+no "First Note Created" is tracked beside `notes.create`, and no table of milestones is kept to know whether one came
+before: the drain from the beginning already holds every event, the first included.
 
 <!-- snippet: event-declared -->
 ```csharp
