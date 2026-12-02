@@ -17,7 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: version
-        run: echo "version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   # In Playwright's image, as CI's web job: its browsers and their system libraries are baked in.
   web:
@@ -25,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright/dotnet:v${{ needs.playwright.outputs.version }}-noble
-      env:
-        HOME: /root
+      # Playwright's recommended flags: Chromium's shared memory outgrows Docker's 64MB /dev/shm.
+      options: --init --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -41,6 +43,8 @@ jobs:
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
         env:
           LEVEE_BROWSERS: required
+          # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
+          HOME: /root
 
   publish:
     needs: web

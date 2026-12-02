@@ -20,6 +20,11 @@
   process with the pipes it holds; a killed process is waited for until it's gone or a zombie, since a grandchild's new
   parent reaps it when it gets to it.
 
+### Levee.Web
+- The web tests: where `LEVEE_BROWSERS=required` (CI), a sample web that couldn't be built (no Node.js or pnpm) fails
+  the browser tests rather than skipping them. CI's web job runs in Playwright's image, which ships the browsers but no
+  Node, and passed with every browser test skipped. Its `playwright install --with-deps` had taken up to 18 minutes.
+
 ## 0.0.1-alpha.6 (2026-11-30)
 
 The web: a `Web` role and `Levee.Web` ([the roadmap](docs/roadmap.md#001-alpha6)).

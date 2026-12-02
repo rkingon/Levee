@@ -32,7 +32,9 @@ jobs:
           fetch-depth: 2
       # The web job's image must carry the browsers of the Playwright the tests reference, so its tag comes from there.
       - id: playwright
-        run: echo "version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(grep -oP 'Include="Microsoft\.Playwright" Version="\K[^"]+' Directory.Packages.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: scope
         env:
           BASE: ${{ github.base_ref }}
@@ -97,9 +99,8 @@ jobs:
     # Browsers and their system libraries come baked in: `playwright install --with-deps` took 40s to 18 minutes on apt.
     container:
       image: mcr.microsoft.com/playwright/dotnet:v${{ needs.scope.outputs.playwright }}-noble
-      # Firefox refuses to run as root under a HOME root doesn't own, and the runner sets HOME to /github/home.
-      env:
-        HOME: /root
+      # Playwright's recommended flags: Chromium's shared memory outgrows Docker's 64MB /dev/shm.
+      options: --init --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -114,3 +115,5 @@ jobs:
       - run: dotnet test tests/Levee.Web.Tests -c Release --no-build
         env:
           LEVEE_BROWSERS: required
+          # Firefox won't run as root under a HOME root doesn't own; the runner sets the container's to /github/home.
+          HOME: /root
