@@ -69,6 +69,50 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
         }
     }
 
+    [Fact]
+    public async Task A_managed_databases_master_makes_the_roles_and_revokes_PUBLICs_defaults_as_the_owner_of_public()
+    {
+        // As RDS has it: a master that makes roles and databases, no superuser, owning the database but not public.
+        var suffix = $"{Guid.CreateVersion7():N}"[..12];
+        var (master, owner, app, jobs, database) = ($"master_{suffix}", $"owner_{suffix}", $"app_{suffix}", $"jobs_{suffix}", $"rds_{suffix}");
+        await postgres.ExecuteAsync($"create role {master} login password 'master' createrole createdb;");
+        var asMaster = new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = master, Password = "master" }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(asMaster, $"create database {database}", Ct);
+        asMaster = new NpgsqlConnectionStringBuilder(asMaster) { Database = database }.ConnectionString;
+        var superuser = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = database }.ConnectionString;
+        try
+        {
+            await OwnerSetup.ExecuteAsync(asMaster, $"create role {owner} login", Ct);
+            await OwnerSetup.ExecuteAsync(superuser, $"alter schema public owner to {owner}; set role {owner}; revoke all on schema public from public;", Ct);
+
+            // Where PUBLIC already holds nothing on public, the master, holding nothing there either, has nothing to revoke.
+            await OwnerSetup.ExecuteAsync(asMaster, LeveeSchema.Roles(app, jobs), Ct);
+
+            await OwnerSetup.ExecuteAsync(superuser, $"set role {owner}; grant usage on schema public to public;", Ct);
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerSetup.ExecuteAsync(asMaster, LeveeSchema.Roles(app, jobs), Ct));
+            Assert.Contains($"as its owner, {owner}, and {master} is neither it nor can set role to it", refused.MessageText, StringComparison.Ordinal);
+            Assert.Equal($"Fix: grant {owner} to {master} with inherit false, set true (the role that made {owner} may), or run LeveeSchema.Roles as {owner}.", refused.Hint);
+
+            // The master made the owner, so it may grant itself the owner to set role to, holding none of its privileges outside it.
+            await OwnerSetup.ExecuteAsync(asMaster, $"grant {owner} to {master} with inherit false, set true;", Ct);
+            Assert.Equal(master, await ScalarAsync(asMaster, $"{LeveeSchema.Roles(app, jobs)} select current_user"));
+            await OwnerSetup.ExecuteAsync(asMaster, LeveeSchema.Roles(app, jobs), Ct);
+
+            Assert.Equal("False", await ScalarAsync(superuser, "select has_schema_privilege('public', 'public', 'usage')"));
+            Assert.Equal("False", await ScalarAsync(superuser, "select has_schema_privilege('public', 'public', 'create')"));
+            Assert.Equal("False", await ScalarAsync(superuser, "select has_database_privilege('public', current_database(), 'temporary')"));
+            Assert.Equal("t|f|f|f|f|f", await ScalarAsync(superuser,
+                $"select concat_ws('|', rolcanlogin, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication) from pg_roles where rolname = '{app}'"));
+            var owned = await Assert.ThrowsAsync<PostgresException>(() => OwnerSetup.ExecuteAsync(asMaster, LeveeSchema.Roles(owner), Ct));
+            Assert.Contains($"{owner} is the owner", owned.MessageText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await postgres.ExecuteAsync($"drop database {database} with (force); drop role if exists {app}; drop role if exists {jobs}; drop role {owner}; drop role {master};");
+        }
+    }
+
     private static async Task<string?> ScalarAsync(string connectionString, string sql)
     {
         await using var connection = new NpgsqlConnection(connectionString);

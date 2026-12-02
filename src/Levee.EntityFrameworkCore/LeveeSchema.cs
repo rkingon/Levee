@@ -666,7 +666,11 @@ public static class LeveeSchema
     /// password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing
     /// row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are
     /// revoked (<c>create</c> and <c>usage</c> on <c>public</c>, <c>temporary</c> on the database), so a login Levee's grants
-    /// don't name can't use <c>public</c> through PUBLIC. Run by the owner before the grants, each deploy: safe to run again. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
+    /// don't name can't use <c>public</c> through PUBLIC. Run before the grants, each deploy, safe to run again, by a role
+    /// that makes roles: the owner, or a managed database's master. Each revoke is its object's owner's, so where PUBLIC
+    /// still holds it the role running this is that owner, inherits it, or can <c>set role</c> to it (RDS's master granted
+    /// the owner <c>with inherit false, set true</c>), and is refused naming the grant otherwise; where PUBLIC holds nothing
+    /// there's nothing to revoke. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set
     /// from its secrets: Levee never holds one.
     /// </summary>
     public static string Roles(params string[] roles)
@@ -686,8 +690,10 @@ public static class LeveeSchema
             do $levee$
             declare r record;
             begin
-              if '{role}' = current_user then
-                raise exception 'The owner runs Levee''s roles, and {role} is the owner: the app''s roles own nothing.'
+              if '{role}' in (current_user,
+                              (select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'),
+                              (select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database())) then
+                raise exception '{role} is the owner, or the role running Levee''s roles: the app''s roles own nothing.'
                   using hint = 'Fix: name the app''s runtime role and the jobs role, logins of their own, never the owner.';
               end if;
               select * into r from pg_catalog.pg_roles where rolname = '{role}';
@@ -703,11 +709,46 @@ public static class LeveeSchema
               if r.rolreplication then alter role {role} noreplication; end if;
             end $levee$;
 
-            """)) + """
-            revoke create, usage on schema public from public;
-            do $levee$ begin execute format('revoke temporary on database %I from public', current_database()); end $levee$;
-            """;
+            """))
+            + RevokedFromPublic(
+                "create and usage on schema public",
+                "select pg_catalog.pg_get_userbyid(nspowner) from pg_catalog.pg_namespace where nspname = 'public'",
+                "pg_catalog.pg_namespace o, pg_catalog.aclexplode(coalesce(o.nspacl, pg_catalog.acldefault('n', o.nspowner))) a where o.nspname = 'public' and a.privilege_type in ('CREATE', 'USAGE')",
+                "revoke create, usage on schema public from public")
+            + RevokedFromPublic(
+                "temporary on the database",
+                "select pg_catalog.pg_get_userbyid(datdba) from pg_catalog.pg_database where datname = pg_catalog.current_database()",
+                "pg_catalog.pg_database o, pg_catalog.aclexplode(coalesce(o.datacl, pg_catalog.acldefault('d', o.datdba))) a where o.datname = pg_catalog.current_database() and a.privilege_type = 'TEMPORARY'",
+                "execute format('revoke temporary on database %I from public', pg_catalog.current_database())");
     }
+
+    /// <summary>
+    /// A revoke from PUBLIC, as the object's owner: Postgres takes back only what the revoking role granted, so anyone else's
+    /// revoke is a warning that changes nothing, or refused outright when it holds nothing on the object. Skipped where PUBLIC
+    /// holds nothing, so a rerun needs no more than making roles does.
+    /// </summary>
+    private static string RevokedFromPublic(string what, string owner, string held, string revoke) => $"""
+        do $levee$
+        declare
+          owner text := ({owner});
+          was text := pg_catalog.current_setting('role');
+        begin
+          if owner is null or not exists (select 1 from {held} and a.grantee = 0) then
+            return;
+          end if;
+          if not pg_catalog.pg_has_role(owner, 'USAGE') then
+            begin
+              perform pg_catalog.set_config('role', owner, true);
+            exception when insufficient_privilege then
+              raise exception 'Levee''s roles revoke PUBLIC''s {what} as its owner, %, and % is neither it nor can set role to it.', owner, current_user
+                using hint = pg_catalog.format('Fix: grant %I to %I with inherit false, set true (the role that made %I may), or run LeveeSchema.Roles as %I.', owner, current_user, owner, owner);
+            end;
+          end if;
+          {revoke};
+          perform pg_catalog.set_config('role', was, true);
+        end $levee$;
+
+        """;
 
     /// <summary>
     /// The runtime role's grant on a table Levee has just put a policy on, once <see cref="Grants(string, string)"/> has named the role: a

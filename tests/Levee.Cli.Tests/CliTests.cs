@@ -1153,6 +1153,8 @@ public sealed class CliTests : IDisposable
         Assert.Contains("create role app login;", roles, StringComparison.Ordinal);
         Assert.Contains("if r.rolbypassrls then alter role jobs nobypassrls; end if;", roles, StringComparison.Ordinal);
         Assert.Contains("revoke create, usage on schema public from public;", roles, StringComparison.Ordinal);
+        // As the owner of public, which the role running it may not be (a managed database's master).
+        Assert.Contains("perform pg_catalog.set_config('role', owner, true);", roles, StringComparison.Ordinal);
         Assert.DoesNotContain("password", roles, StringComparison.Ordinal);
     }
 

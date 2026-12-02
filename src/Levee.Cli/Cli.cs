@@ -91,7 +91,7 @@ internal static class Cli
             Done((a, _, output) => Explain.Run(a, output))),
         new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).", DbRun),
         new(["dotnet levee db jobs-guard [--schema S]"], "What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.", DbRun),
-        new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked: before the grants, every deploy.", DbRun),
+        new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked, each as its object's owner: run before the grants, every deploy, by a role that makes roles, the owner or a managed database's master; a master that isn't the owner of public is granted it to set role to (grant <owner> to <master> with inherit false, set true), or is refused naming that grant.", DbRun),
         new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition] [--schema S]"], "A table's row-level security policy: one scope's rows, or with --partition every scope of one partition's (the key's part before its first ':').", DbRun),
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
