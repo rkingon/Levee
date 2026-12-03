@@ -205,7 +205,8 @@ public sealed class AssetTests : IAsyncDisposable
             var buffer = new byte[256];
             var read = await socket.ReceiveAsync(buffer, http.RequestAborted);
             await socket.SendAsync(Encoding.UTF8.GetBytes($"{target} {Encoding.UTF8.GetString(buffer, 0, read.Count)}"), WebSocketMessageType.Text, true, http.RequestAborted);
-            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, http.RequestAborted);
+            // Held open, as Vite holds its HMR socket, until the page goes.
+            await socket.ReceiveAsync(buffer, http.RequestAborted);
         });
         await vite.StartAsync(Ct);
         return new Uri(Address(vite)).Port;
