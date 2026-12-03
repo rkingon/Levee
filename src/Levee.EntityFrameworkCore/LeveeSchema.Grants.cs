@@ -89,6 +89,11 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';
               end if;
+              -- An installation from before alpha.6.3 has no parents until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_parent()') is not null then
+                execute 'grant execute on function {schema}.levee_parent(), {schema}.levee_scope_parent_pin(), '
+                  || '{schema}.levee_scope_parents_declared(), {schema}.levee_scope_parents_problems() to {role}';
+              end if;
               -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
@@ -107,7 +112,7 @@ public static partial class LeveeSchema
               -- audit) stay its own role's.
               for t in select distinct p.polrelid::regclass from pg_policy p
                        join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                       where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write')
+                       where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write')
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
                 execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
@@ -124,7 +129,7 @@ public static partial class LeveeSchema
               ), ours as (
                 select distinct p.polrelid as oid from pg_policy p
                 join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write')
+                where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write')
                   and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure)
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c

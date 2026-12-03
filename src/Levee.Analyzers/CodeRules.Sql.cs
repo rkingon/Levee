@@ -86,11 +86,11 @@ public sealed partial class CodeRules
         }
         var flat = Flat(text);
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
-            || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller")
+            || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
             || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
-            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" && !ReadOnly(operation));
+            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));

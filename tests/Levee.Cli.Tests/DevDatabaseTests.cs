@@ -16,18 +16,107 @@ public sealed class DevDatabaseTests : IDisposable
 
     private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk");
 
-    private Dev.Runnable Host(string? appsettings = null, string? development = null, string name = "Host")
+    private Dev.Runnable Host(string? appsettings = null, string? development = null, string name = "Host", bool listens = true, string? profile = null)
     {
         var dir = Path.Combine(_dir, "src", $"Acme.Desk.{name}");
         Directory.CreateDirectory(dir);
         var project = Path.Combine(dir, $"Acme.Desk.{name}.csproj");
-        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(project, $"<Project Sdk=\"Microsoft.NET.Sdk.{(listens ? "Web" : "Worker")}\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>");
         File.WriteAllText(Path.Combine(dir, "appsettings.json"), appsettings ?? """{ "Postgres": { "Host": "", "Database": "" } }""");
         if (development is not null)
         {
             File.WriteAllText(Path.Combine(dir, "appsettings.Development.json"), development);
         }
-        return new(name, project, Web: false);
+        if (profile is not null)
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "Properties"));
+            File.WriteAllText(Path.Combine(dir, "Properties", "launchSettings.json"),
+                $$"""{ "profiles": { "{{name}}": { "commandName": "Project", "environmentVariables": {{profile}} } } }""");
+        }
+        return new(name, project, Web: false, listens);
+    }
+
+    private static (string Names, string? Variable, string? Value, bool Development) Resolved(Dev.Runnable host, Func<string, string?> inherited) =>
+        Dev.EnvironmentOf(host, inherited) is var e ? (string.Join(",", e.Names), e.Variable, e.Value, e.Development) : default;
+
+    private static Func<string, string?> Inherited(string variable, string value) => v => v == variable ? value : null;
+
+    [Fact]
+    public void A_Host_that_doesnt_listen_reads_DOTNET_ENVIRONMENT_alone_which_dev_sets_where_its_unset_from_ASPNETCORE_ENVIRONMENT_else_Development()
+    {
+        var nothing = Host(name: "Worker", listens: false);
+        var shell = Inherited(Dev.AspNetCoreEnvironment, "Development");
+        var production = Host(name: "Jobs", listens: false, profile: """{ "DOTNET_ENVIRONMENT": "Production" }""");
+        string? None(string _) => null;
+
+        Assert.Equal(("Development", Dev.DotnetEnvironment, "Development", true), Resolved(nothing, None));
+        Assert.Equal("Development", Dev.Variables(nothing, None)[Dev.DotnetEnvironment]);
+        Assert.False(Dev.Variables(nothing, None).ContainsKey(Dev.AspNetCoreEnvironment));
+        Assert.Equal([nothing], DevDatabase.Unset([nothing], jobs: false, None).Keys);
+
+        Assert.Equal(("Development", Dev.DotnetEnvironment, "Development", true), Resolved(nothing, shell));
+        Assert.Equal([nothing], DevDatabase.Unset([nothing], jobs: false, shell).Keys);
+        Assert.Equal(("Staging", Dev.DotnetEnvironment, "Staging", false), Resolved(nothing, Inherited(Dev.AspNetCoreEnvironment, "Staging")));
+
+        Assert.Equal(("Production", null, null, false), Resolved(production, None));
+        Assert.DoesNotContain(Dev.DotnetEnvironment, Dev.Variables(production, None).Keys);
+        Assert.Empty(DevDatabase.Unset([production], jobs: false, None));
+    }
+
+    [Fact]
+    public void A_Host_that_listens_is_given_Development_where_nothing_says_otherwise_and_values_that_disagree_provision_nothing()
+    {
+        var bare = Host(name: "Server");
+        var split = Host(name: "Admin", profile: """{ "ASPNETCORE_ENVIRONMENT": "Development" }""");
+        string? None(string _) => null;
+        var production = Inherited(Dev.DotnetEnvironment, "Production");
+
+        Assert.Equal(("Development", Dev.AspNetCoreEnvironment, "Development", true), Resolved(bare, None));
+        Assert.Equal(("Development", null, null, true), Resolved(split, None));
+        Assert.Equal(("Production,Development", null, null, false), Resolved(split, production));
+        Assert.DoesNotContain(Dev.AspNetCoreEnvironment, Dev.Variables(split, production).Keys);
+        Assert.Empty(DevDatabase.Unset([split], jobs: true, production));
+    }
+
+    [Fact]
+    public void Hosts_some_given_dev_s_database_and_others_naming_their_own_are_refused_with_the_fix()
+    {
+        var server = Host(name: "Server", development: """{ "Postgres": { "Host": "db.internal" } }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+        var unset = DevDatabase.Unset([server, worker], jobs: true, None);
+
+        var split = DevDatabase.Split([server, worker], [.. unset.Keys], None);
+
+        Assert.Equal([worker], unset.Keys);
+        Assert.Equal("dotnet levee dev would give Worker the database it provisions, while Server (appsettings.Development.json) names a Postgres:Host of its own: "
+            + "the app's Hosts on different databases. Fix: give Worker the same Postgres settings in its project directory (its appsettings.json, "
+            + "appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.", split);
+        Assert.Null(DevDatabase.Split([server, worker], [], None));
+        Assert.Null(DevDatabase.Split([worker, Host(name: "Other", listens: false)], [worker], None));
+    }
+
+    [Fact]
+    public void A_Host_naming_its_own_Postgres_Host_is_read_in_the_environment_it_runs_in()
+    {
+        var staging = Host(name: "Server", profile: """{ "ASPNETCORE_ENVIRONMENT": "Staging" }""");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(staging.Project)!, "appsettings.Staging.json"), """{ "Postgres": { "Host": "db.staging" } }""");
+        var production = Host(name: "Admin", development: """{ "Postgres": { "Host": "db.internal" } }""", profile: """{ "ASPNETCORE_ENVIRONMENT": "Production" }""");
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+
+        Assert.Contains("Server (appsettings.Staging.json)", DevDatabase.Split([staging, worker], [worker], None), StringComparison.Ordinal);
+        Assert.Null(DevDatabase.Split([production, worker], [worker], None));
+    }
+
+    [Fact]
+    public async Task A_Tool_granting_to_a_role_dev_didnt_make_is_told_which_roles_dev_makes()
+    {
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), new Owner(OwnerState.Empty), Connection, "/app",
+            (_, _) => Task.FromResult((1, "Npgsql.PostgresException (0x80004005): 42704: role \"chassis_app\" does not exist")), Ct));
+
+        Assert.Contains("role \"chassis_app\" does not exist\nchassis_app isn't a role dev makes: it makes app and jobs alone, the logins it gives each Host.\nFix: ",
+            refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -330,7 +419,7 @@ public sealed class DevDatabaseTests : IDisposable
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
         var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["app", "jobs"], Names, 5433) };
 
-        var commands = Dev.Commands(ports, "/app", new Dictionary<string, string>(), each);
+        var commands = Dev.Commands([host, site], ports, "/app", _ => null, each);
 
         var given = commands[0].Start.Environment;
         Assert.Equal(("127.0.0.1", "5433", "acme_desk", "Disable"), (given["Postgres__Host"], given["Postgres__Port"], given["Postgres__Database"], given["Postgres__SslMode"]));

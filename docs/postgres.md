@@ -104,6 +104,8 @@ dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audi
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
+dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
+dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
 ```
@@ -124,6 +126,18 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   the same rows, and `globex:live` reaches none. Its policy is Levee's, so the grants and the Host's start hold it as
   they hold any other; a table isolated by the exact scope beside it keeps each subscope apart. The partition is what's
   before the key's first `:`, the whole key when it has none.
+- **A parent above the partition.** Where partitions belong to something above them (projects to an organization), one
+  table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
+  "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
+  statement, so moving a project is an update of its row. A parent's own tables (its members, its vendor connections)
+  are under `EnableScopeParentIsolation(table, "OrganizationId", "uuid")`: every partition of that parent reads them, in
+  each of its subscopes, no other partition does, and only a platform operation writes them, as a shared table is
+  written. A query with no filter of its own reads the right organization's rows: the policy is the filter. Each
+  transaction's parent is pinned as its unit of work opens, so its admission and its handler read one parent's rows even
+  if a move commits between them; a kept read is kept under the parent it read as. The table that names the parents is
+  under one of these policies itself (no partition chooses its own parent), and a schema has one such table; a parent's
+  table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
+  [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
   and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
@@ -235,6 +249,12 @@ database up one way:
   appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
   nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
   developer to set. Docker missing or not running fails the run with the fix.
+- **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
+  so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
+  `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
+  project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
+  ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
+  that doesn't exist is told that dev makes `app` and `jobs` alone.
 - **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
   table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
   listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
@@ -387,8 +407,11 @@ The grants are an allow-list:
   ([Vendor calls](providers.md#a-send-the-vendor-bills-for)). Its policies are its own, not an app table's, so `Grants`
   grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
 - **Kept reads' generations:** nothing of `levee_read_generation` itself, only `levee_read_generations()`, which answers
-  its own transaction's partition's and the shared one; the audit's trigger counts each write as it commits
-  ([Caching](caching.md#when-its-dropped)).
+  its own transaction's partition's and the shared one, and the parent it reads as; the audit's trigger counts each
+  write as it commits ([Caching](caching.md#when-its-dropped)).
+- **Parents:** nothing of the mapping (`levee_scope_parent`) or of the table naming its source, only `levee_parent()`,
+  which the parent policies read, `levee_scope_parent_pin()`, which the unit of work pins the transaction's own parent
+  with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own.
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller
@@ -618,9 +641,9 @@ identity comes through an operation or a port.
 ## Your choice
 
 The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
-subscope of one partition shares (`EnableScopePartitionIsolation`) and which every scope reads (`ShareAcrossScopes`), the
-scope column's name and type. A policy over more than one column is written by hand over `levee_scope()` and
-`levee_platform()`. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
+subscope of one partition shares (`EnableScopePartitionIsolation`), which every partition of one parent reads
+(`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`) and which every scope reads
+(`ShareAcrossScopes`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
 (`VerifiedElsewhere`, with why), are the deployment's. Everything else (one transaction per operation, the role, the guard,
 the audit, verified TLS outside Development) is Levee's, on purpose: each is what holds isolation, and none has a second
 right shape.

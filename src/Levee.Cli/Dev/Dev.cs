@@ -10,17 +10,19 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee dev</c>: every Host and web of the app under <c>dotnet watch</c>, after one build of the solution and one
 /// install of the webs' packages, so no two hosts install the same workspace together; each watch starts once the one
-/// before it has built, so no two start by building the projects they share together. Each listens on the port <see cref="DevPorts"/>
-/// gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them listen, it says
-/// where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C stops them
-/// all, each with everything it started.
+/// before it has built, so no two start by building the projects they share together. Each that listens does on the port
+/// <see cref="DevPorts"/> gives it, and each web is given the Host's URL as its <see cref="PlatformSetting"/>; once all of them
+/// are up, it says where. Each web's host runs its own Vite on a port it picks. Every line is prefixed with its project; Ctrl+C
+/// stops them all, each with everything it started.
 /// </summary>
 internal static partial class Dev
 {
     public const string Command = "dev";
 
     /// <summary>A project dev runs: a Host, or a web (a Web project that's a process, not the shared library).</summary>
-    internal sealed record Runnable(string Name, string Project, bool Web);
+    /// <param name="Listens">It serves HTTP, so it's given a port and is up once it listens: a web, or a Host on
+    /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
@@ -29,7 +31,7 @@ internal static partial class Dev
         var all = Find(root);
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
-        DevPorts.Remember(root, ports);
+        DevPorts.Remember(root, ports, chosen);
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
@@ -37,6 +39,10 @@ internal static partial class Dev
         var installs = Installs(chosen, PackageManager.Runs);
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
             : DevDatabase.Unset(chosen, DevDatabase.Read(root).Jobs, Environment.GetEnvironmentVariable);
+        if (DevDatabase.Split(chosen, [.. unset.Keys], Environment.GetEnvironmentVariable) is { } split)
+        {
+            throw new CliException(split);
+        }
         var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First()));
         DevDatabase.Started? database = null;
         if (unset.Count > 0 || args.Flag("reset-database"))
@@ -97,59 +103,104 @@ internal static partial class Dev
             output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        return await RunAllAsync([.. Commands(ports, root, Variables(Environment.GetEnvironmentVariable), connections).Select(c => (c.Runnable.Name, c.Start))], output, stop.Token,
-            () => Say(output, Listening(ports)));
+        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
+            output, stop.Token, () => Say(output, Listening(chosen, ports)));
+    }
+
+    internal const string AspNetCoreEnvironment = "ASPNETCORE_ENVIRONMENT";
+
+    internal const string DotnetEnvironment = "DOTNET_ENVIRONMENT";
+
+    internal const string Development = "Development";
+
+    /// <summary>The environments a process may run in under dev, one for each value set for it, and the variable dev sets, where it sets one.</summary>
+    internal sealed record Environments(IReadOnlyList<string> Names, string? Variable = null, string? Value = null)
+    {
+        /// <summary>Only when every value set says so: values that disagree fail safe.</summary>
+        public bool Development => Names.All(n => string.Equals(n, Dev.Development, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
-    /// What dev sets for every process beside what it inherits. Each is a property of every build its watch runs too, so
-    /// none is named as one MSBuild or the SDK reads.
+    /// A process's environment, from what it inherits and what its launch profile says, neither taken over the other: which
+    /// wins isn't dev's to decide. One that listens reads either variable; where neither is set, dev sets
+    /// <c>ASPNETCORE_ENVIRONMENT=Development</c>. A Host that doesn't listen is a generic host, which reads
+    /// <c>DOTNET_ENVIRONMENT</c> alone; where that's unset, dev sets it, to the <c>ASPNETCORE_ENVIRONMENT</c> given, else
+    /// Development.
     /// </summary>
-    internal static Dictionary<string, string> Variables(Func<string, string?> inherited)
+    internal static Environments EnvironmentOf(Runnable runnable, Func<string, string?> inherited)
+    {
+        var profile = DevDatabase.LaunchVariables(runnable.Project);
+        string[] Given(string variable) =>
+            [.. new[] { inherited(variable), profile.GetValueOrDefault(variable) }.OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+        var dotnet = Given(DotnetEnvironment);
+        var aspNetCore = Given(AspNetCoreEnvironment);
+        if (runnable.Listens)
+        {
+            return dotnet.Length + aspNetCore.Length == 0 ? new([Development], AspNetCoreEnvironment, Development)
+                : new([.. dotnet.Concat(aspNetCore).Distinct(StringComparer.OrdinalIgnoreCase)]);
+        }
+        return dotnet.Length > 0 ? new(dotnet)
+            : aspNetCore.Length == 0 ? new([Development], DotnetEnvironment, Development)
+            : aspNetCore.Length == 1 ? new(aspNetCore, DotnetEnvironment, aspNetCore[0])
+            // Left unset where the values given disagree, a generic host runs as Production.
+            : new(["Production"]);
+    }
+
+    /// <summary>
+    /// What dev sets for a process beside what it inherits. Each is a property of every build its watch runs too, so none is
+    /// named as one MSBuild or the SDK reads.
+    /// </summary>
+    internal static Dictionary<string, string> Variables(Runnable runnable, Func<string, string?> inherited)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["DOTNET_WATCH_SUPPRESS_EMOJIS"] = "1",
-            // Its "Now listening on:" is how dev knows each is up, and when the next watch may start: an app's settings
-            // that quiet it would hold the rest. Not a property name, for its dots.
+            // Its "Now listening on:" (or, from a Host that doesn't listen, "Application started.") is how dev knows each is
+            // up, and when the next watch may start: an app's settings that quiet it would hold the rest. Not a property
+            // name, for its dots.
             [LifetimeVariable] = "Information",
         };
-        if (inherited("ASPNETCORE_ENVIRONMENT") is null && inherited("DOTNET_ENVIRONMENT") is null)
+        if (EnvironmentOf(runnable, inherited) is { Variable: { } variable, Value: { } value })
         {
-            // A launch profile says its own; a Host with none would otherwise run as Production.
-            variables["ASPNETCORE_ENVIRONMENT"] = "Development";
+            variables[variable] = value;
         }
         return variables;
     }
 
     /// <summary>
-    /// Each process's <c>dotnet watch</c>, listening on its port (<c>--urls</c>, over what its launch profile says), each web
-    /// given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host.
+    /// Each process's <c>dotnet watch</c>: one that listens on its port (<c>--urls</c>, over what its launch profile says), each
+    /// web given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host that listens.
     /// </summary>
-    /// <param name="each">What a process is given beside it, by its project: a Host's connection strings to the database dev provisioned.</param>
-    internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<DevPorts.Assigned> ports, string root,
-        IReadOnlyDictionary<string, string> environment, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null)
+    /// <param name="ports">Each listening process's port.</param>
+    /// <param name="each">What a process is given beside its <see cref="Variables"/>, by its project: a Host's connection strings to the database dev provisioned.</param>
+    internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports,
+        string root, Func<string, string?> inherited, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null)
     {
         var hosts = ports.Where(p => !p.Runnable.Web).ToList();
         return
         [
-            .. ports.Select(p =>
+            .. chosen.Select(r =>
             {
-                var set = new Dictionary<string, string>(environment, StringComparer.Ordinal);
-                if (p.Runnable.Web && hosts.Count == 1)
+                var set = Variables(r, inherited);
+                if (r.Web && hosts.Count == 1)
                 {
                     set[PlatformVariable] = hosts[0].Url;
                 }
-                foreach (var (name, value) in each?.GetValueOrDefault(p.Runnable.Project) ?? new Dictionary<string, string>())
+                foreach (var (name, value) in each?.GetValueOrDefault(r.Project) ?? new Dictionary<string, string>())
                 {
                     set[name] = value;
                 }
-                return (p.Runnable, Child.Dotnet(["watch", "--project", p.Runnable.Project, "--non-interactive", "--", "--urls", p.Url], root, set));
+                List<string> watch = ["watch", "--project", r.Project, "--non-interactive"];
+                if (ports.FirstOrDefault(p => p.Runnable == r) is { } port)
+                {
+                    watch.AddRange(["--", "--urls", port.Url]);
+                }
+                return (r, Child.Dotnet(watch, root, set));
             }),
         ];
     }
 
-    /// <summary>The level of the log that says an app listens, as the variable dev sets: over any the app's settings give it.</summary>
+    /// <summary>The level of the log that says an app is up, as the variable dev sets: over any the app's settings give it.</summary>
     internal const string LifetimeVariable = "Logging__LogLevel__Microsoft.Hosting.Lifetime";
 
     /// <summary>The setting a web reads its Host's URL from, as generate web writes it: in Levee's section, so no one else's.</summary>
@@ -161,15 +212,19 @@ internal static partial class Dev
     /// </summary>
     internal const string PlatformVariable = "Levee__Platform";
 
-    /// <summary>Where each process listens, once they all do: the list a developer opens them from.</summary>
-    internal static string Listening(IReadOnlyList<DevPorts.Assigned> ports)
+    /// <summary>Where each process listens, once they're all up: the list a developer opens them from.</summary>
+    internal static string Listening(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports)
     {
-        var width = ports.Max(p => p.Runnable.Name.Length);
-        return "Listening (Ctrl+C stops them all):" + string.Concat(ports.Select(p =>
-            $"\n  {p.Runnable.Name.PadRight(width)}  {p.Url}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"));
+        var width = chosen.Max(r => r.Name.Length);
+        return "Listening (Ctrl+C stops them all):" + string.Concat(chosen.Select(r => $"\n  {r.Name.PadRight(width)}  " + (ports.FirstOrDefault(p => p.Runnable == r) is { } p
+            ? $"{p.Url}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"
+            : "running (no HTTP)")));
     }
 
-    /// <summary>The app's Hosts and webs, by their <c>LeveeRole</c>; a Web project is a web when it's a process (Sdk.Web).</summary>
+    /// <summary>
+    /// The app's Hosts and webs, by their <c>LeveeRole</c>; a Web project is a web when it's a process (Sdk.Web). A Host listens
+    /// on Sdk.Web unless its <c>LeveeDevListens</c> says it doesn't: which host its code builds, dev doesn't guess.
+    /// </summary>
     internal static IReadOnlyList<Runnable> Find(string root)
     {
         var app = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).Select(Path.GetFileNameWithoutExtension).FirstOrDefault();
@@ -180,11 +235,16 @@ internal static partial class Dev
         }
         return
         [
-            .. Files.ProjectsOf(root, "Host").Select(p => new Runnable(Short(p), p, Web: false)),
-            .. Files.ProjectsOf(root, "Web").Where(p => File.ReadAllText(p).Contains("Sdk=\"Microsoft.NET.Sdk.Web\"", StringComparison.Ordinal))
-                .Select(p => new Runnable(Short(p), p, Web: true)),
+            .. Files.ProjectsOf(root, "Host").Select(p => (Project: p, Text: File.ReadAllText(p)))
+                .Select(p => new Runnable(Short(p.Project), p.Project, Web: false, Listens: WebSdk(p.Text) && !DoesntListen().IsMatch(p.Text))),
+            .. Files.ProjectsOf(root, "Web").Where(p => WebSdk(File.ReadAllText(p))).Select(p => new Runnable(Short(p), p, Web: true)),
         ];
     }
+
+    private static bool WebSdk(string project) => project.Contains("Sdk=\"Microsoft.NET.Sdk.Web\"", StringComparison.Ordinal);
+
+    [GeneratedRegex(@"<LeveeDevListens>\s*false\s*</LeveeDevListens>", RegexOptions.IgnoreCase)]
+    private static partial Regex DoesntListen();
 
     /// <summary>The ones named (by their name with or without the app's), or all of them.</summary>
     internal static IReadOnlyList<Runnable> Choose(IReadOnlyList<Runnable> all, IReadOnlyList<string> named)
@@ -283,31 +343,34 @@ internal static partial class Dev
 
     /// <summary>
     /// Runs each process until it ends or <paramref name="ct"/> stops them all, each line it writes prefixed with its name,
-    /// and calls <paramref name="listening"/> once every one has listened. Each starts once the one before it has built (its
-    /// watch started the app or said its build failed, the app listened, or it ended): a watch builds everything its project
-    /// references before it starts the app, and two started together build what they share at once, one failing on a file
-    /// the other holds. A failure before a process is up is reported at once with its last lines: the app under a watch
-    /// exiting before it listened, or its build failing, leaves the rest running, since the watch starts it again on the
-    /// save that fixes it; a watch itself ending before it listened stops them all, since nothing would start it again. One
-    /// that ends after it listened is said, and the rest go on. Stopped, every process is killed with everything it started.
+    /// and calls <paramref name="listening"/> once every one is up: one that listens once it has, one that doesn't once its
+    /// host has started. Each starts once the one before it has built (its watch started the app or said its build failed,
+    /// the app is up, or it ended): a watch builds everything its project references before it starts the app, and two
+    /// started together build what they share at once, one failing on a file the other holds. A failure before a process is
+    /// up is reported at once with its last lines: the app under a watch exiting before it was up, or its build failing,
+    /// leaves the rest running, since the watch starts it again on the save that fixes it; a watch itself ending before its
+    /// app was up stops them all, since nothing would start it again. One that ends after it was up is said, and the rest go
+    /// on. Stopped, every process is killed with everything it started.
     /// </summary>
-    internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start)> processes, TextWriter output, CancellationToken ct,
+    internal static async Task<int> RunAllAsync(IReadOnlyList<(string Name, ProcessStartInfo Start, bool Listens)> processes, TextWriter output, CancellationToken ct,
         Action? listening = null)
     {
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var width = processes.Max(p => p.Name.Length);
-        var listened = new HashSet<string>(StringComparer.Ordinal);
+        var ready = new HashSet<string>(StringComparer.Ordinal);
         var up = processes.Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
         int? ended = null;
         var codes = await Task.WhenAll(processes.Select(async (p, i) =>
         {
             var prefix = $"{p.Name.PadRight(width)} | ";
             var recent = new Queue<string>();
-            bool Listened()
+            // A generic host never logs a URL; its console lifetime says when it has started.
+            var upLine = p.Listens ? "Now listening on:" : "Application started.";
+            bool Ready()
             {
-                lock (listened)
+                lock (ready)
                 {
-                    return listened.Contains(p.Name);
+                    return ready.Contains(p.Name);
                 }
             }
             string[] Last()
@@ -332,12 +395,12 @@ internal static partial class Dev
                         }
                     }
                 }
-                if (line.Contains("Now listening on:", StringComparison.Ordinal))
+                if (line.Contains(upLine, StringComparison.Ordinal))
                 {
                     bool all;
-                    lock (listened)
+                    lock (ready)
                     {
-                        all = listened.Add(p.Name) && listened.Count == processes.Count;
+                        all = ready.Add(p.Name) && ready.Count == processes.Count;
                     }
                     if (all)
                     {
@@ -347,9 +410,9 @@ internal static partial class Dev
                 }
                 else if (!stopping.IsCancellationRequested && Watched(line) is { } failure)
                 {
-                    if (failure.Build || !Listened())
+                    if (failure.Build || !Ready())
                     {
-                        Say(output, Report(p.Name, failure, Last()));
+                        Say(output, Report(p.Name, failure, Last(), p.Listens));
                     }
                     up[i].TrySetResult();
                 }
@@ -369,16 +432,16 @@ internal static partial class Dev
                 {
                     return 0;
                 }
-                if (Listened())
+                if (Ready())
                 {
                     Say(output, $"{prefix}exited ({ran.Code})");
                     return ran.Code;
                 }
-                lock (listened)
+                lock (ready)
                 {
                     ended ??= ran.Code == 0 ? 1 : ran.Code;
                 }
-                Say(output, Ended(p.Name, ran.Code, Last()));
+                Say(output, Ended(p.Name, ran.Code, Last(), p.Listens));
                 await stopping.CancelAsync();
                 return ran.Code;
             }
@@ -432,14 +495,16 @@ internal static partial class Dev
         return line.Length > trimmed.Length && (trimmed.StartsWith("at ", StringComparison.Ordinal) || trimmed.StartsWith("--- End of", StringComparison.Ordinal));
     }
 
-    internal static string Report(string name, Failure failure, IReadOnlyList<string> last) =>
-        (failure.Build ? $"{name}'s build failed under dotnet watch." : $"{name} exited ({Code(failure.Code)}) before it listened.")
+    internal static string Report(string name, Failure failure, IReadOnlyList<string> last, bool listens) =>
+        (failure.Build ? $"{name}'s build failed under dotnet watch." : $"{name} exited ({Code(failure.Code)}) before it {Up(listens)}.")
         + " Its last lines:" + Lines(last)
         + $"\n  Fix: correct what they say and save: dotnet watch builds and starts {name} again, and the rest go on running.";
 
-    internal static string Ended(string name, int code, IReadOnlyList<string> last) =>
-        $"{name}'s dotnet watch ended ({Code(code)}) before {name} listened, so dev stops the rest. Its last lines:" + Lines(last)
+    internal static string Ended(string name, int code, IReadOnlyList<string> last, bool listens) =>
+        $"{name}'s dotnet watch ended ({Code(code)}) before {name} {Up(listens)}, so dev stops the rest. Its last lines:" + Lines(last)
         + "\n  Fix: correct what they say, then run dotnet levee dev again.";
+
+    private static string Up(bool listens) => listens ? "listened" : "started";
 
     // A runtime that can't start exits with an HRESULT, which is looked up in hex.
     private static string Code(int? code) => code switch

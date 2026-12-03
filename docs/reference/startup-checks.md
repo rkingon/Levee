@@ -389,6 +389,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
 ```
 
+### Parents unheld
+
+```text wrap
+The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
 ### Registered twice
 
 ```text wrap
@@ -440,7 +446,7 @@ Row-level security doesn't bind the role the app connects as: …, so every tena
 ### Unprotected
 
 ```text wrap
-Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: …. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with (security_invoker = true); read a materialized view's data through a table instead.
+Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: …. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or ShareAcrossScopes(table) for rows every scope reads and only platform operations write, EnableScopeParentIsolation(table, column) for a parent's rows its partitions read (an organization's, read by its projects); create a view with (security_invoker = true); read a materialized view's data through a table instead.
 ```
 
 ### Unreachable

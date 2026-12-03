@@ -72,16 +72,17 @@ public static partial class LeveeSchema
     /// What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2),
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
-    /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), and the generation each
-    /// partition's kept reads are under (0.0.1-alpha.6.1). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each
+    /// partition's kept reads are under (0.0.1-alpha.6.1), and the parent above each partition (0.0.1-alpha.6.3). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")
     {
         Identifier(schema, nameof(schema));
-        // Generations before the billed sends' writers, which count in them.
-        return Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
+        // Parents before what reads a transaction's parent (idempotency keys, generations); generations before the billed
+        // sends' writers, which count in them.
+        return Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
     }
 
     /// <summary>
@@ -122,15 +123,17 @@ public static partial class LeveeSchema
             drop trigger if exists {{AuditTable}}_read_generation on {{schema}}.{{AuditTable}};
             create trigger {{AuditTable}}_read_generation after insert on {{schema}}.{{AuditTable}}
               for each row execute function {{schema}}.levee_read_generation_bump();
-            -- The transaction's own partition's generation and the shared one, as '<partition>:<shared>'; null for a platform
-            -- operation's, which nothing keeps.
+            -- The transaction's own partition's generation and the shared one, as '<partition>:<shared>', and the parent it reads
+            -- its parent's rows as, after a '|': a partition moved to another parent reads other rows under the same counts.
+            -- Null for a platform operation's, which nothing keeps.
             create or replace function {{schema}}.levee_read_generations() returns text language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
                 select case when {{schema}}.levee_platform() then null else
                   coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g
                     where {{schema}}.levee_scope() <> '' and g.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1)), 0)::text
-                  || ':' || coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g where g.partition = ''), 0)::text end
+                  || ':' || coalesce((select sum(g.writes) from {{schema}}.{{ReadGenerationTable}} g where g.partition = ''), 0)::text
+                  || '|' || coalesce({{schema}}.levee_parent(), '') end
               $$;
             revoke all on table {{schema}}.{{ReadGenerationTable}} from public;
             revoke all on function {{schema}}.levee_read_generation_bump() from public;
@@ -258,7 +261,7 @@ public static partial class LeveeSchema
     /// <summary>
     /// Row-level security on <paramref name="table"/>: an operation sees and writes only rows whose <paramref name="column"/> is
     /// its scope; a platform operation, every row. Forced, so even the table's owner is held to it. <paramref name="schema"/>
-    /// is where Levee's functions are. A policy over more than one column is written by hand over <c>levee_scope()</c>.
+    /// is where Levee's functions are. A parent's rows, read by its partitions: <see cref="ParentIsolation"/>.
     /// </summary>
     public static string Isolation(string table, string column, string columnType = "text", string schema = "public") =>
         Isolated(table, column, columnType, schema, "select, insert, update, delete");

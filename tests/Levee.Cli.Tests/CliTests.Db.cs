@@ -66,6 +66,12 @@ public sealed partial class CliTests
         var partition = (await Run(_dir, "db", "isolate", "tenant_connections", "tenant_id", "--partition")).Output;
         Assert.Contains("\"tenant_id\" = nullif(split_part(public.levee_scope(), ':', 1), '')::text", partition, StringComparison.Ordinal);
         Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
+        // A parent's rows, read by its partitions, written by the platform alone; and where each partition's parent is.
+        var parent = (await Run(_dir, "db", "isolate", "org_members", "organization_id", "--type", "uuid", "--parent")).Output;
+        Assert.Contains("\"organization_id\" = nullif((select public.levee_parent()), '')::uuid", parent, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_parent_write on \"public\".\"org_members\" for all\n  using (public.levee_platform()) with check (public.levee_platform());", parent.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        var parents = (await Run(_dir, "db", "parents", "projects", "id", "organization_id")).Output;
+        Assert.Contains("after update on %s referencing old table as old_rows new table as new_rows", parents, StringComparison.Ordinal);
         // The app's roles, made or held to what the grants accept, never with a password of Levee's.
         var roles = (await Run(_dir, "db", "roles", "app", "--jobs-role", "jobs")).Output;
         Assert.Contains("create role app login;", roles, StringComparison.Ordinal);

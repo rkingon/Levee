@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace Levee.Cli;
 
 /// <summary>
-/// The port each process <c>dotnet levee dev</c> runs listens on, chosen in order: <c>--port Name=NNNN</c>; the port its
+/// The port each process <c>dotnet levee dev</c> runs listens on, where it listens, chosen in order: <c>--port Name=NNNN</c>; the port its
 /// launchSettings.json's <c>applicationUrl</c> names (0, as the scaffold writes it, names none); the one it had last time,
 /// remembered in the app's <c>.levee/dev-ports.json</c>, while it's free; else a free one, then remembered. A port chosen
 /// on purpose (the flag, its settings) that's taken refuses the run, never moves; a remembered one that's taken moves, and
@@ -54,6 +54,11 @@ internal static partial class DevPorts
             var runnable = all.FirstOrDefault(r => string.Equals(r.Name, parts[0], StringComparison.OrdinalIgnoreCase)
                     || string.Equals(Path.GetFileNameWithoutExtension(r.Project), parts[0], StringComparison.OrdinalIgnoreCase))
                 ?? throw new CliException($"--port {value} names {parts[0]}, which isn't one of the app's Hosts or webs ({string.Join(", ", all.Select(r => r.Name))}). Fix: name one of them.");
+            if (!runnable.Listens)
+            {
+                throw new CliException($"--port {value} names {runnable.Name}, a Host that doesn't listen (it isn't on Microsoft.NET.Sdk.Web, or its LeveeDevListens is false), "
+                    + $"so dev gives it no port. Fix: drop --port {value}.");
+            }
             flags[runnable.Project] = port;
         }
         return flags;
@@ -107,10 +112,17 @@ internal static partial class DevPorts
         }
     }
 
-    /// <summary>Keeps each assigned port by its project's name, beside what's remembered of projects not run this time.</summary>
-    internal static void Remember(string root, IReadOnlyList<Assigned> assigned)
+    /// <summary>
+    /// Keeps each assigned port by its project's name, beside what's remembered of projects not run this time. A Host of
+    /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise.
+    /// </summary>
+    internal static void Remember(string root, IReadOnlyList<Assigned> assigned, IReadOnlyList<Dev.Runnable>? chosen = null)
     {
         var ports = Remembered(root);
+        foreach (var quiet in chosen?.Where(r => !r.Listens) ?? [])
+        {
+            ports.Remove(Path.GetFileNameWithoutExtension(quiet.Project));
+        }
         foreach (var each in assigned)
         {
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
@@ -134,10 +146,14 @@ internal static partial class DevPorts
         System.IO.File.WriteAllText(File(root), JsonSerializer.Serialize(new SortedDictionary<string, int>(ports, StringComparer.Ordinal), Indented) + "\n");
     }
 
-    /// <summary>Each process's port, Hosts first, in the order above; refuses a port chosen on purpose that's taken.</summary>
+    /// <summary>
+    /// Each listening process's port, Hosts first, in the order above; refuses a port chosen on purpose that's taken. A Host
+    /// that doesn't listen has none, and none is remembered for it.
+    /// </summary>
     internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int> flags, Func<string, int?> settings,
         IReadOnlyDictionary<string, int> remembered, Func<int, bool> free, Func<int, string?> holder)
     {
+        chosen = [.. chosen.Where(r => r.Listens)];
         var taken = new HashSet<int>();
         var assigned = new Dictionary<Dev.Runnable, Assigned>();
         foreach (var runnable in chosen)

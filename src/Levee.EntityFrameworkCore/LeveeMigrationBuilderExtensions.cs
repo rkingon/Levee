@@ -2,6 +2,10 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Levee.EntityFrameworkCore;
 
+[Brief("Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)",
+    Shape = "The scope stays the partition's (project:mode). One table names each partition's parent: EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"), after that table's own EnableScopeParentIsolation. Each parent's table is EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"): every partition of that parent reads its rows, no other does, and only platform operations write them, so a query needs no filter of its own. Never ShareAcrossScopes for one organization's rows, nor a filter by its id in each handler.",
+    Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
+    Doc = "docs/postgres.md#Setup, as the owner")]
 public static class LeveeMigrationBuilderExtensions
 {
     /// <summary>
@@ -41,6 +45,31 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.ParentIsolation"/>: <paramref name="table"/> a parent's own rows (an organization's members),
+    /// read by every partition whose parent <paramref name="column"/> names, written by the platform alone.
+    /// </summary>
+    public static MigrationBuilder EnableScopeParentIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ParentIsolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.ScopeParents"/>: <paramref name="table"/> names each partition's parent, a row per partition
+    /// (a project, in <paramref name="partitionColumn"/>, under its organization, in <paramref name="parentColumn"/>). After
+    /// the table's own <see cref="EnableScopeParentIsolation"/>.
+    /// </summary>
+    public static MigrationBuilder EnableScopeParents(this MigrationBuilder migrationBuilder, string table, string partitionColumn, string parentColumn,
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ScopeParents(table, partitionColumn, parentColumn, schema));
         return migrationBuilder;
     }
 
