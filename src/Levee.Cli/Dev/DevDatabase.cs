@@ -455,7 +455,7 @@ internal static partial class DevDatabase
                 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                 where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_%'
                   and c.relname not like 'levee\_%' and c.relname not like 'oxbow\_%' and c.relname <> '__EFMigrationsHistory'
-                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read'))
+                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read'))
                 order by 1
                 """, connection);
             var unheld = new List<string>();

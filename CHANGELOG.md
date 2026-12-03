@@ -28,6 +28,23 @@ statement's parent as it then is.
 ### Levee.Analyzers
 - LEVEE004 refuses SQL that sets `levee.parent`, as it does the scope's other settings.
 
+### Levee.Cli
+- **`dotnet levee dev` runs a Host that doesn't listen.** A Host listens when it's on `Microsoft.NET.Sdk.Web`, unless
+  its project says `<LeveeDevListens>false</LeveeDevListens>`; one that doesn't (a Worker) gets no port, no `--urls` and
+  nothing in `.levee/dev-ports.json`, is up once its host logs `Application started.`, is reported as failing before it
+  started when it exits sooner, and is listed as `running (no HTTP)`. A web's `Levee:Platform` is the one Host that
+  listens. Dev waited for every process's "Now listening on:", which a Worker never logs, so the list never came.
+- `dotnet levee dev` sets each process's environment on its own: a Host that doesn't listen reads `DOTNET_ENVIRONMENT`
+  alone, and where that's unset dev sets it (to the `ASPNETCORE_ENVIRONMENT` given, else `Development`); one that
+  listens is given `ASPNETCORE_ENVIRONMENT=Development` where neither is set. A Host is provisioned a database only
+  when every environment value set for it says Development, so values that disagree provision nothing. A Worker ran as
+  Production.
+- `dotnet levee dev` refuses a run that would give some Hosts its database while others name a `Postgres:Host` of their
+  own (read for the environment each runs in), with the fix: the same settings in each project directory, where
+  `dotnet watch` reads them (a file linked only into `bin/` isn't), or `--no-database`. A migration failing on
+  `role "X" does not exist` is told that dev makes `app` and `jobs` alone.
+- `dotnet levee db parents` and `db isolate --parent`; dev names a table under a parent policy as held.
+
 ### Repository
 - `src/Levee.Cli` in folders by command: `Catalog/`, `Dev/`, `Generate/`, `New/`.
 - `Brief.cs` and `PackageManager.cs`, each compiled into more than one package, live in `src/Shared/` with the rest.
