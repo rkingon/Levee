@@ -10,7 +10,7 @@ Open: an organization's own writes (inviting a member, adding a vendor connectio
 the access policy keeps to one organization. [A parent's rows](a-parent-above-the-partition.md) are read by its
 partitions and written by the platform alone.
 
-**Why not yet:** a scope at the parent level reaches the durable identity of everything a scope keys:
+**Why:** not yet, since a scope at the parent level reaches the durable identity of everything a scope keys:
 - **What's kept under the scope's key:** the audit, idempotency keys, billed sends, queued jobs and processes all keep
   it as text. A reserved spelling for a parent's key would let a parent inherit the records and authority of a key
   already stored with that spelling, so each needs the level as data of its own.
