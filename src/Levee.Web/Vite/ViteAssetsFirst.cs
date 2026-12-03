@@ -74,15 +74,20 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
     }
 
     /// <summary>
-    /// The build but .vite/, the manifest, which is the host's to read: refused on the path the provider resolves, since
-    /// the request's own (/dist//.vite/...) can spell it so no prefix matches.
+    /// The build but .vite/, the manifest, which is the host's to read: judged by the file the provider resolves, not the
+    /// request's spelling of it, which a prefix misses (/dist//.vite/..., and .vite. on Windows, which drops the dot).
     /// </summary>
     private sealed class WithoutManifest(PhysicalFileProvider build) : IFileProvider
     {
-        public IFileInfo GetFileInfo(string subpath) =>
-            subpath.Split('/', '\\').Any(s => string.Equals(s, ".vite", StringComparison.OrdinalIgnoreCase))
+        private readonly string _manifests = Path.Combine(build.Root, ".vite") + Path.DirectorySeparatorChar;
+
+        public IFileInfo GetFileInfo(string subpath)
+        {
+            var file = build.GetFileInfo(subpath);
+            return file.PhysicalPath is { } path && Path.GetFullPath(path).StartsWith(_manifests, StringComparison.OrdinalIgnoreCase)
                 ? new NotFoundFileInfo(subpath)
-                : build.GetFileInfo(subpath);
+                : file;
+        }
 
         public IDirectoryContents GetDirectoryContents(string subpath) => NotFoundDirectoryContents.Singleton;
 
