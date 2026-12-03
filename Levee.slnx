@@ -36,6 +36,7 @@
     <Project Path="docs/Examples/Examples.Host/Examples.Host.csproj" />
     <Project Path="docs/Examples/Examples.Tool/Examples.Tool.csproj" />
     <Project Path="docs/Examples/Examples.Client/Examples.Client.csproj" />
+    <Project Path="docs/Examples/Examples.Projection/Examples.Projection.csproj" />
     <Project Path="docs/Examples/Examples.Web/Examples.Web.csproj" />
     <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
   </Folder>

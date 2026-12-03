@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>Projection</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
+    <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

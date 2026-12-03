@@ -86,6 +86,9 @@ public sealed record Error
             Fields = problem.Errors, RetryAfter = retryAfter, Trace = problem.Trace, _repeats = problem.Kind == ErrorKind.Internal && !problem.Transient,
         };
 
+    /// <summary>This failure under another code: its kind, message, fields, trace and wait kept.</summary>
+    internal Error Renamed(string code) => new(Kind, code, Message) { Fields = Fields, RetryAfter = RetryAfter, Trace = Trace, _repeats = _repeats };
+
     internal static Error Uninitialized { get; } =
         new(ErrorKind.Internal, LeveeErrors.Internal, "A Result was used without being given a value or an error.");
 

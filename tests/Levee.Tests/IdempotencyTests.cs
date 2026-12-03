@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Tests;
 
+// Its keyed answers are counted by KeptJson, which ApiTests counts too.
+[Collection(nameof(KeptJson))]
 public sealed class IdempotencyTests
 {
     private static readonly Member Ada = new("ada", "acme");

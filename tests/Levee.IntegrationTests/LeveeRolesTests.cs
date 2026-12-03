@@ -117,6 +117,8 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
     [Fact]
     public async Task A_schema_owner_can_bootstrap_beside_an_independently_owned_store()
     {
+        // As production has it: Levee's roles made first, PUBLIC holding nothing on public, so the schema's owner holds none there.
+        await postgres.ExecuteAsync(LeveeSchema.Roles($"r{Guid.CreateVersion7():N}"[..20]));
         await postgres.ExecuteAsync("create role review_owner login password 'review'; create role review_runtime; " +
             "create schema review_product authorization review_owner; create schema review_directory;");
         var login = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "review_owner", Password = "review" };

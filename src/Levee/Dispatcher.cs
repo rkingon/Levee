@@ -75,6 +75,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, idempotencyKey, enqueuedBy: default, ct, http);
 
     /// <summary>
+    /// A typed operation an app's own route bound, answered as the wire its result was written as: so a converter writes it
+    /// once and a null answer is JSON's <c>null</c>. Internal operations included, as an app's own route may send them.
+    /// </summary>
+    internal async Task<Result<JsonElement>> SendBoundAsync(IOperation operation, Principal principal, string? idempotencyKey, HttpArrival http,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, Entry.Http, http: http);
+        // Taken as a typed send is (a refusal of its input told and ended as one), answered as a JSON send is.
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, observed, ct, answerWire: true);
+        return result.IsSuccess ? (JsonElement)result.Value! : result.Error;
+    }
+
+    /// <summary>
     /// Observed from the moment its contract is found, so what's refused before it runs (its input, its scope) is a call too.
     /// <paramref name="entry"/> is the entry point that sent it; null for the public sends, whose entry is what sent them: a
     /// handler, a check, a process's run, or else the app's own code.
@@ -248,9 +267,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 + "outside the scope its process was started in.")
             : scoped;
 
-    // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed.
+    // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
+    // which answerWire answers as JSON too.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
-        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct)
+        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false)
     {
         var run = Runs.TryGetValue(principal, out var held) ? held : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
@@ -321,7 +341,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct)
                 : scoped.Error);
         }
         catch (AttemptSuperseded)

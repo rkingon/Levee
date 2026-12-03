@@ -6,7 +6,7 @@ The platform's own clients and agents reach it through surfaces generated from i
 `Levee.Mcp`), with no logic of their own, so a client is typed by the same contract the platform reads. That contract is
 published beside the Host as `catalog.json`, and a change that would strand a client, a queued job or an answer the
 platform kept fails `dotnet levee diff` until the change records it. A public API, with routes, versions and names outside
-customers rely on, is the app's own, a `Projection`.
+customers rely on, is the app's own, a `Projection`, its routes answered and documented from the same contract.
 
 ## You write
 
@@ -89,9 +89,81 @@ client. Anything that isn't the platform's own answer (a connection refused, a b
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
 
-A public API, with routes and versions outside customers rely on, is designed in a `Projection` project: it maps its own
-routes onto operations through the `Dispatcher` and answers failures through `LeveeProblems`, as `MapLeveeOperations`
-does ([roles](reference/roles.md)).
+## A public API
+
+A public API, with routes and versions outside customers rely on, is designed in a `Projection` project
+([roles](reference/roles.md)). Its routes are the app's; what each answers, how it fails and what its document says are
+the operation's, so a partner's client reads the same contract `/ops` shows. `MapLeveeApi` groups them, the caller a
+delegate the Host supplies, as `MapLeveeOperations` takes one; each route's handler returns the operation it sends, built
+from its path, its query and its body, and the dispatcher answers it:
+
+<!-- snippet: public-api-routes -->
+```csharp
+// The app's public routes: each handler returns the operation it sends, and the dispatcher answers it.
+public static RouteGroupBuilder MapNotesApi(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)
+{
+    var api = endpoints.MapLeveeApi("/v1", caller, document: "public");
+    api.MapGet("/tenants/{tenant}/notes/count", (string tenant) => new CountNotes(tenant));
+    api.MapPost("/tenants/{tenant}/notes", (string tenant, LeveeBody<NewNote> note) => new CreateNote(note.Value.Id, tenant, note.Value.Text))
+        .Created((NoteView created, HttpRequest request) => $"{request.Path}/{created.Id}")
+        .Translates("notes.too_long", "note.too_long"); // the code clients built before its rename still branch on
+    return api;
+}
+```
+<!-- end-snippet -->
+
+A body the route reads is a `LeveeBody<T>`, read as `/ops` reads an input (an unknown member, a member sent twice or a
+number in quotes refused), whatever the Host's own JSON options; the record is the Projection's own:
+
+<!-- snippet: public-api-body -->
+```csharp
+// The body a route reads, the Projection's own: its id chosen by the client, so a retry under its key is the same request.
+public sealed record NewNote([property: Description("The note's id, chosen by the client.")] Guid Id,
+    [property: Description("What the note says.")] string Text);
+```
+<!-- end-snippet -->
+
+The Host maps it beside `/ops` and serves its document:
+
+<!-- snippet: public-api-document -->
+```csharp
+// The public API's document, its routes alone; how a caller signs in is the app's to add.
+builder.Services.AddLeveeOpenApi("public");
+```
+<!-- end-snippet -->
+
+<!-- snippet: public-api-map -->
+```csharp
+app.MapNotesApi(Authentication.Principal); // the public API, as the same caller
+app.MapOpenApi();                          // /openapi/public.json
+```
+<!-- end-snippet -->
+
+- **What a route answers** is what the operation answered, as the wire wrote it: 200, or 201 with `.Created(...)`, its
+  `Location` made from the result and the request. A GET is the caller's own (`Cache-Control: private`). A route that
+  reshapes the answer, or sends more than one operation, is hand-written: it sends through the `Dispatcher` and fails
+  through `LeveeProblems`, and its document is ASP.NET Core's own.
+- **How it fails** is a problem, as on `/ops`: the operation's own failure, its caller's refusal, and a request the route
+  can't read (a route value or query that isn't its type, a body that isn't its record) as `input.invalid`, whether or
+  not the Host throws on a bad request. `.Translates("notes.too_long", "note.too_long")` keeps a code an operation
+  stopped declaring for the clients built on it, its kind, fields and trace kept.
+- **A retry** sends the request's `Idempotency-Key` on, so a write sent again answers what it first answered. Its input is
+  built from the request alone: an id the client chooses (`NewNote.Id`), or one the handler makes with
+  `context.NewId()`, never `Guid.NewGuid()` in the route, which makes each retry another request
+  (`idempotency.mismatch`).
+- **A write is never a GET:** a route whose operation writes, mapped on a method a browser or a cache may send unasked,
+  is refused.
+
+`AddLeveeOpenApi(document)` is ASP.NET Core's OpenAPI document of that group alone, never `/ops`. Each route the
+dispatcher answers is shown as its operation: its body and answer by the same schemas `/ops` shows (a value object as its
+scalar, a `[Secret]` input write-only and a secret answer shown), each member described by the contract's vocabulary, never
+by XML comments; its failures as `application/problem+json`, the codes it's known to answer listed under `x-levee-codes`
+(its declared codes, the access policy's and admissions' refusals and Levee's own, a translated one in place of what it
+translates), as a string a client branches on, since a code a handler fails with undeclared still reaches it; an optional
+`Idempotency-Key` on a write, saying whether a retry answers what was kept; and its operation, access and effects
+under `x-levee-operation`, `x-levee-access` and `x-levee-effects`. The access word is the app's vocabulary for its
+policy, not an OAuth scope: how a caller signs in is the app's, added in `AddLeveeOpenApi`'s `configure`. Which code
+answers which status isn't promised yet: a code's kind is chosen as it's returned.
 
 ## The published catalog
 
@@ -350,6 +422,10 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   ([startup checks](reference/startup-checks.md#clients-catalog--mcp)); `Levee.Mcp` refuses two tools of one name. The
   same contract-language checks hold a process's step result at run time, before the step acts, since a process's
   types aren't in the catalog.
+- **A public API's routes,** as they're built (the first request, or the document): a route whose handler returns an
+  operation the catalog doesn't serve, a subscription, a write on GET or HEAD, or a body read by ASP.NET Core's own
+  binding rather than `LeveeBody<T>` is refused, and so is `.Created` or `.Translates` on a route the dispatcher doesn't
+  answer. A filter of the app's own on a route may still answer instead (a rate limit, a refusal); nothing is sent.
 
 `src/Shared/ContractLanguage.cs` holds the language's refusals (a choice's case, an enum, a retired name) once, compiled
 into the analyzer, the start check and the CLI, so a build can't publish a catalog its own parse refuses: they're
@@ -370,4 +446,4 @@ recording a breaking change is the app's decision, made in review. A public API'
 - [A shared refusal declared once](decisions/shared-refusal-declared-once.md): declared on each operation that returns
   it, the code shared as a constant.
 - [An error code an operation stops declaring, recorded as replaced by another](decisions/removed-error-code-replaced-by.md):
-  the change is recorded as breaking; a `Projection` that keeps the old code maps the new one back in its own code.
+  the change is recorded as breaking; a `Projection` that keeps the old code maps the new one back with `.Translates`.

@@ -41,23 +41,7 @@ public static class LeveeEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(principal);
         var group = endpoints.MapGroup(prefix);
-        // The host's own lookup failing (an identity store timing out) is answered as a problem, like every failure.
-        async Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http)
-        {
-            try
-            {
-                return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
-            }
-            catch (BlankSubjectException e)
-            {
-                return (null, Refused(http, e));
-            }
-            catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
-            {
-                RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
-                return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
-            }
-        }
+        Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
             var identified = await Identify(http);
@@ -70,15 +54,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(listed.Error, http, options);
             }
-            // What the policy lists is this caller's: a shared cache mustn't answer it to another. What the host already
-            // forbids (no-store) stands.
-            var cache = Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var set)
-                ? set
-                : new Microsoft.Net.Http.Headers.CacheControlHeaderValue();
-            cache.Public = false;
-            cache.SharedMaxAge = null;
-            cache.Private = true;
-            http.Response.Headers.CacheControl = cache.ToString();
+            // What the policy lists is this caller's: a shared cache mustn't answer it to another.
+            CallersOwn(http);
             return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
         });
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -104,9 +81,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            // Sent twice is a key, as an empty one is: the dispatcher refuses either rather than guessing which was meant.
-            var key = http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
-            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, key, Arrival(http), http.RequestAborted);
+            var result = await dispatcher.SendFromClientAsync(Entry.Http, name, input, caller, IdempotencyKey(http), Arrival(http), http.RequestAborted);
             return result.IsSuccess ? Results.Json(result.Value, LeveeJson.Options) : Fail(result.Error, http, options);
         });
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -159,11 +134,45 @@ public static class LeveeEndpointRouteBuilderExtensions
         return group;
     }
 
+    /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
+    internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)
+    {
+        try
+        {
+            return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
+        }
+        catch (BlankSubjectException e)
+        {
+            return (null, Refused(http, e));
+        }
+        catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
+        {
+            RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
+            return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
+        }
+    }
+
+    /// <summary>The request's <c>Idempotency-Key</c>: sent twice is a key, as an empty one is, which the dispatcher refuses rather than guessing which was meant.</summary>
+    internal static string? IdempotencyKey(HttpContext http) =>
+        http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
+
+    /// <summary>An answer that is this caller's: a shared cache mustn't give it to another. What the host already forbids (no-store) stands.</summary>
+    internal static void CallersOwn(HttpContext http)
+    {
+        var cache = Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var set)
+            ? set
+            : new Microsoft.Net.Http.Headers.CacheControlHeaderValue();
+        cache.Public = false;
+        cache.SharedMaxAge = null;
+        cache.Private = true;
+        http.Response.Headers.CacheControl = cache.ToString();
+    }
+
     /// <summary>
     /// The route the request matched, as its template (never the path, which carries what the caller sent), and its method;
     /// and the page and element a web says it came from, kept only when well-formed and never trusted: the client asserts it.
     /// </summary>
-    private static HttpArrival Arrival(HttpContext http) =>
+    internal static HttpArrival Arrival(HttpContext http) =>
         new((http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "", http.Request.Method)
         {
             Ui = http.Request.Headers[UiFacts.Header] is { Count: 1 } sent ? UiFacts.Read(sent[0]) : null,
@@ -306,7 +315,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 
     private static OperationView View(OperationDescriptor d, IReadOnlyList<string> refusals, JsonSerializerOptions json) => new(
         d.Name, d.Summary, d.Access, d.Effects, d.Idempotency, d.ReadOnly, d.Streams,
-        LeveeJson.Schema(d.InputType, json), LeveeJson.Schema(d.ResultType, json, d.ResultNullable), d.Errors, refusals,
+        LeveeJson.Schema(d.InputType, json), LeveeJson.AnswerSchema(d.ResultType, json, d.ResultNullable), d.Errors, refusals,
         d.Metadata.ToDictionary(m => m.GetType().Name.EndsWith("Attribute", StringComparison.Ordinal) ? m.GetType().Name[..^"Attribute".Length] : m.GetType().Name, m => Values(m, json)));
 
     private static JsonObject Values(Attribute metadata, JsonSerializerOptions json)
@@ -328,10 +337,6 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// An <see cref="Error"/> as HTTP, the same for every projection: <see cref="LeveeEndpointRouteBuilderExtensions.MapLeveeOperations(IEndpointRouteBuilder, Func{HttpContext, ValueTask{Principal?}}, string)"/>
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
-[Brief("A public API of the app's own design (routes, versions)",
-    Shape = "A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)).",
-    Index = "a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`",
-    Doc = "LEVEE021")]
 [Brief("A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)",
     Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): the delegate verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), and the access policy grants that principal that one thing. Never a route, in the Host or anywhere, sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for the handler to check: only sign-in sends a credential in its input, since establishing the caller is what it does.",
     Index = "a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input",
@@ -373,9 +378,10 @@ internal sealed class EffectsJson : System.Text.Json.Serialization.JsonConverter
     public override Effects Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         throw new NotSupportedException("The catalog's effects are only written.");
 
-    public override void Write(Utf8JsonWriter writer, Effects value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value == Effects.None
-            ? "none"
-            : string.Join(", ", Each.Where(e => value.HasFlag(e)).Select(e => JsonNamingPolicy.CamelCase.ConvertName(e.ToString()))));
+    public override void Write(Utf8JsonWriter writer, Effects value, JsonSerializerOptions options) => writer.WriteStringValue(Name(value));
+
+    public static string Name(Effects value) => value == Effects.None
+        ? "none"
+        : string.Join(", ", Each.Where(e => value.HasFlag(e)).Select(e => JsonNamingPolicy.CamelCase.ConvertName(e.ToString())));
 }
 

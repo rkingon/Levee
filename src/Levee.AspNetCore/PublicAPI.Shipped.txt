@@ -9,3 +9,14 @@ static Levee.AspNetCore.LeveeProblems.Status(Levee.ErrorKind kind) -> int
 Levee.AspNetCore.LeveeDevelopmentAuthentication
 const Levee.AspNetCore.LeveeDevelopmentAuthentication.Scheme = "LeveeDevelopment" -> string!
 static Levee.AspNetCore.LeveeDevelopmentAuthentication.AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions
+Levee.AspNetCore.LeveeBody<T>
+Levee.AspNetCore.LeveeBody<T>.Value.get -> T
+Levee.AspNetCore.LeveeOpenApiServiceCollectionExtensions
+const Levee.AspNetCore.LeveeOpenApiServiceCollectionExtensions.DefaultDocument = "v1" -> string!
+static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.Created<TResult>(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! route, System.Func<TResult, Microsoft.AspNetCore.Http.HttpRequest!, string!>! location) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!
+static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.MapLeveeApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller, string! document = "v1") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
+static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.MapLeveeApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller, string! document = "v1") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
+static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.Translates(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! route, string! code, string! to) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!
+static Levee.AspNetCore.LeveeBody<T>.BindAsync(Microsoft.AspNetCore.Http.HttpContext! context, System.Reflection.ParameterInfo! parameter) -> System.Threading.Tasks.ValueTask<Levee.AspNetCore.LeveeBody<T>?>
+static Levee.AspNetCore.LeveeOpenApiServiceCollectionExtensions.AddLeveeOpenApi(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! document = "v1", System.Action<Microsoft.AspNetCore.OpenApi.OpenApiOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
