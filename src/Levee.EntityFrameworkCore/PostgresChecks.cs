@@ -77,6 +77,11 @@ internal static class PostgresChecks
         + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with "
         + "(security_invoker = true); read a materialized view's data through a table instead.");
 
+    public static readonly StartupCheck ParentsUnheld = new(Area,
+        "The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: "
+        + "{0}. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then "
+        + "EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.");
+
     public static readonly StartupCheck OxbowUnregistered = new(Area,
         "Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue "
         + "no one holds: {0}. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app "

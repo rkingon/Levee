@@ -44,6 +44,31 @@ public static class LeveeMigrationBuilderExtensions
         return migrationBuilder;
     }
 
+    /// <summary>
+    /// <see cref="LeveeSchema.ParentIsolation"/>: <paramref name="table"/> a parent's own rows (an organization's members),
+    /// read by every partition whose parent <paramref name="column"/> names, written by the platform alone.
+    /// </summary>
+    public static MigrationBuilder EnableScopeParentIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ParentIsolation(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.ScopeParents"/>: <paramref name="table"/> names each partition's parent, a row per partition
+    /// (a project, in <paramref name="partitionColumn"/>, under its organization, in <paramref name="parentColumn"/>). After
+    /// the table's own <see cref="EnableScopeParentIsolation"/>.
+    /// </summary>
+    public static MigrationBuilder EnableScopeParents(this MigrationBuilder migrationBuilder, string table, string partitionColumn, string parentColumn,
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.ScopeParents(table, partitionColumn, parentColumn, schema));
+        return migrationBuilder;
+    }
+
     /// <summary>In the migration that creates a child table, after its isolation: see <see cref="LeveeSchema.ChildOf"/>.</summary>
     public static MigrationBuilder HoldChildToRoot(this MigrationBuilder migrationBuilder, string table, string key, string root, string rootKey, string column)
     {

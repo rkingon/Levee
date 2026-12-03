@@ -30,11 +30,19 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.Roles(made));
                 return;
             case "isolate":
-                var isolate = args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
+                var isolate = args.Flag("parent") ? LeveeSchema.ParentIsolation
+                    : args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
                 output.WriteLine(isolate(
                     Table(args.Positional(1, "the table"), schema),
                     Name(args.Positional(2, "the scope column"), "column"),
                     Identifier(args.Option("type") ?? "text", "type"),
+                    schema));
+                return;
+            case "parents":
+                output.WriteLine(LeveeSchema.ScopeParents(
+                    Table(args.Positional(1, "the table"), schema),
+                    Name(args.Positional(2, "the partition column"), "column"),
+                    Name(args.Positional(3, "the parent column"), "column"),
                     schema));
                 return;
             case "share":

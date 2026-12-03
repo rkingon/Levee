@@ -130,7 +130,7 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
-savepoint. So is SQL that sets `levee.scope` or `levee.platform`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
+savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
 tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`)
 and `levee_audit_write`: SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever

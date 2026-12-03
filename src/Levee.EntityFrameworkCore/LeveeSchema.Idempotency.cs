@@ -21,6 +21,9 @@ public static partial class LeveeSchema
               primary key (scope, subject, operation, key)
             );
             create index if not exists {IdempotencyTable}_expires_at on {schema}.{IdempotencyTable} (expires_at);
+            -- The parent the claim's transaction read its parent's rows as (0.0.1-alpha.7): an answer kept under one isn't
+            -- replayed to a retry that reads as another, since the partition has moved between them.
+            alter table {schema}.{IdempotencyTable} add column if not exists parent text;
             alter table {schema}.{IdempotencyTable} enable row level security;
             alter table {schema}.{IdempotencyTable} force row level security;
             drop policy if exists levee_idempotency_scope on {schema}.{IdempotencyTable};
@@ -30,7 +33,7 @@ public static partial class LeveeSchema
             -- Claims the key for this transaction, or says what an earlier request with it committed. An equal claim still in
             -- flight is waited for: if it commits, this one reads its row; if it rolls back, this one takes the key. A row that
             -- goes between the two (swept, or rolled back) is claimed again. Time is the clock's, not the transaction's start. A
-            -- result that may not be replayed (its contract declares a secret) isn't read, whatever was kept.
+            -- result that may not be replayed (its contract declares a secret, or it was kept under another parent) isn't read, whatever was kept.
             drop function if exists {schema}.levee_idempotency_claim(text, text, text, bytea);
             create or replace function {schema}.levee_idempotency_claim(p_subject text, p_operation text, p_key text, p_hash bytea, p_replayable boolean)
               returns jsonb language plpgsql security definer set search_path = {schema}, pg_temp
@@ -43,14 +46,15 @@ public static partial class LeveeSchema
                     where i.scope = v_scope and i.subject = p_subject and i.operation = p_operation and i.key = p_key
                       and i.expires_at <= clock_timestamp();
                   -- Until it commits it holds no lifetime: one counts from when its result is kept.
-                  insert into {schema}.{IdempotencyTable} (scope, subject, operation, key, input_hash, expires_at)
-                    values (v_scope, p_subject, p_operation, p_key, p_hash, 'infinity')
+                  insert into {schema}.{IdempotencyTable} (scope, subject, operation, key, input_hash, expires_at, parent)
+                    values (v_scope, p_subject, p_operation, p_key, p_hash, 'infinity', {schema}.levee_parent())
                     on conflict do nothing;
                   if found then
                     return jsonb_build_object('state', 'claimed');
                   end if;
                   -- One read of the row: its result only when it may be replayed.
-                  select i.input_hash, case when p_replayable then i.result end as result into r from {schema}.{IdempotencyTable} i
+                  select i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent() then i.result end as result
+                    into r from {schema}.{IdempotencyTable} i
                     where i.scope = v_scope and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
                   if found then
                     return case when r.input_hash <> p_hash then jsonb_build_object('state', 'mismatch')

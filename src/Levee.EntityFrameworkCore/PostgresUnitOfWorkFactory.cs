@@ -33,6 +33,12 @@ internal sealed record IsolationTarget(string? Address, string? Port, string Sta
 internal sealed class IsolationChecked
 {
     public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Passed { get; } = new();
+
+    /// <summary>
+    /// Whether each installation declares parents, asked once: one declared while the Host runs is looked up statement by
+    /// statement, unpinned, until the Host starts again.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Parents { get; } = new();
 }
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
@@ -151,9 +157,46 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unrecordable);
         }
+        if (await ParentsReadableAsync(ct))
+        {
+            var unheld = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select p as \"Value\" from {Schema}.levee_scope_parents_problems() p")).ToListAsync(ct);
+            if (unheld.Count > 0)
+            {
+                refusals.Add(PostgresChecks.ParentsUnheld.Format(string.Join("; ", unheld.Order(StringComparer.Ordinal))));
+            }
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
+        }
+    }
+
+    private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+
+    // An installation from before 0.0.1-alpha.7 has no parents, and its role nothing to ask about them.
+    private async Task<bool> ParentsReadableAsync(CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_scope_parents_declared()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
+
+    /// <summary>
+    /// Pins the transaction's parent where the installation declares parents, after its scope is set: its admission and its
+    /// handler then read one parent's rows even if a move commits between them.
+    /// </summary>
+    private async Task PinParentAsync(IsolationTarget target, CancellationToken ct)
+    {
+        var installation = (target, Schema);
+        if (!isolated.Parents.TryGetValue(installation, out var declared))
+        {
+            declared = await ParentsReadableAsync(ct)
+                && await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                    $"select {Schema}.levee_scope_parents_declared() as \"Value\"")).SingleAsync(ct);
+            isolated.Parents.TryAdd(installation, declared);
+        }
+        if (declared)
+        {
+            await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select set_config('levee.parent', {Schema}.levee_scope_parent_pin(), true) as \"Value\"")).SingleAsync(ct);
         }
     }
 
@@ -396,6 +439,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
             await IsolatedAsync(target, ct);
+            await PinParentAsync(target, ct);
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
             return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);

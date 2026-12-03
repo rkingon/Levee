@@ -92,7 +92,8 @@ internal static class Cli
         new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).", DbRun),
         new(["dotnet levee db jobs-guard [--schema S]"], "What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.", DbRun),
         new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked, each grant as the role that made it: run before the grants, every deploy, by a role that makes roles, the owner or a managed database's master; a master that isn't the owner of public is granted it to set role to (grant <owner> to <master> with inherit false, set true), and what PUBLIC still holds after is refused, naming who granted it.", DbRun),
-        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition] [--schema S]"], "A table's row-level security policy: one scope's rows, or with --partition every scope of one partition's (the key's part before its first ':').", DbRun),
+        new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition | --parent] [--schema S]"], "A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), or with --parent a parent's rows, read by every partition under it and written by the platform alone.", DbRun),
+        new(["dotnet levee db parents <table> <partition-column> <parent-column> [--schema S]"], "Names the table where each partition's parent is (a project's organization), after its own --parent or share policy: Levee keeps a mapping in step with it, and moving a partition is an update of its row.", DbRun),
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]"], "What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).", DbRun),
@@ -187,7 +188,7 @@ internal sealed class CliException(string message) : Exception(message);
 /// <summary>Positional arguments, <c>--name value</c> options and the known <c>--flags</c>.</summary>
 internal sealed class Args
 {
-    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "json", "no-build", "write", "billed",
+    private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "parent", "json", "no-build", "write", "billed",
         "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);

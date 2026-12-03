@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**Upgrading:** parents need the schema's owner to run `LeveeSchema.Upgrade` (`UpgradeLeveeSchema`) and the runtime role's
+grants again; an installation that declares none runs as before. Declared, finish rolling every Host and Worker onto
+this release before moving a partition to another parent: one from before pins nothing, so its transaction reads each
+statement's parent as it then is.
+
+### Levee.EntityFrameworkCore
+- **A parent above the partition** ([decision](docs/decisions/a-parent-above-the-partition.md)):
+  - `EnableScopeParents(table, partitionColumn, parentColumn)` names the table where each partition's parent is (a
+    project's organization). Levee keeps a mapping in step with it, statement by statement, so moving a partition is an
+    update of its row.
+  - `EnableScopeParentIsolation(table, column)` holds a parent's own tables: every partition of that parent reads them,
+    in each of its subscopes, no other partition does, and only a platform operation writes them.
+  - Each transaction's parent is pinned as its unit of work opens, a kept read is kept under the parent it read as, and a
+    kept answer isn't replayed to a retry under another parent (`idempotency.replayed`).
+  - Run on a shared table, the parent policy takes its place, and the shared table's kept reads go. A policy of the
+    app's own beside it is refused, since Postgres admits a row any one policy admits.
+  - The table naming the parents is held by a parent or shared policy (no partition chooses its own parent), its
+    partition column unique by itself, both columns not null, one per schema; a parent's table has its parent column's
+    type. A Host doesn't start while the table naming the parents lacks Levee's triggers or policies.
+  - `dotnet levee db parents` and `db isolate --parent` print each. A policy over the parent was written by hand over
+    `levee_scope()`; a table every scope read let every project read every organization's rows.
+  - A scope at the parent level, for an organization's own writes, is [open](docs/decisions/a-scope-at-the-parent-level.md).
+
+### Levee.Analyzers
+- LEVEE004 refuses SQL that sets `levee.parent`, as it does the scope's other settings.
+
 ### Repository
 - `src/Levee.Cli` in folders by command: `Catalog/`, `Dev/`, `Generate/`, `New/`.
 - `Brief.cs` and `PackageManager.cs`, each compiled into more than one package, live in `src/Shared/` with the rest.
