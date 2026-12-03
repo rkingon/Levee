@@ -1,0 +1,250 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// A web whose pages begin with route parameters, every one [Authorize]: what its pages link is served ahead of its routes,
+/// sign-in and middleware, so no page matches an asset, no challenge answers one and no middleware reads one as a page.
+/// On Kestrel, not a test server, whose websocket client brings its own websocket feature.
+/// </summary>
+public sealed class AssetTests : IAsyncDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _root = Directory.CreateTempSubdirectory("levee-web-assets-").FullName;
+    private readonly List<WebApplication> _apps = [];
+
+    /// <summary>Each request the app's own middleware saw: its path and route values.</summary>
+    private readonly ConcurrentQueue<string> _seen = new();
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var app in _apps)
+        {
+            await app.DisposeAsync();
+        }
+        Directory.Delete(_root, recursive: true);
+    }
+
+    [Fact]
+    public async Task In_development_vite_and_its_hmr_websocket_answer_before_the_pages_routes_and_sign_in()
+    {
+        var vite = await ViteAsync();
+        var (web, client) = await WebAsync("Development", o => o.VitePort = vite);
+        await ThePagesAreGuardedAsync(client);
+
+        foreach (var path in new[] { "/_vite/src/main.css", "/_vite/@vite/client" })
+        {
+            Assert.Equal($"vite {path}", await AssetAsync(client, path));
+        }
+        using var hmr = new ClientWebSocket();
+        hmr.Options.AddSubProtocol("vite-hmr");
+        await hmr.ConnectAsync(new Uri(new Uri(web.Replace("http", "ws", StringComparison.Ordinal)), "/_vite/?token=t"), Ct);
+        Assert.Equal("vite-hmr", hmr.SubProtocol);
+        await hmr.SendAsync("hi"u8.ToArray(), WebSocketMessageType.Text, true, Ct);
+        var buffer = new byte[256];
+        var read = await hmr.ReceiveAsync(buffer, Ct);
+        Assert.Equal("/_vite/?token=t hi", Encoding.UTF8.GetString(buffer, 0, read.Count));
+        Assert.Empty(_seen);
+    }
+
+    [Fact]
+    public async Task In_production_the_build_answers_before_the_pages_routes_and_sign_in_and_its_base_is_levees_whole()
+    {
+        Built();
+        var (_, client) = await WebAsync("Production");
+        await ThePagesAreGuardedAsync(client);
+
+        Assert.Equal("built", await AssetAsync(client, "/dist/assets/main-1.js"));
+        using (var asset = await client.GetAsync("/dist/assets/main-1.js", Ct))
+        {
+            Assert.Contains("immutable", asset.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        }
+        Assert.Equal("icon", await AssetAsync(client, "/dist/favicon.svg"));
+        using (var copied = await client.GetAsync("/dist/favicon.svg", Ct))
+        {
+            Assert.Null(copied.Headers.CacheControl);
+        }
+        Assert.Equal("v1", await AssetAsync(client, "/dist/version"));
+        foreach (var path in new[] { "/dist/assets/gone.js", "/dist/.vite/manifest.json", "/dist//.vite/manifest.json", "/dist/.VITE/manifest.json" })
+        {
+            using var missing = await client.GetAsync(path, Ct);
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            using var signedOut = await new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress }.GetAsync(path, Ct);
+            Assert.Equal(HttpStatusCode.NotFound, signedOut.StatusCode);
+        }
+        Assert.Empty(_seen);
+    }
+
+    [Fact]
+    public async Task A_host_that_never_maps_the_web_keeps_its_own_routes_under_levees_prefixes()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ContentRootPath = _root });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddLeveeWeb(o => o.RunVite = false);
+        var app = Started(builder.Build());
+        app.MapGet("/_vite/probe", () => "the app's");
+        await app.StartAsync(Ct);
+
+        using var client = new HttpClient { BaseAddress = new Uri(Address(app)) };
+        Assert.Equal("the app's", await client.GetStringAsync("/_vite/probe", Ct));
+    }
+
+    /// <summary>The control: signed out a page is challenged; signed in, the app's middleware reads its route values.</summary>
+    private async Task ThePagesAreGuardedAsync(HttpClient client)
+    {
+        using var signedOut = await new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress }.GetAsync("/x/y/z", Ct);
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        Assert.Empty(_seen);
+
+        (await client.GetAsync("/sign-in", Ct)).EnsureSuccessStatusCode();
+        using var page = await client.GetAsync("/x/y/z", Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal(["/sign-in", "/x/y/z a=x b=y c=z"], _seen);
+        _seen.Clear();
+    }
+
+    /// <summary>An asset, signed out and signed in (the client's cookie), each answered the same.</summary>
+    private async Task<string> AssetAsync(HttpClient client, string path)
+    {
+        using var signedOut = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress };
+        var answers = new List<string>();
+        foreach (var http in new[] { signedOut, client })
+        {
+            using var response = await http.GetAsync(path, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            answers.Add(await response.Content.ReadAsStringAsync(Ct));
+        }
+        Assert.Equal(answers[0], answers[1]);
+        return answers[0];
+    }
+
+    private async Task<(string Url, HttpClient Client)> WebAsync(string environment, Action<LeveeWebOptions>? options = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ContentRootPath = _root });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddLeveeWeb(o =>
+        {
+            o.RunVite = false;
+            options?.Invoke(o);
+        });
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
+        builder.Services.AddAuthorization();
+        var app = Started(builder.Build());
+        app.UseAuthentication();
+        app.UseAuthorization();
+        // The app's own middleware, resolving what the page's route names, as one resolving {org}/{project} would.
+        app.Use((http, next) =>
+        {
+            var values = http.GetRouteData().Values.OrderBy(v => v.Key).Select(v => $" {v.Key}={v.Value}");
+            _seen.Enqueue(http.Request.Path + string.Concat(values));
+            return next(http);
+        });
+        app.MapGet("/sign-in", async (HttpContext http) =>
+        {
+            await http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], CookieAuthenticationDefaults.AuthenticationScheme)));
+            return Results.NoContent();
+        });
+        app.MapLeveeWeb<AssetsApp>();
+        await app.StartAsync(Ct);
+        var url = Address(app);
+        return (url, new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) });
+    }
+
+    /// <summary>Vite's dev server as the proxy reaches it: answering only under its base, the HMR socket only by Vite's subprotocol.</summary>
+    private async Task<int> ViteAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        var vite = Started(builder.Build());
+        vite.UseWebSockets();
+        vite.Run(async http =>
+        {
+            var target = http.Request.Path + http.Request.QueryString;
+            if (!http.Request.Path.StartsWithSegments("/_vite"))
+            {
+                http.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            if (!http.WebSockets.IsWebSocketRequest)
+            {
+                await http.Response.WriteAsync($"vite {target}");
+                return;
+            }
+            if (!http.WebSockets.WebSocketRequestedProtocols.Contains("vite-hmr"))
+            {
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+            using var socket = await http.WebSockets.AcceptWebSocketAsync("vite-hmr");
+            var buffer = new byte[256];
+            var read = await socket.ReceiveAsync(buffer, http.RequestAborted);
+            await socket.SendAsync(Encoding.UTF8.GetBytes($"{target} {Encoding.UTF8.GetString(buffer, 0, read.Count)}"), WebSocketMessageType.Text, true, http.RequestAborted);
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, http.RequestAborted);
+        });
+        await vite.StartAsync(Ct);
+        return new Uri(Address(vite)).Port;
+    }
+
+    private WebApplication Started(WebApplication app)
+    {
+        _apps.Add(app);
+        return app;
+    }
+
+    private static string Address(WebApplication app) =>
+        app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+    private void Built()
+    {
+        var dist = Path.Combine(_root, "wwwroot", "dist");
+        Directory.CreateDirectory(Path.Combine(dist, ".vite"));
+        Directory.CreateDirectory(Path.Combine(dist, "assets"));
+        File.WriteAllText(Path.Combine(dist, ".vite", "manifest.json"), """
+            {
+              "src/main.ts": { "file": "assets/main-1.js", "isEntry": true },
+              "src/main.css": { "file": "assets/main-2.css", "isEntry": true }
+            }
+            """);
+        File.WriteAllText(Path.Combine(dist, "assets", "main-1.js"), "built");
+        File.WriteAllText(Path.Combine(dist, "assets", "main-2.css"), "");
+        // What Vite copies from ui/public/ to the build's root.
+        File.WriteAllText(Path.Combine(dist, "favicon.svg"), "icon");
+        File.WriteAllText(Path.Combine(dist, "version"), "v1");
+    }
+}
+
+/// <summary>The root every page renders in; what it renders isn't what these tests read.</summary>
+public sealed class AssetsApp : ComponentBase;
+
+/// <summary>Pages that begin with route parameters, each [Authorize], as a web scoped by its URL writes them.</summary>
+[Route("/{a}/{b}")]
+[Route("/{a}/{b}/{c}")]
+[Authorize]
+public sealed class ParameterPage : ComponentBase
+{
+    [Parameter] public string A { get; set; } = "";
+
+    [Parameter] public string B { get; set; } = "";
+
+    [Parameter] public string? C { get; set; }
+}

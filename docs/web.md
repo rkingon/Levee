@@ -30,7 +30,8 @@ pages mapped after the app's own sign-in:
 
 <!-- snippet: web-compose -->
 ```csharp
-// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish.
+// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
+// served ahead of the app's routes and sign-in.
 builder.Services.AddLeveeWeb();
 ```
 <!-- end-snippet -->
@@ -49,7 +50,7 @@ builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapNotes();
-// The pages, and what serves them: Vite in Development, its build everywhere else; antiforgery on every request but a GET.
+// The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
 ```
 <!-- end-snippet -->
@@ -368,6 +369,13 @@ its `package.json`, `pnpm-workspace.yaml` and `pnpm-lock.yaml` (`corepack enable
 `pnpm install --frozen-lockfile`). Outside Development, a web starts only with Vite's manifest, its entries and every
 file they link ([startup checks](reference/startup-checks.md#webs)). Where Vite runs, its port and how long the host
 waits for it are [`LeveeWebOptions`](reference/options.md#leveeweboptions).
+
+Both are Levee's paths, served ahead of the app's whole pipeline, its routing, sign-in and middleware included:
+`/_vite/` in Development, `/dist/` everywhere else, where only the build answers (`.vite/`, its manifest, never). A page
+whose route begins with parameters (`/{org}/{project}/{mode}`) never matches what it links, its `[Authorize]` never
+challenges it and the app's middleware never reads it as a page; a route of the app's own under either is never reached.
+Nor does the app's response compression see them: compress them at the proxy or CDN in front of the web ([the
+decision](decisions/a-webs-assets-ahead-of-its-routes.md)).
 
 The Vite project, `ui/` beside the project file:
 

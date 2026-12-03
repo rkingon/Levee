@@ -6,9 +6,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -51,45 +49,26 @@ public static class LeveeWebServiceCollectionExtensions
         services.AddHostedService<ManifestAtStart>();
         services.AddHostedService<ViteDevServer>();
         services.AddSingleton<ViteProxy>();
+        services.AddSingleton<ViteAssetsFirst>();
+        services.AddSingleton<IStartupFilter>(s => s.GetRequiredService<ViteAssetsFirst>());
         return services;
     }
 }
 
 public static class LeveeWebApplicationExtensions
 {
-    private const string Immutable = "public, max-age=31536000, immutable";
-
     /// <summary>
-    /// Maps the web's pages, <typeparamref name="TApp"/> its root component, and what serves them: Vite's build (hashed,
-    /// cached for good) or, in Development, Vite itself on the host's own origin, its HMR websocket included; antiforgery,
-    /// checked on every request that isn't a GET; and each component marked [Fragment], at its route. Call it after
-    /// <c>UseAuthentication</c> and <c>UseAuthorization</c>.
+    /// Maps the web's pages, <typeparamref name="TApp"/> its root component; antiforgery, checked on every request that
+    /// isn't a GET; and each component marked [Fragment], at its route. What the pages link is served ahead of the app's
+    /// whole pipeline, its routing and sign-in included: Vite's build under /dist/ (hashed, cached for good) or, in
+    /// Development, Vite itself under /_vite/, its HMR websocket included. Call it after <c>UseAuthentication</c> and
+    /// <c>UseAuthorization</c>.
     /// </summary>
     public static RazorComponentsEndpointConventionBuilder MapLeveeWeb<TApp>(this WebApplication app) where TApp : IComponent
     {
         ArgumentNullException.ThrowIfNull(app);
         var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
-        if (environment.IsDevelopment())
-        {
-            var proxy = app.Services.GetRequiredService<ViteProxy>();
-            app.UseWebSockets();
-            app.Map(ViteLayout.DevBase.TrimEnd('/'), vite => vite.Run(proxy.ForwardAsync));
-        }
-        else
-        {
-            var assets = Path.Combine(ViteLayout.BuildDirectory(environment), ViteLayout.Assets);
-            if (Directory.Exists(assets))
-            {
-                // Vite builds outside MSBuild, so static web assets don't know these; each name is its content's hash.
-                app.UseStaticFiles(new StaticFileOptions
-                {
-                    RequestPath = ViteLayout.BuildBase + ViteLayout.Assets,
-                    FileProvider = new PhysicalFileProvider(assets),
-                    ContentTypeProvider = new FileExtensionContentTypeProvider(),
-                    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = Immutable,
-                });
-            }
-        }
+        app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
         app.UseAntiforgery();
         app.Use(LeveeAntiforgery.Validate);
         // Each platform call a page or fragment makes says which web, page and element it came from (product events' ui).
