@@ -439,7 +439,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
             await IsolatedAsync(target, ct);
-            await PinParentAsync(target, ct);
+            // Platform and unscoped work reads no parent's rows as its own: nothing to pin.
+            if (scope.Key is not null)
+            {
+                await PinParentAsync(target, ct);
+            }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             Aggregates.Begin(db);
             return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
