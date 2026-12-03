@@ -38,7 +38,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)](#a-page-or-route-reached-by-a-link-that-carries-its-own-token-a-notes-share-link-a-receipt-opened-from-an-email) → a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input
 - [A part of a page htmx fetches, posts to or refreshes](#a-part-of-a-page-htmx-fetches-posts-to-or-refreshes) → `[Fragment("/{tenant}/notes/list")]` on a component; `<HxRegion Get="@NoteList.For(tenant)">`
 - [A part of a page that shows what the platform answers](#a-part-of-a-page-that-shows-what-the-platform-answers) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`
-- [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → a Projection project's routes onto the `Dispatcher`, failing through `LeveeProblems`
+- [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection: each route returns the operation it sends; `AddLeveeOpenApi` documents it
 - [A read that's costly to answer and asked again (a dashboard, a price list, a report)](#a-read-thats-costly-to-answer-and-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A record of each billed vendor call, to reconcile against the vendor's invoice](#a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping what it keeps through an operation
@@ -161,7 +161,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A public API of the app's own design (routes, versions)
 
-- `LeveeProblems`: A Projection project: routes mapped onto operations sent through the Dispatcher, failing through LeveeProblems, the caller a delegate the Host or Composition supplies (MapX(http => ...)). ([LEVEE021](../rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes))
+- `LeveeApiEndpointRouteBuilderExtensions`: A Projection project: MapLeveeApi(prefix, caller, document) groups the routes, each a minimal-API handler that returns the operation it sends, built from its path, query and LeveeBody&lt;T>, and answered by the dispatcher (.Created(...) for a 201, .Translates(...) for a code it keeps for old clients); the caller a delegate the Host or Composition supplies (MapX(http => ...)); AddLeveeOpenApi(document) documents it. A route that sends more than one operation is hand-written, sending through the Dispatcher and failing through LeveeProblems. ([Clients, catalog & MCP: A public API](../clients.md#a-public-api))
 
 ### A read that's costly to answer and asked again (a dashboard, a price list, a report)
 

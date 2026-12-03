@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
     <ProjectReference Include="../Examples.Composition/Examples.Composition.csproj" />
+    <ProjectReference Include="../Examples.Projection/Examples.Projection.csproj" />
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../../src/Levee.Mcp/Levee.Mcp.csproj" />

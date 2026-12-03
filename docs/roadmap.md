@@ -42,6 +42,14 @@ Fixes from the alpha.5 published trial.
   [a web is a driving adapter](decisions/a-web-is-a-driving-adapter.md) and
   [scripts are elements](decisions/web-scripts-are-elements.md).
 
+## 0.0.1-alpha.6.5
+
+- **A public API's routes and their OpenAPI document:** built,
+  [its decision](decisions/a-public-apis-routes-answered-and-documented-from-the-contract.md). Next: which code answers
+  which status (each code's kind declared beside it, the access policy's and admissions' refusals too, and the dispatcher
+  holding a failure to its declared kind), and the document published beside `catalog.json`, `levee diff` failing on a
+  change that breaks a partner.
+
 ## 0.0.1-alpha.7
 
 ### Web

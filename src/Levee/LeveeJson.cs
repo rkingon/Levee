@@ -308,8 +308,16 @@ public static class LeveeJson
     /// The schema of <paramref name="type"/> on the wire; <paramref name="nullable"/> says whether a reference type at its top
     /// may be null, which the type alone can't (a contract's <c>string?</c> result is a <c>string</c>).
     /// </summary>
-    internal static JsonNode Schema(Type type, JsonSerializerOptions? options, bool nullable) =>
-        Schema(type, options) is var node && nullable && !AllowsNull(node) && node is not JsonObject { Count: 0 }
+    internal static JsonNode Schema(Type type, JsonSerializerOptions? options, bool nullable) => OrNullable(Schema(type, options), nullable);
+
+    /// <summary>
+    /// The schema of an answer: as <see cref="Schema(Type, JsonSerializerOptions?, bool)"/>, but a <see cref="SecretAttribute"/>
+    /// member is shown, not write-only, since an answer is where a secret is handed over once (an issued token).
+    /// </summary>
+    internal static JsonNode AnswerSchema(Type type, JsonSerializerOptions? options, bool nullable) => OrNullable(Exported(type, options, answer: true), nullable);
+
+    private static JsonNode OrNullable(JsonNode schema, bool nullable) =>
+        schema is var node && nullable && !AllowsNull(node) && node is not JsonObject { Count: 0 }
             ? node is JsonObject { } typed && typed["type"] is JsonValue
                 ? OrNull(typed)
                 : new JsonObject { ["anyOf"] = new JsonArray(node, new JsonObject { ["type"] = "null" }) }
@@ -326,8 +334,9 @@ public static class LeveeJson
         return node;
     }
 
-    internal static JsonNode Schema(Type type, JsonSerializerOptions? options = null)
+    internal static JsonNode Schema(Type type, JsonSerializerOptions? options = null) => Exported(type, options, answer: false);
 
+    private static JsonNode Exported(Type type, JsonSerializerOptions? options, bool answer)
     {
         var exporter = new JsonSchemaExporterOptions
         {
@@ -384,7 +393,7 @@ public static class LeveeJson
                 {
                     described["description"] = description;
                 }
-                if (Marked(context.PropertyInfo?.AttributeProvider, context.PropertyInfo?.DeclaringType, typeof(SecretAttribute)) && node is JsonObject obj)
+                if (!answer && Marked(context.PropertyInfo?.AttributeProvider, context.PropertyInfo?.DeclaringType, typeof(SecretAttribute)) && node is JsonObject obj)
                 {
                     obj["writeOnly"] = true;
                 }

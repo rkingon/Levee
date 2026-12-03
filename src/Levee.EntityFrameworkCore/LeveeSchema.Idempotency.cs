@@ -123,8 +123,12 @@ public static partial class LeveeSchema
     internal static string DefaultJobTable(string schema) => $"""
         do $levee$
         begin
-          if to_regclass('public.oxbow_job') is not null and to_regclass('{schema}.levee_process_job_table') is not null then
-            insert into {schema}.levee_process_job_table (job_table) values ('public.oxbow_job'::regclass) on conflict do nothing;
+          -- Looked up only where its role may: once LeveeSchema.Roles has taken PUBLIC's usage of public away, a schema's
+          -- owner that holds none of its own is refused by a name looked up there, not told it isn't there.
+          if exists (select 1 from pg_catalog.pg_namespace where nspname = 'public') and pg_catalog.has_schema_privilege('public', 'usage') then
+            if to_regclass('public.oxbow_job') is not null and to_regclass('{schema}.levee_process_job_table') is not null then
+              insert into {schema}.levee_process_job_table (job_table) values ('public.oxbow_job'::regclass) on conflict do nothing;
+            end if;
           end if;
         end $levee$;
         """;

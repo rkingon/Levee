@@ -1,6 +1,7 @@
 using Examples.Adapters;
 using Examples.Composition;
 using Examples.Host;
+using Examples.Projection;
 using Levee;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
@@ -34,6 +35,11 @@ builder.Services.AddRestoreLog(); // a record that outlives its operation's roll
 builder.Services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
 builder.Services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs as that member
 
+// begin-snippet: public-api-document
+// The public API's document, its routes alone; how a caller signs in is the app's to add.
+builder.Services.AddLeveeOpenApi("public");
+// end-snippet
+
 // begin-snippet: host-sign-in
 // The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
 builder.Services.AddAuthentication().AddJwtBearer(options =>
@@ -57,5 +63,9 @@ builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the a
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
+// end-snippet
+// begin-snippet: public-api-map
+app.MapNotesApi(Authentication.Principal); // the public API, as the same caller
+app.MapOpenApi();                          // /openapi/public.json
 // end-snippet
 app.Run();
