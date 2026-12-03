@@ -12,7 +12,8 @@ using Microsoft.AspNetCore.DataProtection;
 var builder = WebApplication.CreateBuilder(args);
 
 // begin-snippet: web-compose
-// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish.
+// Pages rendered on the server, htmx's antiforgery and fragments, and the web's Vite: run by dotnet watch, built by dotnet publish,
+// served ahead of the app's routes and sign-in.
 builder.Services.AddLeveeWeb();
 // end-snippet
 
@@ -63,7 +64,7 @@ app.MapGet("/players/{id:guid}", async (Guid id, LeveeClient platform, Cancellat
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapNotes();
-// The pages, and what serves them: Vite in Development, its build everywhere else; antiforgery on every request but a GET.
+// The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
 // end-snippet
 

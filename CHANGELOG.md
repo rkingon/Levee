@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.1-alpha.6.4 (2026-12-03)
+
+A consumer's gap: a web whose pages begin with route parameters, under `[Authorize]`, lost its own scripts and styles.
+
+**Upgrading:** nothing to call. Middleware moved after `MapLeveeWeb` to keep it from reading an asset as a page can go
+back where it was. `/dist/` is Levee's in production: a route of the app's own under it now answers 404. A websocket
+endpoint of the app's own calls `app.UseWebSockets()` itself; it worked without in Development alone. Levee's assets no
+longer pass through the app's response compression: compress them at the proxy or CDN in front of the web.
+
+### Levee.Web
+- **A web's assets are served ahead of its routes** ([decision](docs/decisions/a-webs-assets-ahead-of-its-routes.md)):
+  `/_vite/` in Development, its HMR websocket included, and `/dist/` everywhere else answer before the app's routing,
+  sign-in and middleware, so a page at `/{org}/{project}/{mode}` no longer matches `/_vite/src/main.css` or
+  `/dist/assets/main-x.js`. Signed out, `[Authorize]` challenged every asset, so a signed-out page rendered without its
+  CSS or JS. Signed in, production answered a built asset with the page itself, and the app's middleware read each asset
+  as a page (`org=_vite`). Under `/dist/`, only the build answers, `ui/public/`'s copies included (cached for good only
+  under `assets/`); its `.vite/` manifest and anything else is a 404.
+
 ## 0.0.1-alpha.6.3 (2026-12-02)
 
 A consumer's two gaps. Organizations above projects: a parent's rows (its members, its vendor connections) read by its
