@@ -195,24 +195,69 @@ internal sealed class LeveeOperationTransformer : IOpenApiOperationTransformer
 
 /// <summary>
 /// What ASP.NET Core made of a route's handler signature (the operation record it returns) and Levee replaced: a component
-/// no route refers to any longer is dropped, so the document shows no shape a client never sends or reads.
+/// nothing outside the components reaches any longer, directly or through another, is dropped, so the document shows no
+/// shape a client never sends or reads.
 /// </summary>
 internal sealed class UnreferencedSchemas : IOpenApiDocumentTransformer
 {
+    private const string Prefix = "#/components/schemas/";
+
     public async Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
     {
-        while (document.Components?.Schemas is { Count: > 0 } schemas)
+        if (document.Components?.Schemas is not { Count: > 0 } schemas)
         {
-            var written = await document.SerializeAsJsonAsync(OpenApiSpecVersion.OpenApi3_1, cancellationToken);
-            var unreferenced = schemas.Keys.Where(id => !written.Contains($"\"#/components/schemas/{id}\"", StringComparison.Ordinal)).ToList();
-            if (unreferenced.Count == 0)
+            return;
+        }
+        var written = JsonNode.Parse(await document.SerializeAsJsonAsync(OpenApiSpecVersion.OpenApi3_1, cancellationToken))!;
+        var components = written["components"]!["schemas"]!.AsObject();
+        written["components"]!.AsObject().Remove("schemas");
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<JsonNode?>([written]);
+        while (pending.TryDequeue(out var node))
+        {
+            foreach (var id in Referenced(node))
             {
-                return;
+                if (reached.Add(id) && components[id] is { } schema)
+                {
+                    pending.Enqueue(schema);
+                }
             }
-            foreach (var id in unreferenced)
-            {
-                schemas.Remove(id);
-            }
+        }
+        foreach (var id in schemas.Keys.Where(id => !reached.Contains(id)).ToList())
+        {
+            schemas.Remove(id);
+        }
+    }
+
+    /// <summary>The components a node refers to, by a pointer to one or into one.</summary>
+    private static IEnumerable<string> Referenced(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (o["$ref"] is JsonValue pointer && pointer.GetValue<string>() is { } at && at.StartsWith(Prefix, StringComparison.Ordinal))
+                {
+                    var id = at[Prefix.Length..];
+                    yield return (id.IndexOf('/', StringComparison.Ordinal) is var end and >= 0 ? id[..end] : id)
+                        .Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+                }
+                foreach (var (_, value) in o)
+                {
+                    foreach (var id in Referenced(value))
+                    {
+                        yield return id;
+                    }
+                }
+                break;
+            case JsonArray a:
+                foreach (var item in a)
+                {
+                    foreach (var id in Referenced(item))
+                    {
+                        yield return id;
+                    }
+                }
+                break;
         }
     }
 }

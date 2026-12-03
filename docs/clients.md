@@ -423,8 +423,9 @@ with Levee's version). Nor a process's input: a queued process is found by its i
   same contract-language checks hold a process's step result at run time, before the step acts, since a process's
   types aren't in the catalog.
 - **A public API's routes,** as they're built (the first request, or the document): a route whose handler returns an
-  operation the catalog doesn't serve, a subscription, or a write on GET or HEAD is refused, and so is `.Created` or
-  `.Translates` on a route the dispatcher doesn't answer.
+  operation the catalog doesn't serve, a subscription, a write on GET or HEAD, or a body read by ASP.NET Core's own
+  binding rather than `LeveeBody<T>` is refused, and so is `.Created` or `.Translates` on a route the dispatcher doesn't
+  answer. A filter of the app's own on a route may still answer instead (a rate limit, a refusal); nothing is sent.
 
 `src/Shared/ContractLanguage.cs` holds the language's refusals (a choice's case, an enum, a retired name) once, compiled
 into the analyzer, the start check and the CLI, so a build can't publish a catalog its own parse refuses: they're

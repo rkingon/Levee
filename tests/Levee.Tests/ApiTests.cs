@@ -21,6 +21,14 @@ public sealed record Branch(string Name, IReadOnlyList<Branch> Branches);
 
 public sealed record Loose(string Name);
 
+/// <summary>A body that validates in its constructor, as a value object's converter does.</summary>
+public sealed record Titled
+{
+    public Titled(string name) => Name = name.Length > 0 ? name : throw new ArgumentException("A name is required.", nameof(name));
+
+    public string Name { get; }
+}
+
 /// <summary>An app's public API on the dispatcher: routes it designs, each answered by the operation its handler returns.</summary>
 [Collection(nameof(KeptJson))]
 public sealed class ApiTests : IAsyncDisposable
@@ -49,6 +57,11 @@ public sealed class ApiTests : IAsyncDisposable
             api.MapGet("/registrants", (string surname) => new FindRegistrant(surname, "any"));
             api.MapPost("/trees", (LeveeBody<Branch> body) => new Echo(body.Value.Name));
             api.MapGet("/health", () => "ok");
+            api.MapPost("/strict", (LeveeBody<Titled> body) => new Echo(body.Value.Name));
+            api.MapPost("/tenants/{tenant}/places", (string tenant, LeveeBody<CountBody> body) => new Place(tenant, body.Value.Name))
+                .Created((Placed placed, HttpRequest request) => $"{request.Path}/{placed.Ref}");
+            // A filter of the app's own that answers instead: a rate limit.
+            api.MapPost("/limited", () => new Refuse()).AddEndpointFilter((_, _) => ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status429TooManyRequests)));
         });
         _http = _app.GetTestClient();
         _http.DefaultRequestHeaders.Authorization = new("Bearer", "ada");
@@ -258,6 +271,53 @@ public sealed class ApiTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_body_its_own_constructor_refuses_is_input_invalid_with_why()
+    {
+        var (status, body, _) = await Send(HttpMethod.Post, "/v1/strict", """{"name":""}""");
+
+        Assert.Equal((HttpStatusCode.BadRequest, LeveeErrors.InvalidInput), (status, body!["code"]!.GetValue<string>()));
+        Assert.Contains("A name is required.", body["detail"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_filter_of_the_apps_own_answers_instead_and_nothing_is_sent()
+    {
+        var store = _app.Services.GetRequiredService<Store>();
+
+        var (status, _, _) = await Send(HttpMethod.Post, "/v1/limited");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, status);
+        Assert.Empty(store.Begun);
+    }
+
+    [Fact]
+    public async Task A_kept_answer_with_a_member_retired_since_replays_with_its_location()
+    {
+        var store = _app.Services.GetRequiredService<Store>();
+        var name = Name();
+        var first = await Send(HttpMethod.Post, "/v1/tenants/acme/places", $$"""{"name":"{{name}}"}""", "key-place");
+        var key = store.Keys.Single(k => k.Key.EndsWith("/key-place", StringComparison.Ordinal));
+        store.Keys[key.Key] = (key.Value.Hash, $$"""{"name":"{{name}}","ref":"r-{{name}}","copies":1,"rush":true}""");
+
+        var again = await Send(HttpMethod.Post, "/v1/tenants/acme/places", $$"""{"name":"{{name}}"}""", "key-place");
+
+        Assert.Equal((HttpStatusCode.Created, HttpStatusCode.Created), (first.Status, again.Status));
+        Assert.Equal(first.Response.Headers.Location, again.Response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task An_input_its_route_couldnt_write_is_told_and_ended_as_a_typed_send_is()
+    {
+        var outcomes = new Outcomes();
+        var dispatcher = DispatcherTests.Services(new Store(), outcomes).GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendBoundAsync(new EchoSerial(default), new Member("ada", "acme", Admin: true), null, new HttpArrival("/v1/serials", "POST"), Ct);
+
+        Assert.Equal(ErrorKind.Internal, result.Error!.Kind);
+        Assert.Single(outcomes.Seen);
+    }
+
+    [Fact]
     public async Task A_route_of_the_hosts_own_keeps_its_own_json()
     {
         using var response = await _http.PostAsync(new Uri("/loose", UriKind.Relative),
@@ -297,8 +357,8 @@ public sealed class ApiTests : IAsyncDisposable
     {
         var document = await Document();
 
-        Assert.Equal(["/v1/echo", "/v1/health", "/v1/maybe", "/v1/odd", "/v1/refusals", "/v1/refusals/plain", "/v1/registrants", "/v1/remembered", "/v1/tenants/{tenant}/counts",
-            "/v1/tenants/{tenant}/kept", "/v1/tenants/{tenant}/tokens", "/v1/trees"], document["paths"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["/v1/echo", "/v1/health", "/v1/limited", "/v1/maybe", "/v1/odd", "/v1/refusals", "/v1/refusals/plain", "/v1/registrants", "/v1/remembered",
+            "/v1/strict", "/v1/tenants/{tenant}/counts", "/v1/tenants/{tenant}/kept", "/v1/tenants/{tenant}/places", "/v1/tenants/{tenant}/tokens", "/v1/trees"], document["paths"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
         // An operation record is what a route sends, never what a client does: no shape of one is left in the document.
         Assert.Equal(["Levee.Tests.Branch", "levee.problem"], document["components"]!["schemas"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
     }
@@ -404,6 +464,7 @@ public sealed class ApiTests : IAsyncDisposable
         { "only a route the dispatcher answers", api => api.MapGet("/health", () => "ok").Created((string s, HttpRequest _) => s) },
         { "translates probe.refused twice", api => api.MapPost("/refusals", () => new Refuse()).Translates("probe.refused", "a").Translates("probe.refused", "b") },
         { "is answered Created from a String", api => api.MapPost("/counts", () => new Count("acme", "x")).Created((string s, HttpRequest _) => s) },
+        { "reads its body with ASP.NET Core's own binding", api => api.MapPost("/counts", (CountBody body) => new Count("acme", body.Name)) },
     };
 
     [Theory]

@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -58,7 +60,8 @@ public static class LeveeApiEndpointRouteBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(location);
-        route.WithMetadata(new LeveeCreated(typeof(TResult), (answer, request) => location(answer.Deserialize<TResult>(LeveeJson.Options)!, request)));
+        // Read as the dispatcher reads an answer it kept: one from before a member was retired still replays.
+        route.WithMetadata(new LeveeCreated(typeof(TResult), (answer, request) => location(answer.Deserialize<TResult>(LeveeJson.Answers)!, request)));
         ((IEndpointConventionBuilder)route).Finally(LeveeApiRoutes.HeldToARoute);
         return route;
     }
@@ -107,9 +110,10 @@ public sealed class LeveeBody<T>
         {
             value = await JsonSerializer.DeserializeAsync<T>(body, LeveeJson.Options, context.RequestAborted);
         }
-        catch (JsonException e)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
-            throw new LeveeBodyUnreadException(Error.InvalidInput(e));
+            // Refused as /ops refuses an input: a converter's or a constructor's refusal with its detail, anything else without.
+            throw new LeveeBodyUnreadException(ContractWire.Refused(typeof(T).Name, e, refused => LeveeApiRoutes.BodyRefused(context, refused)));
         }
         return value is null
             ? throw new LeveeBodyUnreadException(Error.Validation(LeveeErrors.InvalidInput, "This route's body is null: send its JSON object."))
@@ -192,6 +196,12 @@ internal static class LeveeApiRoutes
         {
             return;
         }
+        // Known once ASP.NET Core has read the handler's parameters, after the group's conventions ran.
+        if (endpoint.Metadata.OfType<IAcceptsMetadata>().Any())
+        {
+            throw new InvalidOperationException(
+                $"{Named(endpoint)} reads its body with ASP.NET Core's own binding, which takes what Levee's wire refuses. Fix: take the body as LeveeBody<{BodyName(endpoint.Metadata.OfType<MethodInfo>().First())}>.");
+        }
         var answer = Answer.Of(endpoint, endpoint.Metadata.OfType<LeveeApiRoute>().First(), Named(endpoint));
         endpoint.RequestDelegate = async http =>
         {
@@ -236,12 +246,17 @@ internal static class LeveeApiRoutes
         string named)
     {
         var http = invocation.HttpContext;
-        if (await next(invocation) is not IOperation operation)
+        var returned = await next(invocation);
+        if (returned is not IOperation operation)
         {
-            // A host that doesn't throw on a bad request still runs the filters, the handler answering nothing.
-            return http.Response.StatusCode == StatusCodes.Status400BadRequest
-                ? LeveeProblems.Result(answer.Translate(Unbound), http, LeveeJson.Options)
-                : throw new InvalidOperationException($"{named} returned no operation. Fix: return the {route.Descriptor.Name} it sends.");
+            return returned switch
+            {
+                // A host that doesn't throw on a bad request still runs the filters, the handler answering nothing.
+                EmptyHttpResult when http.Response.StatusCode == StatusCodes.Status400BadRequest => LeveeProblems.Result(answer.Translate(Unbound), http, LeveeJson.Options),
+                // A filter of the app's own answered instead (a refusal, a rate limit): what it answered stands.
+                not null => returned,
+                null => throw new InvalidOperationException($"{named} returned no operation. Fix: return the {route.Descriptor.Name} it sends."),
+            };
         }
         if (http.Items[Caller] is not Principal principal)
         {
@@ -265,6 +280,23 @@ internal static class LeveeApiRoutes
         }
         return Results.Json(result.Value, LeveeJson.Options);
     }
+
+    private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> BodyRefusedMessage =
+        Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Warning, new(3, "BodyRefused"),
+            "{Route}'s body was refused by what reads it, with no detail the caller is shown");
+
+    /// <summary>A body refused by something other than its own validation: logged, since the caller is told nothing of it.</summary>
+    internal static void BodyRefused(HttpContext http, Exception e)
+    {
+        if (http.RequestServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
+        {
+            BodyRefusedMessage(log, http.GetEndpoint()?.DisplayName ?? http.Request.Path, e);
+        }
+    }
+
+    private static string BodyName(MethodInfo method) =>
+        method.GetParameters().FirstOrDefault(p => !p.ParameterType.IsPrimitive && p.ParameterType != typeof(string)
+            && !typeof(HttpContext).IsAssignableFrom(p.ParameterType))?.ParameterType.Name ?? "<YourBody>";
 
     /// <summary>The type a handler's return carries: its own, or a task's.</summary>
     private static Type? Returned(Type type) =>

@@ -88,12 +88,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
         using var observed = Observe(Call.Send, descriptor, principal, Entry.Http, http: http);
-        var snapshot = Snapshot(descriptor, operation);
-        if (!snapshot.IsSuccess)
-        {
-            return snapshot.Error;
-        }
-        var result = await RunAsync(descriptor, snapshot.Value.Read, principal, snapshot.Value.Wire, pinned: null, idempotencyKey, observed, ct);
+        // Taken as a typed send is (a refusal of its input told and ended as one), answered as a JSON send is.
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, observed, ct, answerWire: true);
         return result.IsSuccess ? (JsonElement)result.Value! : result.Error;
     }
 
@@ -271,9 +267,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 + "outside the scope its process was started in.")
             : scoped;
 
-    // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed.
+    // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
+    // which answerWire answers as JSON too.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
-        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct)
+        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false)
     {
         var run = Runs.TryGetValue(principal, out var held) ? held : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
@@ -344,7 +341,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire, sent, key, step, run?.Enlist, observed, ct)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct)
                 : scoped.Error);
         }
         catch (AttemptSuperseded)

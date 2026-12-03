@@ -105,18 +105,24 @@ internal static class ContractWire
             : unread($"A problem said {problem.Kind} ({problem.Status}, {(problem.Transient ? "transient" : "not transient")}) but came as {status}.");
     }
 
-    private static Error Refused(OperationDescriptor descriptor, Exception e, Action<Exception>? refused) => e switch
+    private static Error Refused(OperationDescriptor descriptor, Exception e, Action<Exception>? refused) => Refused(descriptor.Name, e, refused);
+
+    /// <summary>
+    /// What reading <paramref name="what"/> threw, as the caller's refusal: what it can correct with its detail, anything else
+    /// without (told to <paramref name="refused"/>), since an exception's message may say what the caller mustn't see.
+    /// </summary>
+    public static Error Refused(string what, Exception e, Action<Exception>? refused) => e switch
     {
-        JsonException json => Error.InvalidInput(json, descriptor.Name),
+        JsonException json => Error.InvalidInput(json, what),
         // A record that validates in its constructor, or a value object's converter, refusing the value.
-        ArgumentException or FormatException or OverflowException => Error.InvalidInput(new JsonException(e.Message, "$", null, null, e), descriptor.Name),
-        _ => RefusedWithoutDetail(descriptor, e, refused),
+        ArgumentException or FormatException or OverflowException => Error.InvalidInput(new JsonException(e.Message, "$", null, null, e), what),
+        _ => RefusedWithoutDetail(what, e, refused),
     };
 
-    private static Error RefusedWithoutDetail(OperationDescriptor descriptor, Exception e, Action<Exception>? refused)
+    private static Error RefusedWithoutDetail(string what, Exception e, Action<Exception>? refused)
     {
         refused?.Invoke(e);
-        return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name}: its input was refused.");
+        return Error.Validation(LeveeErrors.InvalidInput, $"{what}: its input was refused.");
     }
 }
 

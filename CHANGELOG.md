@@ -19,7 +19,8 @@ write-only, as an answer is where a secret is handed over. `Levee.AspNetCore` no
   query or body the route can't read is `input.invalid`, whether or not the Host throws on a bad request, and nothing is
   sent.
 - **Refused as the routes are built:** a handler returning an operation the catalog doesn't serve or a subscription, a
-  write mapped on GET or HEAD, and `.Created` or `.Translates` on a route the dispatcher doesn't answer.
+  write mapped on GET or HEAD, a body read by ASP.NET Core's own binding rather than `LeveeBody<T>`, and `.Created` or
+  `.Translates` on a route the dispatcher doesn't answer. A filter of the app's own may answer instead of the route.
 - **`AddLeveeOpenApi(document, configure)`**: ASP.NET Core's OpenAPI document of the group alone, never `/ops`. Each
   route is shown as its operation: its body and answer by the wire's schemas, described by the contract's vocabulary; its
   failures as `application/problem+json` with the codes it's known to answer under `x-levee-codes` (a translated one in
