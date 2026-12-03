@@ -333,16 +333,23 @@ variable `Levee__Platform`), and once every process listens, `dev` lists where t
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
 `appsettings.Development.json`) or run `dotnet levee dev`.
 
+A Host that doesn't listen, a Worker (`Microsoft.NET.Sdk.Worker`, or a Host on `Microsoft.NET.Sdk.Web` that runs only
+background services and sets `<LeveeDevListens>false</LeveeDevListens>`), gets no port: it's up once its host logs
+`Application started.`, and the list says it's `running (no HTTP)`. A web is given the URL of the one Host that listens.
+A generic host reads `DOTNET_ENVIRONMENT` alone, so where that's unset `dev` sets it for the Host, to the
+`ASPNETCORE_ENVIRONMENT` given, else `Development`; a Host that listens is given `ASPNETCORE_ENVIRONMENT=Development`
+where neither is set ([the decision](decisions/dev-runs-a-host-that-doesnt-listen.md)).
+
 The setting is in Levee's own section because every environment variable a build runs with is an MSBuild property too:
 a web given a bare `Platform`, MSBuild's CPU platform, builds into `bin/http:/localhost:5100/` and doesn't start. No
 variable `dev` sets is named as a property MSBuild or the SDK reads.
 
-What fails before it listens is reported at once, apart from the lines around it: the project, its exit code (an
+What fails before it's up is reported at once, apart from the lines around it: the project, its exit code (an
 HRESULT in hex too) and its last 20 lines but an exception's frames, with a `Fix:`. A web or Host whose app exits
-under its watch before it listened, or whose build fails, leaves the rest running, since the watch builds and starts it
-again on the save that fixes it. A `dotnet watch` that itself ends before its process listened stops the rest, and
-`dev` exits with its code, since nothing would start it again. One that ends after it listened is said, and the rest
-go on.
+under its watch before it listened (or, not listening, started), or whose build fails, leaves the rest running, since
+the watch builds and starts it again on the save that fixes it. A `dotnet watch` that itself ends before its process
+was up stops the rest, and `dev` exits with its code, since nothing would start it again. One that ends after it was up
+is said, and the rest go on.
 
 `dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
 watches' builds of the same projects in `bin` and `obj`.

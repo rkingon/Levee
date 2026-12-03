@@ -20,7 +20,26 @@ public sealed class DevTests : IDisposable
 
         var found = Dev.Find(Path.Combine(_dir, "Acme.Billing"));
 
-        Assert.Equal(new[] { ("Host", false), ("Site", true) }, found.Select(r => (r.Name, r.Web)));
+        Assert.Equal(new[] { ("Host", false, true), ("Site", true, true) }, found.Select(r => (r.Name, r.Web, r.Listens)));
+    }
+
+    [Fact]
+    public void A_Host_listens_on_the_web_sdk_unless_it_says_it_doesnt_and_stays_a_Host()
+    {
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), "<Solution />");
+        void Project(string name, string sdk, string properties = "")
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, "src", name));
+            File.WriteAllText(Path.Combine(_dir, "src", name, $"{name}.csproj"),
+                $"<Project Sdk=\"{sdk}\"><PropertyGroup><LeveeRole>Host</LeveeRole>{properties}</PropertyGroup></Project>");
+        }
+        Project("Acme.Server", "Microsoft.NET.Sdk.Web");
+        Project("Acme.Worker", "Microsoft.NET.Sdk.Worker");
+        Project("Acme.Relay", "Microsoft.NET.Sdk.Web", "<LeveeDevListens>False</LeveeDevListens>");
+
+        var found = Dev.Find(_dir);
+
+        Assert.Equal(new[] { ("Relay", false, false), ("Server", false, true), ("Worker", false, false) }, found.Select(r => (r.Name, r.Web, r.Listens)));
     }
 
     [Fact]
@@ -77,7 +96,7 @@ public sealed class DevTests : IDisposable
 
         Assert.Equal((5200, DevPorts.Source.Remembered, (int?)null), (ports[0].Port, ports[0].Source, ports[0].Moved));
         Assert.Equal((5100, DevPorts.Source.Chosen, (int?)5201), (ports[1].Port, ports[1].Source, ports[1].Moved));
-        Assert.Contains("Site  http://localhost:5100  (moved: 5201, its port last time, was taken)", Dev.Listening(ports), StringComparison.Ordinal);
+        Assert.Contains("Site  http://localhost:5100  (moved: 5201, its port last time, was taken)", Dev.Listening([Host, Site], ports), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -116,7 +135,7 @@ public sealed class DevTests : IDisposable
     {
         var ports = Assign([Host, Site, Admin], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
 
-        var commands = Dev.Commands(ports, "/app", new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Development" });
+        var commands = Dev.Commands([Host, Site, Admin], ports, "/app", _ => null);
 
         Assert.Equal(["watch", "--project", Host.Project, "--non-interactive", "--", "--urls", "http://localhost:5200"], commands[0].Start.ArgumentList);
         Assert.False(commands[0].Start.Environment.ContainsKey(Dev.PlatformVariable));
@@ -131,8 +150,39 @@ public sealed class DevTests : IDisposable
     {
         var other = new Dev.Runnable("Jobs", "/app/src/Acme.Jobs/Acme.Jobs.csproj", Web: false);
 
-        Assert.False(Dev.Commands(Assign([Site]), "/app", new Dictionary<string, string>())[0].Start.Environment.ContainsKey(Dev.PlatformVariable));
-        Assert.False(Dev.Commands(Assign([Host, other, Site]), "/app", new Dictionary<string, string>())[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
+        Assert.False(Dev.Commands([Site], Assign([Site]), "/app", _ => null)[0].Start.Environment.ContainsKey(Dev.PlatformVariable));
+        Assert.False(Dev.Commands([Host, other, Site], Assign([Host, other, Site]), "/app", _ => null)[2].Start.Environment.ContainsKey(Dev.PlatformVariable));
+    }
+
+    private static readonly Dev.Runnable Worker = new("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false);
+
+    [Fact]
+    public void A_Host_that_doesnt_listen_gets_no_port_no_urls_and_nothing_remembered()
+    {
+        var ports = Assign([Host, Worker, Site]);
+        DevPorts.Remember(_dir, ports);
+
+        var commands = Dev.Commands([Host, Worker, Site], ports, "/app", _ => null);
+
+        Assert.Equal([Host, Site], ports.Select(p => p.Runnable));
+        Assert.Equal(["watch", "--project", Worker.Project, "--non-interactive"], commands[1].Start.ArgumentList);
+        Assert.DoesNotContain("Acme.Worker", DevPorts.Remembered(_dir).Keys);
+        var flagged = Assert.Throws<CliException>(() => DevPorts.Flags(["Worker=5300"], [Host, Worker]));
+        Assert.StartsWith("--port Worker=5300 names Worker, a Host that doesn't listen", flagged.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: drop --port Worker=5300.", flagged.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_beside_a_Host_and_a_Worker_is_given_the_Host_that_listens_and_the_list_says_the_Worker_runs()
+    {
+        var ports = Assign([Host, Worker, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
+
+        var commands = Dev.Commands([Host, Worker, Site], ports, "/app", _ => null);
+
+        Assert.Equal("http://localhost:5200", commands[2].Start.Environment[Dev.PlatformVariable]);
+        Assert.False(commands[1].Start.Environment.ContainsKey(Dev.PlatformVariable));
+        Assert.Equal("Listening (Ctrl+C stops them all):\n  Host    http://localhost:5200\n  Worker  running (no HTTP)\n  Site    http://localhost:5100",
+            Dev.Listening([Host, Worker, Site], ports));
     }
 
     [Fact]
@@ -240,7 +290,7 @@ public sealed class DevTests : IDisposable
         // Outliving the test, so only the kill ends it.
         ProcessStartInfo Started(string name) => new("sh", ["-c", $"sleep 300 & echo $! >> {pids}; echo {name} started; echo 'Now listening on: http://localhost:5200'; wait"]);
 
-        var running = Dev.RunAllAsync([("Host", Started("host")), ("Site", Started("site"))], output, stop.Token);
+        var running = Dev.RunAllAsync([("Host", Started("host"), true), ("Site", Started("site"), true)], output, stop.Token);
         while (Count(output, "started") < 2)
         {
             await Task.Delay(50, TestContext.Current.CancellationToken);
@@ -266,7 +316,7 @@ public sealed class DevTests : IDisposable
 
         var listed = 0;
 
-        var running = Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 0.5; exit 3")), ("Site", Shell("echo 'Now listening on: http://localhost:5100'; sleep 30"))],
+        var running = Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 0.5; exit 3"), true), ("Site", Shell("echo 'Now listening on: http://localhost:5100'; sleep 30"), true)],
             output, stop.Token, () => Interlocked.Increment(ref listed));
         while (Count(output, "Host | exited (3)") < 1 || Count(output, "Site | Now listening") < 1)
         {
@@ -295,8 +345,8 @@ public sealed class DevTests : IDisposable
         var site = $"levee-dev-site-{Guid.NewGuid():N}";
 
         var running = Dev.RunAllAsync([
-            ("Host", Shell($"echo building; while [ ! -e {done} ]; do sleep 0.05; done; echo '{built}'; sleep 300")),
-            ("Site", Shell($": {site}; echo 'Now listening on: http://localhost:5100'; sleep 300"))], output, stop.Token);
+            ("Host", Shell($"echo building; while [ ! -e {done} ]; do sleep 0.05; done; echo '{built}'; sleep 300"), true),
+            ("Site", Shell($": {site}; echo 'Now listening on: http://localhost:5100'; sleep 300"), true)], output, stop.Token);
         try
         {
             while (Count(output, "Host | building") < 1)
@@ -332,7 +382,7 @@ public sealed class DevTests : IDisposable
         using var output = new StringWriter();
         var lines = string.Concat(Enumerable.Range(1, Dev.Recent + 5).Select(i => $"echo line {i}; "));
 
-        var code = await Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 30")), ("Site", Shell($"{lines}exit 3"))],
+        var code = await Dev.RunAllAsync([("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 30"), true), ("Site", Shell($"{lines}exit 3"), true)],
             output, TestContext.Current.CancellationToken);
 
         Assert.Equal(3, code);
@@ -359,7 +409,7 @@ public sealed class DevTests : IDisposable
         var broken = Shell("echo 'Program.cs(4,22): error CS1525: Invalid expression term'; echo 'Build FAILED.'; "
             + "echo 'dotnet watch : Fix the error to continue or press Ctrl+C to exit.'; sleep 30");
 
-        var running = Dev.RunAllAsync([("Admin", broken), ("Site", crashed)], output, stop.Token);
+        var running = Dev.RunAllAsync([("Admin", broken, true), ("Site", crashed, true)], output, stop.Token);
         while (Count(output, "Fix: correct what they say and save") < 2)
         {
             await Task.Delay(50, TestContext.Current.CancellationToken);
@@ -373,6 +423,91 @@ public sealed class DevTests : IDisposable
             + "    dotnet watch : [Acme.Site (net10.0)] Exited with error code -2147450743\n"
             + "  Fix: correct what they say and save: dotnet watch builds and starts Site again, and the rest go on running.", said, StringComparison.Ordinal);
         Assert.Contains("Admin's build failed under dotnet watch. Its last lines:\n    Program.cs(4,22): error CS1525: Invalid expression term\n    Build FAILED.\n", said, StringComparison.Ordinal);
+    }
+
+    // As a generic host's console lifetime writes it: no URL, ever.
+    private const string Started = "info: Microsoft.Hosting.Lifetime[0]\n      Application started. Press Ctrl+C to shut down.";
+
+    [Fact(Timeout = 60_000)]
+    public async Task A_Worker_alone_is_up_once_its_host_has_started()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var listed = 0;
+
+        var running = Dev.RunAllAsync([("Worker", Shell($"printf '{Started}\\n'; sleep 30"), false)], output, stop.Token, () => Interlocked.Increment(ref listed));
+        while (Volatile.Read(ref listed) < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+        Assert.Equal(1, listed);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task A_Worker_that_exits_before_its_host_started_is_reported_as_failing_before_it_started()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var listed = 0;
+        // Its watch has started it, which isn't its host started: a crash in its startup comes after.
+        var crashed = Shell("echo 'dotnet watch : Waiting for changes'; echo 'Unhandled exception. System.InvalidOperationException: Postgres:Host is unset.'; "
+            + "echo 'dotnet watch : [Acme.Worker (net10.0)] Exited with error code 134'; sleep 30");
+
+        var running = Dev.RunAllAsync([("Worker", crashed, false)], output, stop.Token, () => Interlocked.Increment(ref listed));
+        while (Count(output, "Fix: correct what they say and save") < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+        Assert.Equal(0, listed);
+        Assert.Contains("Worker exited (exit 134) before it started. Its last lines:", Said(output), StringComparison.Ordinal);
+        Assert.Equal(1, await Dev.RunAllAsync([("Worker", Shell("echo building; exit 0"), false)], output, TestContext.Current.CancellationToken));
+        Assert.Contains("Worker's dotnet watch ended (exit 0) before Worker started, so dev stops the rest.", Said(output), StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task A_Host_a_Worker_and_a_web_are_listed_once_all_three_are_up_the_Worker_by_its_start()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "sh is Unix's.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var started = Path.Combine(_dir, "started");
+        var ports = Assign([Host, Worker, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
+        var listed = 0;
+
+        var running = Dev.RunAllAsync([
+            ("Host", Shell("echo 'Now listening on: http://localhost:5200'; sleep 30"), true),
+            ("Worker", Shell($"echo 'dotnet watch : Waiting for changes'; while [ ! -e {started} ]; do sleep 0.05; done; printf '{Started}\\n'; sleep 30"), false),
+            ("Site", Shell("echo 'Now listening on: http://localhost:5100'; sleep 30"), true)],
+            output, stop.Token, () =>
+            {
+                Interlocked.Increment(ref listed);
+                lock (output)
+                {
+                    output.WriteLine(Dev.Listening([Host, Worker, Site], ports));
+                }
+            });
+        while (Count(output, "Site   | Now listening") < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(0, Volatile.Read(ref listed));
+        await File.WriteAllTextAsync(started, "", TestContext.Current.CancellationToken);
+        while (Volatile.Read(ref listed) < 1)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        await stop.CancelAsync();
+
+        Assert.Equal(0, await running);
+        Assert.Contains("  Worker  running (no HTTP)", Said(output), StringComparison.Ordinal);
     }
 
     [Theory]

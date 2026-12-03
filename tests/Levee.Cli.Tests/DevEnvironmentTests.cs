@@ -29,7 +29,7 @@ public sealed class DevEnvironmentTests : IDisposable
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
-        var web = Dev.Commands(ports, "/app", Dev.Variables(_ => null))[1].Start;
+        var web = Dev.Commands([host, site], ports, "/app", _ => null)[1].Start;
         return web.Environment
             .Where(v => v.Value is not null && Environment.GetEnvironmentVariable(v.Key) != v.Value)
             .ToDictionary(v => v.Key, v => v.Value!, StringComparer.Ordinal);
@@ -83,10 +83,13 @@ public sealed class DevEnvironmentTests : IDisposable
     {
         var project = Web();
         var set = Set();
+        // A Host that doesn't listen is given its generic host's environment instead.
+        string[] names = [.. set.Keys.Union(Dev.Variables(new Dev.Runnable("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false), _ => null).Keys)];
 
         // Evaluated without them, a property of each name is empty: nothing MSBuild or a web's SDK reads is called that.
-        var unsetProperties = await Evaluated(project, set.Keys, new Dictionary<string, string>(), [.. set.Keys]);
-        Assert.All(set.Keys, name => Assert.Equal("", unsetProperties.GetProperty(name).GetString()));
+        var unsetProperties = await Evaluated(project, names, new Dictionary<string, string>(), names);
+        Assert.Contains(Dev.DotnetEnvironment, names);
+        Assert.All(names, name => Assert.Equal("", unsetProperties.GetProperty(name).GetString()));
 
         var built = await Processes.RunAsync(Child.Dotnet(["build", project, "-nologo", "-v:q", .. Child.NoBuildServers], environment: set), TimeSpan.FromMinutes(3), Ct);
 

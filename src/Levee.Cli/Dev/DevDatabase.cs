@@ -109,9 +109,34 @@ internal static partial class DevDatabase
     /// Development alone. A Host with its own is left out.
     /// </summary>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
-        chosen.Where(r => !r.Web && Development(r.Project, environment) && Configured(r.Project, "Postgres:Host", environment) is null)
+        chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
             .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin,
                 .. jobs && Configured(r.Project, $"Postgres:Logins:{JobsLogin}:Username", environment) is null ? [JobsLogin] : Array.Empty<string>()]);
+
+    /// <summary>
+    /// Why the run would put the app's Hosts on different databases, or null: some given the one dev provisions, others
+    /// naming a <c>Postgres:Host</c> of their own, as each one's environment reads it.
+    /// </summary>
+    internal static string? Split(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyCollection<Dev.Runnable> provisioned, Func<string, string?> environment)
+    {
+        if (provisioned.Count == 0)
+        {
+            return null;
+        }
+        var own = chosen.Where(r => !r.Web && !provisioned.Contains(r))
+            .Select(r => (Host: r, Where: Configured(r.Project, "Postgres:Host", environment, Dev.EnvironmentOf(r, environment).Names)))
+            .Where(o => o.Where is not null).ToList();
+        if (own.Count == 0)
+        {
+            return null;
+        }
+        var given = string.Join(" and ", provisioned.Select(h => h.Name));
+        var one = provisioned.Count == 1;
+        return $"dotnet levee dev would give {given} the database it provisions, while {string.Join(" and ", own.Select(o => $"{o.Host.Name} ({o.Where})"))} "
+            + $"name{(own.Count == 1 ? "s" : "")} a Postgres:Host of {(own.Count == 1 ? "its" : "their")} own: the app's Hosts on different databases. "
+            + $"Fix: give {given} the same Postgres settings in {(one ? "its" : "their")} project directory ({(one ? "its" : "their")} appsettings.json, "
+            + $"appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.";
+    }
 
     /// <summary>Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's): for the developer to set.</summary>
     internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment) =>
@@ -121,9 +146,13 @@ internal static partial class DevDatabase
                 .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
 
-    /// <summary>Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in Development reads it; null where it isn't.</summary>
-    internal static string? Configured(string project, string key, Func<string, string?> environment)
+    /// <summary>
+    /// Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in any of <paramref name="environments"/>
+    /// (Development, unless named) reads it from its project directory; null where it isn't.
+    /// </summary>
+    internal static string? Configured(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
     {
+        environments ??= [Dev.Development];
         var variable = key.Replace(":", "__", StringComparison.Ordinal);
         if (!string.IsNullOrWhiteSpace(environment(variable)))
         {
@@ -134,11 +163,12 @@ internal static partial class DevDatabase
             return $"launchSettings.json's {variable}";
         }
         var dir = Path.GetDirectoryName(project)!;
-        if (Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, key)))
+        // A host reads its user secrets in Development alone.
+        if (environments.Contains(Dev.Development, StringComparer.OrdinalIgnoreCase) && Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, key)))
         {
             return "its user secrets";
         }
-        foreach (var file in new[] { "appsettings.Development.json", "appsettings.json" })
+        foreach (var file in environments.Select(e => $"appsettings.{e}.json").Append("appsettings.json"))
         {
             if (Json(Path.Combine(dir, file)) is { } json && !string.IsNullOrWhiteSpace(Setting(json, key)))
             {
@@ -147,10 +177,6 @@ internal static partial class DevDatabase
         }
         return null;
     }
-
-    private static bool Development(string project, Func<string, string?> environment) =>
-        string.Equals(environment("ASPNETCORE_ENVIRONMENT") ?? environment("DOTNET_ENVIRONMENT")
-            ?? LaunchVariables(project).GetValueOrDefault("ASPNETCORE_ENVIRONMENT") ?? "Development", "Development", StringComparison.OrdinalIgnoreCase);
 
     private static string? Setting(JsonDocument json, string key) =>
         Section(json.RootElement, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
@@ -175,7 +201,7 @@ internal static partial class DevDatabase
     }
 
     /// <summary>The first launch profile's environment, which dotnet watch runs the Host with.</summary>
-    private static Dictionary<string, string> LaunchVariables(string project)
+    internal static Dictionary<string, string> LaunchVariables(string project)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal);
         if (Json(Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json")) is { } json
@@ -482,7 +508,7 @@ internal static partial class DevDatabase
             if (ran.Code != 0)
             {
                 throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n"
-                    + $"{ran.Said.TrimEnd()}\nFix: correct what it says, then run dotnet levee dev again.");
+                    + $"{ran.Said.TrimEnd()}\n{Roles(ran.Said, app.Jobs)}Fix: correct what it says, then run dotnet levee dev again.");
             }
         }
         else if (pending.Count > 0)
@@ -499,7 +525,7 @@ internal static partial class DevDatabase
                 if (ran.Code != 0)
                 {
                     throw new CliException($"dotnet ef database update, run as the database's owner for {Path.GetFileNameWithoutExtension(project)}, failed "
-                        + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\nFix: correct what it says, then run dotnet levee dev again.");
+                        + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\n{Roles(ran.Said, app.Jobs)}Fix: correct what it says, then run dotnet levee dev again.");
                 }
             }
         }
@@ -517,6 +543,18 @@ internal static partial class DevDatabase
         did.Add(app.Jobs ? $"{AppRole} and {JobsRole} granted" : $"{AppRole} granted");
         return new(did, await owner.UnheldAsync(ct));
     }
+
+    /// <summary>
+    /// What a migration naming a role dev didn't make is told, or nothing: dev can't know the app's own name for its role, so
+    /// it says which it makes.
+    /// </summary>
+    private static string Roles(string said, bool jobs) =>
+        MissingRole().Match(said) is { Success: true } missing
+            ? $"{missing.Groups[1].Value} isn't a role dev makes: it makes {AppRole}{(jobs ? $" and {JobsRole}" : "")} alone, the login{(jobs ? "s" : "")} it gives each Host.\n"
+            : "";
+
+    [GeneratedRegex(@"role ""([^""]+)"" does not exist")]
+    private static partial Regex MissingRole();
 
     private static string Count(int count, string what) => $"{count.ToString(CultureInfo.InvariantCulture)} {what}{(count == 1 ? "" : "s")}";
 

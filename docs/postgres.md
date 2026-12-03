@@ -249,6 +249,12 @@ database up one way:
   appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
   nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
   developer to set. Docker missing or not running fails the run with the fix.
+- **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
+  so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
+  `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
+  project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
+  ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
+  that doesn't exist is told that dev makes `app` and `jobs` alone.
 - **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
   table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
   listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
