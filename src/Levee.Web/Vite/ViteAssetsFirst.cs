@@ -80,7 +80,7 @@ internal sealed class ViteAssetsFirst(IWebHostEnvironment environment) : IStartu
     private sealed class WithoutManifest(PhysicalFileProvider build) : IFileProvider
     {
         public IFileInfo GetFileInfo(string subpath) =>
-            subpath.Split('/', '\\').Any(s => s is ".." || string.Equals(s, ".vite", StringComparison.OrdinalIgnoreCase))
+            subpath.Split('/', '\\').Any(s => string.Equals(s, ".vite", StringComparison.OrdinalIgnoreCase))
                 ? new NotFoundFileInfo(subpath)
                 : build.GetFileInfo(subpath);
 

@@ -46,7 +46,7 @@ public sealed class AssetTests : IAsyncDisposable
     public async Task In_development_vite_and_its_hmr_websocket_answer_before_the_pages_routes_and_sign_in()
     {
         var vite = await ViteAsync();
-        var (web, client) = await WebAsync("Development", o => o.VitePort = vite);
+        using var client = await WebAsync("Development", o => o.VitePort = vite);
         await ThePagesAreGuardedAsync(client);
 
         foreach (var path in new[] { "/_vite/src/main.css", "/_vite/@vite/client" })
@@ -55,7 +55,7 @@ public sealed class AssetTests : IAsyncDisposable
         }
         using var hmr = new ClientWebSocket();
         hmr.Options.AddSubProtocol("vite-hmr");
-        await hmr.ConnectAsync(new Uri(new Uri(web.Replace("http", "ws", StringComparison.Ordinal)), "/_vite/?token=t"), Ct);
+        await hmr.ConnectAsync(new UriBuilder(client.BaseAddress!) { Scheme = "ws", Path = "/_vite/", Query = "token=t" }.Uri, Ct);
         Assert.Equal("vite-hmr", hmr.SubProtocol);
         await hmr.SendAsync("hi"u8.ToArray(), WebSocketMessageType.Text, true, Ct);
         var buffer = new byte[256];
@@ -68,7 +68,7 @@ public sealed class AssetTests : IAsyncDisposable
     public async Task In_production_the_build_answers_before_the_pages_routes_and_sign_in_and_its_base_is_levees_whole()
     {
         Built();
-        var (_, client) = await WebAsync("Production");
+        using var client = await WebAsync("Production");
         await ThePagesAreGuardedAsync(client);
 
         Assert.Equal("built", await AssetAsync(client, "/dist/assets/main-1.js"));
@@ -82,12 +82,14 @@ public sealed class AssetTests : IAsyncDisposable
             Assert.Null(copied.Headers.CacheControl);
         }
         Assert.Equal("v1", await AssetAsync(client, "/dist/version"));
+        using var signedOut = SignedOut(client);
         foreach (var path in new[] { "/dist/assets/gone.js", "/dist/.vite/manifest.json", "/dist//.vite/manifest.json", "/dist/.VITE/manifest.json" })
         {
-            using var missing = await client.GetAsync(path, Ct);
-            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-            using var signedOut = await new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress }.GetAsync(path, Ct);
-            Assert.Equal(HttpStatusCode.NotFound, signedOut.StatusCode);
+            foreach (var http in new[] { signedOut, client })
+            {
+                using var missing = await http.GetAsync(path, Ct);
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            }
         }
         Assert.Empty(_seen);
     }
@@ -110,8 +112,11 @@ public sealed class AssetTests : IAsyncDisposable
     /// <summary>The control: signed out a page is challenged; signed in, the app's middleware reads its route values.</summary>
     private async Task ThePagesAreGuardedAsync(HttpClient client)
     {
-        using var signedOut = await new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress }.GetAsync("/x/y/z", Ct);
-        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        using (var signedOut = SignedOut(client))
+        {
+            using var challenged = await signedOut.GetAsync("/x/y/z", Ct);
+            Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
+        }
         Assert.Empty(_seen);
 
         (await client.GetAsync("/sign-in", Ct)).EnsureSuccessStatusCode();
@@ -124,7 +129,7 @@ public sealed class AssetTests : IAsyncDisposable
     /// <summary>An asset, signed out and signed in (the client's cookie), each answered the same.</summary>
     private async Task<string> AssetAsync(HttpClient client, string path)
     {
-        using var signedOut = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress };
+        using var signedOut = SignedOut(client);
         var answers = new List<string>();
         foreach (var http in new[] { signedOut, client })
         {
@@ -136,7 +141,9 @@ public sealed class AssetTests : IAsyncDisposable
         return answers[0];
     }
 
-    private async Task<(string Url, HttpClient Client)> WebAsync(string environment, Action<LeveeWebOptions>? options = null)
+    private static HttpClient SignedOut(HttpClient client) => new(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = client.BaseAddress };
+
+    private async Task<HttpClient> WebAsync(string environment, Action<LeveeWebOptions>? options = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ContentRootPath = _root });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -165,8 +172,7 @@ public sealed class AssetTests : IAsyncDisposable
         });
         app.MapLeveeWeb<AssetsApp>();
         await app.StartAsync(Ct);
-        var url = Address(app);
-        return (url, new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) });
+        return new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(Address(app)) };
     }
 
     /// <summary>Vite's dev server as the proxy reaches it: answering only under its base, the HMR socket only by Vite's subprotocol.</summary>
