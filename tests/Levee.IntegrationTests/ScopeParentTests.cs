@@ -259,7 +259,7 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
             create table repeated (id uuid not null, org uuid not null);
             create table texts (id uuid primary key, organization_id text not null);
             """);
-        Assert.Contains("isn't held by Levee's parent or shared policies alone", await Refused(LeveeSchema.ScopeParents("loose", "id", "org")), StringComparison.Ordinal);
+        Assert.Contains("not held by forced row-level security", await Refused(LeveeSchema.ScopeParents("loose", "id", "org")), StringComparison.Ordinal);
         await OwnerAsync(db.Owner, LeveeSchema.Shared("nullable") + LeveeSchema.Shared("repeated") + LeveeSchema.ParentIsolation("loose", "org", "uuid"));
         Assert.Contains("must both be not null", await Refused(LeveeSchema.ScopeParents("nullable", "id", "org")), StringComparison.Ordinal);
         Assert.Contains("isn't unique by itself", await Refused(LeveeSchema.ScopeParents("repeated", "id", "org")), StringComparison.Ordinal);
@@ -345,7 +345,67 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         await OwnerAsync(db.Owner, "alter table projects disable trigger levee_scope_parent_update");
         using var refused = Build();
         var refusal = await Record.ExceptionAsync(() => refused.StartAsync(Ct));
-        Assert.Contains("its trigger levee_scope_parent_update is missing or disabled", refusal?.ToString() ?? "", StringComparison.Ordinal);
+        Assert.Contains("its trigger levee_scope_parent_update is missing, disabled", refusal?.ToString() ?? "", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_trigger_moving_the_row_it_wrote_is_mapped_as_the_row_ends()
+    {
+        var (acme, globex, rocket, zephyr) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var db = await DatabaseAsync(acme, globex, rocket, zephyr);
+        // Its nested update maps globex first; the insert's own statement, ending after it, must not map back what it inserted.
+        await OwnerAsync(db.Owner, $"""
+            create function reparent() returns trigger language plpgsql as $$ begin update projects set organization_id = '{globex}' where id = new.id; return null; end $$;
+            create trigger reparent after insert on projects for each row execute function reparent();
+            """);
+        var comet = Guid.NewGuid();
+        await AppScalarAsync(db.App, "", $"insert into projects values ('{comet}', '{acme}')", platform: true);
+
+        Assert.Equal(globex.ToString(), await OwnerScalarAsync(db.Owner, $"select parent from levee_scope_parent where partition = '{comet}'"));
+        Assert.Equal(0L, await AppScalarAsync(db.App, WorkScope.Partitioned(comet.ToString(), "live"), Count(acme)));
+        Assert.Equal(1L, await AppScalarAsync(db.App, WorkScope.Partitioned(comet.ToString(), "live"), Count(globex)));
+
+        // One that deletes the row it inserted leaves nothing mapped.
+        await OwnerAsync(db.Owner, """
+            drop trigger reparent on projects;
+            create function vanish() returns trigger language plpgsql as $$ begin delete from projects where id = new.id; return null; end $$;
+            create trigger vanish after insert on projects for each row execute function vanish();
+            """);
+        var gone = Guid.NewGuid();
+        await AppScalarAsync(db.App, "", $"insert into projects values ('{gone}', '{acme}')", platform: true);
+        Assert.Equal(0L, await OwnerScalarAsync(db.Owner, $"select count(*) from levee_scope_parent where partition = '{gone}'"));
+    }
+
+    [Fact]
+    public async Task A_parents_table_typed_otherwise_is_refused_whichever_is_declared_first()
+    {
+        var (acme, globex, rocket, zephyr) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var db = await DatabaseAsync(acme, globex, rocket, zephyr, hierarchy: false);
+        // Isolated before the parents are declared, when there's no parent column yet to compare it with.
+        await OwnerAsync(db.Owner, "create table numbered (id uuid primary key, organization_id text not null);" + LeveeSchema.ParentIsolation("numbered", "organization_id"));
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner,
+            LeveeSchema.ParentIsolation("projects", "organization_id", "uuid") + LeveeSchema.ScopeParents("projects", "id", "organization_id")));
+        Assert.Contains("numbered.organization_id is text, not uuid", refused.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_hosts_start_refuses_a_table_naming_the_parents_that_a_partition_could_write_or_a_trigger_that_wouldnt_fire()
+    {
+        var (acme, globex, rocket, zephyr) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var db = await DatabaseAsync(acme, globex, rocket, zephyr);
+        async Task<string> Problems() => (string)(await OwnerScalarAsync(db.Owner, "select coalesce(string_agg(p, '; '), '') from levee_scope_parents_problems() p"))!;
+        Assert.Equal("", await Problems());
+
+        // A policy keeps its name and admits a partition's write: held by what it says, not what it's called.
+        await OwnerAsync(db.Owner, "alter policy levee_parent_write on projects using (levee_platform() or levee_scope() <> '') with check (levee_platform() or levee_scope() <> '')");
+        Assert.Contains("its policy levee_parent_write admits a write to more than the platform", await Problems(), StringComparison.Ordinal);
+        await OwnerAsync(db.Owner, "alter policy levee_parent_write on projects using (levee_platform()) with check (levee_platform())");
+        Assert.Equal("", await Problems());
+
+        // A trigger that fires on a replica alone never fires in an ordinary session.
+        await OwnerAsync(db.Owner, "alter table projects enable replica trigger levee_scope_parent_update");
+        Assert.Contains("its trigger levee_scope_parent_update is missing, disabled, fires on a replica alone", await Problems(), StringComparison.Ordinal);
     }
 
     [Theory]

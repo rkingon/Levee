@@ -159,8 +159,10 @@ public sealed class DevTests : IDisposable
     [Fact]
     public void A_Host_that_doesnt_listen_gets_no_port_no_urls_and_nothing_remembered()
     {
+        // A port remembered from before the Worker stopped listening is given up, not held for nothing.
+        DevPorts.Remember(_dir, "Acme.Worker", 5300);
         var ports = Assign([Host, Worker, Site]);
-        DevPorts.Remember(_dir, ports);
+        DevPorts.Remember(_dir, ports, [Host, Worker, Site]);
 
         var commands = Dev.Commands([Host, Worker, Site], ports, "/app", _ => null);
 

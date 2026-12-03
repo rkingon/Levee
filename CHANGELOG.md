@@ -10,7 +10,8 @@ databases refused.
 **Upgrading:** parents need the schema's owner to run `LeveeSchema.Upgrade` (`UpgradeLeveeSchema`) and the runtime role's
 grants again; an installation that declares none runs as before. Declared, finish rolling every Host and Worker onto
 this release before moving a partition to another parent: one from before pins nothing, so its transaction reads each
-statement's parent as it then is.
+statement's parent as it then is. A Host asks once, as it starts, whether parents are declared: restart Hosts and Workers after the
+migration that first declares them, or they look each statement's parent up, unpinned, until they do.
 
 ### Levee.EntityFrameworkCore
 - **A parent above the partition** ([decision](docs/decisions/a-parent-above-the-partition.md)):

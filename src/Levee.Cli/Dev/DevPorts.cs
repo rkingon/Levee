@@ -112,10 +112,17 @@ internal static partial class DevPorts
         }
     }
 
-    /// <summary>Keeps each assigned port by its project's name, beside what's remembered of projects not run this time.</summary>
-    internal static void Remember(string root, IReadOnlyList<Assigned> assigned)
+    /// <summary>
+    /// Keeps each assigned port by its project's name, beside what's remembered of projects not run this time. A Host of
+    /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise.
+    /// </summary>
+    internal static void Remember(string root, IReadOnlyList<Assigned> assigned, IReadOnlyList<Dev.Runnable>? chosen = null)
     {
         var ports = Remembered(root);
+        foreach (var quiet in chosen?.Where(r => !r.Listens) ?? [])
+        {
+            ports.Remove(Path.GetFileNameWithoutExtension(quiet.Project));
+        }
         foreach (var each in assigned)
         {
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;

@@ -31,7 +31,7 @@ internal static partial class Dev
         var all = Find(root);
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
-        DevPorts.Remember(root, ports);
+        DevPorts.Remember(root, ports, chosen);
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
