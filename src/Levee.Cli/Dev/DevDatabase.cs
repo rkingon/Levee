@@ -605,7 +605,7 @@ internal static partial class DevDatabase
         return line + $"\n  {Count(provisioned.Unheld.Count, "table")} {(provisioned.Unheld.Count == 1 ? "has" : "have")} no policy, so the app's role reaches "
             + $"{(provisioned.Unheld.Count == 1 ? "it" : "none of them")}, and the Host refuses to start on one its context maps. Levee can't know which rows are one scope's: "
             + "the app declares it, in the migration that creates the table (EnableScopeIsolation for a tenant's rows, ShareAcrossScopes for rows every scope "
-            + "reads). Fix: write the one each needs there; these print its SQL:"
+            + "reads, EnableScopeParentIsolation for a parent's rows its partitions read). Fix: write the one each needs there; these print its SQL:"
             + string.Concat(provisioned.Unheld.Select(t => $"\n    {t.PadRight(width)}  dotnet levee db isolate {t} <scope column>   or   dotnet levee db share {t}"));
     }
 }

@@ -21,7 +21,7 @@ public static partial class LeveeSchema
               primary key (scope, subject, operation, key)
             );
             create index if not exists {IdempotencyTable}_expires_at on {schema}.{IdempotencyTable} (expires_at);
-            -- The parent the claim's transaction read its parent's rows as (0.0.1-alpha.7): an answer kept under one isn't
+            -- The parent the claim's transaction read its parent's rows as (0.0.1-alpha.6.3): an answer kept under one isn't
             -- replayed to a retry that reads as another, since the partition has moved between them.
             alter table {schema}.{IdempotencyTable} add column if not exists parent text;
             alter table {schema}.{IdempotencyTable} enable row level security;

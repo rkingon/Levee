@@ -16,7 +16,7 @@ public static partial class LeveeSchema
     internal const string PinnedParent = "=";
 
     /// <summary>
-    /// The parent above each partition (0.0.1-alpha.7): a mapping Levee keeps, the functions that read it, and the runtime
+    /// The parent above each partition (0.0.1-alpha.6.3): a mapping Levee keeps, the functions that read it, and the runtime
     /// role's way in, which is through the functions alone. A transaction's parent is pinned as its unit of work opens
     /// (<c>levee_scope_parent_pin</c>), so its admission and its handler see one parent even if a move commits between them;
     /// a transaction nothing pinned (a Host from before this release, still running as the schema is upgraded) looks it up

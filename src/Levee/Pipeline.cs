@@ -210,7 +210,8 @@ internal sealed record OwnedRelations(IReadOnlyList<string> Names,
 /// What a unit of work may see and do. A null <see cref="Key"/> is platform scope, or no scope at all when <see cref="Unscoped"/>.
 /// A key may have two parts, <c>partition:subscope</c> (a tenant and its mode): a table isolated by partition
 /// (<c>EnableScopePartitionIsolation</c>) is shared by every subscope of one partition, and read here as
-/// <see cref="Partition"/> and <see cref="Subscope"/>, never parsed by hand.
+/// <see cref="Partition"/> and <see cref="Subscope"/>, never parsed by hand. A partition may be under a parent (a project
+/// under its organization), which the database reads from the app's own table (<c>EnableScopeParents</c>), never the key.
 /// </summary>
 /// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's or none's.</param>
 /// <param name="ReadOnly">Whether its transaction is read-only, as its contract declares.</param>

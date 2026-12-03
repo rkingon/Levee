@@ -89,7 +89,7 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';
               end if;
-              -- An installation from before alpha.7 has no parents until the owner upgrades it.
+              -- An installation from before alpha.6.3 has no parents until the owner upgrades it.
               if to_regprocedure('{schema}.levee_parent()') is not null then
                 execute 'grant execute on function {schema}.levee_parent(), {schema}.levee_scope_parent_pin(), '
                   || '{schema}.levee_scope_parents_declared(), {schema}.levee_scope_parents_problems() to {role}';

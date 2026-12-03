@@ -348,13 +348,15 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Contains("its trigger levee_scope_parent_update is missing or disabled", refusal?.ToString() ?? "", StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task An_installation_from_alpha_6_1_upgrades_to_parents_twice_over()
+    [Theory]
+    [InlineData("alpha.6.1")]
+    [InlineData("alpha.6.2")]
+    public async Task An_earlier_installation_upgrades_to_parents_twice_over(string release)
     {
         var name = $"parents_up_{Guid.CreateVersion7():N}";
         await postgres.ExecuteAsync($"create database {name}");
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
-        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.6.1");
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
 

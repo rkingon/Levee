@@ -49,6 +49,8 @@ static Levee.EntityFrameworkCore.LeveeConventionsExtensions.AddLeveeConventions(
 static Levee.EntityFrameworkCore.LeveeDataSource.Create(Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, string! login, System.Action<Levee.EntityFrameworkCore.LeveeDataSourceOptions!>? configure = null) -> Npgsql.NpgsqlDataSource!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
 static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.MakeAppendOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
@@ -65,9 +67,11 @@ static Levee.EntityFrameworkCore.LeveeSchema.Create(string! schema = "public") -
 static Levee.EntityFrameworkCore.LeveeSchema.DrainGrants(string! role, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.Grants(string! role, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
+static Levee.EntityFrameworkCore.LeveeSchema.ParentIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.Roles(params string![]! roles) -> string!
+static Levee.EntityFrameworkCore.LeveeSchema.ScopeParents(string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.Shared(string! table, string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.Sql.get -> string!
 static Levee.EntityFrameworkCore.LeveeSchema.SweepExpiredKeys(string! schema = "public") -> string!

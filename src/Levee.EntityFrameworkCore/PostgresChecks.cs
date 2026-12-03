@@ -74,7 +74,8 @@ internal static class PostgresChecks
     public static readonly StartupCheck Unprotected = new(Area,
         "Row-level security doesn't hold what the app's role can read and write, so every tenant's operations would see all of it: "
         + "{0}. Fix: in the migration that creates a table, EnableScopeIsolation(table, column) for one scope's rows, or "
-        + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write; create a view with "
+        + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write, EnableScopeParentIsolation(table, column) "
+        + "for a parent's rows its partitions read (an organization's, read by its projects); create a view with "
         + "(security_invoker = true); read a materialized view's data through a table instead.");
 
     public static readonly StartupCheck ParentsUnheld = new(Area,

@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.3 (2026-12-02)
+
+A consumer's two gaps. Organizations above projects: a parent's rows (its members, its vendor connections) read by its
+own projects alone, held by row-level security rather than a filter each handler remembers. And `dotnet levee dev`
+with a Host it didn't scaffold: a Worker that doesn't listen, its own environment, and a run that would put Hosts on two
+databases refused.
 
 **Upgrading:** parents need the schema's owner to run `LeveeSchema.Upgrade` (`UpgradeLeveeSchema`) and the runtime role's
 grants again; an installation that declares none runs as before. Declared, finish rolling every Host and Worker onto

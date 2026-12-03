@@ -174,7 +174,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 
-    // An installation from before 0.0.1-alpha.7 has no parents, and its role nothing to ask about them.
+    // An installation from before 0.0.1-alpha.6.3 has no parents, and its role nothing to ask about them.
     private async Task<bool> ParentsReadableAsync(CancellationToken ct) =>
         await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_scope_parents_declared()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);

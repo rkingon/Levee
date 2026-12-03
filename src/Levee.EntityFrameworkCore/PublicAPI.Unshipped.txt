@@ -1,5 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.ParentIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!
-static Levee.EntityFrameworkCore.LeveeSchema.ScopeParents(string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> string!

@@ -98,7 +98,9 @@ stay the app's.
   (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
   (`AccessRequest.Operation.Platform`). A key of two parts, a tenant and its mode, is made by
   `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never parsed by
-  hand; a table every subscope of a partition shares is `EnableScopePartitionIsolation` ([Postgres](postgres.md#setup-as-the-owner)).
+  hand; a table every subscope of a partition shares is `EnableScopePartitionIsolation`. A partition under a parent (a
+  project under its organization) reads that parent's rows through `EnableScopeParentIsolation`, the parents named by
+  `EnableScopeParents` in the app's own table, never in the key ([Postgres](postgres.md#setup-as-the-owner)).
 - Every committed write is audited in the operation's own transaction (`levee_audit`, append-only), its `[Secret]` and
   `[Personal]` values redacted ([Security](security.md#redaction)); each record names the aggregates its write saved, so
   `IAggregateHistory` answers who changed one ([Postgres & RLS](postgres.md)).
