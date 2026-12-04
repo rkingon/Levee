@@ -1,0 +1,195 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Levee.EntityFrameworkCore;
+
+/// <summary>
+/// The inbox through Levee's functions, in the unit of work open in this DI scope: the context's own transaction, so what's
+/// written commits or rolls back with it.
+/// </summary>
+internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
+    where TContext : DbContext
+{
+    private string Schema => db.LeveeSchemaName();
+
+    public Task OwnAsync(CancellationToken ct) =>
+        db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.inbound', {0}, true) as \"Value\"", LeveeSchema.OwnInbound))
+            .SingleAsync(ct);
+
+    public async Task<(Guid Id, bool Duplicate)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key,
+        string connection, string subject, string payload, string queue, int maxAttempts, CancellationToken ct)
+    {
+        var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
+            jobs, id, source, binding.Namespace, keyKind, key, connection, subject, Text(binding.Scope), Text(binding.Parent), payload, queue, maxAttempts)).SingleAsync(ct);
+        using var document = JsonDocument.Parse(accepted);
+        return (document.RootElement.GetProperty("id").GetGuid(), document.RootElement.GetProperty("duplicate").GetBoolean());
+    }
+
+    public Task HoldAsync(Guid receipt, JobLink job, DateTimeOffset attempted, CancellationToken ct) =>
+        Held(() => PerformAsync("levee_inbound_hold({0}, {1}::regclass, {2}, {3})", [receipt, job.Table, job.Id, attempted.ToUniversalTime()], ct));
+
+    public async Task<InboundReceipt?> LoadAsync(JobLink job, DateTimeOffset attempted, CancellationToken ct)
+    {
+        var json = await Held(() => db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_load({{0}}::regclass, {{1}}, {{2}})::text as \"Value\"", job.Table, job.Id, attempted.ToUniversalTime())).SingleAsync(ct));
+        return json is null ? null : Row(json);
+    }
+
+    public Task<string> DecideAsync(Guid receipt, string step, string result, CancellationToken ct) =>
+        db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_decide({{0}}, {{1}}, {{2}}) as \"Value\"", receipt, step, result)).SingleAsync(ct);
+
+    public Task<string?> DecisionAsync(Guid receipt, string step, CancellationToken ct) =>
+        db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_decision({{0}}, {{1}}) as \"Value\"", receipt, step)).SingleAsync(ct);
+
+    public Task SettleAsync(JobLink job, DateTimeOffset attempted, string state, string? code, string? reason, CancellationToken ct) =>
+        Held(() => PerformAsync("levee_inbound_settle({0}::regclass, {1}, {2}, {3}, {4}, {5})",
+            [job.Table, job.Id, attempted.ToUniversalTime(), state, Text(code), Text(reason)], ct));
+
+    public async Task<IReadOnlyList<Guid>> StrandedAsync(string jobs, string source, CancellationToken ct) =>
+        await db.Database.SqlQuery<Guid>(FormattableStringFactory.Create($"select s as \"Value\" from {Schema}.levee_inbound_stranded({{0}}::regclass, {{1}}) s", jobs, source))
+            .ToListAsync(ct);
+
+    public Task<string> RequeueAsync(Guid receipt, string jobs, string queue, CancellationToken ct) =>
+        db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_requeue({{0}}, {{1}}::regclass, {{2}}) as \"Value\"", receipt, jobs, queue)).SingleAsync(ct);
+
+    public Task SweepAsync(string source, TimeSpan retain, TimeSpan replay, CancellationToken ct) =>
+        PerformAsync("levee_inbound_sweep({0}, {1}, {2})", [source, retain, replay], ct);
+
+    // A void function read as a row, since SqlQuery reads one.
+    private Task<int> PerformAsync(string call, object[] arguments, CancellationToken ct) =>
+        db.Database.SqlQuery<int>(FormattableStringFactory.Create($"select 1 as \"Value\" from (select {Schema}.{call}) performed", arguments)).SingleAsync(ct);
+
+    private static async Task<T> Held<T>(Func<Task<T>> run)
+    {
+        try
+        {
+            return await run();
+        }
+        catch (Exception e) when (Superseded(e) is { } superseded)
+        {
+            throw new AttemptSuperseded(superseded);
+        }
+    }
+
+    private static PostgresException? Superseded(Exception? e) => e switch
+    {
+        null => null,
+        PostgresException { SqlState: "LVJ01" } held => held,
+        _ => Superseded(e.InnerException),
+    };
+
+    private static object Text(string? value) => value is null ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text } : value;
+
+    private static InboundReceipt Row(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var row = document.RootElement;
+        string? Text(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return new InboundReceipt(row.GetProperty("id").GetGuid(), Text("source")!, Text("namespace")!, Text("key_kind")!, Text("event_key")!,
+            Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("payload"), Text("state")!,
+            row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset());
+    }
+}
+
+internal static class InboxChecksAtStart
+{
+    public static readonly StartupCheck NotInstalled = new("Inbound",
+        "The inbound sources {0} keep what they accept in Levee's inbox, and {1}, so the app doesn't start. "
+        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
+        + "(LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
+
+    /// <summary>What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted.</summary>
+    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, CancellationToken ct)
+    {
+        if (sources.Count == 0)
+        {
+            return null;
+        }
+        var schema = db.LeveeSchemaName();
+        var functions = LeveeSchema.InboundFunctions(schema);
+        var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
+            select case
+              when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
+                then 'missing'
+              when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
+                then 'ungranted'
+              else 'ok' end as "Value"
+            """, new object[] { functions })).SingleAsync(ct);
+        var named = string.Join(", ", sources);
+        return found switch
+        {
+            "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
+            "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
+            _ => null,
+        };
+    }
+}
+
+/// <summary>A vendor's deliveries read and replayed in the running operation's own transaction, held by the database to its scope.</summary>
+internal sealed class PostgresInboundDeliveries<TContext>(TContext db, CurrentOperation current, IEnumerable<InboundSource> sources,
+    IEnumerable<IInboundQueue> queues) : IInboundDeliveries
+    where TContext : DbContext
+{
+    private string Schema => db.LeveeSchemaName();
+
+    public async Task<IReadOnlyList<InboundDeliveryView>> ListAsync(string source, DateTimeOffset since, int take, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        Running("read");
+        var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select r::text as \"Value\" from {Schema}.levee_inbound_list({{0}}, {{1}}, {{2}}) r", source, since.ToUniversalTime(), take)).ToListAsync(ct);
+        return [.. rows.Select(View)];
+    }
+
+    public async Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct)
+    {
+        var context = Running("replayed");
+        if (context.Scope.ReadOnly)
+        {
+            throw new InvalidOperationException(InboundChecks.ReplayFromRead.Format(context.Descriptor.Name));
+        }
+        var queue = queues.FirstOrDefault() ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format("any"));
+        var routes = JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.Queue, StringComparer.Ordinal));
+        var replayed = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_replay({{0}}, {{1}}::regclass, {{2}}::jsonb) as \"Value\"", delivery, queue.Table, routes)).SingleAsync(ct);
+        return replayed switch
+        {
+            "replayed" => InboundReplay.Replayed,
+            "unfinished" => InboundReplay.Unfinished,
+            "processed" => InboundReplay.Processed,
+            "expired" => InboundReplay.Expired,
+            _ => InboundReplay.NotFound,
+        };
+    }
+
+    // The handler that's running, in its own transaction: a check decides, and a task left running acts for no call.
+    private OperationContext Running(string what) =>
+        AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+            ? running
+            : throw new InvalidOperationException(InboundChecks.OutsideHandler.Format(what));
+
+    private static InboundDeliveryView View(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var row = document.RootElement;
+        string? Text(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        DateTimeOffset? At(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetDateTimeOffset() : null;
+        return new InboundDeliveryView(row.GetProperty("id").GetGuid(), Text("source")!, Text("connection")!, Text("event_key")!,
+            Text("state") switch
+            {
+                "processed" => InboundState.Processed,
+                "failed" => InboundState.Failed,
+                "refused" => InboundState.Refused,
+                "rejected" => InboundState.Rejected,
+                _ => InboundState.Pending,
+            },
+            Text("code"), row.GetProperty("attempts").GetInt32(), At("received_at")!.Value, At("last_received_at")!.Value, At("settled_at"),
+            row.GetProperty("replayable").GetBoolean());
+    }
+}

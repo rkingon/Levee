@@ -1,0 +1,199 @@
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Oxbow;
+
+namespace Levee.Oxbow;
+
+/// <summary>A delivery's processing: the job <c>levee_inbound_accept</c> makes, naming its delivery alone.</summary>
+[JobKind("levee_inbound")]
+internal sealed record InboundJob([property: JsonPropertyName("receipt")] Guid Receipt) : IJobArgs;
+
+/// <summary>Every so often, a stranded delivery given a job again and a settled one swept, as each source keeps them.</summary>
+[JobKind("levee_inbound_settle")]
+internal sealed record SettleInbound : IJobArgs;
+
+/// <summary>Levee's jobs as a source's queue: their job table, and Oxbow's args protector, over the key ring every node shares.</summary>
+internal sealed class OxbowInboundQueue(JobTable table, IServiceProvider services) : IInboundQueue
+{
+    // Its own purposes, apart from a process's kept results, so neither is read as the other.
+    private const string Kept = "levee_inbound.kept";
+
+    public string Table => table.Name;
+
+    public ResultSeal? Seal => services.GetService<IJobArgsProtector>() is { } protector
+        ? new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))
+        : null;
+}
+
+/// <summary>
+/// Processes a delivery as its connection, bound to where it was accepted: its connection read again and required to bind as
+/// it did, each write held to this attempt and kept under the delivery, its end settled under the attempt's lock. A failure
+/// that may pass is retried while the delivery has attempts left; any other ends it, kept and replayable.
+/// </summary>
+internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<InboundSource> sources, IInboundQueue queue,
+    JobTable table, ILogger<InboundJobWorker> log) : IWorker<InboundJob>
+{
+    private static readonly SystemPrincipal Inbox = new("levee.inbound");
+
+    private readonly Dictionary<string, InboundSource> _sources = sources.ToDictionary(s => s.Name, StringComparer.Ordinal);
+
+    public async Task WorkAsync(Job<InboundJob> job, CancellationToken cancellationToken)
+    {
+        var link = new JobLink(table.Name, job.Id);
+        var attempted = job.Row.AttemptedAt!.Value;
+        try
+        {
+            await ProcessAsync(job.Args.Receipt, link, attempted, cancellationToken);
+        }
+        catch (AttemptSuperseded)
+        {
+            // Its rescuer's run is the delivery's now: Oxbow ignores this attempt from here.
+            throw new JobAttemptSupersededException(job.Id);
+        }
+    }
+
+    private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, CancellationToken ct)
+    {
+        var seal = queue.Seal ?? throw new OperationUnavailableException(InboundChecks.UnsealedAtStart.Format("here"));
+        var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
+        // Made only by Levee's accept, naming its delivery: one that names another, or none, isn't run.
+        if (receipt is null || receipt.Id != named || receipt.State != "pending")
+        {
+            return;
+        }
+        async Task Settle(string state, string? code, string? reason = null)
+        {
+            await OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
+            Telemetry.Delivery(receipt.Source, state, log);
+        }
+        if (receipt.Attempts > receipt.MaxAttempts)
+        {
+            await Settle("failed", LeveeErrors.InboundAttemptsSpent);
+            return;
+        }
+        // A worker from before its source was registered, or after it was removed: tried again, its attempts counting.
+        if (!_sources.TryGetValue(receipt.Source, out var source))
+        {
+            throw new OperationUnavailableException($"No inbound source {receipt.Source} is registered here.");
+        }
+        if (receipt.KeyKind == "body_hash" && !source.Options.IdentifyByBody)
+        {
+            await Settle("rejected", LeveeErrors.InboundUnreadable, "The delivery named no event.");
+            return;
+        }
+        await using var services = OwnedScope.Of(scopes, log, source.Name);
+        // Read again, as it's processed: one gone, reassigned or moved since it was accepted isn't processed as whoever holds it now.
+        var connection = await source.Options.Connect!(services.ServiceProvider, receipt.Connection, ct);
+        if (connection is null || !receipt.Binds(connection.Caller, connection.Binding))
+        {
+            await Settle("refused", LeveeErrors.InboundBindingChanged);
+            return;
+        }
+        InboundAcceptor.Fits(source, connection);
+        // This attempt's own copy: a Connect that hands every delivery the same principal would otherwise share its holds.
+        var caller = connection.Caller with { };
+        var run = ProcessRun.OfDelivery(receipt.Id, (sent, token) => sent.GetRequiredService<IInbox>().HoldAsync(receipt.Id, job, attempted, token), seal);
+        Dispatcher.HoldToAttempt(caller, run);
+        Dispatcher.BindToDelivery(caller, connection.Binding);
+        var send = new InboundSender(dispatcher, caller, run,
+            (step, token) => OwnAsync((inbox, t) => inbox.DecisionAsync(receipt.Id, step, t), token),
+            (step, result, token) => OwnAsync((inbox, t) => inbox.DecideAsync(receipt.Id, step, result, t), token));
+        var body = Convert.FromBase64String(seal.Open(receipt.Payload!));
+        var delivery = new InboundDelivery(receipt.Id, receipt.Source, receipt.Connection, receipt.EventKey, receipt.Attempts, receipt.ReceivedAt);
+        var delivering = source.Deliver(services.ServiceProvider, body, delivery, send, ct);
+        if (delivering is null)
+        {
+            await Settle("rejected", LeveeErrors.InboundUnreadable, $"The delivery didn't read as {source.Record.Name}.");
+            return;
+        }
+        var delivered = await delivering;
+        if (delivered.IsSuccess)
+        {
+            await Settle("processed", null);
+            return;
+        }
+        var error = delivered.Error;
+        if (!error.Transient)
+        {
+            await Settle("refused", error.Code);
+            return;
+        }
+        if (receipt.Attempts >= receipt.MaxAttempts)
+        {
+            await Settle("failed", LeveeErrors.InboundAttemptsSpent, error.Code);
+            return;
+        }
+        throw Run.Ending(error);
+    }
+
+    /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>
+    private Task<T> OwnAsync<T>(Func<IInbox, CancellationToken, Task<T>> run, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
+        {
+            var inbox = unit.GetRequiredService<IInbox>();
+            await inbox.OwnAsync(token);
+            return await run(inbox, token);
+        }, ct);
+
+    private Task<bool> OwnAsync(Func<IInbox, CancellationToken, Task> run, CancellationToken ct) =>
+        OwnAsync<bool>(async (inbox, token) =>
+        {
+            await run(inbox, token);
+            return true;
+        }, ct);
+
+    /// <summary>A stranded delivery given a job again, and a settled one swept, for every source: Levee's own, as the platform.</summary>
+    internal static async Task SettleAsync(Dispatcher dispatcher, IEnumerable<InboundSource> sources, JobTable table, ILogger log, CancellationToken ct)
+    {
+        foreach (var source in sources)
+        {
+            try
+            {
+                var stranded = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "stranded deliveries", async (unit, token) =>
+                {
+                    var inbox = unit.GetRequiredService<IInbox>();
+                    await inbox.OwnAsync(token);
+                    return await inbox.StrandedAsync(table.Name, source.Name, token);
+                }, ct);
+                foreach (var receipt in stranded)
+                {
+                    var requeued = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a stranded delivery", async (unit, token) =>
+                    {
+                        var inbox = unit.GetRequiredService<IInbox>();
+                        await inbox.OwnAsync(token);
+                        return await inbox.RequeueAsync(receipt, table.Name, source.Options.Queue, token);
+                    }, ct);
+                    if (requeued == "failed")
+                    {
+                        Telemetry.Delivery(source.Name, "failed", log);
+                    }
+                }
+                await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "settled deliveries", async (unit, token) =>
+                {
+                    var inbox = unit.GetRequiredService<IInbox>();
+                    await inbox.OwnAsync(token);
+                    await inbox.SweepAsync(source.Name, source.Options.Retain, source.Options.ReplayFor, token);
+                    return true;
+                }, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // One source's trouble holds back no other's.
+                LogSettleFailed(log, e, source.Name);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s stranded or settled deliveries couldn't be settled; tried again at the next run")]
+    private static partial void LogSettleFailed(ILogger logger, Exception exception, string source);
+}
+
+internal sealed class SettleInboundWorker(Dispatcher dispatcher, IEnumerable<InboundSource> sources, JobTable table, ILogger<SettleInboundWorker> log)
+    : IWorker<SettleInbound>
+{
+    /// <summary>How often stranded deliveries are given a job again and settled ones swept.</summary>
+    internal static readonly TimeSpan Every = TimeSpan.FromMinutes(1);
+
+    public Task WorkAsync(Job<SettleInbound> job, CancellationToken cancellationToken) => InboundJobWorker.SettleAsync(dispatcher, sources, table, log, cancellationToken);
+}

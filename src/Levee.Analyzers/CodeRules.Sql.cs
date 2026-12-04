@@ -62,7 +62,7 @@ public sealed partial class CodeRules
     /// <summary>
     /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>, <c>levee.parent</c>, and the
     /// caller a job is held to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>) or what marks a transaction
-    /// Levee's own for a job's end (<c>levee.job_end</c>), pins or holds a parent, claims across a parent's partitions, or writes
+    /// Levee's own for a job's end (<c>levee.job_end</c>) or a vendor's delivery (<c>levee.inbound</c>), pins or holds a parent, claims across a parent's partitions, or writes
     /// the audit, an idempotency key or a job's end by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
     /// concatenation), it would move the operation into another tenant's rows, or forge its record. Reading them is fine, and so
     /// is text that names them without being SQL (a message). A setting's bare name is judged where it's used: by the SQL it's
@@ -88,11 +88,11 @@ public sealed partial class CodeRules
         var flat = Flat(text);
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
-            || flat.Contains("levee.job") || flat.Contains("levee." + Hole);
+            || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" or "levee.job_end"
-                && !ReadOnly(operation));
+                or "levee.inbound" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
@@ -179,7 +179,8 @@ public sealed partial class CodeRules
 
     // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+)\(",
+    // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).

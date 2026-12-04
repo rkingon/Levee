@@ -139,21 +139,40 @@ public sealed class ProcessContext
 /// One run of a process, by the principal it sends as: what holds each write to the attempt, and what names the process in the
 /// keys its steps' writes are sent with.
 /// </summary>
-/// <param name="jobs">The table its job is in: job ids are each table's own, so the table is the process's identity too.</param>
-/// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
-/// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
-/// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
-internal sealed class ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+internal sealed class ProcessRun
 {
     // A unit separator: no caller's key holds a control character, so none can name, or release, a process's.
     internal const char Separator = '\u001F';
 
-    public Func<IServiceProvider, CancellationToken, Task> Enlist { get; } = enlist;
+    /// <param name="jobs">The table its job is in: job ids are each table's own, so the table is the process's identity too.</param>
+    /// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
+    /// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
+    /// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
+    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+        : this($"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}", enlist, seal)
+    {
+    }
 
-    public ResultSeal? Seal { get; } = seal;
+    private ProcessRun(string keyPrefix, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+    {
+        KeyPrefix = keyPrefix;
+        Enlist = enlist;
+        Seal = seal;
+    }
+
+    /// <summary>
+    /// A vendor's delivery's processing: its writes keyed by the delivery, not by the job that runs it, so a delivery given a
+    /// job again (stranded, or replayed) is answered what its earlier jobs committed. The inbox's sweep releases them.
+    /// </summary>
+    public static ProcessRun OfDelivery(Guid receipt, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal seal) =>
+        new($"inbound{Separator}{receipt}{Separator}", enlist, seal);
+
+    public Func<IServiceProvider, CancellationToken, Task> Enlist { get; }
+
+    public ResultSeal? Seal { get; }
 
     /// <summary>What begins every key this process's writes are kept under, and nothing else's: what the sweep releases by.</summary>
-    public string KeyPrefix { get; } = $"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}";
+    public string KeyPrefix { get; }
 }
 
 /// <summary>

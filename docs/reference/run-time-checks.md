@@ -31,6 +31,86 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+## Inbound
+
+### Decision unreadable
+
+```text wrap
+Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
+```
+
+### No connect
+
+```text wrap
+The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.Connect = (services, connection, ct) => ..., reading the connection where the app keeps it and making its InboundConnection.
+```
+
+### No connection
+
+```text wrap
+The webhook … for … names no {connection}: a delivery is verified and kept as the connection its route names. Fix: name it in the route, /webhooks/<vendor>/{connection}.
+```
+
+### Not registered
+
+```text wrap
+… is mapped as a webhook but isn't registered. Fix: AddLeveeInbound<…, TRecord>(name, o => o.Connect = ...) where the app composes.
+```
+
+### Out of bounds
+
+```text wrap
+The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, and Queue named. Fix: set each within them, or leave it at its default.
+```
+
+### Outside handler
+
+```text wrap
+A vendor's deliveries were … outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.
+```
+
+### Parent unheld
+
+```text wrap
+The inbound source …'s connection is bound under the parent …, but its caller, a …, isn't held to that parent: its writes would run where nothing holds them. Fix: make the connection's caller an IParentScopedPrincipal whose ParentKey is the binding's parent.
+```
+
+### Read writes
+
+```text wrap
+… was sent as a delivery's read, but it writes: a write sent so would run again on every attempt. Fix: send it with WriteAsync(step, ...), as a named step.
+```
+
+### Replay from read
+
+```text wrap
+… replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
+```
+
+### Sent as another
+
+```text wrap
+…, sent by a vendor's delivery, sent … as a …, not as the delivery's caller: it would commit outside the delivery's binding and attempt, and run again if the delivery does. Fix: send it from the delivery's hook with InboundSender.WriteAsync(step, ...), as the connection, or keep it in …'s own transaction.
+```
+
+### Twice
+
+```text wrap
+The inbound source … (…) is registered twice, by name or by type: a delivery would be kept under one and processed by the other. Fix: register each source once, under a name of its own.
+```
+
+### Unsealed
+
+```text wrap
+The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+```
+
+### Write is read
+
+```text wrap
+Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or DecideAsync(step, ...) for one whose answer decides what follows.
+```
+
 ## Jobs
 
 ### Discard null

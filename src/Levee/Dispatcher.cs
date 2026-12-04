@@ -275,7 +275,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return value;
     }
 
+    // Every way in (a send, an enqueue, a subscription's opening) is held here: to a process's scope, and to a delivery's binding.
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
+        HoldToBinding(ConfineToProcess(scoped, descriptor, principal), descriptor, principal);
+
+    private static Result<WorkScope> ConfineToProcess(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to)
             && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent)
             ? Error.Forbidden(LeveeErrors.ScopeViolation,
@@ -351,6 +355,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             HoldToSender(descriptor, observed);
+            HoldToDelivery(descriptor, observed, principal);
             if (observed.SentBy is { Discarding: true } discarding && !descriptor.ReadOnly)
             {
                 throw new InvalidOperationException(JobEndChecks.DiscardSendsWrite.Format(discarding.Descriptor.Name, descriptor.Name));

@@ -283,6 +283,20 @@ since) is checked by its first operation, which fails with the same message.
 … is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
 ```
 
+## Inbound
+
+### Not installed
+
+```text wrap
+The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+```
+
+### Unsealed at start
+
+```text wrap
+The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+```
+
 ## Jobs
 
 ### App beyond enqueue

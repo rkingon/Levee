@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Examples.Contracts;
 using Levee;
+using Examples.Projection;
 using Levee.AspNetCore;
+using Oxbow;
 
 namespace Examples.Host;
 
@@ -79,3 +81,22 @@ internal static class TextWebhook
     }
 }
 // end-snippet
+
+internal static class TextsInbox
+{
+    // begin-snippet: inbound-registration
+    // The vendor's texts, kept before they're answered, then processed as the organization's connection. Connect reads the
+    // connection once as a delivery is accepted, and again as it's processed: one moved to another organization since is
+    // another namespace, so its deliveries aren't processed there.
+    public static IOxbowBuilder AddTextsInbox(this IOxbowBuilder oxbow)
+    {
+        oxbow.AddArgsEncryption(_ => { }); // seals what a delivery keeps, over the key ring every node shares
+        oxbow.Services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.Connect = async (services, connection, ct) =>
+            await services.GetRequiredService<TextWebhook.ITextConnections>().FindAsync(connection, ct) is ({ } organization, { } secret)
+                ? new InboundConnection(new TextConnection($"connection/{connection}", organization),
+                    InboundBinding.UnderParent($"{connection}@{organization}", organization), new InboundMaterial(secret))
+                : null);
+        return oxbow;
+    }
+    // end-snippet
+}

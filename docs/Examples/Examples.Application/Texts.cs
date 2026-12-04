@@ -50,3 +50,24 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
     }
 }
 // end-snippet
+
+// begin-snippet: inbound-replay
+internal sealed class ListTextDeliveriesHandler(IInboundDeliveries deliveries) : IOperationHandler<ListTextDeliveries, IReadOnlyList<TextDelivery>>
+{
+    // Never a payload: what was received, and how each ended.
+    public async Task<Result<IReadOnlyList<TextDelivery>>> HandleAsync(ListTextDeliveries operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<TextDelivery>>.Success([.. (await deliveries.ListAsync("texts", operation.Since, 200, ct))
+            .Select(d => new TextDelivery(d.Id, d.EventId, d.State.ToString(), d.Code, d.Replayable))]);
+}
+
+internal sealed class ReplayTextHandler(IInboundDeliveries deliveries) : IOperationHandler<ReplayText, Unit>
+{
+    // Processed again where it was: what its writes committed is answered, not written twice.
+    public async Task<Result<Unit>> HandleAsync(ReplayText operation, OperationContext context, CancellationToken ct) =>
+        await deliveries.ReplayAsync(operation.Delivery, ct) switch
+        {
+            InboundReplay.Replayed or InboundReplay.Unfinished => Unit.Value,
+            var other => Error.Conflict("texts.not_replayable", $"The text can't be processed again: {other}."),
+        };
+}
+// end-snippet

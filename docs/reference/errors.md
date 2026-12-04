@@ -14,6 +14,10 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `idempotency.invalid_key` | Validation | 400 | no | An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in. |
 | `idempotency.mismatch` | Conflict | 409 | no | The idempotency key was sent before with other input: a key names one request. |
 | `idempotency.replayed` | Conflict | 409 | no | The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once. |
+| `inbound.attempts_spent` | Unavailable | 503 | yes | A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable. |
+| `inbound.binding_changed` | Forbidden | 403 | no | A vendor's delivery whose connection is gone, or isn't bound as it was when the delivery was accepted (reassigned, moved to another scope): it isn't processed as whoever holds the connection now. |
+| `inbound.undecided` | Unavailable | 503 | yes | A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and found it not decided yet (no project takes the conversation): it's tried again later, and nothing is recorded. |
+| `inbound.unreadable` | Validation | 400 | no | A vendor's delivery whose payload couldn't be read as its source's record, or named no event: kept, and not processed. |
 | `input.invalid` | Validation | 400 | no | The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where. |
 | `internal` | Internal | 500 | unless it repeats | The operation threw: a bug, logged under the error's trace. |
 | `job.deadline_passed` | Conflict | 409 | no | A job's deadline (`JobOptions.Deadline`) passed: the job isn't run, and nothing more of it that changes a vendor is handed to one. Repeating it can't help. |

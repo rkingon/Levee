@@ -79,6 +79,11 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_job_" + "end_delivered('public.oxbow_job'::regclass, 42)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.job_end', 'levee', true)");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_job_end_refuse() refused the end");""", null)]
+    // A vendor's delivery is Levee's inbox's alone: the app's SQL would accept one no signature verified, or settle one unprocessed.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_inbound_accept('public.oxbow_job'::regclass, gen_random_uuid(), 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_inbound_" + "settle('public.oxbow_job'::regclass, 42, now(), 'processed', null, null)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.inbound', 'levee', true)");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_inbound_accept() refused the delivery");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

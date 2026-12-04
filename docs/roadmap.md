@@ -77,6 +77,20 @@ A consumer's gaps, from an SMS context: vendor sends billed, inbound texts by we
   deduplicated across the organization; [writes at the parent's level](decisions/a-scope-at-the-parent-level.md) stay
   open.
 
+## 0.0.1-alpha.6.7
+
+A vendor's deliveries, from a consumer's inbound texts: kept before they're acknowledged, processed through the pipeline.
+
+- **A webhook's delivery kept before it's acknowledged:** built, [its decision](decisions/a-webhooks-delivery-kept-before-its-acknowledged.md).
+  A source declared once where the app composes (how a connection's delivery is verified, its event's key, the binding
+  it runs under); the delivery verified from its raw body, kept in Levee's inbox with its processing in one transaction,
+  and answered 2xx only once that commits, a redelivery a duplicate. Processed after, as the connection, each write a
+  step whose result commits with it, so a crash or a replay never writes twice; a reassigned connection's delivery is
+  refused rather than run as its new owner. Looked at and replayed through `IInboundDeliveries`, and tested with
+  `LeveeStandardWebhook`.
+- **A vendor polled into the same inbox:** open, [its decision](decisions/a-vendor-polled-into-the-inbox.md), next.
+- **A vendor's held connection:** open, [its decision](decisions/a-vendors-held-connection.md).
+
 ## 0.0.1-alpha.7
 
 ### Web

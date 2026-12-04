@@ -231,6 +231,28 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string JobDeadlinePassed = "job.deadline_passed";
 
+    /// <summary>
+    /// A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and
+    /// found it not decided yet (no project takes the conversation): it's tried again later, and nothing is recorded.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string InboundUndecided = "inbound.undecided";
+
+    /// <summary>A vendor's delivery whose payload couldn't be read as its source's record, or named no event: kept, and not processed.</summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string InboundUnreadable = "inbound.unreadable";
+
+    /// <summary>
+    /// A vendor's delivery whose connection is gone, or isn't bound as it was when the delivery was accepted (reassigned,
+    /// moved to another scope): it isn't processed as whoever holds the connection now.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string InboundBindingChanged = "inbound.binding_changed";
+
+    /// <summary>A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string InboundAttemptsSpent = "inbound.attempts_spent";
+
     /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
@@ -259,7 +281,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, JobDeadlinePassed,
+        ProviderCredentialRefused, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
     };
 }
 
