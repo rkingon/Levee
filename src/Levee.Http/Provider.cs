@@ -37,6 +37,10 @@ public sealed class ProviderAttribute(string name) : Attribute
     Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; the handler that calls the port passes operation.SendId through, never builds a key of the entity's id where it sends; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
     Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
     Doc = "docs/providers.md#What a key names")]
+[Brief("A vendor that reads an action's idempotency key from a query parameter or a member of the body, not a header",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey, KeyQuery = \"<your_key_parameter>\")], and WithIdempotencyKey(sendId) puts the key there; or KeyMember = \"<your_key_member>\", the body's top-level member as the wire names it, which the body carries equal to the key WithIdempotencyKey(sendId) is handed. One of KeyHeader, KeyQuery, KeyMember, where the vendor's reference documents the key for that endpoint; never the key set by WithQuery, written into the path, or a body that doesn't carry it.",
+    Index = "`[ProviderAction(..., Acts.ByKey, KeyQuery = \"...\")]` or `KeyMember = \"...\"`: the key where the vendor reads it",
+    Doc = "docs/providers.md#Where the key goes")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 {
     public string Name { get; } = name;
@@ -45,9 +49,22 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 
     /// <summary>
     /// The header an <see cref="Acts.ByKey"/> action sends its key in, when the vendor doesn't take the IETF's
-    /// <c>Idempotency-Key</c>. Not for any other action, which sends none.
+    /// <c>Idempotency-Key</c>. Not for any other action, which sends none; one place of the three.
     /// </summary>
     public string? KeyHeader { get; set; }
+
+    /// <summary>
+    /// The query parameter an <see cref="Acts.ByKey"/> action sends its key in, where the vendor reads it there:
+    /// <see cref="ProviderRequest.WithIdempotencyKey"/> adds it, and nothing else may name it. One place of the three.
+    /// </summary>
+    public string? KeyQuery { get; set; }
+
+    /// <summary>
+    /// The top-level member of its body, as the wire names it, an <see cref="Acts.ByKey"/> action's key is in, where the
+    /// vendor reads it there: the body carries it, equal to the key <see cref="ProviderRequest.WithIdempotencyKey"/> is
+    /// handed, and every attempt sends that body unchanged. One place of the three.
+    /// </summary>
+    public string? KeyMember { get; set; }
 
     /// <summary>
     /// The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is

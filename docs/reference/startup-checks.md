@@ -564,10 +564,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
 ```
 
+### Key header propagated
+
+```text wrap
+….… sends its key in …, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read the key. Fix: name the header the vendor reads its idempotency key from, KeyHeader = "<Your-Key-Header>".
+```
+
 ### Key header unkeyed
 
 ```text wrap
-….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+….… acts … and names where a key goes, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take … off.
+```
+
+### Key placed twice
+
+```text wrap
+….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
 ```
 
 ### Named twice

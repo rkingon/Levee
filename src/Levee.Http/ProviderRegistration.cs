@@ -60,19 +60,47 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     }
 }
 
-/// <summary>One of a typed client's actions, as its method declares it: <paramref name="KeyHeader"/> is the header a keyed one sends its key in.</summary>
-internal sealed record ProviderAction(string Name, Acts Acts, string? KeyHeader, bool Billed, string? SendIdHeader = null)
+/// <summary>One of a typed client's actions, as its method declares it: <paramref name="Key"/> is where a keyed one sends its key.</summary>
+internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bool Billed, string? SendIdHeader = null)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
+}
+
+/// <summary>Where a keyed action's key goes: a header's name, a query parameter's, or a top-level member of its body, as the wire names it.</summary>
+internal readonly record struct ActionKey(KeyPlace Place, string Name)
+{
+    /// <summary>Where it is, to name in a refusal: never the key.</summary>
+    public string Where => Place switch
+    {
+        KeyPlace.Query => $"the query's {Name}",
+        KeyPlace.Member => $"the body's {Name}",
+        _ => Name,
+    };
+}
+
+internal enum KeyPlace
+{
+    Header,
+    Query,
+    Member,
 }
 
 /// <summary>What a typed client refuses: as it's registered (a <see cref="StartupCheck"/>), and as an action is sent, before anything leaves.</summary>
 internal static class ProviderChecks
 {
     public static readonly StartupCheck KeyHeaderUnkeyed = new("Vendor calls",
-        "{0}.{1} acts {2} and names a key header, {3}: a key is what an Acts.ByKey action is held by. "
-        + "Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.");
+        "{0}.{1} acts {2} and names where a key goes, {3}: a key is what an Acts.ByKey action is held by. "
+        + "Fix: declare it Acts.ByKey and send its key, or take {4} off.");
+
+    public static readonly StartupCheck KeyPlacedTwice = new("Vendor calls",
+        "{0}.{1} names its key in more than one place, {2}: a key goes where the vendor reads it, once. "
+        + "Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], "
+        + "KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"; with none, the key goes in Idempotency-Key.");
+
+    public static readonly StartupCheck KeyHeaderPropagated = new("Vendor calls",
+        "{0}.{1} sends its key in {2}, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read the key. "
+        + "Fix: name the header the vendor reads its idempotency key from, KeyHeader = \"<Your-Key-Header>\".");
 
     public static readonly StartupCheck NamedTwice = new("Vendor calls",
         "{0} is registered as provider {1}, and {2} is provider {1} already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. "
@@ -142,12 +170,32 @@ internal static class ProviderChecks
         "{0} {1} sends its key in {2}, and was sent with that header set by WithHeader: a key has one value, the one it's held to. "
         + "Fix: send the key WithIdempotencyKey(...) alone.");
 
+    public static readonly RunTimeCheck KeyQuerySetByHand = new("Vendor calls",
+        "{0} {1} sends its key in the query's {2}, and was sent with {2} set by WithQuery or written into its path's query: a key has one value, the one it's held to. "
+        + "Fix: take {2} off the path and WithQuery, and send the key WithIdempotencyKey(...) alone: Levee puts it in the query.");
+
+    public static readonly RunTimeCheck KeyMemberUnheld = new("Vendor calls",
+        "{0} {1} sends its key in its body's member {2}, and its body {3}: the vendor holds it to the key it reads there, so every send would be a new act, or another's. "
+        + "Fix: put the key the action is handed in the body's {2} too, as the wire names it, ProviderRequest.Post(\"<your-path>\", new <YourRequest>(<yourFields>, <yourSendId>)).WithIdempotencyKey(<yourSendId>).");
+
+    public static readonly RunTimeCheck CredentialHeaderPropagated = new("Vendor calls",
+        "{0}'s credential names {1}, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read it. "
+        + "Fix: name the header the vendor reads the credential from, ProviderCredential.Header(<yourConnectionId>, \"<Your-Header>\", <yourKey>).");
+
+    public static readonly RunTimeCheck CredentialHeaderTwice = new("Vendor calls",
+        "{0}'s credential names {1} twice: a header of the credential's has one value, the one it's held to. "
+        + "Fix: name each header once, ProviderCredential.Headers(<yourConnectionId>, (\"<Your-Account-Header>\", <yourAccountId>), (\"<Your-Key-Header>\", <yourKey>)).");
+
+    public static readonly RunTimeCheck CredentialInActionsPlace = new("Vendor calls",
+        "{0} {1} sends {2}'s credential in {3}, where the action sends its {4}: the vendor would read one, and the record name the other. "
+        + "Fix: send the credential where the vendor reads it, apart from the action's {4}; if the vendor reads its {4} there, name another place in [ProviderAction].");
+
     public static readonly RunTimeCheck KeyMissing = new("Vendor calls",
         "{0} {1} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
         + "Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.");
 
     public static readonly RunTimeCheck KeyUnexpected = new("Vendor calls",
-        "{0} {1} acts {2}, and was sent with an idempotency key, which it has no header for. "
+        "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "
         + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.");
 
     public static readonly RunTimeCheck ActsOutsideExternal = new("Vendor calls",
@@ -203,13 +251,22 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] acts as {(int)declared.Acts}, which Acts doesn't name.");
         }
-        if (declared.Acts != Acts.ByKey && declared.KeyHeader is not null)
+        (KeyPlace Place, string Property, string? Name)[] named =
+            [(KeyPlace.Header, nameof(declared.KeyHeader), declared.KeyHeader), (KeyPlace.Query, nameof(declared.KeyQuery), declared.KeyQuery),
+                (KeyPlace.Member, nameof(declared.KeyMember), declared.KeyMember)];
+        var places = named.Where(p => p.Name is not null).ToList();
+        if (declared.Acts != Acts.ByKey && places is [var unkeyed, ..])
         {
-            throw new InvalidOperationException(ProviderChecks.KeyHeaderUnkeyed.Format(typeof(TClient).Name, method, declared.Acts, declared.KeyHeader));
+            throw new InvalidOperationException(ProviderChecks.KeyHeaderUnkeyed.Format(typeof(TClient).Name, method, declared.Acts, $"{unkeyed.Property} = \"{unkeyed.Name}\"",
+                unkeyed.Property));
         }
-        if (declared.KeyHeader is { } header && string.IsNullOrWhiteSpace(header))
+        if (places.FirstOrDefault(p => string.IsNullOrWhiteSpace(p.Name)) is { Property: { } blank })
         {
-            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty key header.");
+            throw new InvalidOperationException($"{typeof(TClient).Name}.{method}'s [ProviderAction] names an empty {blank}.");
+        }
+        if (places.Count > 1)
+        {
+            throw new InvalidOperationException(ProviderChecks.KeyPlacedTwice.Format(typeof(TClient).Name, method, string.Join(" and ", places.Select(p => p.Property))));
         }
         if (declared.SendIdHeader is { } sendId)
         {
@@ -222,10 +279,19 @@ internal static class ProviderActions<TClient>
                 throw new InvalidOperationException(ProviderChecks.SendIdHeaderUnbilled.Format(typeof(TClient).Name, method, sendId));
             }
         }
-        var key = declared.Acts == Acts.ByKey ? declared.KeyHeader ?? ProviderAction.StandardKeyHeader : null;
-        if (key is not null && declared.SendIdHeader is { } both && string.Equals(both, key, StringComparison.OrdinalIgnoreCase))
+        ActionKey? key = declared.Acts != Acts.ByKey ? null
+            : places is [var one] ? new(one.Place, one.Name!)
+            : new(KeyPlace.Header, ProviderAction.StandardKeyHeader);
+        if (key is { Place: KeyPlace.Header, Name: var header })
         {
-            throw new InvalidOperationException(ProviderChecks.SendIdHeaderIsTheKeys.Format(typeof(TClient).Name, method, both));
+            if (declared.SendIdHeader is { } both && string.Equals(both, header, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(ProviderChecks.SendIdHeaderIsTheKeys.Format(typeof(TClient).Name, method, both));
+            }
+            if (TransportEdge.Propagated(header))
+            {
+                throw new InvalidOperationException(ProviderChecks.KeyHeaderPropagated.Format(typeof(TClient).Name, method, header));
+            }
         }
         return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
     }

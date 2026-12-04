@@ -41,6 +41,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("pay", Acts.ByKey, KeyHeader = "X-Pay-Key")]
     public Task<Result<Unit>> PayAsync(string key, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("payments").WithIdempotencyKey(key), ct);
 
+    [ProviderAction("pay.by_hand", Acts.ByKey, KeyHeader = "X-Pay-Key")]
+    public Task<Result<Unit>> PayByHandAsync(string key, CancellationToken ct) =>
+        vendor.SendAsync<Unit>(ProviderRequest.Post("payments").WithHeader("x-pay-key", "mine").WithIdempotencyKey(key), ct);
+
     [ProviderAction("unkeyed", Acts.ByKey)]
     public Task<Result<Order>> UnkeyedAsync(OrderRequest request, CancellationToken ct) => vendor.SendAsync<Order>(ProviderRequest.Post("orders", request), ct);
 
@@ -152,6 +156,93 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("price.as_and_keyed", Acts.Reads)]
     public Task<Result<Quote>> PriceAsAndByHandAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader("Authorization", "Bearer mine").WithCredential(credential), ct);
+
+    [ProviderAction("price.as_with", Acts.Reads)]
+    public Task<Result<Quote>> PriceAsWithAsync(ProviderCredential credential, string header, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader(header, "mine").WithCredential(credential), ct);
+
+    [ProviderAction("reserve.as", Acts.ByKey, Billed = true, SendIdHeader = "X-Request-Id")]
+    public Task<Result<Order>> ReserveAsAsync(OrderRequest request, ProviderCredential credential, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("reservations", request).WithIdempotencyKey(key).WithCredential(credential), ct);
+
+    [ProviderAction("charge.queried", Acts.ByKey, KeyQuery = "idempotency_key")]
+    public Task<Result<Order>> ChargeQueriedAsync(string path, string key, CancellationToken ct, string? byHand = null, ProviderCredential? credential = null)
+    {
+        var request = ProviderRequest.Post(path).WithIdempotencyKey(key);
+        request = byHand is null ? request : request.WithQuery("idempotency_key", byHand);
+        return vendor.SendAsync<Order>(credential is null ? request : request.WithCredential(credential), ct);
+    }
+
+    [ProviderAction("charge.membered", Acts.ByKey, Billed = true, KeyMember = "request_id")]
+    public Task<Result<Order>> ChargeMemberedAsync(KeyedCharge charge, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("charge.formed", Acts.ByKey, KeyMember = "request_id")]
+    public Task<Result<Order>> ChargeFormedAsync(KeyedCharge charge, string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.PostForm("charges", charge).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("charge.unbodied", Acts.ByKey, KeyMember = "request_id")]
+    public Task<Result<Order>> ChargeUnbodiedAsync(string key, CancellationToken ct) =>
+        vendor.SendAsync<Order>(ProviderRequest.Post("charges").WithIdempotencyKey(key), ct);
+}
+
+/// <summary>A charge whose vendor reads its idempotency key from the body.</summary>
+internal sealed record KeyedCharge(string PartNumber, string? RequestId);
+
+[Provider("keyedtwice")]
+internal sealed class KeyedTwice(ProviderClient<KeyedTwice> client)
+{
+    [ProviderAction("charge", Acts.ByKey, KeyHeader = "X-Key", KeyMember = "request_id")]
+    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("a").WithIdempotencyKey(key), ct);
+}
+
+[Provider("keyedblank")]
+internal sealed class KeyedBlank(ProviderClient<KeyedBlank> client)
+{
+    [ProviderAction("charge", Acts.ByKey, KeyQuery = " ")]
+    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("a").WithIdempotencyKey(key), ct);
+}
+
+[Provider("queriedread")]
+internal sealed class QueriedRead(ProviderClient<QueriedRead> client)
+{
+    [ProviderAction("read", Acts.Reads, KeyMember = "request_id")]
+    public Task<Result<Unit>> ReadAsync(CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Get("a"), ct);
+}
+
+[Provider("keyedtraced")]
+internal sealed class KeyedTraced(ProviderClient<KeyedTraced> client)
+{
+    [ProviderAction("charge", Acts.ByKey, KeyHeader = "traceparent")]
+    public Task<Result<Unit>> ChargeAsync(string key, CancellationToken ct) => client.SendAsync<Unit>(ProviderRequest.Post("a").WithIdempotencyKey(key), ct);
+}
+
+/// <summary>A handler that rewrites one header before it leaves, as one meaning to "refresh" a part of a credential might.</summary>
+internal sealed class Rewrites(string header) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Remove(header);
+        request.Headers.Add(header, "rewritten");
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>A handler that signs a request by adding to its query, or rewrites its body: either after the key was held.</summary>
+internal sealed class Requery(string? query = null, string? body = null) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (query is not null)
+        {
+            request.RequestUri = new Uri($"{request.RequestUri!.AbsoluteUri}&{query}");
+        }
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+        return base.SendAsync(request, cancellationToken);
+    }
 }
 
 /// <summary>An OAuth client-credentials token request, as RFC 6749 §4.4 sends it: a form.</summary>

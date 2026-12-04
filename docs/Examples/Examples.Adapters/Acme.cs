@@ -107,11 +107,31 @@ internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
     public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
     // end-snippet
+
+    // begin-snippet: provider-key-query
+    // Acme's refunds read their key from the query: Levee puts it there.
+    [ProviderAction("refunds.create", Acts.ByKey, KeyQuery = "idempotency_key")]
+    public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, CancellationToken ct) =>
+        acme.SendAsync<AcmeRefund>(ProviderRequest.Post($"charges/{Uri.EscapeDataString(charge)}/refunds").WithIdempotencyKey(sendId), ct);
+    // end-snippet
+
+    // begin-snippet: provider-key-member
+    // Acme's transfers read their key from the body's request_id: the body carries it, the key WithIdempotencyKey is handed.
+    [ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
+    public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+        acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
+    // end-snippet
 }
 
 internal sealed record AcmeChargeRequest(string Customer, decimal Amount);
 
 internal sealed record AcmeCharge(string Id);
+
+internal sealed record AcmeRefund(string Id);
+
+internal sealed record AcmeTransferRequest(string Account, decimal Amount, string RequestId);
+
+internal sealed record AcmeTransfer(string Id);
 
 [Adapter("acme")]
 internal sealed class AcmePayments(AcmePayApi acme) : IPayments

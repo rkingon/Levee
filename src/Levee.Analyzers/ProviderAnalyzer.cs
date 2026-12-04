@@ -38,7 +38,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
             Descriptors.VendorReadTransient, Descriptors.KeyMissing,
-            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
+            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -616,6 +616,12 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             if (twice is not null && method.Locations.FirstOrDefault() is { IsInSource: true } location)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.ActionTwice, location, type.Name, twice));
+            }
+            var places = action.NamedArguments.Where(a => a.Key is "KeyHeader" or "KeyQuery" or "KeyMember" && a.Value.Value is not null).Select(a => a.Key).ToList();
+            if (places.Count > 1 && action.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken) is { } declared)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyPlacedTwice, declared.GetLocation(), $"{type.Name}.{method.Name}",
+                    string.Join(" and ", places), name ?? "<your-action>"));
             }
         }
     }

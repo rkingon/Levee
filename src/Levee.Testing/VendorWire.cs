@@ -190,7 +190,7 @@ public sealed class VendorSend
         // Basic client): compared, never read.
         _ownHeaders = Headers(prepared)
             .Where(h => !string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase))
-            .Where(h => _request.Credential is not { Place: CredentialPlace.Header } credential || !string.Equals(h.Key, credential.Name, StringComparison.OrdinalIgnoreCase))
+            .Where(h => _request.Credential?.InHeader(h.Key) != true)
             .ToDictionary(h => h.Key, h => h.Value, StringComparer.OrdinalIgnoreCase);
         Action = call.Action.Name;
         Operation = call.Operation;
@@ -231,7 +231,7 @@ public sealed class VendorSend
     /// <summary>The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.</summary>
     public string Body { get; }
 
-    /// <summary>The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.</summary>
+    /// <summary>The idempotency key it carried where its action sends it (a header, the query, a body's member), or null for an action that isn't keyed.</summary>
     public string? Key => _request.Key?.Value;
 
     /// <summary>The connection of the credential chosen for the call (<c>WithCredential</c>), or null for the provider's own.</summary>
@@ -261,7 +261,7 @@ public sealed class VendorSend
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var sent = Queried(_sentTo, name);
-        var credential = _request.Credential is { Place: CredentialPlace.Query } inQuery && inQuery.Name == name;
+        var credential = _request.Credential is { Place: CredentialPlace.Query } inQuery && inQuery.Single.Name == name;
         if (sent is not null && (credential || Queried(_request.Target, name) != sent))
         {
             throw new InvalidOperationException(TestingChecks.WireCredentialRead.Format(name, Action, credential ? "credential" : $"\"{name}\", expected"));
@@ -277,16 +277,16 @@ public sealed class VendorSend
         return string.Equals(Sent(header), value, StringComparison.Ordinal);
     }
 
-    /// <summary>Whether it was sent with <paramref name="credential"/>, where the vendor reads it.</summary>
+    /// <summary>Whether it was sent with <paramref name="credential"/>, where the vendor reads it: every header of one in several.</summary>
     public bool Carries(ProviderCredential credential)
     {
         ArgumentNullException.ThrowIfNull(credential);
         return credential.Place switch
         {
-            CredentialPlace.Query => string.Equals(Queried(_sentTo, credential.Name), credential.Value, StringComparison.Ordinal),
+            CredentialPlace.Query => string.Equals(Queried(_sentTo, credential.Single.Name), credential.Single.Value, StringComparison.Ordinal),
             CredentialPlace.Path => _request.Credential is { Place: CredentialPlace.Path }
-                && string.Equals(_sentTo.AbsoluteUri, _request.PathedWith(credential.Value), StringComparison.Ordinal),
-            _ => Carries(credential.Name, credential.Value),
+                && string.Equals(_sentTo.AbsoluteUri, _request.PathedWith(credential.Single.Value), StringComparison.Ordinal),
+            _ => credential.Parts.All(p => Carries(p.Name, p.Value)),
         };
     }
 

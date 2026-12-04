@@ -84,10 +84,14 @@ internal sealed class SuppressesBilledSends : Microsoft.EntityFrameworkCore.Diag
 internal sealed class MeterApi(ProviderClient<MeterApi> meter)
 {
     [ProviderAction("reading", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-    public Task<Result<MeterReading>> ReadAsync(string point, CancellationToken ct, string? connection = null) =>
-        meter.SendAsync<MeterReading>(connection is null
-            ? ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}")
-            : ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(ProviderCredential.Header(connection, "X-Meter-Key", $"key-of-{connection}")), ct);
+    public Task<Result<MeterReading>> ReadAsync(string point, CancellationToken ct, string? connection = null, string? keyHeader = null) =>
+        meter.SendAsync<MeterReading>((connection, keyHeader) switch
+        {
+            (null, _) => ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}"),
+            ({ }, null) => ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(ProviderCredential.Header(connection, "X-Meter-Key", $"key-of-{connection}")),
+            ({ }, { }) => ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}")
+                .WithCredential(ProviderCredential.Headers(connection, ("X-Meter-Account", $"account-of-{connection}"), (keyHeader, $"key-of-{connection}"))),
+        }, ct);
 
     [ProviderAction("reading.exchanged", Acts.Reads, Billed = true)]
     public Task<Result<MeterReading>> ReadExchangedAsync(string point, ProviderCredentialExchange key, CancellationToken ct) =>
@@ -112,6 +116,9 @@ internal sealed class MeterWire : HttpMessageHandler
 
     public ConcurrentQueue<(string Path, string? SendId)> Sent { get; } = new();
 
+    /// <summary>A meter account and key each request carried, where its credential is in several headers.</summary>
+    public ConcurrentQueue<(string? Account, string? Key)> Accounts { get; } = new();
+
     public MeterWire Answers(string point, decimal value) => Then(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
     {
         Content = new StringContent($$"""{"point":"{{point}}","value":{{value}}}""", Encoding.UTF8, "application/json"),
@@ -126,12 +133,15 @@ internal sealed class MeterWire : HttpMessageHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Sent.Enqueue((request.RequestUri!.AbsolutePath, request.Headers.TryGetValues("X-Request-Id", out var ids) ? ids.Single() : null));
+        Accounts.Enqueue((request.Headers.TryGetValues("X-Meter-Account", out var accounts) ? accounts.Single() : null,
+            request.Headers.TryGetValues("X-Meter-Key", out var keys) ? keys.Single() : null));
         return _answers.TryDequeue(out var answer) ? answer(cancellationToken) : throw new InvalidOperationException("No answer.");
     }
 }
 
 [Operation("probe.meter_read", "member")]
-public sealed record ReadMeter(string Tenant, string Point, string? Connection = null) : IOperation<decimal>, IScopedOperation
+/// <param name="KeyHeader">With a connection, its key's header beside its account's, one credential of the two.</param>
+public sealed record ReadMeter(string Tenant, string Point, string? Connection = null, string? KeyHeader = null) : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -179,7 +189,7 @@ public sealed record BilledSendView(Guid Id, string Provider, string Action, str
 internal sealed class ReadMeterHandler(MeterApi meter) : IOperationHandler<ReadMeter, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeter operation, OperationContext context, CancellationToken ct) =>
-        (await meter.ReadAsync(operation.Point, ct, operation.Connection)).Map(r => r.Value);
+        (await meter.ReadAsync(operation.Point, ct, operation.Connection, operation.KeyHeader)).Map(r => r.Value);
 }
 
 /// <summary>The app's own exchange of its connection's token: a stale one first, the vendor refusing it, then a fresh one.</summary>
