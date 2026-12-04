@@ -302,6 +302,24 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
     }
 
     [Fact]
+    public async Task A_vendor_sending_one_event_several_times_at_once_is_answered_2xx_each_time_and_it_lands_once()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+        var body = Note(id, tenant);
+
+        var sent = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => http.SendAsync(Signed(connection, key, body, "evt_burst"), Ct)));
+
+        Assert.All(sent, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Equal("processed", await SettledAsync("evt_burst"));
+        Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = 'evt_burst'"));
+        Assert.Equal("1", await postgres.TextAsync("select count(*)::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.event_key = 'evt_burst'"));
+        Assert.Equal(1, await NotesAsync(id));
+    }
+
+    [Fact]
     public async Task A_delivery_missing_the_id_its_signature_covers_is_refused()
     {
         await using var app = await StartAsync();
