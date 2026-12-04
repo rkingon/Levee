@@ -158,12 +158,16 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
                 }, ct);
                 foreach (var receipt in stranded)
                 {
-                    await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a stranded delivery", async (unit, token) =>
+                    var requeued = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a stranded delivery", async (unit, token) =>
                     {
                         var inbox = unit.GetRequiredService<IInbox>();
                         await inbox.OwnAsync(token);
                         return await inbox.RequeueAsync(receipt, table.Name, source.Options.Queue, token);
                     }, ct);
+                    if (requeued == "failed")
+                    {
+                        Telemetry.Delivery(source.Name, "failed", log);
+                    }
                 }
                 await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "settled deliveries", async (unit, token) =>
                 {

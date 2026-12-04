@@ -24,7 +24,8 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
   accepted and again as it's processed. `InboundOptions`: `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes`, `Queue`,
   `IdentifyByBody`, `Naming`.
 - **`InboundBinding.InScope(namespace, scope)` and `UnderParent(namespace, parent)`**: where a delivery is processed,
-  required again as it's processed; every operation its hook sends, reads included, is held to it.
+  required again as it's processed; every operation its hook sends, reads, enqueued jobs and opened streams included, is
+  held to it, and a send from a delivery's handler as anyone but its caller is refused.
 - **`InboundSignatures`**: `StandardWebhooks` (checked against the specification's own vector), `HmacSha256`,
   `Equal` in constant time, `Fresh` for a signed timestamp's skew.
 - **`IInboundDeliveries`**, from an operation's handler, in its own scope: `ListAsync(source, since, take)` reads what a

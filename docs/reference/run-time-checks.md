@@ -87,6 +87,12 @@ The inbound source …'s connection is bound under the parent …, but its calle
 … replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
 ```
 
+### Sent as another
+
+```text wrap
+…, sent by a vendor's delivery, sent … as a …, not as the delivery's caller: it would commit outside the delivery's binding and attempt, and run again if the delivery does. Fix: send it from the delivery's hook with InboundSender.WriteAsync(step, ...), as the connection, or keep it in …'s own transaction.
+```
+
 ### Twice
 
 ```text wrap

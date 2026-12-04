@@ -231,6 +231,35 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
+    public async Task A_replay_from_another_scope_finds_nothing_and_holds_nothing_of_the_delivery()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: "t1");
+        var (job, attempted) = await RunningAsync(id);
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'failed', 'inbound.attempts_spent', null)::text", Jobs, job, attempted));
+
+        // Another scope's replay, its transaction left open: it must hold no lock on the delivery.
+        await using var stranger = new NpgsqlConnection(postgres.App);
+        await stranger.OpenAsync(Ct);
+        await using var open = await stranger.BeginTransactionAsync(Ct);
+        await using (var scope = new NpgsqlCommand("select set_config('levee.scope', 't2', true)", stranger, open))
+        {
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+        var foreign = await ScalarAsync(stranger, open, "select public.levee_inbound_replay($1, $2::regclass, '{}'::jsonb)", id, Jobs);
+        var own = await AsAppAsync(new Settings(Own: false, Scope: "t1"), async (c, t) =>
+        {
+            await using var wait = new NpgsqlCommand("set local lock_timeout = '2s'", c, t);
+            await wait.ExecuteNonQueryAsync(Ct);
+            return await ScalarAsync(c, t, "select public.levee_inbound_replay($1, $2::regclass, '{}'::jsonb)", id, Jobs);
+        });
+        await open.RollbackAsync(Ct);
+
+        Assert.Equal(("not_found", "replayed"), (foreign, own));
+    }
+
+    [Fact]
     public async Task A_settled_deliverys_payload_keys_and_row_are_swept_as_its_source_keeps_them()
     {
         var source = $"s{Guid.NewGuid():N}";

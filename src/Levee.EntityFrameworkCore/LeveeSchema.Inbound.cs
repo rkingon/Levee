@@ -281,8 +281,11 @@ public static partial class LeveeSchema
               as $$
               declare r {{schema}}.{{InboundTable}};
               begin
-                select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt for update;
-                if not found or not ({{schema}}.levee_platform() or (r.bound_scope is not null and r.bound_scope = {{schema}}.levee_scope())) then
+                -- Held to the caller before anything is locked: another scope's delivery is neither seen nor held up.
+                select * into r from {{schema}}.{{InboundTable}} i
+                  where i.id = p_receipt and ({{schema}}.levee_platform() or (i.bound_scope is not null and i.bound_scope = {{schema}}.levee_scope()))
+                  for update;
+                if not found then
                   return 'not_found';
                 end if;
                 if r.state = 'pending' then

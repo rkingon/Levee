@@ -47,8 +47,47 @@ internal sealed class NoteSource : IInboundSource<InboundNote>
             // Dies after its write committed, before the delivery settled: the next attempt is answered what the write committed.
             "after-write" when delivery.Attempt == 1 => throw new InvalidOperationException("The worker died after the write."),
             "always" when !Healed.ContainsKey(id) => Error.Unavailable("probe.down", "The probe's dependency is down."),
+            // Text names where: another tenant to enqueue a note into, or the id of a note a recorder writes as the system.
+            "enqueue-elsewhere" => Ended(await send.WriteAsync("enqueue", new EnqueueNoteElsewhere(note.Tenant, note.Text, Guid.Parse(note.Id)), ct)),
+            "nested-as-system" => Ended(await send.WriteAsync("nested", new WriteNoteAsRecorder(note.Tenant, Guid.Parse(note.Text)), ct)),
             _ => Unit.Value,
         };
+    }
+
+    private static Result<Unit> Ended(Result<Unit> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
+}
+
+/// <summary>Enqueues a note into another tenant: what a caller the policy lets anywhere may try from a delivery bound to one.</summary>
+[Operation("probe.inbound_enqueue_elsewhere", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EnqueueNoteElsewhere(string Tenant, string Elsewhere, Guid Note) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class EnqueueNoteElsewhereHandler(IJobs jobs) : IOperationHandler<EnqueueNoteElsewhere, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EnqueueNoteElsewhere operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new CreateNote(Guid.CreateVersion7(), operation.Elsewhere, $"queued from {operation.Note}"), null, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+
+/// <summary>Writes a note as a recorder of its own, the system: a send that commits on its own, outside the delivery's holds.</summary>
+[Operation("probe.inbound_nested_as_system", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record WriteNoteAsRecorder(string Tenant, Guid Note) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class WriteNoteAsRecorderHandler(Dispatcher dispatcher) : IOperationHandler<WriteNoteAsRecorder, Unit>
+{
+    private static readonly SystemPrincipal Recorder = new("recorder");
+
+    public async Task<Result<Unit>> HandleAsync(WriteNoteAsRecorder operation, OperationContext context, CancellationToken ct)
+    {
+        var sent = await dispatcher.SendAsync(new CreateNote(operation.Note, operation.Tenant, "as the recorder"), Recorder, ct);
+        return sent.IsSuccess ? Unit.Value : sent.Error;
     }
 }
 
@@ -139,7 +178,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
             o.Connect = (_, connection, _) => connectFails
                 ? throw new InvalidOperationException("The connections' store is down.")
                 : ValueTask.FromResult(_connections.TryGetValue(connection, out var c)
-                    ? new InboundConnection(new Member($"{connection}@{c.Tenant}", c.Tenant), InboundBinding.InScope(c.Namespace, c.Tenant), new InboundMaterial(c.Key))
+                    // A connection whose id begins "sys" runs as the system, whom the policy lets anywhere: held all the same.
+                    ? new InboundConnection(connection.StartsWith("sys", StringComparison.Ordinal) ? new SystemPrincipal(connection) : new Member($"{connection}@{c.Tenant}", c.Tenant),
+                        InboundBinding.InScope(c.Namespace, c.Tenant), new InboundMaterial(c.Key))
                     : null);
         });
         var app = builder.Build();
@@ -148,9 +189,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         return app;
     }
 
-    private (string Connection, string Tenant, byte[] Key) Connect(string? tenant = null)
+    private (string Connection, string Tenant, byte[] Key) Connect(string? tenant = null, bool system = false)
     {
-        var connection = $"c{Guid.NewGuid():N}";
+        var connection = $"{(system ? "sys" : "c")}{Guid.NewGuid():N}";
         tenant ??= $"t{Guid.CreateVersion7():N}";
         var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(24);
         _connections[connection] = (tenant, $"{connection}:1", key);
@@ -413,6 +454,40 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal("processed", await SettledAsync(eventId));
         Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = $1", eventId));
         Assert.Equal(1, await NotesAsync(id));
+    }
+
+    [Fact]
+    public async Task A_delivery_whose_caller_may_act_anywhere_writes_and_enqueues_only_where_it_was_accepted()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect(system: true);
+        var elsewhere = $"t{Guid.CreateVersion7():N}";
+        var direct = Guid.CreateVersion7();
+        var queued = Guid.CreateVersion7();
+
+        await http.SendAsync(Signed(connection, key, Note(direct, elsewhere), "evt_system_direct"), Ct);
+        await http.SendAsync(Signed(connection, key, Note(queued, tenant, text: elsewhere, fail: "enqueue-elsewhere"), "evt_system_enqueue"), Ct);
+
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync("evt_system_direct"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync("evt_system_enqueue"));
+        Assert.Equal(0, await NotesAsync(direct));
+        Assert.Equal("0", await postgres.TextAsync("select count(*)::text from oxbow_job where args ->> 'Operation' = 'notes.create' and args -> 'Input' ->> 'tenant' = $1", elsewhere));
+    }
+
+    [Fact]
+    public async Task A_delivery_that_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        await using var app = await StartAsync(maxAttempts: 1);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+        var recorded = Guid.CreateVersion7();
+
+        await http.SendAsync(Signed(connection, key, Note(id, tenant, text: recorded.ToString(), fail: "nested-as-system"), "evt_nested"), Ct);
+
+        Assert.StartsWith("failed|", await SettledAsync("evt_nested"), StringComparison.Ordinal);
+        Assert.Equal(0, await NotesAsync(recorded));
     }
 
     [Fact]

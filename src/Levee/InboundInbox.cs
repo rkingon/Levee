@@ -261,6 +261,10 @@ internal static class InboundChecks
     public static readonly RunTimeCheck DecisionUnreadable = new(Area,
         "Step {0}'s decision {1} isn't one a delivery can record and read back: {2}. Fix: decide on a record of the contract language.");
 
+    public static readonly RunTimeCheck SentAsAnother = new(Area,
+        "{0}, sent by a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would commit outside the delivery's binding and attempt, and run again if the delivery does. "
+        + "Fix: send it from the delivery's hook with InboundSender.WriteAsync(step, ...), as the connection, or keep it in {0}'s own transaction.");
+
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
         + "Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.");
@@ -284,6 +288,19 @@ public sealed partial class Dispatcher
     /// partition of its parent (the unit of work pins which), before its handler reads anything.
     /// </summary>
     internal static void BindToDelivery(Principal principal, InboundBinding binding) => Bound.AddOrUpdate(principal, binding);
+
+    /// <summary>
+    /// A delivery's handler sends only as the delivery's caller: one sent as anyone else (a record a Composition class sends
+    /// as the system) would commit with none of the delivery's holds (its binding, its attempt, its step's key). A bug,
+    /// thrown before its handler runs.
+    /// </summary>
+    private static void HoldToDelivery(OperationDescriptor descriptor, Observation observed, Principal principal)
+    {
+        if (observed.SentBy is { } sender && Bound.TryGetValue(sender.Principal, out _) && !ReferenceEquals(sender.Principal, principal))
+        {
+            throw new InvalidOperationException(InboundChecks.SentAsAnother.Format(sender.Descriptor.Name, descriptor.Name, principal.GetType().Name));
+        }
+    }
 
     private static Result<WorkScope> HoldToBinding(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal)
     {

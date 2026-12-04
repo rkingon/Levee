@@ -128,7 +128,8 @@ refused `inbound.binding_changed`, never processed as whoever holds it now. A co
 a new namespace, so an event id its last owner's vendor account used is another delivery under the new one.
 
 Every operation the hook sends is held to the binding the delivery was accepted under, before its handler reads anything:
-its scope, or a partition of its parent, which the unit of work pins. A payload naming another tenant is refused
+its scope, or a partition of its parent, which the unit of work pins; so is every job its handlers enqueue and every
+stream they open, whatever the policy would let the caller reach. A payload naming another tenant is refused
 `scope.violation`.
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
@@ -236,7 +237,8 @@ webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-i
 - **Startup:** a source with no `Connect`, options out of bounds, or a source registered twice stop the app as it composes;
   a Host with a source and no args protector doesn't start ([startup checks](reference/startup-checks.md)).
 - **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
-  bound under a parent its principal isn't held to, deliveries read or replayed outside a handler, and a replay from a read ([run-time checks](reference/run-time-checks.md)).
+  bound under a parent its principal isn't held to, deliveries read or replayed outside a handler, a replay from a read,
+  and a send from a delivery's handler as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 
