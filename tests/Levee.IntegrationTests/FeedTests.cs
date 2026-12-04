@@ -1,0 +1,455 @@
+using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+internal sealed class Dispatch
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public required string Body { get; set; }
+
+    public bool Ready { get; set; }
+}
+
+internal sealed class DispatchTag
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public Guid DispatchId { get; init; }
+}
+
+internal readonly record struct NoteId(Guid Value);
+
+/// <summary>A feed keyed by a typed id, stored as the uuid it converts to.</summary>
+internal sealed class DispatchNote
+{
+    public NoteId Id { get; init; }
+
+    public required string Tenant { get; init; }
+}
+
+/// <summary>Dispatches, and a table beside them that isn't a feed.</summary>
+internal abstract class DispatchesModel(DbContextOptions options, bool feed) : DbContext(options)
+{
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Dispatch>(e =>
+        {
+            e.ToTable("dispatches");
+            e.HasKey(d => d.Id);
+            if (feed)
+            {
+                e.HasFeed();
+            }
+        });
+        modelBuilder.Entity<DispatchTag>(e => e.ToTable("dispatch_tags"));
+        modelBuilder.Entity<DispatchNote>(e =>
+        {
+            e.ToTable("dispatch_notes");
+            e.Property(n => n.Id).HasConversion(id => id.Value, value => new NoteId(value));
+            e.HasKey(n => n.Id);
+            if (feed)
+            {
+                e.HasFeed();
+            }
+        });
+    }
+}
+
+internal sealed class DispatchesDb(DbContextOptions<DispatchesDb> options) : DispatchesModel(options, feed: true);
+
+/// <summary>The model before its feed: what a migration that adds one starts from.</summary>
+internal sealed class DispatchesBeforeFeedDb(DbContextOptions<DispatchesBeforeFeedDb> options) : DispatchesModel(options, feed: false);
+
+/// <summary>A feed as the app's own role reads it, through the unit of work, its table made by the migration EF writes from the model.</summary>
+public sealed class FeedTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>The SQL a migration from <paramref name="from"/>'s model to <paramref name="to"/>'s runs, as EF generates it.</summary>
+    private static string Migration(DbContext? from, DbContext to)
+    {
+        var differ = to.GetService<IMigrationsModelDiffer>();
+        var operations = differ.GetDifferences(from?.GetService<IDesignTimeModel>().Model.GetRelationalModel(), to.GetService<IDesignTimeModel>().Model.GetRelationalModel());
+        return string.Join("\n", to.GetService<IMigrationsSqlGenerator>().Generate(operations, to.GetService<IDesignTimeModel>().Model).Select(c => c.CommandText));
+    }
+
+    private DispatchesDb Model() => new(new DbContextOptionsBuilder<DispatchesDb>().UseNpgsql(postgres.Owner).Options);
+
+    /// <summary>Once per database: the tables as their migration makes them, the feed's triggers after.</summary>
+    private async Task TablesAsync()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'dispatches'") == 0)
+        {
+            await using var db = Model();
+            await postgres.ExecuteAsync($"""
+                {Migration(null, db)}
+                {LeveeSchema.Isolation("dispatches", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_tags", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_notes", "Tenant")}
+                {LeveeSchema.Feed("dispatches", "Id")}
+                {LeveeSchema.Feed("dispatch_notes", "Id")}
+                """);
+        }
+    }
+
+    private async Task<NpgsqlConnection> AsAppAsync(string tenant)
+    {
+        var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await RunAsync(app, "begin");
+        await RunAsync(app, "select set_config('levee.scope', $1, true)", tenant);
+        return app;
+    }
+
+    private static async Task<object?> RunAsync(NpgsqlConnection connection, string sql, params object[] parameters)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var p in parameters)
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = p });
+        }
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
+    private static Task<object?> InsertAsync(NpgsqlConnection connection, string tenant, Guid id, string body, bool ready = true) =>
+        RunAsync(connection, "insert into dispatches (\"Id\", \"Tenant\", \"Body\", \"Ready\") values ($1, $2, $3, $4)", id, tenant, body, ready);
+
+    private IHost Host()
+    {
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        builder.Services.AddDbContext<DispatchesDb>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveePostgres<DispatchesDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        return builder.Build();
+    }
+
+    /// <summary>A page read as the app's role, in an operation's read-only transaction in <paramref name="tenant"/>'s scope.</summary>
+    private static async Task<FeedPage<Dispatch>> PageAsync(IHost host, string tenant, FeedCursor cursor, int take,
+        Func<IQueryable<Dispatch>, IQueryable<Dispatch>>? filter = null)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        var dispatches = scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<Dispatch>();
+        return await (filter ?? (q => q)).Invoke(dispatches).AfterAsync(cursor, take, Ct);
+    }
+
+    private static string NewTenant() => $"t{Guid.CreateVersion7():N}";
+
+    [Fact]
+    public async Task A_row_whose_transaction_commits_after_a_later_one_is_read_once_it_has_never_skipped()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (early, late) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        // The early row's transaction begins first and commits last: a cursor by key or by time would pass it before it's there.
+        await using var first = await AsAppAsync(tenant);
+        await InsertAsync(first, tenant, early, "early");
+        await using (var second = await AsAppAsync(tenant))
+        {
+            await InsertAsync(second, tenant, late, "late");
+            await RunAsync(second, "commit");
+        }
+        var held = await PageAsync(host, tenant, FeedCursor.Start, 10);
+        await RunAsync(first, "commit");
+        var after = await PageAsync(host, tenant, held.Next, 10);
+
+        Assert.Empty(held.Rows);
+        Assert.Equal(FeedCursor.Start, held.Next);
+        Assert.Equal([early, late], after.Rows.Select(d => d.Id));
+        Assert.Empty((await PageAsync(host, tenant, after.Next, 10)).Rows);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Rows_one_transaction_wrote_are_paged_by_key_across_a_page_boundary_each_once()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var ids = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToList();
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            foreach (var id in ids)
+            {
+                await InsertAsync(writer, tenant, id, "one of five");
+            }
+            await RunAsync(writer, "commit");
+        }
+
+        var read = new List<Guid>();
+        var cursor = FeedCursor.Start;
+        var pages = 0;
+        for (FeedPage<Dispatch> page; (page = await PageAsync(host, tenant, cursor, 2)).Rows.Count > 0; cursor = page.Next, pages++)
+        {
+            read.AddRange(page.Rows.Select(d => d.Id));
+        }
+
+        Assert.Equal(3, pages);
+        Assert.Equal(ids.Order(), read);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_feed_keyed_by_a_typed_id_is_paged_by_the_uuid_it_stores()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToList();
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            foreach (var id in ids)
+            {
+                await RunAsync(writer, "insert into dispatch_notes (\"Id\", \"Tenant\") values ($1, $2)", id, tenant);
+            }
+            await RunAsync(writer, "commit");
+        }
+
+        async Task<FeedPage<DispatchNote>> PageAsync(FeedCursor cursor)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            return await scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<DispatchNote>().AfterAsync(cursor, 2, Ct);
+        }
+        var first = await PageAsync(FeedCursor.Start);
+        var second = await PageAsync(first.Next);
+
+        Assert.Equal(ids.Order(), first.Rows.Concat(second.Rows).Select(n => n.Id.Value));
+        Assert.Empty((await PageAsync(second.Next)).Rows);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task An_insert_carrying_an_older_transaction_is_given_its_own()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var id = Guid.NewGuid();
+        await using var writer = await AsAppAsync(tenant);
+        await RunAsync(writer, "insert into dispatches (\"Id\", \"Tenant\", \"Body\", \"Ready\", levee_txid) values ($1, $2, 'old', true, '3')", id, tenant);
+
+        var own = await RunAsync(writer, "select levee_txid = pg_current_xact_id() from dispatches where \"Id\" = $1", id);
+        await RunAsync(writer, "commit");
+
+        Assert.Equal(true, own);
+    }
+
+    [Fact]
+    public async Task An_update_of_a_rows_transaction_or_key_is_refused_and_of_anything_else_is_not()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var id = Guid.NewGuid();
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, id, "kept");
+            await RunAsync(writer, "commit");
+        }
+
+        async Task<PostgresException?> UpdateAsync(string set)
+        {
+            await using var writer = await AsAppAsync(tenant);
+            try
+            {
+                await RunAsync(writer, $"update dispatches set {set} where \"Id\" = $1", id);
+                await RunAsync(writer, "commit");
+                return null;
+            }
+            catch (PostgresException refused)
+            {
+                return refused;
+            }
+        }
+
+        var moved = await UpdateAsync("levee_txid = pg_current_xact_id()");
+        var rekeyed = await UpdateAsync("\"Id\" = gen_random_uuid()");
+        var edited = await UpdateAsync("\"Body\" = 'edited', \"Id\" = \"Id\"");
+
+        Assert.Equal(PostgresErrorCodes.RaiseException, moved?.SqlState);
+        Assert.Contains("kept as inserted", moved!.MessageText, StringComparison.Ordinal);
+        Assert.Equal(PostgresErrorCodes.RaiseException, rekeyed?.SqlState);
+        Assert.Null(edited);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from dispatches where \"Id\" = $1 and \"Body\" = 'edited'", id));
+    }
+
+    [Fact]
+    public async Task A_row_written_through_the_unit_of_work_is_given_its_transaction_and_read_in_the_feed()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var dispatch = new Dispatch { Id = Guid.NewGuid(), Tenant = tenant, Body = "through EF", Ready = true };
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            var db = scope.ServiceProvider.GetRequiredService<DispatchesDb>();
+            db.Add(dispatch);
+            await scope.ServiceProvider.GetRequiredService<IFlush>().FlushAsync(Ct);
+            Assert.NotEqual(0UL, db.Entry(dispatch).Property<ulong>(Feeds.Column).CurrentValue);
+            dispatch.Body = "edited through EF";
+            await unit.CommitAsync(Ct);
+        }
+
+        var page = await PageAsync(host, tenant, FeedCursor.Start, 10);
+
+        Assert.Equal("edited through EF", Assert.Single(page.Rows).Body);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_row_that_comes_to_match_the_filter_after_the_cursor_passed_it_isnt_read()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (draft, sent) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, draft, "draft", ready: false);
+            await RunAsync(writer, "commit");
+        }
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, sent, "sent");
+            await RunAsync(writer, "commit");
+        }
+        static IQueryable<Dispatch> Ready(IQueryable<Dispatch> q) => q.Where(d => d.Ready);
+        var first = await PageAsync(host, tenant, FeedCursor.Start, 10, Ready);
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await RunAsync(writer, "update dispatches set \"Ready\" = true where \"Id\" = $1", draft);
+            await RunAsync(writer, "commit");
+        }
+
+        var next = await PageAsync(host, tenant, first.Next, 10, Ready);
+
+        // Covered is a row that matches from its insert on: the draft matched only after the cursor was past it.
+        Assert.Equal([sent], first.Rows.Select(d => d.Id));
+        Assert.Empty(next.Rows);
+        Assert.Equal([draft, sent], (await PageAsync(host, tenant, FeedCursor.Start, 10, Ready)).Rows.Select(d => d.Id));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_page_of_a_query_that_isnt_the_feeds_set_filtered_or_of_a_table_that_isnt_a_feed_is_refused()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(NewTenant(), ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        var db = scope.ServiceProvider.GetRequiredService<DispatchesDb>();
+
+        var joined = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<Dispatch>()
+            .Join(db.Set<DispatchTag>(), d => d.Id, t => t.DispatchId, (d, _) => d).AfterAsync(FeedCursor.Start, 10, Ct));
+        var many = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<DispatchTag>()
+            .SelectMany(t => db.Set<Dispatch>().Where(d => d.Id == t.DispatchId)).AfterAsync(FeedCursor.Start, 10, Ct));
+        var ordered = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<Dispatch>().OrderBy(d => d.Body).AfterAsync(FeedCursor.Start, 10, Ct));
+        var notFeed = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<DispatchTag>().AfterAsync(FeedCursor.Start, 10, Ct));
+        var filtered = await db.Set<Dispatch>().AsNoTracking().Where(d => d.Ready).Where(d => db.Set<DispatchTag>().Any(t => t.DispatchId == d.Id))
+            .AfterAsync(FeedCursor.Start, 10, Ct);
+
+        Assert.Contains("with Join on it", joined.Message, StringComparison.Ordinal);
+        Assert.Contains("with SelectMany on it", many.Message, StringComparison.Ordinal);
+        Assert.Contains("with OrderBy on it", ordered.Message, StringComparison.Ordinal);
+        Assert.StartsWith("DispatchTag isn't a feed", notFeed.Message, StringComparison.Ordinal);
+        Assert.Empty(filtered.Rows);
+    }
+
+    [Fact]
+    public async Task A_cursor_another_feed_handed_out_is_refused()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        Assert.True(FeedCursor.TryParse(System.Buffers.Text.Base64Url.EncodeToString("12:not-a-uuid"u8), out var foreign));
+
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() => PageAsync(host, NewTenant(), foreign, 10));
+
+        Assert.StartsWith("The cursor isn't one of Dispatch's pages", refused.Message, StringComparison.Ordinal);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_migration_adding_a_feed_gives_the_rows_there_its_transaction_and_the_hosts_start_refuses_a_feed_without_its_triggers()
+    {
+        var app = await postgres.DatabaseAsync("feed_added");
+        var owner = new NpgsqlConnectionStringBuilder(app) { Username = new NpgsqlConnectionStringBuilder(postgres.Owner).Username, Password = new NpgsqlConnectionStringBuilder(postgres.Owner).Password }.ConnectionString;
+        await using var before = new DispatchesBeforeFeedDb(new DbContextOptionsBuilder<DispatchesBeforeFeedDb>().UseNpgsql(owner).Options);
+        await using var after = new DispatchesDb(new DbContextOptionsBuilder<DispatchesDb>().UseNpgsql(owner).Options);
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var create = new NpgsqlCommand($"""
+                {Migration(null, before)}
+                {LeveeSchema.Isolation("dispatches", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_tags", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_notes", "Tenant")}
+                set levee.platform = 'on';
+                insert into dispatches ("Id", "Tenant", "Body", "Ready") values (gen_random_uuid(), 'a', 'before', true), (gen_random_uuid(), 'b', 'before', true);
+                """, connection);
+            await create.ExecuteNonQueryAsync(Ct);
+            await using var added = new NpgsqlCommand($"""
+                begin;
+                {Migration(before, after)}
+                select pg_current_xact_id()::text;
+                """, connection);
+            var migration = (string)(await added.ExecuteScalarAsync(Ct))!;
+            await using var commit = new NpgsqlCommand("commit", connection);
+            await commit.ExecuteNonQueryAsync(Ct);
+
+            await using var given = new NpgsqlCommand("select count(*) from dispatches where levee_txid::text = $1", connection) { Parameters = { new() { Value = migration } } };
+            Assert.Equal(2L, await given.ExecuteScalarAsync(Ct));
+        }
+
+        async Task StartAsync()
+        {
+            var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+            builder.Services.AddDbContext<DispatchesDb>(o => o.UseNpgsql(app));
+            builder.Services.AddLeveePostgres<DispatchesDb>();
+            using var host = builder.Build();
+            await host.StartAsync(Ct);
+            await host.StopAsync(Ct);
+        }
+        var unheld = await Assert.ThrowsAsync<InvalidOperationException>(StartAsync);
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var feed = new NpgsqlCommand(LeveeSchema.Feed("dispatches", "Id") + LeveeSchema.Feed("dispatch_notes", "Id"), connection);
+            await feed.ExecuteNonQueryAsync(Ct);
+        }
+        await StartAsync();
+
+        Assert.Contains("A feed's table isn't held as Levee holds it", unheld.Message, StringComparison.Ordinal);
+        Assert.Contains("dispatches: no levee_feed_insert trigger", unheld.Message, StringComparison.Ordinal);
+        Assert.Contains("dispatches: no levee_feed_kept trigger", unheld.Message, StringComparison.Ordinal);
+    }
+}

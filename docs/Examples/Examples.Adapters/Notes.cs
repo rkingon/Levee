@@ -24,6 +24,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.ToTable("notes");
             e.HasKey(n => n.Id);
+            e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));

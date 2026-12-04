@@ -1,1 +1,25 @@
 #nullable enable
+Levee.FeedCursor
+Levee.FeedCursor.Equals(Levee.FeedCursor other) -> bool
+Levee.FeedCursor.FeedCursor() -> void
+Levee.FeedPage<T>
+Levee.FeedPage<T>.<Clone>$() -> Levee.FeedPage<T>!
+Levee.FeedPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! Rows, out Levee.FeedCursor Next) -> void
+Levee.FeedPage<T>.Equals(Levee.FeedPage<T>? other) -> bool
+Levee.FeedPage<T>.FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void
+Levee.FeedPage<T>.Next.get -> Levee.FeedCursor
+Levee.FeedPage<T>.Next.init -> void
+Levee.FeedPage<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+Levee.FeedPage<T>.Rows.init -> void
+override Levee.FeedCursor.GetHashCode() -> int
+override Levee.FeedCursor.ToString() -> string!
+override Levee.FeedPage<T>.Equals(object? obj) -> bool
+override Levee.FeedPage<T>.GetHashCode() -> int
+override Levee.FeedPage<T>.ToString() -> string!
+static Levee.FeedCursor.Start.get -> Levee.FeedCursor
+static Levee.FeedCursor.TryParse(string? text, out Levee.FeedCursor cursor) -> bool
+static Levee.FeedCursor.operator !=(Levee.FeedCursor left, Levee.FeedCursor right) -> bool
+static Levee.FeedCursor.operator ==(Levee.FeedCursor left, Levee.FeedCursor right) -> bool
+static Levee.FeedPage<T>.operator !=(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
+static Levee.FeedPage<T>.operator ==(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
+~override Levee.FeedCursor.Equals(object obj) -> bool

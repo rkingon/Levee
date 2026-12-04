@@ -64,6 +64,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
+- [Everything since a client last asked (a sync, an export, a partner's poll), none of it missed, even a row whose transaction commits late](#everything-since-a-client-last-asked-a-sync-an-export-a-partners-poll-none-of-it-missed-even-a-row-whose-transaction-commits-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`
 - [Field descriptions kept in one vocabulary, not repeated on each member](#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member) → `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
@@ -267,6 +268,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Data that belongs to one tenant (a team, a household, an account)
 
 - `IScopedOperation`: An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+
+### Everything since a client last asked (a sync, an export, a partner's poll), none of it missed, even a row whose transaction commits late
+
+- `FeedCursor`: The table's entity HasFeed() in the model and EnableFeed(table, key) in its migration; the read is the entity's set with its Where filters, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back to the client as a FeedCursor. Never "where id > last" or "where created_at > last": a row whose transaction took a lower id or an earlier time and committed later is behind the cursor for good. ([Postgres & RLS: A feed](../postgres.md#a-feed))
 
 ### Field descriptions kept in one vocabulary, not repeated on each member
 

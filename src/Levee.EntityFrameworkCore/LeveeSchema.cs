@@ -318,6 +318,46 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
+    /// Holds <paramref name="table"/>'s feed (<see cref="LeveeFeedExtensions.HasFeed"/>): every insert's <c>levee_txid</c> is
+    /// its own transaction's, whatever the insert said, and an update of it or of <paramref name="key"/> is refused, so no
+    /// row is ever placed behind a cursor already handed out. Run by the owner after the column is added; safe to run again.
+    /// <paramref name="schema"/> is where Levee's functions are.
+    /// </summary>
+    public static string Feed(string table, string key, string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        var relation = Relation(table, nameof(table));
+        var column = Quoted(key, nameof(key));
+        var literal = relation.Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            begin
+              if not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname = '{Feeds.Column}'
+                             and a.atttypid = 'xid8'::regtype and a.attnotnull and not a.attisdropped) then
+                raise exception '% has no {Feeds.Column} xid8 not null', v_table
+                  using hint = 'Fix: e.HasFeed() in the model, and this after the migration EF writes for it, which adds the column.';
+              end if;
+              if (select array_agg(a.attname::text) from pg_catalog.pg_index i
+                  join pg_catalog.pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+                  where i.indrelid = v_table and i.indisprimary) is distinct from array['{key}'] then
+                raise exception '%''s primary key isn''t {key} alone, so a cursor can''t name the row it''s past', v_table;
+              end if;
+            end $levee$;
+            create or replace function {schema}.levee_feed_insert() returns trigger language plpgsql
+              as $$ begin NEW.{Feeds.Column} := pg_catalog.pg_current_xact_id(); return NEW; end $$;
+            create or replace function {schema}.levee_feed_kept() returns trigger language plpgsql
+              as $$ begin raise exception '%''s {Feeds.Column} and key are kept as inserted: a row moved in the feed could sit behind a cursor', tg_table_name; end $$;
+            drop trigger if exists levee_feed_insert on {relation};
+            create trigger levee_feed_insert before insert on {relation} for each row execute function {schema}.levee_feed_insert();
+            drop trigger if exists levee_feed_kept on {relation};
+            create trigger levee_feed_kept before update of {Feeds.Column}, {column} on {relation} for each row
+              when (OLD.{Feeds.Column} is distinct from NEW.{Feeds.Column} or OLD.{column} is distinct from NEW.{column})
+              execute function {schema}.levee_feed_kept();
+            """;
+    }
+
+    /// <summary>
     /// Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation
     /// writes. Every table the app's context maps has a policy, this one or <see cref="Isolation"/>: one with none is refused
     /// before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.

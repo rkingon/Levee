@@ -166,10 +166,45 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 refusals.Add(PostgresChecks.ParentsUnheld.Format(string.Join("; ", unheld.Order(StringComparer.Ordinal))));
             }
         }
+        if (await FeedsUnheldAsync(ct) is { Count: > 0 } feeds)
+        {
+            refusals.Add(FeedChecks.FeedUnheld.Format(string.Join("; ", feeds.Order(StringComparer.Ordinal))));
+        }
         if (refusals.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
         }
+    }
+
+    /// <summary>
+    /// Each feed's table with what <see cref="LeveeSchema.Feed"/> made: an insert's transaction set by Levee's trigger, enabled,
+    /// before every row, and an update of it or the key refused, so no row lands behind a cursor already handed out.
+    /// </summary>
+    private async Task<List<string>> FeedsUnheldAsync(CancellationToken ct)
+    {
+        var unheld = new List<string>();
+        foreach (var feed in db.Model.GetEntityTypes().Where(e => e.FindAnnotation(Feeds.Annotation) is not null))
+        {
+            var relation = AuditedAggregate.RelationOf(feed);
+            var key = feed.FindPrimaryKey()!.Properties[0].GetColumnName(TableOf(feed))!;
+            unheld.AddRange(await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
+                with t as (select to_regclass({0}) as rel)
+                select {2} || ': no {{Feeds.Column}} xid8 not null' as "Value" from t
+                where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = t.rel and a.attname = '{{Feeds.Column}}'
+                                  and a.atttypid = 'xid8'::regtype and a.attnotnull and not a.attisdropped)
+                union all
+                select {2} || ': no levee_feed_insert trigger before each insert' from t
+                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled <> 'D' and g.tgtype = 7
+                                  and g.tgfoid = to_regprocedure('{{Schema}}.levee_feed_insert()'))
+                union all
+                select {2} || ': no levee_feed_kept trigger before each update of {{Feeds.Column}} and ' || {1} from t
+                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled <> 'D' and g.tgtype = 19
+                                  and g.tgfoid = to_regprocedure('{{Schema}}.levee_feed_kept()')
+                                  and g.tgattr::int2[] @> array(select a.attnum from pg_catalog.pg_attribute a
+                                                                where a.attrelid = t.rel and a.attname in ('{{Feeds.Column}}', {1})))
+                """, relation, key, relation.Replace("\"", "", StringComparison.Ordinal))).ToListAsync(ct));
+        }
+        return unheld;
     }
 
     private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";

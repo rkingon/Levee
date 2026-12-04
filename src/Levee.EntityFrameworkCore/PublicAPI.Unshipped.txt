@@ -1,1 +1,6 @@
 #nullable enable
+Levee.EntityFrameworkCore.LeveeFeedExtensions
+static Levee.EntityFrameworkCore.LeveeFeedExtensions.AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!
+static Levee.EntityFrameworkCore.LeveeFeedExtensions.HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableFeed(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.Feed(string! table, string! key, string! schema = "public") -> string!

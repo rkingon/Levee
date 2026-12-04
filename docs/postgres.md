@@ -49,6 +49,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.ToTable("notes");
             e.HasKey(n => n.Id);
+            e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
@@ -622,6 +623,79 @@ or mapping an entity of the app's. The build
 refuses the app's own code holding it (LEVEE018), so only the library's registration names it; what the app needs of
 identity comes through an operation or a port.
 
+## A feed
+
+"Everything since I last asked" (a client's sync, an export, a partner's poll) is a feed: a table read in pages past a
+cursor. `where id > last` or `where created_at > last` skips rows: a transaction that took a lower id or an earlier time,
+then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads as a drain
+reads the audit ([the cursor](events.md#the-cursor)): by the transaction that inserted each row, then its key, and only
+below the oldest transaction still running, so a row that commits late is read once it has, never skipped. No order of
+commit is promised.
+
+The entity is a feed in the model (`e.HasFeed()`, after its key, as [above](#you-write)), and EF's migration for it
+holds it:
+
+<!-- snippet: feed-migration -->
+```csharp
+migrationBuilder.AddColumn<ulong>(
+    name: "levee_txid",
+    table: "notes",
+    type: "xid8",
+    nullable: false,
+    defaultValueSql: "pg_current_xact_id()");
+
+migrationBuilder.CreateIndex(
+    name: "IX_notes_levee_txid_Id",
+    table: "notes",
+    columns: new[] { "levee_txid", "Id" });
+
+migrationBuilder.EnableFeed("notes", "Id"); // each insert's transaction its own, and kept with the key
+```
+<!-- end-snippet -->
+
+The rows already there get the migration's transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
+its own transaction, whatever the insert says, and an update of `levee_txid` or the key is refused, so no row is ever
+placed behind a cursor already handed out. The key is one column of a uuid, an integer or text, or a typed id converted
+to one.
+
+A read is the entity's set, with its filters, paged by `AfterAsync`, behind a port:
+
+<!-- snippet: feed-read -->
+```csharp
+internal sealed class EfNoteFeed(AppDbContext db) : INoteFeed
+{
+    // The set and its filters, paged, then mapped. Row-level security holds it to the tenant's notes.
+    public async Task<FeedPage<NoteView>> AfterAsync(FeedCursor after, int take, CancellationToken ct)
+    {
+        var page = await db.Notes.AfterAsync(after, take, ct);
+        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next);
+    }
+}
+```
+<!-- end-snippet -->
+
+The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back.
+
+<!-- snippet: feed-contract -->
+```csharp
+// A sync: the client keeps Next and sends it back as After, FeedCursor.Start ("") the first time.
+[Operation("notes.since", "member", Summary = "The tenant's notes past a cursor, a page at a time.")]
+public sealed record NotesSince(string Tenant, FeedCursor After) : IOperation<NotesPage>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next);
+```
+<!-- end-snippet -->
+
+What's covered: every row present when a page is read is handed out once, past the cursor, in `(levee_txid, key)` order.
+A deleted row isn't. A filter is the app's, and covers a row that matches it from its insert through every page read
+after: one that comes to match later (a status that changes) can already be behind the cursor, and isn't read again. A
+row that moves through states is a feed of its own changes (a row inserted per change), not a filter on its state.
+`AfterAsync` refuses a query that isn't the entity's set with only `Where` on it (`AsNoTracking` and `TagWith` aside):
+a join or `SelectMany` can repeat a row, a projection loses its key, and an order or a `Take` is the feed's.
+
 ## What holds it
 
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
@@ -630,12 +704,13 @@ identity comes through an operation or a port.
   (LEVEE040). [The rules](rules.md) have each one's why and shape.
 - **The Host's start:** outside Development, every data source over verified TLS
   ([TLS to Postgres](#tls-to-postgres)); the contexts registered and how each is configured, and the role and every
-  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
-  ([Aggregates](reference/startup-checks.md#aggregates)).
-- **At run time:** a command outside an operation, a name Levee can't write into SQL
-  ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first operation on it.
-- **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, and a change to
-  an audit record are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
+  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them; an
+  aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
+- **At run time:** a command outside an operation, a name Levee can't write into SQL, a page of a query that isn't a
+  feed's set filtered ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first
+  operation on it.
+- **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, a change to
+  an audit record, and a feed's row given another transaction or key are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
   runtime role, never the owner.
 
 ## Your choice

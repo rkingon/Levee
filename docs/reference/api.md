@@ -172,6 +172,18 @@ there to write it with.
 - `Beginning = 0 -> Levee.EventsFrom`: Every record the audit holds, the oldest first: a warehouse's backfill.
 - `Now = 1 -> Levee.EventsFrom`: Only what commits from its first start: a receiver that acts on what it's sent must never be sent history.
 
+**`Levee.FeedCursor`**: Where a reader of a feed is: past every row it was handed. Opaque: a client keeps the text it was handed and sends it back, and never reads it. `FeedCursor.Start` (the default) is before every row.
+
+- `FeedCursor() -> void`
+- `static Start { get; } -> Levee.FeedCursor`: Before every row: a reader's first page.
+- `static TryParse(string? text, out Levee.FeedCursor cursor) -> bool`: The cursor `text` is, as `FeedCursor.ToString` wrote it; empty is `FeedCursor.Start`.
+
+**`Levee.FeedPage<T>`**: A page of a feed: its rows, in the feed's order, and the cursor after the last of them (the one handed in when there are none).
+
+- `FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void`
+- `Next { get; init; } -> Levee.FeedCursor`
+- `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
+
 **`Levee.IAccessPolicy`**: The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the dispatcher fails, at the first operation. Handlers never check permissions.
 
 - `AuthorizeAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Error?>`
@@ -714,6 +726,8 @@ there to write it with.
 
 - `ToString() -> string`
 
+**`~override Levee.FeedCursor`**
+
 **`~override Levee.Unit`**
 
 - `ToString() -> string`
@@ -751,9 +765,15 @@ there to write it with.
 - `LeveeDataSourceOptions() -> void`
 - `VerifiedElsewhere { get; set; } -> string?`: Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead.
 
+**`Levee.EntityFrameworkCore.LeveeFeedExtensions`**: A feed: an app's table read in pages past a `FeedCursor`, in the order of the transaction that inserted each row, then its key, and only below the oldest transaction still running, as a drain reads the audit. A transaction that took a lower key and commits later is read once it has, never skipped. No order of commit is promised.
+
+- `static AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!`
+- `static HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
+
 **`Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions`**
 
 - `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
+- `static EnableFeed(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration EF writes for an entity's `LeveeFeedExtensions.HasFeed`, after the table or its column: see `LeveeSchema.Feed`.
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
 - `static EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ParentIsolation`: `table` a parent's own rows (an organization's members), read by every partition whose parent `column` names, written by the platform alone.
 - `static EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ScopeParents`: `table` names each partition's parent, a row per partition (a project, in `partitionColumn`, under its organization, in `parentColumn`). After the table's own `LeveeMigrationBuilderExtensions.EnableScopeParentIsolation`.
@@ -784,6 +804,7 @@ there to write it with.
 - `static ChildOf(string! table, string! key, string! root, string! rootKey, string! column) -> string!`: Holds a child row's scope to its root's: a key from `table`'s (`key`, `column`) to `root`'s (`rootKey`, `column`), deleted with it, so a child under a root is always the root's scope and loads whenever it does. Beside the child table's own `LeveeSchema.Isolation` on `column`, the same policy as its root's; both are checked as the app starts. The root gets the unique key it needs once, however many child tables it holds.
 - `static Create(string! schema = "public") -> string!`: Run by the schema's owner, before anything uses Levee: in a migration, `LeveeMigrationBuilderExtensions.AddLeveeSchema`. Safe to run again: what's there is kept, never dropped or rewritten, and what's missing is made, so on an installation of this release it changes nothing, and on one from an earlier release it does what `LeveeSchema.Upgrade` does.
 - `static DrainGrants(string! role, string! schema = "public") -> string!`: What a drain's role may reach, run by the owner after `LeveeSchema.Grants`: the audit and the aggregates it names, every scope's (a policy of their own, for this role alone), its place in it (`levee_event_cursor`) and what it rejected for good (`levee_event_rejected`), and nothing else. Like `LeveeSchema.Grants`, it resets the role to that list (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of the app's and reads none of its tables.
+- `static Feed(string! table, string! key, string! schema = "public") -> string!`: Holds `table`'s feed (`LeveeFeedExtensions.HasFeed`): every insert's `levee_txid` is its own transaction's, whatever the insert said, and an update of it or of `key` is refused, so no row is ever placed behind a cursor already handed out. Run by the owner after the column is added; safe to run again. `schema` is where Levee's functions are.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the app's runtime role may reach, run by the owner: exactly the tables row-level security holds, a policy of this installation's on each (`LeveeSchema.Isolation`, `LeveeSchema.Shared`), and nothing else. A table without one is unreachable, not refused later: whatever names it (an unmapped table, raw SQL, another schema) is denied by Postgres. It resets the role to that list (a grant of the role's from before, in any schema, is revoked) and names the role, so a table isolated afterwards, by a later migration, is granted as its policy is made. The audit it reads, and adds to only through `levee_audit_write`, at the transaction's time. Run before any grant of the app's own (Oxbow's, a table with a policy of its own), which it would revoke.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A parent's rows, read by its partitions: `LeveeSchema.ParentIsolation`.
 - `static ParentIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on a parent's own table (an organization's members, its vendor connections): every partition of the parent `column` names reads its rows, in every subscope (a project's live and test modes alike), and no other partition does; only a platform operation writes them, as a `LeveeSchema.Shared` table is written. Run on a table that was `LeveeSchema.Shared` it takes that policy's place in the same statement; any policy that isn't Levee's is refused, since Postgres admits a row any one policy admits. Where a parent is declared (`LeveeSchema.ScopeParents`), `column` is the type of its parent column. Forced, and checked as the app starts as any policy is.

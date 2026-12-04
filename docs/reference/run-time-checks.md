@@ -151,6 +151,30 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
 ```
 
+### Cursor of another feed
+
+```text wrap
+The cursor isn't one of …'s pages: its key isn't a …. Fix: hand AfterAsync the Next of …'s last page, or FeedCursor.Start.
+```
+
+### Feed query shape
+
+```text wrap
+A page of …'s feed was asked of a query with … on it: only the set's own rows, filtered, are read once each in the feed's order (a join or SelectMany can repeat a row, a projection or GroupBy loses its key, an order or a Take is the feed's). Fix: <yourContext>.Set<…>().Where(x => <yourCondition>).AfterAsync(<yourCursor>, <yourTake>, ct), and map or join what it answers after.
+```
+
+### Feed unkeyed
+
+```text wrap
+… is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
+```
+
+### Not a feed
+
+```text wrap
+… isn't a feed, so a page past a cursor could skip a row whose transaction commits after a later one's. Fix: e.HasFeed() in the context's model for …, and EnableFeed("<your_table>", "<YourKey>") in the migration EF writes for it.
+```
+
 ### Not an identifier
 
 ```text wrap
