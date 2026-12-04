@@ -809,4 +809,32 @@ public sealed class ProviderTests
         Assert.Equal(refused, Raw(output).Any(m => m.StartsWith($"Other declares more than one action {twice}", StringComparison.Ordinal)));
         Assert.Equal(refused ? 1 : 0, output.Errors.Length);
     }
+
+    [Theory]
+    [InlineData("KeyHeader = \"X-Key\"", null)]
+    [InlineData("KeyQuery = \"idempotency_key\"", null)]
+    [InlineData("KeyMember = \"request_id\"", null)]
+    [InlineData("KeyHeader = \"X-Key\", KeyQuery = \"idempotency_key\"", "KeyHeader and KeyQuery")]
+    [InlineData("KeyQuery = \"idempotency_key\", KeyMember = \"request_id\"", "KeyQuery and KeyMember")]
+    public async Task A_key_goes_in_one_place(string places, string? twice)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("charge", Acts.ByKey, {{places}})]
+                public Task<Result<Unit>> ChargeAsync(Quote quote, string sendId, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(sendId), ct);
+            }
+            """);
+
+        if (twice is null)
+        {
+            Assert.Empty(output.Errors);
+            return;
+        }
+        var refused = Assert.Single(Raw(output));
+        Assert.StartsWith($"Other.ChargeAsync names its key in more than one place, {twice}", refused, StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"charge\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")]", refused, StringComparison.Ordinal);
+    }
 }

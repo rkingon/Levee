@@ -146,18 +146,12 @@ public sealed class ProviderClient<TClient>
         {
             return again.Error;
         }
-        if (Same(again.Value, had.Value))
+        if (again.Value.Same(had.Value))
         {
             return first.Result;
         }
         return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
     }
-
-    /// <summary>The same credential where the vendor reads it: a header's name in any case, as HTTP reads it.</summary>
-    private static bool Same(ProviderCredential one, ProviderCredential other) =>
-        one.Place == other.Place
-        && string.Equals(one.Name, other.Name, one.Place == CredentialPlace.Header ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-        && string.Equals(one.Value, other.Value, StringComparison.Ordinal);
 
     private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
     {

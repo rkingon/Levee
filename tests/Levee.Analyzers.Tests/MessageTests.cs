@@ -178,6 +178,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_vendor_key_named_in_two_places_is_told_to_keep_the_one_the_vendor_documents()
+    {
+        var fix = Fix("LEVEE023", "names its key in more than one place");
+
+        Assert.StartsWith("Fix: keep the one the vendor's reference documents for this endpoint", fix, StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"{2}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"", fix,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_vendor_key_the_culture_writes_is_told_what_to_write_it_of()
     {
         var fix = Fix("LEVEE023", "which the culture writes");

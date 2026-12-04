@@ -265,6 +265,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"{1}\", Acts.ByKey)]; otherwise send no key");
 
+    public static readonly DiagnosticDescriptor KeyPlacedTwice = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} names its key in more than one place, {1}: a key goes where the vendor reads it, once, and a vendor that read it in one place would take the other for a request's own. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(\"{2}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"; with none, the key goes in Idempotency-Key");
+
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those, and the caller passes in what the operation was asked");

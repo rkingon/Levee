@@ -837,7 +837,7 @@ Every action is sent again (Levee's retries, a job's, a process's next run, a ru
 it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
 `Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
 held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, and no other
-action sends one, which it has no header for. A key is held by how it's written, not by following its values, since a
+action sends one, which it has no place for. A key is held by how it's written, not by following its values, since a
 rule that follows them through a method always misses one more way (a compound assignment, a helper, an alias): the
 request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is written in the key language, every
 part of it judged the same way:
@@ -870,7 +870,10 @@ So these are refused, each where it's written:
   ticket; same.Id = ...`), wherever in the key it's read (`$"order-{ticket.Id + "-v1"}"`);
 - a key with a part the culture writes (`$"order-{amount}"` of a `decimal`, `orderId + "-" + attempt` of an `int`) or a
   hole with a format;
-- a key sent by an action that isn't `Acts.ByKey`.
+- a key sent by an action that isn't `Acts.ByKey`;
+- a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its
+  reference documents for the endpoint, and takes what's elsewhere as the request's own
+  ([where the key goes](providers.md#where-the-key-goes)).
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
 its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
@@ -894,6 +897,18 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
 [ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
+```
+
+```csharp
+// Wrong: the key in two places; the vendor reads one, and the other is a header it ignores
+[ProviderAction("transfers.create", Acts.ByKey, KeyHeader = "Idempotency-Key", KeyMember = "request_id")]
+public Task<Result<AcmeTransfer>> TransferAsync(AcmeTransferRequest request, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", request).WithIdempotencyKey(sendId), ct);
+
+// Right: the one place its reference documents for the endpoint, the body carrying the key it's handed
+[ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
+public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
 A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body

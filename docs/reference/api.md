@@ -903,7 +903,9 @@ there to write it with.
 
 - `Acts { get; } -> Levee.Http.Acts`
 - `Billed { get; set; } -> bool`: The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is recorded before it leaves, in a transaction of its own, and its outcome after (`IBilledSends`); Levee's retries send it again only after an attempt that failed before the wire (a provider's handler), since each one handed to the wire may have been a charge.
-- `KeyHeader { get; set; } -> string?`: The header an `Acts.ByKey` action sends its key in, when the vendor doesn't take the IETF's `Idempotency-Key`. Not for any other action, which sends none.
+- `KeyHeader { get; set; } -> string?`: The header an `Acts.ByKey` action sends its key in, when the vendor doesn't take the IETF's `Idempotency-Key`. Not for any other action, which sends none; one place of the three.
+- `KeyMember { get; set; } -> string?`: The top-level member of its body, as the wire names it, an `Acts.ByKey` action's key is in, where the vendor reads it there: the body carries it, equal to the key `ProviderRequest.WithIdempotencyKey` is handed, and every attempt sends that body unchanged. One place of the three.
+- `KeyQuery { get; set; } -> string?`: The query parameter an `Acts.ByKey` action sends its key in, where the vendor reads it there: `ProviderRequest.WithIdempotencyKey` adds it, and nothing else may name it. One place of the three.
 - `Name { get; } -> string!`
 - `ProviderActionAttribute(string! name, Levee.Http.Acts acts) -> void`
 - `SendIdHeader { get; set; } -> string?`: The header a `ProviderActionAttribute.Billed` action sends its send id in (`X-Request-Id`, say), when the vendor takes one and names it on its invoice or its logs: the id its record is kept under, so the two are matched. Not for an action that isn't billed.
@@ -923,6 +925,7 @@ there to write it with.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `static Headers(string! connection, params (string! Name, string! Value)[]! parts) -> Levee.Http.ProviderCredential!`: A credential the vendor reads from several headers together (an account's id and its key): one connection, every part held to the wire, kept out of every log, span and exception, refused and had again as a whole.
 - `const InPath = "{credential}" -> string!`: The segment of an action's path a `ProviderCredential.Path` credential is put in, `{credential}`, written into the path as it's interpolated: `ProviderRequest.Get($"{ProviderCredential.InPath}/info.json/{zip}")`.
 - `static Path(string! connection, string! value) -> Levee.Http.ProviderCredential!`: A key in the URL's path, where the vendor takes it there alone: put where the action's path names `ProviderCredential.InPath`, once, escaped as a segment's data. The path Levee shows (a test's `VendorSend.Path`) keeps the placeholder.
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
@@ -959,7 +962,7 @@ there to write it with.
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
 - `WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!`: The same request authenticated by what `exchange` has, the app's own exchange for the call's credential (a token per connection, its connections in its own database): had before the send, and when the action's read answers `ProviderReply.CredentialRefused`, had again and the request sent once more, the second recorded as a retry of the first. Each credential it has is held as `ProviderRequest.WithCredential` holds one.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
-- `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, in the header its `Acts.ByKey` action names: what makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
+- `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, where its `Acts.ByKey` action names: its header, or its query parameter, which this adds; or its body's member, which the body carries itself and this is held to. What makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.
 
 **`Levee.Http.TokenEndpointAuthentication`**: How a client authenticates at a token endpoint (RFC 6749 §2.3.1).
@@ -1073,11 +1076,11 @@ there to write it with.
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
 - `Attempt { get; } -> int`: The call's attempt it was, from 1: a retry is the same call's next.
 - `Body { get; } -> string!`: The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.
-- `Carries(Levee.Http.ProviderCredential! credential) -> bool`: Whether it was sent with `credential`, where the vendor reads it.
+- `Carries(Levee.Http.ProviderCredential! credential) -> bool`: Whether it was sent with `credential`, where the vendor reads it: every header of one in several.
 - `Carries(string! header, string! value) -> bool`: Whether it was sent with `header` of exactly `value`: an authentication's header compared, never printed.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.
 - `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
-- `Key { get; } -> string?`: The idempotency key it carried, in its action's key header, or null for an action that isn't keyed.
+- `Key { get; } -> string?`: The idempotency key it carried where its action sends it (a header, the query, a body's member), or null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.

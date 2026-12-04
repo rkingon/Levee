@@ -349,6 +349,24 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … …'s per-call credential, in …, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves … as the request carries it, and adds it only where it's missing.
 ```
 
+### Credential header propagated
+
+```text wrap
+…'s credential names …, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read it. Fix: name the header the vendor reads the credential from, ProviderCredential.Header(<yourConnectionId>, "<Your-Header>", <yourKey>).
+```
+
+### Credential header twice
+
+```text wrap
+…'s credential names … twice: a header of the credential's has one value, the one it's held to. Fix: name each header once, ProviderCredential.Headers(<yourConnectionId>, ("<Your-Account-Header>", <yourAccountId>), ("<Your-Key-Header>", <yourKey>)).
+```
+
+### Credential in actions place
+
+```text wrap
+… … sends …'s credential in …, where the action sends its …: the vendor would read one, and the record name the other. Fix: send the credential where the vendor reads it, apart from the action's …; if the vendor reads its … there, name another place in [ProviderAction].
+```
+
 ### Credential is connection
 
 ```text wrap
@@ -409,16 +427,28 @@ A billed send's record would be written somewhere else than the operation's own 
 … … sends its key in …, and was sent with that header set by WithHeader: a key has one value, the one it's held to. Fix: send the key WithIdempotencyKey(...) alone.
 ```
 
+### Key member unheld
+
+```text wrap
+… … sends its key in its body's member …, and its body …: the vendor holds it to the key it reads there, so every send would be a new act, or another's. Fix: put the key the action is handed in the body's … too, as the wire names it, ProviderRequest.Post("<your-path>", new <YourRequest>(<yourFields>, <yourSendId>)).WithIdempotencyKey(<yourSendId>).
+```
+
 ### Key missing
 
 ```text wrap
 … … is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.
 ```
 
+### Key query set by hand
+
+```text wrap
+… … sends its key in the query's …, and was sent with … set by WithQuery or written into its path's query: a key has one value, the one it's held to. Fix: take … off the path and WithQuery, and send the key WithIdempotencyKey(...) alone: Levee puts it in the query.
+```
+
 ### Key unexpected
 
 ```text wrap
-… … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
+… … acts …, and was sent with an idempotency key, which it has no place for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
 ```
 
 ### No unit

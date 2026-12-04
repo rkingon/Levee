@@ -209,7 +209,7 @@ public sealed partial class ProviderTests
 
         Assert.Contains("[Provider(", unnamed.Message, StringComparison.Ordinal);
         Assert.Contains("GoAsync", overloaded.Message, StringComparison.Ordinal);
-        Assert.Contains("HeadedRead.ReadAsync acts Reads and names a key header", headed.Message, StringComparison.Ordinal);
+        Assert.Contains("HeadedRead.ReadAsync acts Reads and names where a key goes, KeyHeader = \"X-Key\"", headed.Message, StringComparison.Ordinal);
         Assert.Contains("twice", twice.Message, StringComparison.Ordinal);
     }
 

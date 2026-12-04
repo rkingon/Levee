@@ -146,7 +146,8 @@ An action declares what it does at the vendor, as one of three kinds:
   delete by id).
 - **`Acts.ByKey`** changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of it is
   one act there (a charge, a message). It takes the key as a parameter and sends what `.WithIdempotencyKey(key)` returns, in
-  the IETF's `Idempotency-Key` header or the one it names (`KeyHeader = "X-Request-Key"`).
+  the IETF's `Idempotency-Key` header, the one it names (`KeyHeader = "X-Request-Key"`), or
+  [wherever else the vendor reads it](#where-the-key-goes).
 
 The last two change the vendor's state, so they're sent only from the handler of an operation declaring
 `Effects.External` (`Effects = Effects.Write | Effects.External`), and such an operation declares
@@ -174,6 +175,43 @@ public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, Cancellati
 The client holds the rest before anything is sent: a keyed action sent without a key, any other with one, or its key
 header set by `.WithHeader`. At the last handler before the wire, on every attempt, the key is held to the value it was
 taken with, so a handler that rewrites or drops it is thrown, since each attempt it changed would be a new act.
+
+### Where the key goes
+
+A key goes where the vendor reads it on that endpoint, one place of three the action declares: a header
+(`Idempotency-Key`, or `KeyHeader`); a query parameter, `KeyQuery`, which `.WithIdempotencyKey(key)` adds after the
+path's own query; or a top-level member of the body, `KeyMember`, named as the wire writes it (the provider's `Naming`),
+which the body carries itself, equal to the key `.WithIdempotencyKey(key)` is handed, as JSON text or a form's field.
+Name the place the vendor's reference documents for that endpoint: a vendor ignores a key where it doesn't read one,
+and every send is a new act there. More than one place fails the build
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)) and stops the app as it
+composes.
+
+<!-- snippet: provider-key-query -->
+```csharp
+// Acme's refunds read their key from the query: Levee puts it there.
+[ProviderAction("refunds.create", Acts.ByKey, KeyQuery = "idempotency_key")]
+public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeRefund>(ProviderRequest.Post($"charges/{Uri.EscapeDataString(charge)}/refunds").WithIdempotencyKey(sendId), ct);
+```
+<!-- end-snippet -->
+
+<!-- snippet: provider-key-member -->
+```csharp
+// Acme's transfers read their key from the body's request_id: the body carries it, the key WithIdempotencyKey is handed.
+[ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
+public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
+```
+<!-- end-snippet -->
+
+Each is held as the header is. Before anything is sent or recorded: the key's query parameter set by `.WithQuery`, or
+written into the path's own query, is thrown, and so is a body that doesn't carry the key, carries another, or carries it
+twice. At the last handler before the wire, on every attempt: the query parameter is in the address once, equal to the
+key, so a handler that signs the query beside it is sent and one that rewrites or repeats it is thrown; a body that
+carries the key leaves as it was written, its bytes and media type, so a handler that rewrites it is thrown. A header
+the last handler takes off every request (`traceparent`, `tracestate`, `baggage`) is no place for a key, refused as the
+app composes; a per-call credential in the key's header or parameter is refused before anything is sent.
 
 ### What a key names
 
@@ -373,6 +411,32 @@ the vendor whatever it ended in, since .NET's own handler may resend on a fresh 
 under it, so its failure is answered transient, and its caller decides: a client's retry, a job's or a process's next run
 runs the handler again, which sends, and records, again. `Retries` isn't how a billed read is held: it holds every action
 of the provider, and an operator who raises it bills twice again.
+
+#### A credential in several headers
+
+A vendor that reads a connection's credential from several headers together (an account's id and its key) takes it as
+one, `ProviderCredential.Headers(connectionId, (name, value), ...)`, sent by the same action:
+
+<!-- snippet: provider-credential-headers -->
+```csharp
+// Acme reads a connection's account and its key from two headers: one credential, one connection on the record.
+internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
+{
+    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
+        acme.LookupAsync(zip3, ProviderCredential.Headers(connection.Id, ("X-Acme-Account", connection.Account), ("X-Acme-Key", connection.Key)), ct);
+}
+```
+<!-- end-snippet -->
+
+It's one connection on the billed send's record, held part by part: every header goes on every attempt, and a handler
+that rewrites any one is refused at the wire, naming that header. A vendor's refusal, `reply.CredentialRefused()`,
+refuses it whole, and an exchange has it again whole: one that hands back the refused credential, its headers in another
+order or case, is sent nothing more. No part is logged, traced or thrown; a test's `VendorSend` compares it,
+`Carries(credential)` holding every part, and refuses `Header(name)` of any. It's refused where it's made with no
+headers, one named twice in any case, or one the last handler takes off every request (`traceparent`, `tracestate`,
+`baggage`); and before anything is sent or recorded, with a part set by `.WithHeader` beside it, or in the header the
+action sends its key or send id in. A secret sent by `.WithHeader` under a name of its own is the action's text, which
+Levee can't tell from any other header: send every part in the credential.
 
 ## Reading the answer
 
@@ -747,8 +811,8 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 <!-- end-snippet -->
 
 `Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
-arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`,
-its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
+arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`
+(wherever its action sends it), its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
 What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
 authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
@@ -802,21 +866,22 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
 
 - **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
-  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above
+  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, in one place
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); an External operation declares
   `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); an adapter's
   setup is called only by its project's registration
   ([LEVEE118](rules.md#levee118-an-adapters-setup-is-its-registrations-to-call)).
-- **Registration:** a typed client that names no provider, two actions on one method or one name, a key header on an
-  action that isn't keyed ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, two
+- **Registration:** a typed client that names no provider, two actions on one method or one name, a key's place on an
+  action that isn't keyed, a key in more than one place or in a header the trace is written into ([startup checks](reference/startup-checks.md#vendor-calls)), a client registered twice, two
   of one provider name (a token endpoint's, `<provider>_client_credentials`, among them), its client credentials
   registered twice, or options out of bounds stop the app as it composes.
 - **The start:** a provider's client credentials whose settings don't make one, whose token endpoint isn't https, or
   whose provider's registration makes no https base address ([startup checks](reference/startup-checks.md#vendor-calls)).
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
-  or another with one, a per-call credential a handler rewrote, a path credential with no segment named for it or a segment
+  or another with one, its key set by hand or a body that doesn't carry it, a per-call credential a handler rewrote (any
+  of its headers), one named twice or in the action's key or send id header, a path credential with no segment named for it or a segment
   with no path credential, an exchange that answers no credential ([run-time checks](reference/run-time-checks.md#vendor-calls));
-  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key; a billed one whose record can't commit;
+  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token. Each
   is thrown, or answered, before anything leaves.
@@ -829,7 +894,7 @@ its refusal is the rule's message rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.
@@ -848,6 +913,6 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
 - Open: [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
   (a user's consent, a connection's grant kept and refreshed),
   [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
-  [a vendor with no key for an action that acts, or one taking it in the body](decisions/vendor-without-a-header-idempotency-key.md),
+  [a vendor with no key for an action that acts](decisions/vendor-without-a-header-idempotency-key.md),
   [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),
   [scaffolding an adapter whose actions act](decisions/scaffolding-adapters-whose-actions-act.md).
