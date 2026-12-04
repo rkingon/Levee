@@ -233,7 +233,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
         if (!holds)
         {
-            throw new InvalidOperationException(PostgresChecks.ParentHoldNotInstalled.Format(scope.Key ?? $"A read at {parent}'s level", principal.GetType().Name, Schema));
+            throw new InvalidOperationException(PostgresChecks.ParentHoldNotInstalled.Format(scope.Key is { } key ? $"Work in {key}" : $"A read at {parent}'s level", principal.GetType().Name, Schema));
         }
         if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
                 $"select {Schema}.{function}({{0}}) as \"Value\"", parent)).SingleAsync(ct))
