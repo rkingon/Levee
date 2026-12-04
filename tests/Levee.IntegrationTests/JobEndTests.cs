@@ -366,6 +366,36 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         Assert.Equal(gone.StartsWith("delete", StringComparison.Ordinal) ? "" : "discarded", await EndAsync(job));
     }
 
+    /// <summary>
+    /// An end Oxbow decided with no run of Levee's (its crash margin spent), told through its hook: recorded under the same
+    /// end and its discard sent; and told again, nothing more.
+    /// </summary>
+    [Fact]
+    public async Task An_end_oxbow_decided_is_recorded_and_discarded_through_its_hook()
+    {
+        using var host = Build(works: false);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'discarded', attempt = max_attempts, finalized_at = now() where id = {job}");
+        var queuer = Host.CreateApplicationBuilder();
+        queuer.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.Jobs));
+        queuer.Services.AddOxbow();
+        JobRow row;
+        using (var reader = queuer.Build())
+        {
+            row = (await reader.Services.GetRequiredService<IOxbowClient>().GetAsync(job, Ct))!;
+        }
+        var endings = host.Services.GetRequiredService<JobEndings>();
+
+        await endings.AbandonedAsync(new JobDiscardContext(row, JobState.Discarded, JobDiscardReason.AttemptsExhausted, null), Ct);
+        await endings.AbandonedAsync(new JobDiscardContext(row, JobState.Discarded, JobDiscardReason.AttemptsExhausted, null), Ct);
+
+        Assert.False(Ends.Ran.ContainsKey(id));
+        Assert.Equal([(JobEnd.Abandoned, LeveeErrors.Cancelled, false)], Ends.Of(id));
+        Assert.Equal("discarded", await EndAsync(job));
+    }
+
     /// <summary>A job queued before its end was kept with it: no discard, its refusal cancels it as before.</summary>
     [Fact]
     public async Task A_job_queued_without_its_end_gets_no_discard()

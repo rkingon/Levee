@@ -33,6 +33,10 @@ public interface IJobs
 /// When and where a job runs. <c>Unique</c> skips the insert while an equal job is still to run: the same operation and input,
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>
+[Brief("A job whose vendor send is worthless after a time (a reminder that lands after the appointment)",
+    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job isn't run, and Levee.Http hands nothing that changes the vendor to the transport (job.deadline_passed), checked before the billed record and before every attempt. Never a time check of the handler's own before the send, which a backoff or a slow record outlasts.",
+    Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
+    Doc = "docs/jobs.md#A job's deadline")]
 public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false)
 {
     /// <summary>
