@@ -99,3 +99,50 @@ static Levee.InboundSignatures.HmacSha256(byte[]! key, params System.ReadOnlySpa
 static Levee.InboundSignatures.StandardWebhooks(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now, System.TimeSpan? tolerance = null) -> bool
 static Levee.InboundSignatures.StandardWebhooksId(Levee.InboundEnvelope! envelope) -> string?
 static Levee.LeveeInboundServiceCollectionExtensions.AddLeveeInbound<TSource, TRecord>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Action<Levee.InboundOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.IInboundDeliveries
+Levee.IInboundDeliveries.ListAsync(string! source, System.DateTimeOffset since, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.InboundDeliveryView!>!>!
+Levee.IInboundDeliveries.ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.InboundReplay>!
+Levee.InboundDeliveryView
+Levee.InboundDeliveryView.<Clone>$() -> Levee.InboundDeliveryView!
+Levee.InboundDeliveryView.Attempts.get -> int
+Levee.InboundDeliveryView.Attempts.init -> void
+Levee.InboundDeliveryView.Code.get -> string?
+Levee.InboundDeliveryView.Code.init -> void
+Levee.InboundDeliveryView.Connection.get -> string!
+Levee.InboundDeliveryView.Connection.init -> void
+Levee.InboundDeliveryView.Deconstruct(out System.Guid Id, out string! Source, out string! Connection, out string! EventId, out Levee.InboundState State, out string? Code, out int Attempts, out System.DateTimeOffset ReceivedAt, out System.DateTimeOffset LastReceivedAt, out System.DateTimeOffset? SettledAt, out bool Replayable) -> void
+Levee.InboundDeliveryView.Equals(Levee.InboundDeliveryView? other) -> bool
+Levee.InboundDeliveryView.EventId.get -> string!
+Levee.InboundDeliveryView.EventId.init -> void
+Levee.InboundDeliveryView.Id.get -> System.Guid
+Levee.InboundDeliveryView.Id.init -> void
+Levee.InboundDeliveryView.InboundDeliveryView(System.Guid Id, string! Source, string! Connection, string! EventId, Levee.InboundState State, string? Code, int Attempts, System.DateTimeOffset ReceivedAt, System.DateTimeOffset LastReceivedAt, System.DateTimeOffset? SettledAt, bool Replayable) -> void
+Levee.InboundDeliveryView.LastReceivedAt.get -> System.DateTimeOffset
+Levee.InboundDeliveryView.LastReceivedAt.init -> void
+Levee.InboundDeliveryView.ReceivedAt.get -> System.DateTimeOffset
+Levee.InboundDeliveryView.ReceivedAt.init -> void
+Levee.InboundDeliveryView.Replayable.get -> bool
+Levee.InboundDeliveryView.Replayable.init -> void
+Levee.InboundDeliveryView.SettledAt.get -> System.DateTimeOffset?
+Levee.InboundDeliveryView.SettledAt.init -> void
+Levee.InboundDeliveryView.Source.get -> string!
+Levee.InboundDeliveryView.Source.init -> void
+Levee.InboundDeliveryView.State.get -> Levee.InboundState
+Levee.InboundDeliveryView.State.init -> void
+Levee.InboundReplay
+Levee.InboundReplay.Expired = 4 -> Levee.InboundReplay
+Levee.InboundReplay.NotFound = 1 -> Levee.InboundReplay
+Levee.InboundReplay.Processed = 3 -> Levee.InboundReplay
+Levee.InboundReplay.Replayed = 0 -> Levee.InboundReplay
+Levee.InboundReplay.Unfinished = 2 -> Levee.InboundReplay
+Levee.InboundState
+Levee.InboundState.Failed = 2 -> Levee.InboundState
+Levee.InboundState.Pending = 0 -> Levee.InboundState
+Levee.InboundState.Processed = 1 -> Levee.InboundState
+Levee.InboundState.Refused = 3 -> Levee.InboundState
+Levee.InboundState.Rejected = 4 -> Levee.InboundState
+override Levee.InboundDeliveryView.Equals(object? obj) -> bool
+override Levee.InboundDeliveryView.GetHashCode() -> int
+override Levee.InboundDeliveryView.ToString() -> string!
+static Levee.InboundDeliveryView.operator !=(Levee.InboundDeliveryView? left, Levee.InboundDeliveryView? right) -> bool
+static Levee.InboundDeliveryView.operator ==(Levee.InboundDeliveryView? left, Levee.InboundDeliveryView? right) -> bool

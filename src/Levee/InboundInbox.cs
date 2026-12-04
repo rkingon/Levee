@@ -261,6 +261,14 @@ internal static class InboundChecks
     public static readonly RunTimeCheck DecisionUnreadable = new(Area,
         "Step {0}'s decision {1} isn't one a delivery can record and read back: {2}. Fix: decide on a record of the contract language.");
 
+    public static readonly RunTimeCheck OutsideHandler = new(Area,
+        "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
+        + "Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.");
+
+    public static readonly RunTimeCheck ReplayFromRead = new(Area,
+        "{0} replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. "
+        + "Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.");
+
     public static readonly StartupCheck UnsealedAtStart = new(Area,
         "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
         + "Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.");

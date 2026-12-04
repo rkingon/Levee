@@ -365,3 +365,68 @@ public sealed class InboundSender
         JsonSerializer.Deserialize<TResult>(Convert.FromBase64String(_run.Seal!.Open(recorded)), LeveeJson.Answers)
             ?? throw new InvalidOperationException(InboundChecks.DecisionUnreadable.Format(step, typeof(TResult).Name, "it read back as null"));
 }
+
+/// <summary>
+/// A vendor's deliveries as Levee's inbox keeps them, read and replayed from an operation's handler, in its own transaction
+/// and scope: a tenant sees and replays only its own; the platform every scope's.
+/// </summary>
+[Brief("A vendor's deliveries that didn't process, looked at and processed again",
+    Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) for what was received and how each ended (never its payload), ReplayAsync(delivery, ct) from a write's handler to process one that failed, was refused or rejected again, with a new budget of attempts and what its writes committed kept. A tenant's operation reaches its own; a parent's delivery is replayed by a platform operation.",
+    Index = "`IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler",
+    Doc = "docs/inbound.md#Looked at, and replayed")]
+public interface IInboundDeliveries
+{
+    /// <summary>The deliveries of <paramref name="source"/> last received since <paramref name="since"/>, oldest first, at most <paramref name="take"/>.</summary>
+    Task<IReadOnlyList<InboundDeliveryView>> ListAsync(string source, DateTimeOffset since, int take, CancellationToken ct);
+
+    /// <summary>
+    /// Processes a delivery that failed, was refused or was rejected again, from the handler of an operation that writes: a
+    /// new budget of attempts, and what its writes committed and what it decided kept, so it resumes where it was.
+    /// </summary>
+    Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct);
+}
+
+/// <summary>
+/// A delivery, as the inbox keeps it, without its payload: <see cref="Replayable"/> when <see cref="IInboundDeliveries.ReplayAsync"/>
+/// would process it again (it didn't process, and its payload is still kept).
+/// </summary>
+public sealed record InboundDeliveryView(Guid Id, string Source, string Connection, string EventId, InboundState State, string? Code, int Attempts,
+    DateTimeOffset ReceivedAt, DateTimeOffset LastReceivedAt, DateTimeOffset? SettledAt, bool Replayable);
+
+/// <summary>Where a delivery is.</summary>
+public enum InboundState
+{
+    /// <summary>Kept, and processing.</summary>
+    Pending,
+
+    /// <summary>Its hook succeeded.</summary>
+    Processed,
+
+    /// <summary>Its attempts were spent on failures that may pass.</summary>
+    Failed,
+
+    /// <summary>Its hook refused it, or its connection no longer binds as it did.</summary>
+    Refused,
+
+    /// <summary>Its payload didn't read as its source's record, or named no event.</summary>
+    Rejected,
+}
+
+/// <summary>What a replay did.</summary>
+public enum InboundReplay
+{
+    /// <summary>Given a job again: it processes from where it was.</summary>
+    Replayed,
+
+    /// <summary>No delivery of that id this operation may reach.</summary>
+    NotFound,
+
+    /// <summary>Still processing: nothing to replay.</summary>
+    Unfinished,
+
+    /// <summary>Processed already.</summary>
+    Processed,
+
+    /// <summary>Its payload is gone, past the source's <see cref="InboundOptions.ReplayFor"/>.</summary>
+    Expired,
+}

@@ -63,6 +63,12 @@ The webhook … for … names no {connection}: a delivery is verified and kept a
 The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, and Queue named. Fix: set each within them, or leave it at its default.
 ```
 
+### Outside handler
+
+```text wrap
+A vendor's deliveries were … outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. Fix: take IInboundDeliveries in the handler of the operation that reads or replays them.
+```
+
 ### Parent unheld
 
 ```text wrap
@@ -73,6 +79,12 @@ The inbound source …'s connection is bound under the parent …, but its calle
 
 ```text wrap
 … was sent as a delivery's read, but it writes: a write sent so would run again on every attempt. Fix: send it with WriteAsync(step, ...), as a named step.
+```
+
+### Replay from read
+
+```text wrap
+… replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
 ```
 
 ### Twice

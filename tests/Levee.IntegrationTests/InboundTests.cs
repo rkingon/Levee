@@ -26,6 +26,9 @@ internal sealed class NoteSource : IInboundSource<InboundNote>
 {
     public static readonly ConcurrentDictionary<Guid, int> Ran = new();
 
+    /// <summary>Notes whose "always" failure has passed: what a fix deployed before a replay does.</summary>
+    public static readonly ConcurrentDictionary<Guid, bool> Healed = new();
+
     public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
 
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
@@ -43,10 +46,53 @@ internal sealed class NoteSource : IInboundSource<InboundNote>
         {
             // Dies after its write committed, before the delivery settled: the next attempt is answered what the write committed.
             "after-write" when delivery.Attempt == 1 => throw new InvalidOperationException("The worker died after the write."),
-            "always" => Error.Unavailable("probe.down", "The probe's dependency is down."),
+            "always" when !Healed.ContainsKey(id) => Error.Unavailable("probe.down", "The probe's dependency is down."),
             _ => Unit.Value,
         };
     }
+}
+
+public sealed record SeenDelivery(Guid Id, string EventId, string State, string? Code, int Attempts, bool Replayable);
+
+public sealed record InboundSeen(IReadOnlyList<SeenDelivery> Deliveries);
+
+/// <summary>A tenant's notes' deliveries, as its member reads them.</summary>
+[Operation("probe.inbound_list", "member")]
+public sealed record ListInboundNotes(string Tenant) : IOperation<InboundSeen>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ListInboundNotesHandler(IInboundDeliveries deliveries) : IOperationHandler<ListInboundNotes, InboundSeen>
+{
+    public async Task<Result<InboundSeen>> HandleAsync(ListInboundNotes operation, OperationContext context, CancellationToken ct) =>
+        new InboundSeen([.. (await deliveries.ListAsync("notes", DateTimeOffset.UnixEpoch, 100, ct))
+            .Select(d => new SeenDelivery(d.Id, d.EventId, d.State.ToString(), d.Code, d.Attempts, d.Replayable))]);
+}
+
+/// <summary>One of a tenant's notes' deliveries, processed again; <c>Read</c> replays it from a read, which is refused.</summary>
+[Operation("probe.inbound_replay", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ReplayInboundNote(string Tenant, Guid Delivery) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReplayInboundNoteHandler(IInboundDeliveries deliveries) : IOperationHandler<ReplayInboundNote, string>
+{
+    public async Task<Result<string>> HandleAsync(ReplayInboundNote operation, OperationContext context, CancellationToken ct) =>
+        (await deliveries.ReplayAsync(operation.Delivery, ct)).ToString();
+}
+
+[Operation("probe.inbound_replay_read", "member")]
+public sealed record ReplayInboundNoteFromRead(string Tenant, Guid Delivery) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReplayInboundNoteFromReadHandler(IInboundDeliveries deliveries) : IOperationHandler<ReplayInboundNoteFromRead, string>
+{
+    public async Task<Result<string>> HandleAsync(ReplayInboundNoteFromRead operation, OperationContext context, CancellationToken ct) =>
+        (await deliveries.ReplayAsync(operation.Delivery, ct)).ToString();
 }
 
 /// <summary>
@@ -111,17 +157,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         return (connection, tenant, key);
     }
 
-    private static HttpRequestMessage Signed(string connection, byte[] key, string body, string? eventId = null, long? at = null)
-    {
-        eventId ??= $"msg_{Guid.NewGuid():N}";
-        var timestamp = (at ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var signature = Convert.ToBase64String(InboundSignatures.HmacSha256(key, Encoding.UTF8.GetBytes($"{eventId}.{timestamp}."), Encoding.UTF8.GetBytes(body)));
-        return new HttpRequestMessage(HttpMethod.Post, $"/webhooks/notes/{connection}")
-        {
-            Content = new StringContent(body, Encoding.UTF8, "application/json"),
-            Headers = { { "webhook-id", eventId }, { "webhook-timestamp", timestamp }, { "webhook-signature", $"v1,{signature}" } },
-        };
-    }
+    // As a Standard Webhooks vendor signs it: what an app's own test of its source posts.
+    private static HttpRequestMessage Signed(string connection, byte[] key, string body, string? eventId = null, long? at = null) =>
+        Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/notes/{connection}", key, body, eventId, at is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : null);
 
     private static string Note(Guid id, string tenant, string text = "from the vendor", string? fail = null) =>
         System.Text.Json.JsonSerializer.Serialize(new InboundNote(id.ToString(), tenant, text, fail), System.Text.Json.JsonSerializerOptions.Web);
@@ -316,6 +354,64 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal("processed", await SettledAsync("evt_burst"));
         Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = 'evt_burst'"));
         Assert.Equal("1", await postgres.TextAsync("select count(*)::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.event_key = 'evt_burst'"));
+        Assert.Equal(1, await NotesAsync(id));
+    }
+
+    [Fact]
+    public async Task A_tenant_sees_its_own_deliveries_and_replays_a_failed_one_where_it_was_with_a_new_budget()
+    {
+        await using var app = await StartAsync(maxAttempts: 2);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var stranger = new Member($"eve@{Guid.CreateVersion7():N}", $"t{Guid.CreateVersion7():N}");
+        var member = new Member($"ada@{tenant}", tenant);
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var id = Guid.CreateVersion7();
+        await http.SendAsync(Signed(connection, key, Note(id, tenant, fail: "always"), "evt_replayed"), Ct);
+        Assert.Equal($"failed|{LeveeErrors.InboundAttemptsSpent}", await SettledAsync("evt_replayed"));
+
+        var seen = Assert.Single((await dispatcher.SendAsync(new ListInboundNotes(tenant), member, Ct)).Value.Deliveries);
+        var unseen = (await dispatcher.SendAsync(new ListInboundNotes(stranger.Tenant), stranger, Ct)).Value.Deliveries;
+        var elsewhere = await dispatcher.SendAsync(new ReplayInboundNote(stranger.Tenant, seen.Id), stranger, Ct);
+        var fromRead = await dispatcher.SendAsync(new ReplayInboundNoteFromRead(tenant, seen.Id), member, Ct);
+        NoteSource.Healed[id] = true;
+        var replayed = await dispatcher.SendAsync(new ReplayInboundNote(tenant, seen.Id), member, Ct);
+
+        Assert.Equal(("evt_replayed", InboundState.Failed, LeveeErrors.InboundAttemptsSpent, 2, true), (seen.EventId, Enum.Parse<InboundState>(seen.State), seen.Code, seen.Attempts, seen.Replayable));
+        Assert.Empty(unseen);
+        Assert.Equal(nameof(InboundReplay.NotFound), elsewhere.Value);
+        Assert.Equal(LeveeErrors.Internal, fromRead.Error?.Code);
+        Assert.Equal(nameof(InboundReplay.Replayed), replayed.Value);
+        Assert.Equal("processed", await SettledAsync("evt_replayed"));
+        // Its write was kept from the first attempt: replayed, it's answered what it committed, and the note is written once.
+        Assert.Equal(1, await NotesAsync(id));
+        Assert.Equal(3, NoteSource.Ran[id]);
+        Assert.Equal(nameof(InboundReplay.Processed), (await dispatcher.SendAsync(new ReplayInboundNote(tenant, seen.Id), member, Ct)).Value);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(50)]
+    public async Task A_vendor_whose_answer_was_lost_sends_again_and_the_event_lands_once(int abortAfterMs)
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+        var body = Note(id, tenant);
+        var eventId = $"evt_lost_{abortAfterMs}";
+
+        // The vendor gives up on its first send at some point: before it's kept, while it's kept, or after, its answer lost.
+        using (var abort = new CancellationTokenSource(TimeSpan.FromMilliseconds(abortAfterMs)))
+        {
+            await Record.ExceptionAsync(() => http.SendAsync(Signed(connection, key, body, eventId), abort.Token));
+        }
+        var again = await http.SendAsync(Signed(connection, key, body, eventId), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal("processed", await SettledAsync(eventId));
+        Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = $1", eventId));
         Assert.Equal(1, await NotesAsync(id));
     }
 

@@ -157,6 +157,61 @@ A delivery's payload, what it decided and what its writes answered are sealed by
 (`AddArgsEncryption`), over the key ring every node that accepts or processes deliveries shares. A Host with a source and
 no protector doesn't start.
 
+## Looked at, and replayed
+
+`IInboundDeliveries`, from an operation's handler, in its own transaction and scope: `ListAsync` reads what a source
+received and how each ended, never a payload; `ReplayAsync`, from a write's handler, processes one that failed, was
+refused or was rejected again, with a new budget of attempts and what its writes committed and what it decided kept, so
+it resumes where it was. A tenant's operation reaches its own; a delivery bound under a parent is replayed by a platform
+operation, since a parent's own level writes nothing.
+
+<!-- snippet: inbound-replay-contract -->
+```csharp
+// An operator's look at the texts that didn't process, and a replay once the cause is fixed: platform operations, since an
+// organization's deliveries are bound under its parent, whose own level writes nothing.
+[Operation("texts.deliveries", "platform-admin", Summary = "The texts received since a time, and how each ended.", Platform = true)]
+public sealed record ListTextDeliveries(DateTimeOffset Since) : IOperation<IReadOnlyList<TextDelivery>>;
+
+[Operation("texts.replay", "platform-admin", Summary = "Processes a text that didn't process again.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["texts.not_replayable"])]
+public sealed record ReplayText(Guid Delivery) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-replay -->
+```csharp
+internal sealed class ListTextDeliveriesHandler(IInboundDeliveries deliveries) : IOperationHandler<ListTextDeliveries, IReadOnlyList<TextDelivery>>
+{
+    // Never a payload: what was received, and how each ended.
+    public async Task<Result<IReadOnlyList<TextDelivery>>> HandleAsync(ListTextDeliveries operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<TextDelivery>>.Success([.. (await deliveries.ListAsync("texts", operation.Since, 200, ct))
+            .Select(d => new TextDelivery(d.Id, d.EventId, d.State.ToString(), d.Code, d.Replayable))]);
+}
+
+internal sealed class ReplayTextHandler(IInboundDeliveries deliveries) : IOperationHandler<ReplayText, Unit>
+{
+    // Processed again where it was: what its writes committed is answered, not written twice.
+    public async Task<Result<Unit>> HandleAsync(ReplayText operation, OperationContext context, CancellationToken ct) =>
+        await deliveries.ReplayAsync(operation.Delivery, ct) switch
+        {
+            InboundReplay.Replayed or InboundReplay.Unfinished => Unit.Value,
+            var other => Error.Conflict("texts.not_replayable", $"The text can't be processed again: {other}."),
+        };
+}
+```
+<!-- end-snippet -->
+
+A replay answers `Replayed`, `NotFound` (none this operation may reach), `Unfinished` (still processing), `Processed`,
+or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's refused: a replay queues the delivery again.
+
+## Testing it
+
+A test posts what the vendor would, through the Host's own route, so the signature is verified and the delivery kept and
+processed as in production: `LeveeStandardWebhook.Delivery(path, key, body, eventId)` (`Levee.Testing`) for a Standard
+Webhooks source, sent with the Host's test client; then it waits for what processing committed, as a job's test does
+([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
+held to a vector the vendor publishes, never one signed by the code under test.
+
 ## Observed
 
 `levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `unknown`,
@@ -179,8 +234,8 @@ webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-i
   its mark (`levee.inbound`) to the app's SQL.
 - **Startup:** a source with no `Connect`, options out of bounds, or a source registered twice stop the app as it composes;
   a Host with a source and no args protector doesn't start ([startup checks](reference/startup-checks.md)).
-- **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, and a connection
-  bound under a parent its principal isn't held to ([run-time checks](reference/run-time-checks.md)).
+- **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
+  bound under a parent its principal isn't held to, deliveries read or replayed outside a handler, and a replay from a read ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 

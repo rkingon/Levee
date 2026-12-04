@@ -130,3 +130,66 @@ internal static class InboxChecksAtStart
         };
     }
 }
+
+/// <summary>A vendor's deliveries read and replayed in the running operation's own transaction, held by the database to its scope.</summary>
+internal sealed class PostgresInboundDeliveries<TContext>(TContext db, CurrentOperation current, IEnumerable<InboundSource> sources,
+    IEnumerable<IInboundQueue> queues) : IInboundDeliveries
+    where TContext : DbContext
+{
+    private string Schema => db.LeveeSchemaName();
+
+    public async Task<IReadOnlyList<InboundDeliveryView>> ListAsync(string source, DateTimeOffset since, int take, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        Running("read");
+        var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select r::text as \"Value\" from {Schema}.levee_inbound_list({{0}}, {{1}}, {{2}}) r", source, since.ToUniversalTime(), take)).ToListAsync(ct);
+        return [.. rows.Select(View)];
+    }
+
+    public async Task<InboundReplay> ReplayAsync(Guid delivery, CancellationToken ct)
+    {
+        var context = Running("replayed");
+        if (context.Scope.ReadOnly)
+        {
+            throw new InvalidOperationException(InboundChecks.ReplayFromRead.Format(context.Descriptor.Name));
+        }
+        var queue = queues.FirstOrDefault() ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format("any"));
+        var routes = JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.Queue, StringComparer.Ordinal));
+        var replayed = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_replay({{0}}, {{1}}::regclass, {{2}}::jsonb) as \"Value\"", delivery, queue.Table, routes)).SingleAsync(ct);
+        return replayed switch
+        {
+            "replayed" => InboundReplay.Replayed,
+            "unfinished" => InboundReplay.Unfinished,
+            "processed" => InboundReplay.Processed,
+            "expired" => InboundReplay.Expired,
+            _ => InboundReplay.NotFound,
+        };
+    }
+
+    // The handler that's running, in its own transaction: a check decides, and a task left running acts for no call.
+    private OperationContext Running(string what) =>
+        AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+            ? running
+            : throw new InvalidOperationException(InboundChecks.OutsideHandler.Format(what));
+
+    private static InboundDeliveryView View(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var row = document.RootElement;
+        string? Text(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        DateTimeOffset? At(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetDateTimeOffset() : null;
+        return new InboundDeliveryView(row.GetProperty("id").GetGuid(), Text("source")!, Text("connection")!, Text("event_key")!,
+            Text("state") switch
+            {
+                "processed" => InboundState.Processed,
+                "failed" => InboundState.Failed,
+                "refused" => InboundState.Refused,
+                "rejected" => InboundState.Rejected,
+                _ => InboundState.Pending,
+            },
+            Text("code"), row.GetProperty("attempts").GetInt32(), At("received_at")!.Value, At("last_received_at")!.Value, At("settled_at"),
+            row.GetProperty("replayable").GetBoolean());
+    }
+}

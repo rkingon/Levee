@@ -259,9 +259,50 @@ public static partial class LeveeSchema
                 delete from {{schema}}.{{InboundTable}} i
                   where i.source = p_source and i.state <> 'pending' and i.payload is null and i.last_received_at <= clock_timestamp() - p_retain;
               end $$;
+            -- Whether the transaction may see a delivery: the platform; the delivery's scope; or, at its parent's level, its parent's.
+            create or replace function {{schema}}.levee_inbound_visible(r {{schema}}.{{InboundTable}}) returns boolean
+              language sql stable security definer set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_platform()
+                       or (r.bound_scope is not null and r.bound_scope = {{schema}}.levee_scope())
+                       or (r.bound_parent is not null and {{schema}}.levee_parent_level() and r.bound_parent = {{schema}}.levee_parent()) $$;
+            -- A source's deliveries the transaction may see, received since p_since, oldest first; never a payload.
+            create or replace function {{schema}}.levee_inbound_list(p_source text, p_since timestamptz, p_take integer) returns setof jsonb
+              language sql stable security definer set search_path = {{schema}}, pg_temp
+              as $$ select to_jsonb(r) - 'payload' || jsonb_build_object('replayable', r.state not in ('pending', 'processed') and r.payload is not null)
+                    from {{schema}}.{{InboundTable}} r
+                    where r.source = p_source and r.last_received_at >= p_since and {{schema}}.levee_inbound_visible(r)
+                    order by r.received_at, r.id
+                    limit greatest(p_take, 0) $$;
+            -- A delivery that didn't process, processed again: a new budget of attempts, what its writes committed and what it
+            -- decided kept, so it resumes where it was. Only in its own scope, or by the platform (a parent's delivery, since a
+            -- parent's level writes nothing); its queue the source's, from p_queues.
+            create or replace function {{schema}}.levee_inbound_replay(p_receipt uuid, p_jobs regclass, p_queues jsonb) returns text
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundTable}};
+              begin
+                select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt for update;
+                if not found or not ({{schema}}.levee_platform() or (r.bound_scope is not null and r.bound_scope = {{schema}}.levee_scope())) then
+                  return 'not_found';
+                end if;
+                if r.state = 'pending' then
+                  return 'unfinished';
+                end if;
+                if r.state = 'processed' then
+                  return 'processed';
+                end if;
+                if r.payload is null then
+                  return 'expired';
+                end if;
+                update {{schema}}.{{InboundTable}} i set state = 'pending', attempts = 0, code = null, reason = null, settled_at = null, last_attempted_at = null
+                  where i.id = r.id;
+                perform {{schema}}.levee_inbound_enqueue(p_jobs, r.id, coalesce(p_queues ->> r.source, 'default'), r.max_attempts);
+                return 'replayed';
+              end $$;
             revoke all on function {{schema}}.levee_inbound_guard() from public;
             revoke all on function {{schema}}.levee_inbound_enqueue(regclass, uuid, text, integer) from public;
             revoke all on function {{schema}}.levee_inbound_attempt({{schema}}.{{InboundTable}}, regclass, bigint, timestamptz) from public;
+            revoke all on function {{schema}}.levee_inbound_visible({{schema}}.{{InboundTable}}) from public;
             {{string.Join("\n", InboundFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
@@ -286,5 +327,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_inbound_stranded(regclass, text)",
         $"{schema}.levee_inbound_requeue(uuid, regclass, text)",
         $"{schema}.levee_inbound_sweep(text, interval, interval)",
+        $"{schema}.levee_inbound_list(text, timestamptz, integer)",
+        $"{schema}.levee_inbound_replay(uuid, regclass, jsonb)",
     ];
 }

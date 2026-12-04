@@ -25,6 +25,10 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
   required again as it's processed; every operation its hook sends, reads included, is held to it.
 - **`InboundSignatures`**: `StandardWebhooks` (checked against the specification's own vector), `HmacSha256`,
   `Equal` in constant time, `Fresh` for a signed timestamp's skew.
+- **`IInboundDeliveries`**, from an operation's handler, in its own scope: `ListAsync(source, since, take)` reads what a
+  source received and how each ended (`InboundDeliveryView`, never a payload); `ReplayAsync(delivery)`, from a write's
+  handler, processes one that failed, was refused or was rejected again (`InboundReplay`), with a new budget of attempts
+  and what its writes committed kept. Application may take it, as it takes `IBilledSends`.
 - **Codes:** `inbound.undecided`, `inbound.unreadable`, `inbound.binding_changed`, `inbound.attempts_spent`.
 
 ### Levee.AspNetCore
@@ -38,6 +42,10 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
   job again and sweeps settled ones, wherever a source is registered. What a delivery keeps is sealed by Oxbow's args
   protector (`AddArgsEncryption`); a Host with a source and none doesn't start.
 - **`levee.inbound.deliveries`**: each delivery as it was answered or settled, tagged by source and outcome alone.
+
+### Levee.Testing
+- **`LeveeStandardWebhook.Delivery(path, key, body, eventId)`**: a delivery signed as a Standard Webhooks vendor signs it,
+  posted through the Host's own route.
 
 ### Levee.EntityFrameworkCore
 - **The inbox** (`levee_inbound`, `levee_inbound_decision`): Levee's tables, reached through `levee_inbound_*` alone.

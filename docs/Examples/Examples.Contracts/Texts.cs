@@ -24,3 +24,16 @@ public sealed record ReceiveText(string Project, string Connection, string Event
     string IScopedOperation.ScopeKey => Project;
 }
 // end-snippet
+
+public sealed record TextDelivery(Guid Id, string EventId, string State, string? Code, bool Replayable);
+
+// begin-snippet: inbound-replay-contract
+// An operator's look at the texts that didn't process, and a replay once the cause is fixed: platform operations, since an
+// organization's deliveries are bound under its parent, whose own level writes nothing.
+[Operation("texts.deliveries", "platform-admin", Summary = "The texts received since a time, and how each ended.", Platform = true)]
+public sealed record ListTextDeliveries(DateTimeOffset Since) : IOperation<IReadOnlyList<TextDelivery>>;
+
+[Operation("texts.replay", "platform-admin", Summary = "Processes a text that didn't process again.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["texts.not_replayable"])]
+public sealed record ReplayText(Guid Delivery) : IOperation<Unit>;
+// end-snippet
