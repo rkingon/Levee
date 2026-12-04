@@ -476,19 +476,24 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             try
             {
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
-                await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), ct), ct);
+                var problems = new List<string>();
+                try
+                {
+                    await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), ct), ct);
+                }
+                // A refusal of Levee's own leaves the transaction usable, so the start names every fix at once.
+                catch (InvalidOperationException refused) when (Npgsql(refused) is null)
+                {
+                    problems.Add(refused.Message);
+                }
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
                     && !await HoldsParentsAsync(ct))
                 {
-                    return [PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema)];
+                    problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
                 }
-                return [];
-            }
-            catch (InvalidOperationException refused) when (Npgsql(refused) is null)
-            {
-                return [refused.Message];
+                return problems;
             }
             finally
             {
