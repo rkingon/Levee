@@ -1,6 +1,1 @@
 #nullable enable
-Levee.Http.ProviderActionAttribute.KeyMember.get -> string?
-Levee.Http.ProviderActionAttribute.KeyMember.set -> void
-Levee.Http.ProviderActionAttribute.KeyQuery.get -> string?
-Levee.Http.ProviderActionAttribute.KeyQuery.set -> void
-static Levee.Http.ProviderCredential.Headers(string! connection, params (string! Name, string! Value)[]! parts) -> Levee.Http.ProviderCredential!

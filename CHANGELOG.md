@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.6 (2026-12-03)
 
 A consumer's SMS gaps: a vendor credential in several headers and a key wherever the vendor reads it, a job's deadline and
 its end recorded once with its discard, a feed that never skips a row, a webhook's caller verified from its raw body, and
