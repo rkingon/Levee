@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.7 (2026-12-04)
 
 A vendor's webhook kept before it's answered, then processed as its connection, each write once
 ([decision](docs/decisions/a-webhooks-delivery-kept-before-its-acknowledged.md), [guide](docs/inbound.md)).
@@ -11,6 +11,8 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
   Until then a Host with an inbound source doesn't start, its message naming the fix; every other Host runs as before.
 - **Workers first:** register every source in every process that works a queue before a Host maps its webhook, so a
   delivery's job is never taken by a worker that doesn't know its kind.
+- **A source needs Oxbow's args protector:** `.AddArgsEncryption(...)` on Levee's jobs (the `Oxbow.DataProtection`
+  package), over a key ring every Host that accepts or processes deliveries shares.
 
 ### Levee
 - **`IInboundSource<TRecord>`**: a vendor's source, in a Projection: `EventId` from what the signature covers, `Verify`

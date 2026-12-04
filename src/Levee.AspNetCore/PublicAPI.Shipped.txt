@@ -22,3 +22,5 @@ static Levee.AspNetCore.LeveeBody<T>.BindAsync(Microsoft.AspNetCore.Http.HttpCon
 static Levee.AspNetCore.LeveeOpenApiServiceCollectionExtensions.AddLeveeOpenApi(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! document = "v1", System.Action<Microsoft.AspNetCore.OpenApi.OpenApiOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Levee.AspNetCore.LeveeHttpRequestExtensions
 static Levee.AspNetCore.LeveeHttpRequestExtensions.LeveeRawBodyAsync(this Microsoft.AspNetCore.Http.HttpRequest! request, int maxBytes, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>
+Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions
+static Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions.MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!

@@ -154,7 +154,8 @@ pending.
 ## Sealed
 
 A delivery's payload, what it decided and what its writes answered are sealed by Oxbow's args protector
-(`AddArgsEncryption`), over the key ring every node that accepts or processes deliveries shares. A Host with a source and
+(`AddArgsEncryption`, from the `Oxbow.DataProtection` package), over the key ring every node that accepts or processes
+deliveries shares. A Host with a source and
 no protector doesn't start.
 
 ## Looked at, and replayed
