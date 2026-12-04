@@ -267,6 +267,10 @@ public sealed partial class GeneratorTests
     [InlineData("""[Operation("notes.list", "member", CallerScoped = true)] public sealed record ListNotes : IOperation<int>;""", false)]
     [InlineData("""[Operation("notes.list", "member", CallerScoped = true, Platform = true)] public sealed record ListNotes : IOperation<int>;""", true)]
     [InlineData("""[Operation("notes.list", "member", CallerScoped = true)] public sealed record ListNotes(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""", true)]
+    [InlineData("""[Operation("routes.find", "webhook", Level = ScopeLevel.Parent)] public sealed record FindRoute : IOperation<int>;""", false)]
+    [InlineData("""[Operation("routes.find", "webhook", Level = ScopeLevel.Parent, CallerScoped = true)] public sealed record FindRoute : IOperation<int>;""", true)]
+    [InlineData("""[Operation("routes.find", "webhook", Level = ScopeLevel.Parent)] public sealed record FindRoute(string Project) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Project; }""", true)]
+    [InlineData("""[Operation("routes.find", "webhook", Level = ScopeLevel.Partition)] public sealed record FindRoute : IOperation<int>;""", true)]
     public async Task An_operation_is_scoped_or_declared_platform_wide(string declaration, bool refused)
     {
         var output = await Probe.CompileAsync("Contracts", $"using Levee;\nnamespace App;\n{declaration}", "App", Levee);

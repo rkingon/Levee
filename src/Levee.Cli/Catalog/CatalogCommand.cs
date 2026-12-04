@@ -105,7 +105,7 @@ internal static partial class CatalogCommand
     /// <summary>What to read, and where restore put its packages: a project's own folders, as its restore resolved them, when it's known.</summary>
     internal sealed record Build(string Target, IReadOnlyList<string>? Packages);
 
-    /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none) or <c>platform</c> (every tenant's).</param>
+    /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none), <c>platform</c> (every tenant's) or <c>parent</c> (its caller's parent's own).</param>
     /// <param name="Type">Its input's type: a record in <paramref name="Types"/>.</param>
     /// <param name="Result">What it answers with, or each item a subscription streams.</param>
     /// <param name="Replayable">Whether a write retried under its key is answered what was kept: not when its result may carry a secret.</param>
@@ -415,6 +415,7 @@ internal static partial class CatalogCommand
             p is true ? OperationScope.Platform
                 : named.TryGetValue("Unscoped", out var u) && u is true ? OperationScope.Unscoped
                 : named.TryGetValue("CallerScoped", out var c) && c is true ? OperationScope.Caller
+                : named.TryGetValue("Level", out var l) && Convert.ToInt32(l, System.Globalization.CultureInfo.InvariantCulture) == 1 ? OperationScope.Parent
                 : OperationScope.Input,
             named.TryGetValue("Internal", out var internalValue) && internalValue is true,
             streams,

@@ -125,6 +125,23 @@ public interface IScopedPrincipal
 }
 
 /// <summary>
+/// A principal held to a parent by its credentials (a webhook authenticated for an organization's vendor connection): it
+/// may run an operation in a partition under that parent, which the database holds as the unit of work opens, refusing
+/// any other partition with <see cref="LeveeErrors.ParentElsewhere"/> before anything is read; and a read at the parent's
+/// level (<see cref="ScopeLevel.Parent"/>). It never runs across every scope, enqueues a job, starts a process or opens a
+/// subscription.
+/// </summary>
+[Brief("A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions",
+    Shape = "A principal that is an IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its partition's operations are held by the database to partitions under that parent (scope.parent otherwise), its routing read is [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims deduplicates and routes across the parent's partitions.",
+    Index = "an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`",
+    Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
+public interface IParentScopedPrincipal
+{
+    /// <summary>The parent, as the database's parent column reads as text (an organization's id).</summary>
+    string ParentKey { get; }
+}
+
+/// <summary>
 /// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row
 /// can name no one else.
 /// </summary>

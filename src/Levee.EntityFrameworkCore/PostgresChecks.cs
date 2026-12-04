@@ -78,6 +78,22 @@ internal static class PostgresChecks
         + "for a parent's rows its partitions read (an organization's, read by its projects); create a view with "
         + "(security_invoker = true); read a materialized view's data through a table instead.");
 
+    public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
+        "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
+        + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
+        + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
+        + "dotnet levee db grants).");
+
+    public static readonly RunTimeCheck ParentHoldNotInstalled = new(Area,
+        "{0} runs as {1}, a caller held to a parent (IParentScopedPrincipal), and {2}'s Levee schema can't hold it to its parent (an installation from "
+        + "before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run "
+        + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
+        + "dotnet levee db grants).");
+
+    public static readonly RunTimeCheck BackfillNotAcrossScopes = new(Area,
+        "A claim is backfilled in a transaction that isn't held across scopes ({0}'s levee_platform() is off), so it would claim for a partition no "
+        + "scope chose. Fix: await LeveeOwner.AcrossScopesAsync(transaction, ct) first, as the owner, in the Tool's own transaction.");
+
     public static readonly StartupCheck ParentsUnheld = new(Area,
         "The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: "
         + "{0}. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then "

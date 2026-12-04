@@ -129,6 +129,13 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public bool CallerScoped { get; set; }
 
     /// <summary>
+    /// <see cref="ScopeLevel.Parent"/>: runs at its caller's parent's level (<see cref="IParentScopedPrincipal"/>), reading the
+    /// parent's own rows and none of a partition's: a read only, never a subscription or <c>[Cached]</c> (LEVEE124), and its
+    /// scope's one declaration, in place of the four above (LEVEE106).
+    /// </summary>
+    public ScopeLevel Level { get; set; }
+
+    /// <summary>
     /// The platform's own: in the catalog and through the pipeline (authorized, scoped, audited) like any other, but never
     /// projected to a client (HTTP, MCP): no client can call it. <c>dotnet levee catalog</c>, which reads the catalog offline,
     /// lists it, marked internal. For what runs before there's a caller (sign-in) or for the platform alone.

@@ -26,6 +26,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IChangeSignals, PostgresSignals<TContext>>();
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
+        services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
         services.AddHybridCache();

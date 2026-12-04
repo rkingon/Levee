@@ -261,7 +261,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
-        scoped.IsSuccess && Confined.TryGetValue(principal, out var to) && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped)
+        scoped.IsSuccess && Confined.TryGetValue(principal, out var to)
+            && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent)
             ? Error.Forbidden(LeveeErrors.ScopeViolation,
                 $"{descriptor.Name} would run {(scoped.Value.Key is { } key ? $"in {key}" : scoped.Value.Unscoped ? "in no one's scope" : "across every scope")}, "
                 + "outside the scope its process was started in.")

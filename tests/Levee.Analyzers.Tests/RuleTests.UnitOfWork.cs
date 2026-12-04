@@ -67,6 +67,13 @@ public sealed partial class RuleTests
     [InlineData("""var sql = "select levee_audit_write(gen_random_uuid(), 'acme', 'ceo', 'x', '{}')"; Db.ExecuteSqlRaw(sql);""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select \"levee_idempotency_claim\" ('ada', 'notes.create', 'k', null)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("set role postgres");""", "LEVEE004")]
+    // A parent's pin, hold and claims are the unit of work's and IPartitionClaims' alone.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_scope_parent_pin_level('org-1')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select levee_scope_parent_hold('org-1')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select * from levee_partition_claim('route', 'conversation:1')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select levee_partition_route('conversation:1')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.parent_held', 'org-1', true)");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_partition_claim() refused the claim");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

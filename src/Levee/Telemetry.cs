@@ -375,7 +375,7 @@ internal static partial class Telemetry
         }
         if (observed.Scope is { } scope)
         {
-            activity.SetTag(Tag.ScopeKind, scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped");
+            activity.SetTag(Tag.ScopeKind, scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : scope.Parent is not null ? "parent" : "scoped");
         }
         if (observed.Refusal is { } refusal)
         {

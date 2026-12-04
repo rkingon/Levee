@@ -60,9 +60,9 @@ public sealed partial class CodeRules
     }
 
     /// <summary>
-    /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>, and the caller a job is held
-    /// to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>), or writes the audit or
-    /// an idempotency key by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
+    /// SQL that sets the settings row-level security trusts (<c>levee.scope</c>, <c>levee.platform</c>, <c>levee.parent</c>, and the
+    /// caller a job is held to: <c>levee.subject</c>, <c>levee.system</c>, <c>levee.caller_scope</c>), pins or holds a parent, claims
+    /// across a parent's partitions, or writes the audit or an idempotency key by hand: however the string is put together (a literal, a concatenation, an interpolation, SQL's own
     /// concatenation), it would move the operation into another tenant's rows, or forge its record. Reading them is fine, and so
     /// is text that names them without being SQL (a message). A setting's bare name is judged where it's used: by the SQL it's
     /// passed with.
@@ -175,7 +175,9 @@ public sealed partial class CodeRules
             && LeveeCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
     }
 
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+)\(", RegexOptions.CultureInvariant);
+    // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*)\(",
+        RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).
     private static readonly Regex Statement = new(@"^\s*(?:(?:select|with)\b|do\s*[$'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

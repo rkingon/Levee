@@ -16,6 +16,7 @@
     <Compile Include="../Shared/SecretHolding.cs" Link="SecretHolding.cs" />
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
     <Compile Include="../Shared/Uncacheable.cs" Link="Uncacheable.cs" />
+    <Compile Include="../Shared/ParentLevel.cs" Link="ParentLevel.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
   </ItemGroup>
 </Project>

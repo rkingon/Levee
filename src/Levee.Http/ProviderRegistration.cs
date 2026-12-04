@@ -90,6 +90,10 @@ internal static class ProviderChecks
         "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
         + "Fix: take the WithHeader off; Levee sends the id.");
 
+    public static readonly RunTimeCheck BilledAtParentLevel = new("Vendor calls",
+        "{0} {1} is billed, and was sent from {2}, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. "
+        + "Fix: send it from the partition's write the route hands the work to, which records it under that partition.");
+
     public static readonly RunTimeCheck BilledOutsideOperation = new("Vendor calls",
         "{0} {1} is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): "
         + "there's no operation for its record to be held to, so it's refused before anything is sent. "

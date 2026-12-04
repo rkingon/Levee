@@ -109,7 +109,7 @@ internal static class ReadCacheKeys
     /// under: its own partition's, or what every scope shares, which every key holds. Never every scope's.
     /// </summary>
     public static bool Covers(WorkScope sender, WorkScope sent) =>
-        !sent.Platform && (sent.Unscoped || (sent.Key is not null && sent.Partition == sender.Partition));
+        !sent.Platform && sent.Parent is null && (sent.Unscoped || (sent.Key is not null && sent.Partition == sender.Partition));
 
     /// <summary>
     /// Whether a result of <paramref name="type"/> holds personal data, kept then in this process alone: a read answers no

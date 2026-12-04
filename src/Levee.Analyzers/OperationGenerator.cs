@@ -451,6 +451,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var @internal = named.TryGetValue("Internal", out var it) && it is true;
         var callerScoped = named.TryGetValue("CallerScoped", out var cs) && cs is true;
         var unscoped = named.TryGetValue("Unscoped", out var un) && un is true;
+        var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -510,15 +511,20 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
         }
         var scoped = type.AllInterfaces.Any(i => Known.Is(i, "IScopedOperation", 0));
-        var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0);
+        var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0) + (parentLevel ? 1 : 0);
         if (scopes != 1)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeUndeclared, location, name,
                 scopes == 0 ? "doesn't say whose rows it may see" : "declares more than one scope"));
         }
+        if (parentLevel && ParentLevel.Refusal(streams, (effects & ~1) != 0,
+                type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute")) is { } acts)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ParentLevelActs, location, name, acts.Why, acts.Fix));
+        }
 
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, location);
+            errors, callerScoped, unscoped, parentLevel, location);
     }
 
     internal static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceSymbol ns)
@@ -591,7 +597,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
     private sealed record OperationModel(INamedTypeSymbol Type, ITypeSymbol Result, string Name, string Access, string Summary, int Effects,
         int Idempotency, bool Platform, bool Internal, bool Streams, List<string> Metadata, List<string> Errors, bool CallerScoped, bool Unscoped,
-        Location Location);
+        bool ParentLevel, Location Location);
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>
     private static string Construct(AttributeData attribute)

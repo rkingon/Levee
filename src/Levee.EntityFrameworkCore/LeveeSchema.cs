@@ -73,7 +73,8 @@ public static partial class LeveeSchema
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
     /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each
-    /// partition's kept reads are under (0.0.1-alpha.6.1), and the parent above each partition (0.0.1-alpha.6.3). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and a caller held to
+    /// a parent, its reads at the parent's level and its claims across the parent's partitions (0.0.1-alpha.6.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -181,11 +182,12 @@ public static partial class LeveeSchema
             create or replace function {schema}.levee_billed_send_scope() returns text language sql stable
               as $$ select case when {schema}.levee_platform() then null else {schema}.levee_scope() end $$;
             -- A tenant's sends are its scope's; an unscoped operation's are kept under '' (its scope), apart from a platform
-            -- operation's, kept under null, which only the platform reads or writes.
+            -- operation's, kept under null, which only the platform reads or writes. A read at a parent's level has no scope
+            -- either, and isn't an unscoped operation: it reads none.
             drop policy if exists levee_scope on {schema}.{BilledSendTable};
             drop policy if exists levee_billed_send_read on {schema}.{BilledSendTable};
             create policy levee_billed_send_read on {schema}.{BilledSendTable} for select
-              using ({schema}.levee_platform() or scope = {schema}.levee_scope());
+              using ({schema}.levee_platform() or (scope = {schema}.levee_scope() and not {schema}.levee_parent_level()));
             drop policy if exists levee_billed_send_insert on {schema}.{BilledSendTable};
             create policy levee_billed_send_insert on {schema}.{BilledSendTable} for insert
               with check (scope is not distinct from {schema}.levee_billed_send_scope());

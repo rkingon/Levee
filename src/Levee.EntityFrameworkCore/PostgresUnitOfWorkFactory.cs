@@ -39,10 +39,20 @@ internal sealed class IsolationChecked
     /// statement, unpinned, until the Host starts again.
     /// </summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Parents { get; } = new();
+
+    /// <summary>Whether each installation holds a caller to its parent (0.0.1-alpha.6.6), asked once: one upgraded while the Host runs is held from its restart.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Holds { get; } = new();
 }
 
+/// <summary>
+/// The database found a caller held to a parent sent where its parent isn't (another's partition, one moved since, one with
+/// none): answered <see cref="LeveeErrors.ParentElsewhere"/>, before anything was read.
+/// </summary>
+internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
+
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, Microsoft.Extensions.Logging.ILoggerFactory? logs = null) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, Microsoft.Extensions.Logging.ILoggerFactory? logs = null,
+    OperationCatalog? catalog = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -157,6 +167,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unrecordable);
         }
+        // Required only where the catalog declares a read at a parent's level: a Host with none starts on an older schema.
+        if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
+            && !await HoldsParentsAsync(ct))
+        {
+            refusals.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
+        }
         if (await ParentsReadableAsync(ct))
         {
             var unheld = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
@@ -197,6 +213,38 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
                 $"select set_config('levee.parent', {Schema}.levee_scope_parent_pin(), true) as \"Value\"")).SingleAsync(ct);
+        }
+    }
+
+    private Task<bool> HoldsParentsAsync(CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+            select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_scope_parent_hold(text)'), 'execute')
+              and has_function_privilege(to_regprocedure('{Schema}.levee_scope_parent_pin_level(text)'), 'execute')
+              and has_function_privilege(to_regprocedure('{Schema}.levee_partition_claim(text, text)'), 'execute')
+              and has_function_privilege(to_regprocedure('{Schema}.levee_partition_route(text)'), 'execute'), false) as "Value"
+            """)).SingleAsync(ct);
+
+    /// <summary>
+    /// Holds the transaction to the parent its caller is held to, before anything reads, or refuses it: a partition's to a
+    /// partition under that parent, its mapping row held for share in a write so a move waits for its commit; a read at
+    /// the parent's level to that parent. An installation that can't hold it fails the operation, never runs it unheld.
+    /// </summary>
+    private async Task HoldAsync(IsolationTarget target, string function, string parent, Principal principal, WorkScope scope, CancellationToken ct)
+    {
+        var installation = (target, Schema);
+        if (!isolated.Holds.TryGetValue(installation, out var holds))
+        {
+            holds = await HoldsParentsAsync(ct);
+            isolated.Holds.TryAdd(installation, holds);
+        }
+        if (!holds)
+        {
+            throw new InvalidOperationException(PostgresChecks.ParentHoldNotInstalled.Format(scope.Key ?? $"A read at {parent}'s level", principal.GetType().Name, Schema));
+        }
+        if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select {Schema}.{function}({{0}}) as \"Value\"", parent)).SingleAsync(ct))
+        {
+            throw new ParentElsewhereException();
         }
     }
 
@@ -348,6 +396,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             Error.Unavailable(LeveeErrors.StoreUnavailable, "The database stopped it; try again."),
                         _ => null,
                     };
+                case ParentElsewhereException:
+                    return Error.Forbidden(LeveeErrors.ParentElsewhere, "The caller is held to a parent this isn't under.");
                 case DbUpdateConcurrencyException:
                     return Error.Conflict(LeveeErrors.Stale, "There was no row to change: another write changed it first, or it isn't this scope's.");
                 // Npgsql's own timeouts come wrapped in it; a bare timeout is the handler's dependency's, not the store's.
@@ -440,7 +490,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
             await IsolatedAsync(target, ct);
             // Platform and unscoped work reads no parent's rows as its own: nothing to pin.
-            if (scope.Key is not null)
+            if (scope.Parent is { } parent)
+            {
+                await HoldAsync(target, "levee_scope_parent_pin_level", parent, principal, scope, ct);
+            }
+            else if (scope.Key is not null && principal is IParentScopedPrincipal held)
+            {
+                await HoldAsync(target, "levee_scope_parent_hold", held.ParentKey ?? "", principal, scope, ct);
+            }
+            else if (scope.Key is not null)
             {
                 await PinParentAsync(target, ct);
             }

@@ -148,6 +148,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unavailable)]
     public const string NotImplemented = "not_implemented";
 
+    /// <summary>
+    /// A caller held to a parent (<see cref="IParentScopedPrincipal"/>) sent work to a partition that isn't under its parent as
+    /// the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ParentElsewhere = "scope.parent";
+
     /// <summary>A write through a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
@@ -242,7 +249,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused,

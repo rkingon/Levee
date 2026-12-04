@@ -1,1 +1,3 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeOwner.BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+static Levee.EntityFrameworkCore.LeveeOwner.BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
