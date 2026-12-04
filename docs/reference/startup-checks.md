@@ -291,6 +291,30 @@ since) is checked by its first operation, which fails with the same message.
 The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations' SQL would read or change every tenant's queued jobs. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
 ```
 
+### Discard on read
+
+```text wrap
+… declares its discard …, but it doesn't write, and a discard records the end of a write's job, in the unit its success commits in. Fix: declare the discard on the write the job runs (Effects.Write), IDiscardedAs<TDiscard> on a write's operation, TDiscard an internal Effects.Write operation of its scope kind.
+```
+
+### Discard uncatalogued
+
+```text wrap
+…'s discard … isn't an operation in the catalog, so nothing would run it. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] with a handler.
+```
+
+### Discard unfit
+
+```text wrap
+…'s discard … …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] in …'s scope kind, as LEVEE123 says.
+```
+
+### Guard holds no operation
+
+```text wrap
+… a discard, and Oxbow's attempt guard holds a process's attempt alone, so such a job's run couldn't hold its own and every one would end as superseded. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
 ### Guard missing
 
 ```text wrap
@@ -325,6 +349,18 @@ Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and nothing is registe
 
 ```text wrap
 Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has no UniqueKeySecret (ArgsEncryptionOptions): a unique job's key is a keyed hash of its sealed input, and every process is sealed, so the first job or process enqueued with Unique would fail long after the start. Fix: services.AddDataProtection() with a key ring every node shares, and AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), the secret at least 32 random bytes, the same on every node, a [Secret] of a settings record (openssl rand -base64 32).
+```
+
+### Not installed
+
+```text wrap
+… a discard, and …: each job's end is recorded there before its discard is sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+```
+
+### Several discards
+
+```text wrap
+… declares several discards (…), and a job's end is recorded by one. Fix: keep one IDiscardedAs<TDiscard>; what else its end does is that operation's handler's.
 ```
 
 ### Unmade

@@ -197,7 +197,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             outcome(JobEndRow.Delivered);
             return null;
         }
-        if (sent.Error.Transient)
+        // Only what may pass waits: a bug in the discard (internal) is refused, as no wait mends it.
+        if (sent.Error.Kind == ErrorKind.Unavailable)
         {
             LogWaits(log, row.Job.Id, row.Discard!, sent.Error.Code);
             return snoozes ? new JobSnoozeException(sent.Error.RetryAfter ?? Wait) : null;
@@ -253,8 +254,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         var args = ended.Job.Kind == "levee_operation_sealed" ? Protector.UnprotectArgs(ended.Job) : ended.Job.Args;
         var json = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value.JsonSerializerOptions;
         var job = (ended.Job.Kind == "levee_operation_sealed"
-            ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Envelope
-            : JsonSerializer.Deserialize<OperationJob>(args, json)?.Envelope)!;
+            ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Read()
+            : JsonSerializer.Deserialize<OperationJob>(args, json)?.Read())!;
         if (job.Ending is not { } ending || Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is not null
             || dispatcher.Catalog.Find(job.Operation) is not { } descriptor || JobDiscards.Of(descriptor.InputType) is not [var discard]
             || dispatcher.Catalog.Find(discard)?.Name != ending.Discard)

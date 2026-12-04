@@ -135,7 +135,7 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
 internal static class JobEndChecksAtStart
 {
     public static readonly StartupCheck NotInstalled = new("Jobs",
-        "{0} declare a discard, and {1}: each job's end is recorded there before its discard is sent, so the app doesn't start. "
+        "{0} a discard, and {1}: each job's end is recorded there before its discard is sent, so the app doesn't start. "
         + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
         + "(LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
 
@@ -155,12 +155,12 @@ internal static class JobEndChecksAtStart
               when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
-            """, functions)).SingleAsync(ct);
-        var named = discarding.Count == 1 ? $"{discarding[0]} is a job's operation that would" : $"{string.Join(", ", discarding)} are jobs' operations that";
+            """, new object[] { functions })).SingleAsync(ct);
+        var named = discarding.Count == 1 ? $"{discarding[0]}, a job's operation, declares" : $"{string.Join(", ", discarding)}, jobs' operations, declare";
         return found switch
         {
-            "missing" => NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),
-            "ungranted" => NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.JobEndTable}'s functions"),
+            "missing" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),
+            "ungranted" => JobEndChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.JobEndTable}'s functions"),
             _ => null,
         };
     }

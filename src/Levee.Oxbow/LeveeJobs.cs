@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -173,19 +174,21 @@ internal sealed record LeveeJobsOptions(bool SealSecrets);
 [JobKind("levee_operation")]
 internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
     [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null, CredentialKind? Credential = null,
-    DateTimeOffset? Deadline = null, JobEnding? Ending = null) : IJobArgs
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Deadline = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null) : IJobArgs
 {
-    public OperationEnvelope Envelope => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
+    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
 }
 
 /// <summary>The same, for an operation with secret inputs: encrypted at rest, decrypted only to run.</summary>
 [JobKind("levee_operation_sealed"), EncryptArgs]
 internal sealed record SealedOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input,
     [property: UniqueKey] string Subject, [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null,
-    CredentialKind? Credential = null, DateTimeOffset? Deadline = null, JobEnding? Ending = null)
+    CredentialKind? Credential = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Deadline = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
     : IJobArgs
 {
-    public OperationEnvelope Envelope => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
+    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
 }
 
 /// <summary>An operation's job as either kind carries it, sealed or not.</summary>
@@ -388,7 +391,7 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
     : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Envelope, cancellationToken);
+        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
 }
 
 internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time,
@@ -396,7 +399,7 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Envelope, cancellationToken);
+        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
 }
 
 /// <summary>

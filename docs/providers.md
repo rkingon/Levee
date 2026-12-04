@@ -405,6 +405,10 @@ A vendor that refuses the credential (a key it doesn't know, a client it disable
 in the action's read: `provider.credential_refused`, never transient, its own code apart from an answer the platform
 didn't expect ([Reading the answer](#reading-the-answer)).
 
+A billed send made in a job whose operation declares a discard names the job, so the job's end says whether one may have
+reached its vendor ([Jobs & processes](jobs.md#a-job-that-ends-unfinished)); and in a job with a deadline, an action that changes the
+vendor is held to it before its record is opened and before each handoff ([Jobs & processes](jobs.md#a-jobs-deadline)).
+
 Levee's retries are the one repeat the app can't see, so a billed action is sent again within its call only after an
 attempt that failed before the wire (a provider's handler, its authentication). One handed to the wire may have reached
 the vendor whatever it ended in, since .NET's own handler may resend on a fresh connection after a pooled one closed

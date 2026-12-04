@@ -31,6 +31,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A fact the operation itself doesn't say (a trial converted, a quota crossed)](#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
+- [A job whose failure must be recorded (a message marked failed once its sends are spent, a hold released when the work never happened)](#a-job-whose-failure-must-be-recorded-a-message-marked-failed-once-its-sends-are-spent-a-hold-released-when-the-work-never-happened) → `IDiscardedAs<TDiscard>` on the job's operation
 - [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
@@ -134,6 +135,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
 - `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
+
+### A job whose failure must be recorded (a message marked failed once its sends are spent, a hold released when the work never happened)
+
+- `IDiscardedAs<TDiscard>`: IDiscardedAs&lt;TDiscard> on the job's operation (Effects.Write), Discarded(JobDiscarded discarded) making an internal Effects.Write operation of the same scope kind from the input and the end's codes (discarded.End, discarded.ErrorCode, discarded.MayHaveReached): Levee records the end once and sends it once, as the job's caller in its scope. Never a catch in the handler or a sweep of the app's own over stuck rows. ([Jobs & processes: A job that ends unfinished](../jobs.md#a-job-that-ends-unfinished))
 
 ### A key, a password, a token, or an identifier only the handler reads (a tax id)
 

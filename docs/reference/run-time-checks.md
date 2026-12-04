@@ -33,6 +33,30 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 
 ## Jobs
 
+### Discard null
+
+```text wrap
+….Discarded answered null, and a job's end is sent as the … it makes. Fix: make one from the input and the end's codes.
+```
+
+### Discard secret unsealed
+
+```text wrap
+…'s discard … carries …, a secret, and a job's end keeps its discard's input until it's sent, but jobs don't seal. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Discard sends write
+
+```text wrap
+… is a job's discard, and sent …, a write: what a discard does is its own unit's, so its record covers all of it. Fix: write it in …'s handler, through its ports.
+```
+
+### Discard unwritable
+
+```text wrap
+…, a job's discard, isn't one the contract wire writes, so it can't be recorded to send. Fix: give it the contract language's members only (LEVEE104).
+```
+
 ### Forged enqueuer
 
 ```text wrap
@@ -55,6 +79,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 
 ```text wrap
 … can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
+```
+
+### Process deadline
+
+```text wrap
+A process of … is started with a deadline, and a process's steps are operations of their own, each committed as it runs, so no one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, new JobOptions { Deadline = <yourDeadline> }, ct)), or check the time in a step.
 ```
 
 ### Secret input
@@ -551,6 +581,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Sent from discard
+
+```text wrap
+… … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
 ```
 
 ### Token changed

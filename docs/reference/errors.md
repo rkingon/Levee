@@ -16,6 +16,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `idempotency.replayed` | Conflict | 409 | no | The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once. |
 | `input.invalid` | Validation | 400 | no | The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where. |
 | `internal` | Internal | 500 | unless it repeats | The operation threw: a bug, logged under the error's trace. |
+| `job.deadline_passed` | Conflict | 409 | no | A job's deadline (`JobOptions.Deadline`) passed: the job isn't run, and nothing more of it that changes a vendor is handed to one. Repeating it can't help. |
 | `not_implemented` | Unavailable | 503 | yes | A generated handler that hasn't been written yet. |
 | `operation.answers_once` | Validation | 400 | no | The operation answers once, subscribed to as if it streamed: send it. |
 | `operation.cancelled` | Unavailable | 503 | yes | The caller cancelled before the operation ended: it was rolled back. What `IOperationOutcome` is told. |

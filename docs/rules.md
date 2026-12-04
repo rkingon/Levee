@@ -2281,6 +2281,72 @@ public static class Terms
 ```
 <!-- end-snippet -->
 
+## LEVEE123: A job's discard is an internal write of its job's scope
+
+A job's discard (`IDiscardedAs<TDiscard>`) records what became of a job that didn't succeed, and Levee sends it once, as
+the job's caller, in the scope the job was authorized in, recording it delivered as its unit commits. So it's held to
+the shape that makes that true:
+
+- **Declared on a write.** Its job's success is recorded in the job's operation's own unit, which a read doesn't commit.
+- **Internal.** A client that could send it would record an end that never was.
+- **A write and nothing else** (`Effects.Write`): its record covers what it did, so it acts at no vendor, and it sends no
+  write of its own; what a vendor must be told is a job its handler enqueues.
+- **May run again** (not `Idempotency.None`): it's sent at least once.
+- **No discard of its own.**
+- **The same scope kind** as its job (`IScopedOperation`, `CallerScoped`, `Unscoped`, `Platform`): the dispatcher compares
+  the scope it runs in with the job's, and refuses one elsewhere.
+
+The catalog refuses the same as it's made, for an assembly the build didn't judge.
+
+Wrong: a discard any client could send.
+
+<!-- snippet: levee123-wrong -->
+```csharp
+// A client could send the discard itself, and mark a reminder failed that never was.
+[Operation("notes.remind_followers", "member", Summary = "Mails the tenant's followers a reminder of a note.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RemindFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation, IDiscardedAs<RecordReminderFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    public RecordReminderFailed Discarded(JobDiscarded discarded) => new(NoteId, Tenant, discarded.ErrorCode);
+}
+
+[Operation("notes.record_reminder_failed", "member", Summary = "Records that a note's reminder didn't go out.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReminderFailed(Guid NoteId, string Tenant, string Code) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Right: an internal write in the job's scope kind, made from the input and the end's codes.
+
+<!-- snippet: job-discard -->
+```csharp
+// Run as a job until its attempts or its deadline run out; then the tenant is told, once, that its followers weren't.
+[Operation("notes.remind_followers", "member", Summary = "Mails the tenant's followers a reminder of a note.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RemindFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation,
+    IDiscardedAs<RecordReminderFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    // Made from the input and the end's codes, once: what's recorded is what every delivery sends.
+    public RecordReminderFailed Discarded(JobDiscarded discarded) =>
+        new(NoteId, Tenant, discarded.End, discarded.ErrorCode, discarded.MayHaveReached);
+}
+
+[Operation("notes.record_reminder_failed", "member", Summary = "Records that a note's reminder didn't go out.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End, string Code, bool MayHaveReached) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE124: A parent's level only reads
 
 `Level = ScopeLevel.Parent` runs an operation at its caller's parent's level: the parent an `IParentScopedPrincipal` is

@@ -146,6 +146,15 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> PriceExchangedAsync(ProviderCredentialExchange exchange, CancellationToken ct) =>
         vendor.SendAsync(ProviderRequest.Get("prices/p").WithCredential(exchange), Refusing, ct);
 
+    [ProviderAction("reserve.exchanged", Acts.ByKey, Billed = true)]
+    public Task<Result<Order>> ReserveExchangedAsync(OrderRequest request, string key, ProviderCredentialExchange exchange, CancellationToken ct) =>
+        vendor.SendAsync(ProviderRequest.Post("reservations", request).WithIdempotencyKey(key).WithCredential(exchange), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<Order>(),
+            HttpStatusCode.Unauthorized => reply.CredentialRefused("the token isn't the vendor's"),
+            _ => reply.Unexpected(),
+        }, ct);
+
     private static Result<Quote> Refusing(ProviderReply reply) => reply.Status switch
     {
         HttpStatusCode.OK => reply.Read<Quote>(),

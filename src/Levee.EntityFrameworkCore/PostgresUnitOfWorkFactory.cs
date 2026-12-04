@@ -51,8 +51,8 @@ internal sealed class IsolationChecked
 internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, Microsoft.Extensions.Logging.ILoggerFactory? logs = null,
-    OperationCatalog? catalog = null) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, IEnumerable<JobEndsUsed> ending,
+    Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -166,6 +166,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (await BilledSendChecks.MissingAsync(db, billed, ct) is { } unrecordable)
         {
             refusals.Add(unrecordable);
+        }
+        if (await JobEndChecksAtStart.MissingAsync(db, [.. ending.SelectMany(e => e.Discarding).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], ct) is { } unending)
+        {
+            refusals.Add(unending);
         }
         if (await ParentsReadableAsync(ct))
         {
