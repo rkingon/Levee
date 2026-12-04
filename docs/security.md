@@ -358,6 +358,44 @@ The Host's route, once the webhook's caller is verified from its raw body and ma
 ```csharp
 internal static class TextWebhook
 {
+    // An organization's connections, and the secret each was given: kept where the app composes, never read from the request.
+    internal interface ITextConnections
+    {
+        ValueTask<(string Organization, byte[] Secret)?> FindAsync(string connection, CancellationToken ct);
+    }
+
+    // The connection whose signature verified, over the raw bytes the route reads after it; null answers 401.
+    public static async ValueTask<TextConnection?> CallerAsync(HttpContext http, string connection) =>
+        await http.RequestServices.GetRequiredService<ITextConnections>().FindAsync(connection, http.RequestAborted) is ({ } organization, { } secret)
+        && await WebhookCallers.SignedAsync(http, secret)
+            ? new TextConnection($"connection/{connection}", organization)
+            : null;
+
+    public static IEndpointRouteBuilder MapTextsWebhook(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost("/webhooks/{connection}/texts", async Task<IResult> (string connection, HttpContext http, Dispatcher dispatcher) =>
+        {
+            TextConnection? caller;
+            try
+            {
+                caller = await CallerAsync(http, connection);
+            }
+            catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                return Results.Problem(e.Message, statusCode: e.StatusCode);
+            }
+            if (caller is null)
+            {
+                return LeveeProblems.Result(Error.Unauthenticated("The webhook's signature didn't verify."), http);
+            }
+            var body = await http.Request.LeveeRawBodyAsync(64 * 1024, http.RequestAborted);
+            return JsonSerializer.Deserialize<InboundText>(body.Span, JsonSerializerOptions.Web) is { } text
+                ? await DeliverAsync(dispatcher, caller, connection, text, http.RequestAborted)
+                : LeveeProblems.Result(Error.Validation(LeveeErrors.InvalidInput, "Send the inbound text."), http);
+        });
+        return endpoints;
+    }
+
     // Sent where the routing read says, then once more where the conversation began if it began elsewhere since: the claims
     // of the write that was refused rolled back with it. Acknowledged only once a write committed or answered a duplicate,
     // so the vendor redelivers anything else, and a redelivery is a duplicate wherever it's routed.

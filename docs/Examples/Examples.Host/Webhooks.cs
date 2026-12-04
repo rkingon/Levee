@@ -23,24 +23,27 @@ internal static class WebhookCallers
 
     // The vendor signs "{timestamp}.{body}" with the connection's secret. Null, for a stale timestamp or a signature that
     // doesn't verify, answers 401; a body over the cap, 413.
-    public static async ValueTask<Principal?> CallerAsync(HttpContext http)
+    public static async ValueTask<Principal?> CallerAsync(HttpContext http) =>
+        http.GetRouteValue("connection") is string id
+        && await http.RequestServices.GetRequiredService<IWebhookConnections>().FindAsync(id, http.RequestAborted) is ({ } tenant, { } secret)
+        && await SignedAsync(http, secret)
+            ? new WebhookConnection(id, tenant)
+            : null;
+
+    public static async ValueTask<bool> SignedAsync(HttpContext http, byte[] secret)
     {
         var now = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds();
-        if (http.GetRouteValue("connection") is not string id
-            || !long.TryParse(http.Request.Headers["Webhook-Timestamp"], NumberStyles.None, CultureInfo.InvariantCulture, out var sent)
-            || sent < now - SkewSeconds || sent > now + SkewSeconds
-            || await http.RequestServices.GetRequiredService<IWebhookConnections>().FindAsync(id, http.RequestAborted) is not ({ } tenant, { } secret))
+        if (!long.TryParse(http.Request.Headers["Webhook-Timestamp"], NumberStyles.None, CultureInfo.InvariantCulture, out var sent)
+            || sent < now - SkewSeconds || sent > now + SkewSeconds)
         {
-            return null;
+            return false;
         }
         var body = await http.Request.LeveeRawBodyAsync(MaxBytes, http.RequestAborted); // the bytes the route's LeveeBody<T> binds
         using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, secret);
         hmac.AppendData(Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{sent}.")));
         hmac.AppendData(body.Span);
         var expected = Encoding.ASCII.GetBytes(Convert.ToHexStringLower(hmac.GetHashAndReset()));
-        return CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(http.Request.Headers["Webhook-Signature"].ToString()))
-            ? new WebhookConnection(id, tenant)
-            : null;
+        return CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(http.Request.Headers["Webhook-Signature"].ToString()));
     }
 }
 // end-snippet
