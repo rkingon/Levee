@@ -145,7 +145,8 @@ public static class LeveeEndpointRouteBuilderExtensions
         {
             return (null, Refused(http, e));
         }
-        catch (Exception e) when (!http.RequestAborted.IsCancellationRequested)
+        // A body over its cap, or one the server couldn't read, is the request's fault, not the identity store's: the route answers it.
+        catch (Exception e) when (e is not BadHttpRequestException && !http.RequestAborted.IsCancellationRequested)
         {
             RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
             return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));

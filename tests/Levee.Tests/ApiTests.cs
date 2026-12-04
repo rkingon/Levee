@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -324,6 +325,162 @@ public sealed class ApiTests : IAsyncDisposable
             new StringContent("""{"name":"x","extra":1}""", Encoding.UTF8, "application/json"), Ct);
 
         Assert.Equal((HttpStatusCode.OK, "x"), (response.StatusCode, await response.Content.ReadAsStringAsync(Ct)));
+    }
+
+    private static readonly byte[] HookSecret = "whsec-acme"u8.ToArray();
+
+    private static string Signed(string body) => Convert.ToHexStringLower(HMACSHA256.HashData(HookSecret, Encoding.UTF8.GetBytes(body)));
+
+    /// <summary>A vendor's webhook: its caller is the signature, verified over the bytes the route then reads.</summary>
+    private static async ValueTask<Principal?> Hook(HttpContext http)
+    {
+        var body = await http.Request.LeveeRawBodyAsync(64, http.RequestAborted);
+        var expected = Encoding.ASCII.GetBytes(Convert.ToHexStringLower(HMACSHA256.HashData(HookSecret, body.Span)));
+        return CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(http.Request.Headers["Webhook-Signature"].ToString()))
+            ? new Member("connection/acme", "acme")
+            : null;
+    }
+
+    /// <summary>The same webhook in both shapes: in MapLeveeApi's group, and hand-written, answering 413 itself.</summary>
+    private static async Task<WebApplication> Hooked()
+    {
+        var app = Host(false, _ => { }, start: false);
+        app.MapLeveeApi("/hooks", Hook, "public").MapPost("/{tenant}/counts", (string tenant, LeveeBody<CountBody> body) => new Count(tenant, body.Value.Name));
+        app.MapPost("/hand/{tenant}/counts", async (string tenant, HttpContext http, Dispatcher dispatcher) =>
+        {
+            Principal? caller;
+            ReadOnlyMemory<byte> body;
+            try
+            {
+                caller = await Hook(http);
+                body = await http.Request.LeveeRawBodyAsync(64, http.RequestAborted);
+            }
+            catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                return Results.Problem(e.Message, statusCode: e.StatusCode);
+            }
+            if (caller is null)
+            {
+                return LeveeProblems.Result(Error.Unauthenticated("Sign in first."), http);
+            }
+            var count = JsonSerializer.Deserialize<CountBody>(body.Span, JsonSerializerOptions.Web)!;
+            var counted = await dispatcher.SendAsync(new Count(tenant, count.Name), caller, http.RequestAborted);
+            return counted.IsSuccess ? Results.Json(counted.Value) : LeveeProblems.Result(counted.Error, http);
+        });
+        await app.StartAsync(Ct);
+        return app;
+    }
+
+    /// <summary>A body sent with no length up front, as a chunked one is.</summary>
+    private sealed class Chunked(string text) : HttpContent
+    {
+        private readonly byte[] _bytes = Encoding.UTF8.GetBytes(text);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(_bytes).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private static async Task<(HttpStatusCode Status, JsonNode? Body, HttpResponseMessage Response)> Deliver(HttpClient http, string path, string body,
+        string? signature = null, bool chunked = false)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative));
+        request.Content = chunked ? new Chunked(body) : new StringContent(body, Encoding.UTF8);
+        request.Content.Headers.ContentType = new("application/json");
+        request.Headers.Add("Webhook-Signature", signature ?? Signed(body));
+        var response = await http.SendAsync(request, Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text), response);
+    }
+
+    [Theory]
+    [InlineData("/hooks/acme/counts")]
+    [InlineData("/hand/acme/counts")]
+    public async Task A_webhooks_caller_verifies_the_bytes_its_route_reads(string path)
+    {
+        await using var app = await Hooked();
+        using var http = app.GetTestClient();
+        var name = Name();
+
+        var (status, body, _) = await Deliver(http, path, $$"""{"name":"{{name}}"}""", chunked: true);
+
+        Assert.Equal((HttpStatusCode.OK, 1), (status, body!.GetValue<int>()));
+        Assert.Equal(1, Counted.Runs[name]);
+    }
+
+    [Fact]
+    public async Task A_webhooks_body_is_bound_strictly_from_the_bytes_it_signed()
+    {
+        await using var app = await Hooked();
+        using var http = app.GetTestClient();
+        var store = app.Services.GetRequiredService<Store>();
+
+        var (status, body, _) = await Deliver(http, "/hooks/acme/counts", """{"name":"x","extra":1}""");
+
+        Assert.Equal((HttpStatusCode.BadRequest, LeveeErrors.InvalidInput), (status, body!["code"]!.GetValue<string>()));
+        Assert.Empty(store.Begun);
+    }
+
+    [Theory]
+    [InlineData("/hooks/acme/counts")]
+    [InlineData("/hand/acme/counts")]
+    public async Task A_webhook_whose_signature_doesnt_verify_is_unauthenticated_and_nothing_is_sent(string path)
+    {
+        await using var app = await Hooked();
+        using var http = app.GetTestClient();
+        var store = app.Services.GetRequiredService<Store>();
+
+        var (status, body, _) = await Deliver(http, path, """{"name":"x"}""", Signed("""{"name":"y"}"""));
+
+        Assert.Equal((HttpStatusCode.Unauthorized, LeveeErrors.Unauthenticated), (status, body!["code"]!.GetValue<string>()));
+        Assert.Empty(store.Begun);
+    }
+
+    [Theory]
+    [InlineData("/hooks/acme/counts", true)]
+    [InlineData("/hooks/acme/counts", false)]
+    [InlineData("/hand/acme/counts", true)]
+    [InlineData("/hand/acme/counts", false)]
+    public async Task A_webhooks_body_over_its_cap_is_413_and_nothing_is_sent(string path, bool chunked)
+    {
+        await using var app = await Hooked();
+        using var http = app.GetTestClient();
+        var store = app.Services.GetRequiredService<Store>();
+
+        var (status, _, response) = await Deliver(http, path, $$"""{"name":"{{new string('x', 100)}}"}""", chunked: chunked);
+
+        Assert.Equal((HttpStatusCode.RequestEntityTooLarge, "application/problem+json"), (status, response.Content.Headers.ContentType?.MediaType));
+        Assert.Empty(store.Begun);
+    }
+
+    [Fact]
+    public async Task A_413_in_the_apis_group_is_its_problem()
+    {
+        await using var app = await Hooked();
+        using var http = app.GetTestClient();
+
+        var (_, body, _) = await Deliver(http, "/hooks/acme/counts", $$"""{"name":"{{new string('x', 100)}}"}""", chunked: true);
+
+        Assert.Equal((413, LeveeErrors.InvalidInput, "validation"),
+            (body!["status"]!.GetValue<int>(), body["code"]!.GetValue<string>(), body["kind"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task The_body_is_read_once_and_a_later_cap_holds_what_was_kept()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Body = new MemoryStream(new byte[100]);
+
+        var first = await http.Request.LeveeRawBodyAsync(200, Ct);
+        var again = await http.Request.LeveeRawBodyAsync(100, Ct);
+        var e = await Assert.ThrowsAsync<BadHttpRequestException>(async () => await http.Request.LeveeRawBodyAsync(99, Ct));
+
+        Assert.Equal((100, true), (first.Length, first.Equals(again)));
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, e.StatusCode);
     }
 
     private async Task<JsonNode> Document()

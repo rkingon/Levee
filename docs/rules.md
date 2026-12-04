@@ -743,6 +743,12 @@ the operation, past the access policy, and reads a tenant's record as the system
 the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
 request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
 
+A vendor's webhook is the same: its caller is its signature. The delegate reads the body with
+`Request.LeveeRawBodyAsync(maxBytes, ct)`, looks up the connection's secret, verifies the signature over those bytes and
+makes a principal for that connection; the route's `LeveeBody<T>` binds the same bytes, and the access policy grants the
+connection what it sends ([A webhook](clients.md#a-webhook)). A route that sends what the payload says as a
+`SystemPrincipal`, the operation checking the signature, is the token in the input again.
+
 A Client or a Web isn't held to it: it holds no dispatcher, so a principal it makes goes nowhere. What it sends runs as
 whoever the platform makes of the credentials it forwards (a handler on the `LeveeClient`, LEVEE012's shape).
 
