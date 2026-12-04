@@ -22,6 +22,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - [A brand's look (colors, fonts, corners), for one web or several](#a-brands-look-colors-fonts-corners-for-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A button on each row of a live list (archive it, mark it done, set its status)](#a-button-on-each-row-of-a-live-list-archive-it-mark-it-done-set-its-status) → `dotnet levee generate action`
+- [A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions](#a-caller-authenticated-for-a-parent-an-organizations-webhook-that-hands-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
@@ -55,6 +56,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)` and making the connection's principal; the route's `LeveeBody<T>` binds the same bytes
+- [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
@@ -94,6 +96,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A button on each row of a live list (archive it, mark it done, set its status)
 
 - `dotnet levee generate action`: Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw, the row's Version, into the member an IVersionedOperation's ExpectedVersion reads, whatever it's named) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The &lt;HxButton Post="@Archive.For(Tenant, item.Id, item.Version)"> goes inside the list's row, so each push renders it with the row's version as it is now. ([Webs: Actions on a live list's rows](../web.md#actions-on-a-live-lists-rows))
+
+### A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions
+
+- `IParentScopedPrincipal`: A principal that is an IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its partition's operations are held by the database to partitions under that parent (scope.parent otherwise), its routing read is [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims deduplicates and routes across the parent's partitions. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A caller bound to one tenant by its credentials (an API key issued to it)
 
@@ -232,6 +238,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A vendor's webhook (a signed callback: an inbound text, a payment's event)
 
 - `LeveeHttpRequestExtensions`: A Projection route in MapLeveeApi's group, as any public route, its LeveeBody&lt;T> the vendor's payload; its caller the delegate the Host or Composition supplies, which reads Request.LeveeRawBodyAsync(maxBytes, ct), looks up the connection's secret where the app composes, verifies the vendor's signature over those bytes (an HMAC compared with CryptographicOperations.FixedTimeEquals, or the vendor's public key over its timestamp and payload) and makes a principal for that connection, or null for 401. The route's LeveeBody&lt;T> binds the same bytes; a body over the cap is 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the body read again from the stream. ([Clients, catalog & MCP: A webhook](../clients.md#a-webhook))
+
+### A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in
+
+- `IPartitionClaims`: IPartitionClaims, taken by the handler of the partition's write its IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, "event:&lt;connection>:&lt;id>") not Acquired is a duplicate, answered without writing; ClaimAsync(ClaimKind.Route, "conversation:&lt;line>:&lt;phone>") held by another Partition fails the write with that partition, and the route sends it there. FindAsync(key) from the parent-level routing read. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A write a client may send again (a lost answer, a retry)
 

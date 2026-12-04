@@ -69,6 +69,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 … can't start a process: its input … is a secret, and a process's input is stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
 ```
 
+### Started by parent
+
+```text wrap
+… starts a process as …, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation the partition's own caller, or the platform, sends.
+```
+
 ### Started from read
 
 ```text wrap
@@ -151,6 +157,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
 ```
 
+### Backfill not across scopes
+
+```text wrap
+A claim is backfilled in a transaction that isn't held across scopes (…'s levee_platform() is off), so it would claim for a partition no scope chose. Fix: await LeveeOwner.AcrossScopesAsync(transaction, ct) first, as the owner, in the Tool's own transaction.
+```
+
 ### Cursor of another feed
 
 ```text wrap
@@ -185,6 +197,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 
 ```text wrap
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
+```
+
+### Parent hold not installed
+
+```text wrap
+… runs as …, a caller held to a parent (IParentScopedPrincipal), and …'s Levee schema can't hold it to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Step keys not installed
@@ -231,6 +249,30 @@ The drain … filters by type, and … is neither an operation in the catalog no
 
 ```text wrap
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
+```
+
+### Claimed by unheld
+
+```text wrap
+… claimed … as …, which isn't held to a parent (IParentScopedPrincipal): a claim is a parent's, made by work its caller hands one of its partitions. Fix: send the write as the principal the Host made for the parent's credentials (an organization's webhook), in the partition it routes to.
+```
+
+### Claimed outside handler
+
+```text wrap
+IPartitionClaims was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds a claim to its write. Fix: claim in the handler of the partition's write, awaited before it returns.
+```
+
+### Claimed outside partition
+
+```text wrap
+… claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
+```
+
+### Found outside parent level
+
+```text wrap
+… looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
 ## Subscriptions
@@ -347,6 +389,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
+```
+
+### Billed at parent level
+
+```text wrap
+… … is billed, and was sent from …, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. Fix: send it from the partition's write the route hands the work to, which records it under that partition.
 ```
 
 ### Billed handed twice
