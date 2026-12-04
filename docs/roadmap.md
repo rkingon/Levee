@@ -115,6 +115,28 @@ A consumer's gaps, from an SMS context: vendor sends billed, inbound texts by we
   agent can keep while deleting the test. A test project deleted whole fires nothing, so coverage is in the catalog
   too, and `levee diff` fails when it drops, as a removed public member is a deliberate diff.
 
+### Containerized
+
+From a consumer that runs everything in containers.
+
+- **Dev makes the app's roles.** `dotnet levee dev` makes the roles the Hosts name (`Postgres:Logins:app:Username`,
+  `Postgres:Logins:jobs:Username`, wherever dev reads a Host's settings), not `app` and `jobs` alone: one pair for the
+  database, a Host that names none inherits it, and two that disagree refuse the run. The Tool is given the same keys. A
+  Tool that grants is the one that grants, and dev's own grant steps aside; a kept database granted to another role is
+  refused, with `--reset-database` as the fix.
+- **A seed is the Tool's.** Dev already runs the Tool as the owner every run, with no verb: a Tool's run without one is
+  its owner setup, migrating and, in Development, seeding. Documented, not a step of dev's.
+- **Dev provisions no second store.** A cache has no setup of Levee's, and `[Cached]` holds without a shared store, keeping
+  fewer hits. The guide gives the order for an app's own: its compose service, its endpoint in the Hosts' Development
+  settings, then `dotnet levee dev`.
+- **Deploying, documented.** A guide, not a generated image: untrimmed (EF Core, System.Text.Json and Levee reflect),
+  the Tool's migration a release task before the Hosts roll and its failure the rollout's stop, the database's CA in the
+  image, a writable `TMPDIR` under a read-only root, a key ring every replica shares. `check` scans no published output:
+  LEVEE037 already refuses a `[Secret]` setting in any appsettings file, and what else an image copies is the image's.
+- **Expired keys swept by Levee's jobs.** The process keys' sweep, which Oxbow already runs, removes expired keys too:
+  no new job kind or grant, active once the owner upgrades the schema. `SweepExpiredKeys()` stays for an app with no
+  queue worker; no `dotnet levee db sweep`, since the CLI isn't in the image.
+
 ### Housekeeping
 
 - **Every open decision decided.** Each decision still `open` is slotted into a release, held or declined, with why.
