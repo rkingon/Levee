@@ -91,6 +91,21 @@ A vendor's deliveries, from a consumer's inbound texts: kept before they're ackn
 - **A vendor polled into the same inbox:** open, [its decision](decisions/a-vendor-polled-into-the-inbox.md), next.
 - **A vendor's held connection:** open, [its decision](decisions/a-vendors-held-connection.md).
 
+## 0.0.1-alpha.6.8
+
+A value derived from an aggregate, from a consumer's financial plans: computed from a root's inputs, kept append-only,
+never published from inputs that have since moved; and jobs that run long.
+
+- **A job's timeout:** `JobOptions.Timeout`, per enqueue, for an operation's job and a process, so a long process isn't
+  held to the one global `JobTimeout`; `ProcessContext.HeartbeatAsync` for a step that computes without sending.
+- **A value derived from an aggregate:** a root declares which of its members a derived value reads; Postgres keeps
+  their stamp in Levee's table, whoever writes them; a derived row is published only through Levee's function, held to
+  the stamp, the root's scope and the active basis (the app's engine and policy), once per target; a write that moves
+  the stamp owes the value's recompute before it commits; a recompute whose inputs have moved since ends superseded,
+  neither retried nor discarded; a read answers the last good value and whether it's current; a basis activated after
+  its rollout refreshes every stale root, a page at a time.
+- **Oxbow's metrics, documented:** the queue's instruments beside Levee's.
+
 ## 0.0.1-alpha.7
 
 ### Web
