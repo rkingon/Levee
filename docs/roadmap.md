@@ -96,7 +96,7 @@ A vendor's deliveries, from a consumer's inbound texts: kept before they're ackn
 A value derived from an aggregate, from a consumer's financial plans: computed from a root's inputs, kept append-only,
 never published from inputs that have since moved; and jobs that run long.
 
-- **A job's timeout:** `JobOptions.Timeout`, per enqueue, for an operation's job and a process, so a long process isn't
+- **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an operation's job and a process, so a long process isn't
   held to the one global `JobTimeout`; `ProcessContext.HeartbeatAsync` for a step that computes without sending.
 - **A value derived from an aggregate:** a root declares which of its members a derived value reads; Postgres keeps
   their stamp in Levee's table, whoever writes them; a derived row is published only through Levee's function, held to

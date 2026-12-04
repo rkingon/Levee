@@ -1,1 +1,5 @@
 #nullable enable
+Levee.JobOptions.Timeout.get -> System.TimeSpan?
+Levee.JobOptions.Timeout.init -> void
+Levee.ProcessContext.HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static readonly Levee.JobOptions.MaxTimeout -> System.TimeSpan

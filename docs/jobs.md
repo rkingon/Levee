@@ -173,6 +173,96 @@ a process's steps each commit on their own, so `IJobs.StartAsync` with a deadlin
 `Unique` compares: an equal job still to run keeps its own. A worker from before 0.0.1-alpha.6.6 ignores a deadline,
 so every process that works a queue is upgraded before any producer sets one.
 
+## A job's timeout
+
+Oxbow signals a run's cancellation token at its `JobTimeout`, a minute unless the node says otherwise, for every job the
+node works. Work that takes longer (a search, a report, a year's summary) takes its own, `JobOptions.Timeout`, on
+`IJobs.StartAsync` or `IJobs.EnqueueAsync`, rather than every job of the node being given an hour:
+
+<!-- snippet: job-timeout -->
+```csharp
+internal sealed class ReviewYearHandler(IJobs jobs) : IOperationHandler<ReviewYear, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ReviewYear operation, OperationContext context, CancellationToken ct)
+    {
+        // A year of notes takes minutes to summarize: the run is held to its own half hour, not the node's minute.
+        await jobs.StartAsync(new YearDue(operation.Tenant, operation.Year), new JobOptions(MaxAttempts: 3, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+A step that computes for minutes without sending tells the queue it's alive (`context.HeartbeatAsync(ct)`), so the
+rescuer doesn't take a run that's still working:
+
+<!-- snippet: job-heartbeat -->
+```csharp
+internal sealed class ReviewTheYear : IProcess<YearDue>
+{
+    public async Task RunAsync(YearDue due, ProcessContext context, CancellationToken ct)
+    {
+        var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
+        if (!notes.IsSuccess)
+        {
+            Fail(notes.Error, context);
+        }
+        // Minutes of work that sends nothing: it tells the queue it's alive as it goes, so a live run isn't rescued.
+        var review = await context.StepAsync("summarize the year", async t =>
+        {
+            var text = new StringBuilder();
+            foreach (var (note, i) in notes.Value.Select((n, i) => (n, i)))
+            {
+                if (i % 1000 == 0)
+                {
+                    await context.HeartbeatAsync(t);
+                }
+                text.AppendLine(note.Text);
+            }
+            return Result<string>.Success(text.ToString());
+        }, ct);
+        if (!review.IsSuccess)
+        {
+            Fail(review.Error, context);
+        }
+        var year = due.Year.ToString(CultureInfo.InvariantCulture);
+        var mailed = await context.StepAsync("mail the review",
+            t => context.SendAsync(new MailDigest(due.Tenant, $"Your {year}", review.Value, SendId: $"review:{due.Tenant}:{year}"), t), ct);
+        if (!mailed.IsSuccess)
+        {
+            Fail(mailed.Error, context);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Finite:** a millisecond up to `JobOptions.MaxTimeout` (a little under fifty days, what a timer takes); anything else
+  is refused as it's asked. A job with none is held to the node's `JobTimeout`, which may be infinite.
+- **Cancellation, not a kill:** the token is signalled; a run that ignores it and returns still completes. One that ends
+  on it has failed its attempt, retried until its attempts run out.
+- **The rescuer** takes a run it finds still running from a node that may have died: one that never heartbeat once both
+  its timeout and Oxbow's `RescueStuckJobsAfter` (an hour by default) have passed; one that heartbeat once
+  `RescueStuckJobsAfter` passes with no heartbeat, whatever its timeout. A step heartbeats as it starts and never again
+  on its own; a heartbeat never extends the timeout. A rescued run's writes are refused from then on, as
+  [a superseded run's](#steps) are.
+- **Sealed jobs:** the rescuer reads the timeout from the job's sealed input, so a node that may lead maintenance needs
+  the key ring every node shares; one without it holds the job to the node's `JobTimeout`.
+- **Not part of what `Unique` compares:** an equal job still to run keeps its own.
+
+A worker from before 0.0.1-alpha.6.8 ignores a timeout and holds the job to the node's: upgrade every process that works
+a queue, and every one that may lead maintenance, before a producer sets one.
+
 ## A job that ends unfinished
 
 A job that doesn't succeed ends when its attempts are spent on a failure that may pass, at a refusal that won't, or at
@@ -545,7 +635,7 @@ internal sealed class Charge : IProcess<ChargeDue>
 
 ## Your choice
 
-Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts`, `Unique` and `Deadline`,
+Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts`, `Unique`, `Deadline` and `Timeout`,
 whether a job's operation declares a discard and what it writes, and whether jobs seal their inputs. `IJobPrincipals` turns the subject a job stores back into the app's own principal.
 
 ## Not here

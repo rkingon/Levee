@@ -33,12 +33,14 @@ public sealed class ProcessContext
     private readonly Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> _step;
     private readonly bool _sealed;
     private readonly ProcessRun? _run;
+    private readonly Func<CancellationToken, Task>? _heartbeat;
 
     // dispatcher: what it sends through, as its principal, which holds it to its scope and its attempt; step: runs a step whose
     // result is recorded under its name, or answers the one recorded (the job's own); sealedResults: whether what it records
     // is sealed at rest, as a sealed process's input is; run: what keys the writes its steps send, null where nothing does.
     internal ProcessContext(Principal principal, string? scope, int attempt, Dispatcher dispatcher,
-        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null)
+        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null,
+        Func<CancellationToken, Task>? heartbeat = null)
     {
         Principal = principal;
         Scope = scope;
@@ -47,6 +49,7 @@ public sealed class ProcessContext
         _step = step;
         _sealed = sealedResults;
         _run = run;
+        _heartbeat = heartbeat;
     }
 
     /// <summary>The caller that started it, restored.</summary>
@@ -129,6 +132,14 @@ public sealed class ProcessContext
         where T : notnull =>
         JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
             ?? throw new InvalidOperationException(ProcessChecks.StepNull.Format(step));
+
+    /// <summary>
+    /// Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's
+    /// rescued only after Oxbow's <c>RescueStuckJobsAfter</c> passes without one. A step heartbeats as it starts, and never
+    /// again on its own. It doesn't extend the run's timeout (<see cref="JobOptions.Timeout"/>). Throttled: call it as often as
+    /// is convenient.
+    /// </summary>
+    public Task HeartbeatAsync(CancellationToken ct) => _heartbeat?.Invoke(ct) ?? Task.CompletedTask;
 
     /// <summary>Ends this run and runs the process again after <paramref name="delay"/>, from the top.</summary>
     [DoesNotReturn]

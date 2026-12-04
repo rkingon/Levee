@@ -32,6 +32,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `MaxAttempts` | `int?` | `null` |  |
 | `Unique` | `bool` | `false` |  |
 | `Deadline` | `DateTimeOffset?` |  | The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the vendor isn't sent (`job.deadline_passed`). An operation's job only; a process takes none. Not part of what `Unique` compares: an equal job still to run keeps its own. |
+| `Timeout` | `TimeSpan?` |  | How long one run of the job may take before its cancellation token is signalled, in place of Oxbow's `JobTimeout` (a minute by default) for every job of the node: a process that computes for minutes takes its own. Finite, from a millisecond to `MaxTimeout`. A run that ignores the token and returns still completes; one that ends on it spends an attempt. A dead run that never heartbeat is rescued once both this and Oxbow's `RescueStuckJobsAfter` have passed. Not part of what `Unique` compares. |
 
 ### LeveeOptions
 

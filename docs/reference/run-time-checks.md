@@ -227,6 +227,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … streams, and a job runs an operation that answers once. Fix: enqueue an operation that does the work; the subscription reads what it wrote.
 ```
 
+### Timeout
+
+```text wrap
+… is given a timeout of …, and a run's timeout is finite and positive: a millisecond up to JobOptions.MaxTimeout. Fix: give it how long one run may take (new JobOptions { Timeout = TimeSpan.FromMinutes(<minutes>) }); a run that computes for longer heartbeats (ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects

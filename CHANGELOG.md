@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**Upgrading:**
+
+- **Workers first:** upgrade every process that works a queue, and every one that may lead Oxbow's maintenance, before a
+  producer sets `JobOptions.Timeout`: an alpha.6.7 worker ignores it and holds the job to the node's `JobTimeout`.
+
+### Levee
+- **A job's timeout** ([decision](docs/decisions/a-jobs-timeout.md)): `JobOptions.Timeout`, an `init` property, how long
+  one run of an operation's job or a process may take before its token is signalled, in place of the node's
+  `JobTimeout`; finite, a millisecond up to `JobOptions.MaxTimeout`, refused otherwise as it's asked. Not part of what
+  `Unique` compares. Oxbow's rescuer reads it too, so a dead run that never heartbeat is rescued once both it and
+  `RescueStuckJobsAfter` pass.
+- **`ProcessContext.HeartbeatAsync`**: tells the queue a step that computes without sending is alive, so the rescuer
+  doesn't take it; it doesn't extend the timeout.
+
 ## 0.0.1-alpha.6.7 (2026-12-04)
 
 A vendor's webhook kept before it's answered, then processed as its connection, each write once

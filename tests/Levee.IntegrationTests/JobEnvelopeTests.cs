@@ -54,8 +54,10 @@ public sealed class JobEnvelopeShapeTests
         _ = alpha3;
         var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
-        // An operation's deadline and its end are what it's held to, not what it is: an equal job still to run keeps its own.
-        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending"] : ["TraceParent", "Credential"],
+        // An operation's deadline and its end, and any job's timeout, are what it's held to, not what it is: an equal job still to run
+        // keeps its own.
+        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending", "Timeout"]
+                : ["TraceParent", "Credential", "Timeout"],
             members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
     }
 
@@ -81,6 +83,35 @@ public sealed class JobEnvelopeShapeTests
         rewritten.Remove("traceParent");
         rewritten.Remove("credential");
         Assert.True(JsonNode.DeepEquals(withoutTrace, rewritten));
+    }
+
+    [Theory]
+    [MemberData(nameof(Envelopes))]
+    public void A_timeout_is_skipped_by_a_worker_from_before_it_and_absent_from_a_job_queued_before(string name, Type alpha3)
+    {
+        _ = alpha3;
+        var envelope = Envelope(name);
+        object timed = envelope switch
+        {
+            OperationJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
+            SealedOperationJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
+            ProcessJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
+            _ => ((SealedProcessJob)envelope) with { Timeout = TimeSpan.FromMinutes(10) },
+        };
+        var written = JsonSerializer.SerializeToNode(timed, timed.GetType(), Args)!.AsObject();
+        var untimed = name.Contains("Operation", StringComparison.Ordinal) ? typeof(Alpha67OperationJob) : typeof(Alpha67ProcessJob);
+
+        // An alpha.6.7 worker skips the member it doesn't know, and reads everything else as written: the job runs, held to the
+        // node's timeout.
+        var asAlpha67 = JsonSerializer.Deserialize(written.ToJsonString(), untimed, Args)!;
+        var withoutTimeout = written.DeepClone().AsObject();
+        Assert.True(withoutTimeout.Remove("timeout"));
+        Assert.True(JsonNode.DeepEquals(withoutTimeout, JsonSerializer.SerializeToNode(asAlpha67, untimed, Args)));
+
+        // A job alpha.6.7 queued reads with none, and is written back as it was.
+        var queuedBefore = JsonSerializer.Deserialize(withoutTimeout.ToJsonString(), envelope.GetType(), Args)!;
+        Assert.Null(envelope.GetType().GetProperty("Timeout")!.GetValue(queuedBefore));
+        Assert.True(JsonNode.DeepEquals(withoutTimeout, JsonSerializer.SerializeToNode(queuedBefore, envelope.GetType(), Args)));
     }
 
     [Theory]
@@ -263,3 +294,14 @@ internal sealed record Alpha3OperationJob(string Operation, JsonElement Input, s
 
 [JobKind("levee_process")]
 internal sealed record Alpha3ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false) : IJobArgs;
+
+/// <summary>An operation's job as alpha.6.7 wrote it: a deadline and an end, no timeout.</summary>
+[JobKind("levee_operation")]
+internal sealed record Alpha67OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null, string? TraceParent = null,
+    CredentialKind? Credential = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DateTimeOffset? Deadline = null) : IJobArgs;
+
+/// <summary>A process as alpha.6.7 wrote it.</summary>
+[JobKind("levee_process")]
+internal sealed record Alpha67ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false,
+    string? TraceParent = null, CredentialKind? Credential = null) : IJobArgs;

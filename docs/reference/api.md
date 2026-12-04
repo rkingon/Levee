@@ -424,8 +424,10 @@ there to write it with.
 - `Deadline { get; init; } -> System.DateTimeOffset?`: The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the vendor isn't sent (`job.deadline_passed`). An operation's job only; a process takes none. Not part of what `Unique` compares: an equal job still to run keeps its own.
 - `JobOptions(System.DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false) -> void`
 - `MaxAttempts { get; init; } -> int?`
+- `static readonly MaxTimeout -> System.TimeSpan`: The longest `JobOptions.Timeout`: what a timer takes, a little under fifty days.
 - `Queue { get; init; } -> string?`
 - `RunAt { get; init; } -> System.DateTimeOffset?`
+- `Timeout { get; init; } -> System.TimeSpan?`: How long one run of the job may take before its cancellation token is signalled, in place of Oxbow's `JobTimeout` (a minute by default) for every job of the node: a process that computes for minutes takes its own. Finite, from a millisecond to `JobOptions.MaxTimeout`. A run that ignores the token and returns still completes; one that ends on it spends an attempt. A dead run that never heartbeat is rescued once both this and Oxbow's `RescueStuckJobsAfter` have passed. Not part of what `Unique` compares.
 - `Unique { get; init; } -> bool`
 
 **`Levee.JobPrincipal`**: A job, running for whoever enqueued it: `Principal.Subject` is theirs, so the audit names them, and `JobPrincipal.System` says whether that was the platform itself. The enqueue was authorized as them; the access policy decides again what the job may do now.
@@ -706,6 +708,7 @@ there to write it with.
 **`Levee.ProcessContext`**: Who a process runs as and where, and its one way into the app.
 
 - `Attempt { get; } -> int`: Which attempt this is, from 1: a failed run is retried with the next. A snooze isn't an attempt, so a process that snoozes knows where it is from its own state, not from this.
+- `HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's rescued only after Oxbow's `RescueStuckJobsAfter` passes without one. A step heartbeats as it starts, and never again on its own. It doesn't extend the run's timeout (`JobOptions.Timeout`). Throttled: call it as often as is convenient.
 - `Principal { get; } -> Levee.Principal!`: The caller that started it, restored.
 - `Scope { get; } -> string?`: The scope it was started in; null for the platform's.
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
