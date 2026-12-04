@@ -12,17 +12,13 @@ namespace Levee.EntityFrameworkCore;
 internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
     where TContext : DbContext
 {
-    private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+    private string Schema => db.LeveeSchemaName();
 
     public Task HoldAsync(JobLink job, DateTimeOffset attempted, CancellationToken ct) =>
-        Held(() => db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from (select {Schema}.levee_job_end_hold({{0}}::regclass, {{1}}, {{2}})) held", job.Table, job.Id, attempted.ToUniversalTime()))
-            .SingleAsync(ct));
+        Held(() => PerformAsync("levee_job_end_hold({0}::regclass, {1}, {2})", [job.Table, job.Id, attempted.ToUniversalTime()], ct));
 
     public Task SucceededAsync(JobLink job, DateTimeOffset attempted, CancellationToken ct) =>
-        Held(() => db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from (select {Schema}.levee_job_end_succeed({{0}}::regclass, {{1}}, {{2}})) held", job.Table, job.Id, attempted.ToUniversalTime()))
-            .SingleAsync(ct));
+        Held(() => PerformAsync("levee_job_end_succeed({0}::regclass, {1}, {2})", [job.Table, job.Id, attempted.ToUniversalTime()], ct));
 
     public async Task<JobEndRow?> FindAsync(JobLink job, CancellationToken ct)
     {
@@ -31,54 +27,46 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
         return found is null ? null : Row(job.Table, found);
     }
 
-    public async Task<bool> ReachedAsync(JobLink job, DateTimeOffset? attempted, CancellationToken ct)
-    {
-        var reached = false;
-        await Held(async () => reached = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+    public Task<bool> ReachedAsync(JobLink job, DateTimeOffset? attempted, CancellationToken ct) =>
+        Held(() => db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select {Schema}.levee_job_end_reached({{0}}::regclass, {{1}}, {{2}}) as \"Value\"", job.Table, job.Id, Nullable(attempted?.ToUniversalTime())))
             .SingleAsync(ct));
-        return reached;
-    }
 
     public async Task<JobEndRow> DecideAsync(JobLink job, DateTimeOffset? attempted, JobDiscarded discarded, string discard, string input, bool @sealed,
-        JobEndCaller caller, CancellationToken ct)
-    {
-        string? decided = null;
-        await Held(async () => decided = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+        JobEndCaller caller, CancellationToken ct) =>
+        Row(job.Table, await Held(() => db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_job_end_decide({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
-            job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), Ended(discarded.End), discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts,
-            discarded.MayHaveReached, discard, input, @sealed, Text(caller.Scope), Text(caller.Credential?.ToString()))).SingleAsync(ct));
-        return Row(job.Table, decided!);
-    }
+            job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts,
+            discarded.MayHaveReached, discard, input, @sealed, Text(caller.Scope), Text(caller.Credential?.ToString()))).SingleAsync(ct)));
 
     public async Task<bool> TakeAsync(JobLink job, CancellationToken ct) =>
         await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select {Schema}.levee_job_end_take({{0}}::regclass, {{1}}) as \"Value\"", job.Table, job.Id)).SingleAsync(ct);
 
     public Task DeliveredAsync(JobLink job, CancellationToken ct) =>
-        db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from (select {Schema}.levee_job_end_delivered({{0}}::regclass, {{1}})) delivered", job.Table, job.Id)).SingleAsync(ct);
+        PerformAsync("levee_job_end_delivered({0}::regclass, {1})", [job.Table, job.Id], ct);
 
     public Task RefusedAsync(JobLink job, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
-        db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from (select {Schema}.levee_job_end_refuse({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})) refused",
-            job.Table, job.Id, code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope), Text(caller.Credential?.ToString()),
-            Ended(discarded.End), discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts)).SingleAsync(ct);
+        PerformAsync("levee_job_end_refuse({0}::regclass, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12})",
+            [job.Table, job.Id, code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope), Text(caller.Credential?.ToString()),
+                Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts], ct);
 
     public async Task<IReadOnlyList<JobEndRow>> StrandedAsync(string jobs, CancellationToken ct) =>
         [.. (await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select s::text as \"Value\" from {Schema}.levee_job_end_stranded({{0}}::regclass) s", jobs)).ToListAsync(ct)).Select(r => Row(jobs, r))];
 
-    public Task SweepAsync(string jobs, CancellationToken ct) =>
-        db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from (select {Schema}.levee_job_end_sweep({{0}}::regclass)) swept", jobs)).SingleAsync(ct);
+    public Task SweepAsync(string jobs, CancellationToken ct) => PerformAsync("levee_job_end_sweep({0}::regclass)", [jobs], ct);
+
+    // A void function read as a row, since SqlQuery reads one.
+    private Task<int> PerformAsync(string call, object[] arguments, CancellationToken ct) =>
+        db.Database.SqlQuery<int>(FormattableStringFactory.Create($"select 1 as \"Value\" from (select {Schema}.{call}) performed", arguments)).SingleAsync(ct);
 
     /// <summary>An attempt the guard no longer holds: its transaction failed, and the run ends as a superseded one does.</summary>
-    private static async Task Held(Func<Task> run)
+    private static async Task<T> Held<T>(Func<Task<T>> run)
     {
         try
         {
-            await run();
+            return await run();
         }
         catch (Exception e) when (Superseded(e) is { } superseded)
         {
@@ -97,12 +85,12 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
 
     private static object Text(string? value) => value is null ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text } : value;
 
-    private static string Ended(JobEnd end) => end switch
+    private static readonly Dictionary<JobEnd, string> Ends = new()
     {
-        JobEnd.AttemptsSpent => "attempts_spent",
-        JobEnd.Refused => "refused",
-        JobEnd.DeadlinePassed => "deadline_passed",
-        _ => "abandoned",
+        [JobEnd.AttemptsSpent] = "attempts_spent",
+        [JobEnd.Refused] = "refused",
+        [JobEnd.DeadlinePassed] = "deadline_passed",
+        [JobEnd.Abandoned] = "abandoned",
     };
 
     private static JobEndRow Row(string table, string json)
@@ -113,14 +101,8 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
         bool Flag(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
         int? Number(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : null;
         var discarded = Text("ended") is { } ended
-            ? new JobDiscarded(ended switch
-                {
-                    "attempts_spent" => JobEnd.AttemptsSpent,
-                    "refused" => JobEnd.Refused,
-                    "deadline_passed" => JobEnd.DeadlinePassed,
-                    _ => JobEnd.Abandoned,
-                }, Text("error_code") ?? LeveeErrors.Internal, Enum.TryParse<ErrorKind>(Text("error_kind"), out var kind) ? kind : ErrorKind.Internal,
-                Number("attempts") ?? 0, Flag("may_have_reached"))
+            ? new JobDiscarded(Ends.FirstOrDefault(e => e.Value == ended, new(JobEnd.Abandoned, ended)).Key, Text("error_code") ?? LeveeErrors.Internal,
+                Enum.TryParse<ErrorKind>(Text("error_kind"), out var kind) ? kind : ErrorKind.Internal, Number("attempts") ?? 0, Flag("may_have_reached"))
             : null;
         var scope = Text("scope") ?? "";
         var platform = Flag("platform");
@@ -146,8 +128,8 @@ internal static class JobEndChecksAtStart
         {
             return null;
         }
-        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
-        var functions = LeveeSchema.JobEndFunctions(schema).Split("), ").Select(f => f.EndsWith(')') ? f : f + ")").ToArray();
+        var schema = db.LeveeSchemaName();
+        var functions = LeveeSchema.JobEndFunctions(schema);
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.JobEndTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
@@ -156,7 +138,7 @@ internal static class JobEndChecksAtStart
                 then 'ungranted'
               else 'ok' end as "Value"
             """, new object[] { functions })).SingleAsync(ct);
-        var named = discarding.Count == 1 ? $"{discarding[0]}, a job's operation, declares" : $"{string.Join(", ", discarding)}, jobs' operations, declare";
+        var named = JobEndsUsed.Named(discarding);
         return found switch
         {
             "missing" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),

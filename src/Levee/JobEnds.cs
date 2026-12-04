@@ -155,9 +155,12 @@ internal static class JobDiscards
         }
     }
 
-    /// <summary>Its scope's kind, as LEVEE123 compares a job's with its discard's.</summary>
-    public static string ScopeKind(OperationDescriptor descriptor) =>
-        descriptor.Platform ? "Platform" : descriptor.CallerScoped ? "CallerScoped" : descriptor.Unscoped ? "Unscoped" : "IScopedOperation";
+    /// <summary>
+    /// <paramref name="operation"/>'s discard, while it's still the one a job of it was enqueued with (<paramref name="recorded"/>):
+    /// null once it declares another, or none, when the job's end is no longer Levee's.
+    /// </summary>
+    public static Type? StillDeclared(OperationCatalog catalog, OperationDescriptor operation, string recorded) =>
+        Of(operation.InputType) is [var discard] && catalog.Find(discard)?.Name == recorded ? discard : null;
 
     /// <summary>
     /// LEVEE123 again, for an assembly the build didn't judge: a discard is declared on a write, and is an internal write of
@@ -187,33 +190,15 @@ internal static class JobDiscards
                 yield return JobEndChecks.DiscardUncatalogued.Format(job.Name, discards[0].Name);
                 continue;
             }
-            var why = new List<string>();
-            if (!discard.Internal)
+            if (DiscardFit.Unfit(job.Name, ScopeKind(job), (discard.Internal, (int)discard.Effects, discard.Idempotency == Idempotency.None, ScopeKind(discard)),
+                    Of(discard.InputType).Count > 0) is { } why)
             {
-                why.Add("isn't Internal, so a client could send it");
-            }
-            if (discard.Effects != Effects.Write)
-            {
-                why.Add($"declares {discard.Effects}, where it only writes in the platform (Effects.Write)");
-            }
-            if (discard.Idempotency == Idempotency.None)
-            {
-                why.Add("declares Idempotency.None, and it's sent at least once");
-            }
-            if (Of(discard.InputType).Count > 0)
-            {
-                why.Add("declares a discard of its own");
-            }
-            if (ScopeKind(discard) != ScopeKind(job))
-            {
-                why.Add($"is {ScopeKind(discard)}, where {job.Name} is {ScopeKind(job)}");
-            }
-            if (why.Count > 0)
-            {
-                yield return JobEndChecks.DiscardUnfit.Format(job.Name, discard.Name, string.Join("; ", why));
+                yield return JobEndChecks.DiscardUnfit.Format(job.Name, discard.Name, why);
             }
         }
     }
+
+    private static string ScopeKind(OperationDescriptor descriptor) => DiscardFit.ScopeKind(descriptor.Platform, descriptor.CallerScoped, descriptor.Unscoped);
 
     /// <summary>The discard's input, as the wire writes it: what's recorded once and sent on every delivery.</summary>
     public static JsonElement Written(OperationDescriptor discard, IOperation made) => ContractWire.Snapshot(discard, made) is { IsSuccess: true } snapshot
@@ -267,4 +252,8 @@ internal static class JobEndChecks
 internal sealed class JobEndsUsed(OperationCatalog catalog)
 {
     public IReadOnlyList<string> Discarding { get; } = [.. catalog.All.Where(o => JobDiscards.Of(o.InputType).Count > 0).Select(o => o.Name)];
+
+    /// <summary>The operations in <paramref name="discarding"/> as a start check names them, before what they declare.</summary>
+    public static string Named(IReadOnlyList<string> discarding) =>
+        discarding.Count == 1 ? $"{discarding[0]}, a job's operation, declares" : $"{string.Join(", ", discarding)}, jobs' operations, declare";
 }

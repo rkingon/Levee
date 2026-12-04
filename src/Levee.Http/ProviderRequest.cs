@@ -190,12 +190,15 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ProviderChecks.CredentialInActionsPlace.Format(provider, action.Name, credential.Connection, clash.Where, clash.What));
         }
-        KeyValuePair<string, string>[] queried =
-        [
-            .. _query,
-            .. key is { At.Place: KeyPlace.Query } inQueryKey ? [new KeyValuePair<string, string>(inQueryKey.At.Name, inQueryKey.Value)] : Array.Empty<KeyValuePair<string, string>>(),
-            .. _credential is { Place: CredentialPlace.Query } inQuery ? [new KeyValuePair<string, string>(inQuery.Single.Name, inQuery.Single.Value)] : Array.Empty<KeyValuePair<string, string>>(),
-        ];
+        var queried = new List<KeyValuePair<string, string>>(_query);
+        if (key is { At.Place: KeyPlace.Query } inQueryKey)
+        {
+            queried.Add(new(inQueryKey.At.Name, inQueryKey.Value));
+        }
+        if (_credential is { Place: CredentialPlace.Query } inQuery)
+        {
+            queried.Add(new(inQuery.Single.Name, inQuery.Single.Value));
+        }
         var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         string Addressed(string path) => query.Length == 0 ? path : $"{path}{(path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}";
         var target = new Uri(baseAddress, Addressed(Pathed(action, provider)));

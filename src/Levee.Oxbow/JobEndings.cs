@@ -14,7 +14,7 @@ namespace Levee.Oxbow;
 /// pending (a run that died after deciding, a job cancelled or pruned since) is delivered by <see cref="SettleAsync"/>.
 /// </summary>
 internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher dispatcher, JobTable table, LeveeJobsOptions options, JobEndsUsed used,
-    IServiceProvider services, ILogger<JobEndings> log)
+    TimeProvider time, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow, IServiceProvider services, ILogger<JobEndings> log)
 {
     /// <summary>The attempts Oxbow keeps past the app's, for runs that crash before deciding.</summary>
     internal const int Margin = 3;
@@ -48,7 +48,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             attempt.Outcome(found.State);
             return null;
         }
-        var caller = new JobEndCaller(job.Subject, job.System, job.Scope, job.Credential);
+        var caller = job.Caller;
         var target = ending.Scope;
         var restored = await RestoreAsync(run, caller, ct);
         if (restored.Waits)
@@ -67,7 +67,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             ended = new JobDiscarded(JobEnd.AttemptsSpent, LastCode(attempt.Errors), ErrorKind.Unavailable, attempt.Number - 1, MayHaveReached: false);
         }
-        else if (job.Deadline is { } due && services.GetRequiredService<TimeProvider>().GetUtcNow() > due)
+        else if (job.Deadline is { } due && time.GetUtcNow() > due)
         {
             ended = new JobDiscarded(JobEnd.DeadlinePassed, LeveeErrors.JobDeadlinePassed, ErrorKind.Conflict, attempt.Number - 1, MayHaveReached: false);
         }
@@ -101,21 +101,18 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 attempt.Outcome(JobEndRow.Refused);
                 return null;
             }
-            return decided.State == JobEndRow.Pending
-                ? await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, ct)
-                : Settled(decided, attempt.Outcome);
+            if (decided.State == JobEndRow.Pending)
+            {
+                return await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, ct);
+            }
+            attempt.Outcome(decided.State);
+            return null;
         }
         catch (AttemptSuperseded)
         {
             // Its rescuer's run is the job now, and decides its end.
             return new JobAttemptSupersededException(attempt.Id);
         }
-    }
-
-    private static Exception? Settled(JobEndRow row, Action<string> outcome)
-    {
-        outcome(row.State);
-        return null;
     }
 
     /// <summary>
@@ -219,11 +216,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             return;
         }
-        await AsLeveeAsync(async (ends, t) =>
-        {
-            await ends.SweepAsync(table.Name, t);
-            return 0;
-        }, ct);
+        await AsLeveeAsync((ends, t) => ends.SweepAsync(table.Name, t), ct);
         var stranded = await AsLeveeAsync((ends, t) => ends.StrandedAsync(table.Name, t), ct);
         foreach (var row in stranded)
         {
@@ -252,13 +245,12 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return;
         }
         var args = ended.Job.Kind == "levee_operation_sealed" ? Protector.UnprotectArgs(ended.Job) : ended.Job.Args;
-        var json = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value.JsonSerializerOptions;
+        var json = oxbow.Value.JsonSerializerOptions;
         var job = (ended.Job.Kind == "levee_operation_sealed"
             ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Read()
             : JsonSerializer.Deserialize<OperationJob>(args, json)?.Read())!;
         if (job.Ending is not { } ending || Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is not null
-            || dispatcher.Catalog.Find(job.Operation) is not { } descriptor || JobDiscards.Of(descriptor.InputType) is not [var discard]
-            || dispatcher.Catalog.Find(discard)?.Name != ending.Discard)
+            || dispatcher.Catalog.Find(job.Operation) is not { } descriptor || JobDiscards.StillDeclared(dispatcher.Catalog, descriptor, ending.Discard) is not { } discard)
         {
             return;
         }
@@ -275,7 +267,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return;
         }
         LogAbandoned(log, ended.Job.Id, job.Operation, ended.Reason.ToString());
-        var caller = new JobEndCaller(job.Subject, job.System, job.Scope, job.Credential);
+        var caller = job.Caller;
         var restored = await RestoreAsync(run.ServiceProvider, caller, ct);
         var facts = new JobDiscarded(JobEnd.Abandoned, LeveeErrors.Cancelled, ErrorKind.Unavailable, ended.Job.Attempt, MayHaveReached: false);
         if (restored.Principal is not { } principal)
@@ -293,17 +285,21 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         }
     }
 
+    // Resolved only where a job seals: one registered but unmade (no key ring) would otherwise fail every job's run.
     private IJobArgsProtector Protector => services.GetRequiredService<IJobArgsProtector>();
 
     private Task<T> AsLeveeAsync<T>(Func<IJobEnds, CancellationToken, Task<T>> run, CancellationToken ct) =>
         dispatcher.InUnitAsync(Platform, Ender, "a job's end", (sent, t) => run(sent.GetRequiredService<IJobEnds>(), t), ct);
 
-    private async Task RefuseAsync(JobLink link, string code, JobDiscarded facts, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
+    private async Task AsLeveeAsync(Func<IJobEnds, CancellationToken, Task> run, CancellationToken ct) =>
         await AsLeveeAsync(async (ends, t) =>
         {
-            await ends.RefusedAsync(link, code, facts, caller, target, t);
-            return 0;
+            await run(ends, t);
+            return true;
         }, ct);
+
+    private Task RefuseAsync(JobLink link, string code, JobDiscarded facts, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
+        AsLeveeAsync((ends, t) => ends.RefusedAsync(link, code, facts, caller, target, t), ct);
 
     /// <summary>
     /// The caller restored as the job's envelope names it. One the app's restorer rejects, or restores as another, is refused

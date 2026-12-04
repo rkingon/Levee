@@ -388,7 +388,7 @@ public static partial class LeveeSchema
         return $"create trigger {trigger} before update or delete on {relation} for each row execute function {schema}.levee_append_only();";
     }
 
-    private static void Identifier(string name, string parameter)
+    internal static void Identifier(string name, string parameter)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
         {

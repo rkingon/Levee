@@ -266,10 +266,7 @@ public sealed class OperationCatalog
         RefuseUnheldExternal(list);
         RefuseUncacheable(list);
         RefuseParentLevelEffects(list);
-        if (JobDiscards.Refusals(list).ToList() is { Count: > 0 } undiscardable)
-        {
-            throw new InvalidOperationException(string.Join(Environment.NewLine, undiscardable));
-        }
+        RefuseUndiscardable(list);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -334,6 +331,15 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.ParentLevelActs.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
+        }
+    }
+
+    /// <summary>LEVEE123 again, for an assembly the build didn't judge.</summary>
+    private static void RefuseUndiscardable(IReadOnlyList<OperationDescriptor> operations)
+    {
+        if (JobDiscards.Refusals(operations).ToList() is { Count: > 0 } refused)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
         }
     }
 

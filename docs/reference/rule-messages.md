@@ -276,7 +276,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction("…", Acts.ByKey)]; otherwise send no key
+… isn't held to a key, and sends an idempotency key, which it has no place for. Fix: if the vendor holds the action to the key, declare it [ProviderAction("…", Acts.ByKey)]; otherwise send no key
 ```
 
 ```text wrap

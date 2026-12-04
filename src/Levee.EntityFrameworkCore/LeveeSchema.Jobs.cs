@@ -247,13 +247,14 @@ public static partial class LeveeSchema
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{JobEndFunctions(schema)}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", JobEndFunctions(schema))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
 
     /// <summary>What the runtime role is granted of a job's end and a job's billed send: every one of their functions it calls.</summary>
-    internal static string JobEndFunctions(string schema) => string.Join(", ",
+    internal static string[] JobEndFunctions(string schema) =>
+    [
         $"{schema}.levee_job_end_hold(regclass, bigint, timestamptz)",
         $"{schema}.levee_job_end_succeed(regclass, bigint, timestamptz)",
         $"{schema}.levee_job_end_reached(regclass, bigint, timestamptz)",
@@ -264,5 +265,6 @@ public static partial class LeveeSchema
         $"{schema}.levee_job_end_refuse(regclass, bigint, text, text, boolean, text, boolean, text, text, text, text, text, integer)",
         $"{schema}.levee_job_end_stranded(regclass)",
         $"{schema}.levee_job_end_sweep(regclass)",
-        $"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint)");
+        $"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint)",
+    ];
 }

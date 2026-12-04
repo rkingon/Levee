@@ -244,6 +244,9 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 
+    /// <summary>Where it is, by kind, as a span tags it and a request's hash tells a platform's from an unscoped one's.</summary>
+    internal string Kind => Platform ? "platform" : Unscoped ? "unscoped" : Parent is not null ? "parent" : "scoped";
+
     /// <summary>The key's partition: what's before its first <c>:</c>, or the whole key when it has none; null with no key.</summary>
     public string? Partition => Key is null ? null : Key.IndexOf(PartitionSeparator, StringComparison.Ordinal) is var at and >= 0 ? Key[..at] : Key;
 

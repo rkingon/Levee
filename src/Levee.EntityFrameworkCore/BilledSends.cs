@@ -173,7 +173,7 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
 {
     public async Task<IReadOnlyList<BilledSend>> ListAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
-        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+        var schema = db.LeveeSchemaName();
         // The operation's, as its admissions and its handler both see it: set before either runs.
         var scope = current.Context?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
         // Row-level security holds the read to its scope; the scope named again is what lets (scope, at) serve a tenant's
@@ -232,7 +232,7 @@ internal static class BilledSendChecks
         {
             return null;
         }
-        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+        var schema = db.LeveeSchemaName();
         var (begin, end) = ($"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)", $"{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer)");
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case

@@ -10,7 +10,7 @@ namespace Levee.EntityFrameworkCore;
 internal sealed class PostgresPartitionClaims<TContext>(TContext db, CurrentOperation current) : IPartitionClaims
     where TContext : DbContext
 {
-    private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+    private string Schema => db.LeveeSchemaName();
 
     public async Task<PartitionClaim> ClaimAsync(ClaimKind kind, string key, CancellationToken ct)
     {
@@ -27,7 +27,7 @@ internal sealed class PostgresPartitionClaims<TContext>(TContext db, CurrentOper
         }
         var claimed = await db.Database.SqlQuery<Claimed>(FormattableStringFactory.Create(
             $"select acquired as \"Acquired\", holder as \"Holder\" from {Schema}.levee_partition_claim({{0}}, {{1}})",
-            kind == ClaimKind.Route ? "route" : "dedup", key)).SingleAsync(ct);
+            ClaimKinds.Text(kind), key)).SingleAsync(ct);
         return new PartitionClaim(claimed.Acquired, claimed.Holder);
     }
 
@@ -50,4 +50,10 @@ internal sealed class PostgresPartitionClaims<TContext>(TContext db, CurrentOper
             : throw new InvalidOperationException(PartitionClaimChecks.ClaimedOutsideHandler.Format(what));
 
     private sealed record Claimed(bool Acquired, string Holder);
+}
+
+internal static class ClaimKinds
+{
+    /// <summary>The kind as <c>levee_partition_claim</c> stores it.</summary>
+    public static string Text(ClaimKind kind) => kind == ClaimKind.Route ? "route" : "dedup";
 }

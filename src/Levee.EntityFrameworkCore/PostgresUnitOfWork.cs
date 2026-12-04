@@ -85,7 +85,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public void Expect() => Aggregates.Expect(db);
 
-    private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+    private string Schema => db.LeveeSchemaName();
 
     // Installations whose schema keeps a key with no lifetime, by model and target, once seen: checked before a step's claim, so
     // a handler never runs with a write whose key can't be kept.

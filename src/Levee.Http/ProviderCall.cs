@@ -51,6 +51,11 @@ internal sealed partial class ProviderCall
 
     public ProviderRegistration Provider { get; }
     public ProviderAction Action { get; }
+    public ProviderSnapshot Request { get; }
+    public string Operation { get; }
+    public string Id { get; }
+    public Activity? Activity { get; }
+    public int Attempts => Volatile.Read(ref _attempts);
 
     /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
     public DateTimeOffset? Deadline { get; init; }
@@ -61,11 +66,6 @@ internal sealed partial class ProviderCall
     /// <summary>A send its job's deadline stopped before the transport: nothing of it reached the vendor, and another try can't either.</summary>
     public static Error DeadlinePassed(string provider, string action) =>
         Error.Conflict(LeveeErrors.JobDeadlinePassed, $"{provider} {action} wasn't sent: its job's deadline passed.");
-    public ProviderSnapshot Request { get; }
-    public string Operation { get; }
-    public string Id { get; }
-    public Activity? Activity { get; }
-    public int Attempts => Volatile.Read(ref _attempts);
 
     /// <summary>The call a message of the provider's carries: only a typed client sends through the provider's client.</summary>
     public static ProviderCall Of(HttpRequestMessage request) =>

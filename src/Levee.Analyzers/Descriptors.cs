@@ -263,7 +263,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyUnneeded = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"{1}\", Acts.ByKey)]; otherwise send no key");
+        "{0} isn't held to a key, and sends an idempotency key, which it has no place for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"{1}\", Acts.ByKey)]; otherwise send no key");
 
     public static readonly DiagnosticDescriptor KeyPlacedTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

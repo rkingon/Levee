@@ -79,7 +79,7 @@ internal static partial class JobsRoleChecks
                 select public.levee_oxbow_runs_as('levee_operation', jsonb_build_array(coalesce(current_setting('levee.subject', true), ''),
                   coalesce(current_setting('levee.system', true), '') = 'on', null, false), true)
                 """, ct) == true;
-        return holds ? [] : [JobsRoleChecks.GuardHoldsNoOperation.Format(discarding.Count == 1 ? $"{discarding[0]}, a job's operation, declares" : $"{string.Join(", ", discarding)}, jobs' operations, declare")];
+        return holds ? [] : [JobsRoleChecks.GuardHoldsNoOperation.Format(JobEndsUsed.Named(discarding))];
     }
 
     /// <summary>Oxbow's job table as configured, in <c>public</c>, where Levee holds it.</summary>

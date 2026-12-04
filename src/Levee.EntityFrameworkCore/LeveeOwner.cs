@@ -83,12 +83,13 @@ public static class LeveeOwner
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(partition);
         ArgumentNullException.ThrowIfNull(schema);
-        if (!System.Text.RegularExpressions.Regex.IsMatch(schema, "^[a-z_][a-z0-9_]{0,62}$"))
-        {
-            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(schema, nameof(schema)), nameof(schema));
-        }
+        LeveeSchema.Identifier(schema, nameof(schema));
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first claim.");
+        if (await PlatformAsync(transaction, schema, ct) is false)
+        {
+            throw new InvalidOperationException(PostgresChecks.BackfillNotAcrossScopes.Format(schema));
+        }
         await using var claim = connection.CreateCommand();
         claim.Transaction = transaction;
         // Across scopes, as only the owner's transaction is by AcrossScopesAsync: the claim names a partition no scope chose.
@@ -102,15 +103,11 @@ public static class LeveeOwner
               on conflict do nothing
             returning 1
             """;
-        foreach (var value in new object[] { kind == ClaimKind.Route ? "route" : "dedup", key, partition })
+        foreach (var value in new object[] { ClaimKinds.Text(kind), key, partition })
         {
             var parameter = claim.CreateParameter();
             parameter.Value = value;
             claim.Parameters.Add(parameter);
-        }
-        if (await PlatformAsync(transaction, schema, ct) is false)
-        {
-            throw new InvalidOperationException(PostgresChecks.BackfillNotAcrossScopes.Format(schema));
         }
         return await claim.ExecuteScalarAsync(ct) is not null;
     }

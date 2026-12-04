@@ -129,7 +129,8 @@ internal static class Feeds
         var name = key.Name;
         if (cursor.Key is { } text)
         {
-            var (transaction, after) = (cursor.Transaction, (TKey)Parse(key, text, cursor));
+            var (transaction, after) = (cursor.Transaction, (TKey)(Parse(key, text)
+                ?? throw new ArgumentException(FeedChecks.CursorOfAnotherFeed.Format(key.DeclaringType.ClrType.Name, Stored(key).Name), nameof(cursor))));
             query = query.Where(e => EF.Functions.GreaterThan(
                 ValueTuple.Create(EF.Property<ulong>(e, Column), EF.Property<TKey>(e, name)),
                 ValueTuple.Create(transaction, after)));
@@ -159,7 +160,8 @@ internal static class Feeds
         var number => ((IFormattable)number).ToString(null, CultureInfo.InvariantCulture),
     };
 
-    private static object Parse(IProperty key, string text, FeedCursor cursor)
+    /// <summary>The key a cursor's text names, as the model reads it; null when it's another feed's.</summary>
+    private static object? Parse(IProperty key, string text)
     {
         var stored = Stored(key);
         object? value = stored == typeof(Guid) ? (Guid.TryParseExact(text, "D", out var id) ? id : null)
@@ -167,9 +169,7 @@ internal static class Feeds
             : stored == typeof(short) ? (short.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var s) ? s : null)
             : stored == typeof(int) ? (int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var i) ? i : null)
             : long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var l) ? l : null;
-        return value is null
-            ? throw new ArgumentException(FeedChecks.CursorOfAnotherFeed.Format(key.DeclaringType.ClrType.Name, stored.Name), nameof(cursor))
-            : Converter(key)?.ConvertFromProvider(value) ?? value;
+        return value is null ? null : Converter(key)?.ConvertFromProvider(value) ?? value;
     }
 }
 

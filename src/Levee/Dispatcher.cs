@@ -54,14 +54,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
 
     /// <summary>
-    /// As <see cref="SendJsonAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, for work asked for earlier (a job),
-    /// in the caller's scope as it was then, its span linked to <paramref name="enqueuedBy"/>, the one that asked.
+    /// As <see cref="SendJsonAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, for a job's run: in the caller's
+    /// scope as it was then, its span linked to <paramref name="enqueuedBy"/>, the one that asked; its deadline, its attempt's
+    /// lock, and its end, held by <paramref name="job"/>.
     /// </summary>
-    internal Task<Result<JsonElement>> SendJsonAsync(Entry entry, string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
-        CancellationToken ct) =>
-        SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct);
-
-    /// <summary>As the other, for a job's run: its deadline, its attempt's lock, and its end, held by <paramref name="job"/>.</summary>
     internal Task<Result<JsonElement>> SendJsonAsync(Entry entry, string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
         JobRun job, CancellationToken ct) =>
         SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct, job: job);
@@ -377,7 +373,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e) when (e is AttemptSuperseded or DiscardSettled)
         {
             // Rolled back with the transaction the lock failed; the run ends, and its rescuer's goes on.
-            var superseded = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was sent by a process whose attempt was superseded.");
+            var superseded = Error.Unavailable(LeveeErrors.Cancelled,
+                $"{descriptor.Name} was sent by a job's or a process's run whose attempt was superseded, or as a job's discard settled since.");
             await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal, superseded),
                 CancellationToken.None);
             observed.End(superseded);

@@ -193,7 +193,10 @@ internal sealed record SealedOperationJob([property: UniqueKey] string Operation
 
 /// <summary>An operation's job as either kind carries it, sealed or not.</summary>
 internal sealed record OperationEnvelope(string Operation, JsonElement Input, string Subject, bool System, string? Scope, string? TraceParent,
-    CredentialKind? Credential, DateTimeOffset? Deadline, JobEnding? Ending);
+    CredentialKind? Credential, DateTimeOffset? Deadline, JobEnding? Ending)
+{
+    public JobEndCaller Caller => new(Subject, System, Scope, Credential);
+}
 
 /// <summary>
 /// What a job whose operation declares a discard was enqueued with: the discard, the app's attempts (Oxbow's are a few more,
@@ -343,7 +346,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         // A caller-scoped job runs where its caller could: the scope its credentials carried at enqueue.
         var scope = descriptor.CallerScoped ? authorized.Value.Key
             : caller is IScopedPrincipal scoped && !string.IsNullOrWhiteSpace(scoped.ScopeKey) ? scoped.ScopeKey : null;
-        var ending = Ending(descriptor, options);
+        var ending = Ending(descriptor, options, authorized.Value);
         var insert = new InsertOptions
         {
             ScheduledAt = options?.RunAt,
@@ -352,7 +355,6 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
-        ending = ending is null ? null : ending with { Target = authorized.Value.Key, TargetUnscoped = authorized.Value.Unscoped };
         var trace = EnqueuedBy.Current();
         var result = secret is null
             ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending),
@@ -364,9 +366,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 
     /// <summary>
     /// The end a job of <paramref name="descriptor"/>'s is held to, kept with it as it's enqueued: its discard, and the app's
-    /// attempts. Its discard's input is kept until it's sent, so one carrying a secret is refused unless jobs seal.
+    /// attempts, in the scope it's authorized in. Its discard's input is kept until it's sent, so one carrying a secret is
+    /// refused unless jobs seal.
     /// </summary>
-    private JobEnding? Ending(OperationDescriptor descriptor, JobOptions? options)
+    private JobEnding? Ending(OperationDescriptor descriptor, JobOptions? options, WorkScope authorized)
     {
         if (JobDiscards.Of(descriptor.InputType) is not [var discard] || dispatcher.Catalog.Find(discard) is not { } discards)
         {
@@ -376,7 +379,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobEndChecks.DiscardSecretUnsealed.Format(descriptor.Name, discards.Name, secret));
         }
-        return new JobEnding(discards.Name, options?.MaxAttempts ?? oxbow.Value.MaxAttempts, Target: null, TargetUnscoped: false);
+        return new JobEnding(discards.Name, options?.MaxAttempts ?? oxbow.Value.MaxAttempts, authorized.Key, authorized.Unscoped);
     }
 }
 
@@ -502,7 +505,7 @@ internal static class Run
     /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
     /// cancellation into a retry, or hide that an attempt was superseded.
     /// </summary>
-    internal static async Task DecideAsync(IServiceScopeFactory scopes, ILogger log, string of, Func<IServiceProvider, Task<Exception?>> run)
+    private static async Task DecideAsync(IServiceScopeFactory scopes, ILogger log, string of, Func<IServiceProvider, Task<Exception?>> run)
     {
         Exception? ending;
         await using (var services = OwnedScope.Of(scopes, log, of))
@@ -657,8 +660,7 @@ internal static class Run
                 return new JobCancelException($"{refused} It was enqueued before it declared so, and isn't run.");
             }
             // Its end is Levee's while the discard it was enqueued with is still the one its operation declares.
-            if (now is not null && job.Ending is { } ending && JobDiscards.Of(now.InputType) is [var discard]
-                && dispatcher.Catalog.Find(discard)?.Name == ending.Discard)
+            if (now is not null && job.Ending is { } ending && JobDiscards.StillDeclared(dispatcher.Catalog, now, ending.Discard) is { } discard)
             {
                 return await endings.RunAsync(services, job, ending, now, discard, attempt, enqueuedBy, ct);
             }
@@ -671,9 +673,7 @@ internal static class Run
             var principal = await RestoreAsync(services, job.Subject, job.System, job.Scope, "enqueued", ct) with { };
             Dispatcher.Credit(principal, job.Credential);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
-            var result = job.Deadline is null
-                ? await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, ct)
-                : await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun { Deadline = job.Deadline }, ct);
+            var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun { Deadline = job.Deadline }, ct);
             return result.IsSuccess ? null : Ending(result.Error);
         });
     }

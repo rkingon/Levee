@@ -51,8 +51,8 @@ internal sealed class IsolationChecked
 internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
-    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls, IEnumerable<JobEndsUsed> ending,
-    Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null) : IUnitOfWorkFactory
+    IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
+    Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -167,7 +167,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unrecordable);
         }
-        if (await JobEndChecksAtStart.MissingAsync(db, [.. ending.SelectMany(e => e.Discarding).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], ct) is { } unending)
+        if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct) is { } unending)
         {
             refusals.Add(unending);
         }
@@ -221,7 +221,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return unheld;
     }
 
-    private string Schema => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+    private string Schema => db.LeveeSchemaName();
 
     // An installation from before 0.0.1-alpha.6.3 has no parents, and its role nothing to ask about them.
     private async Task<bool> ParentsReadableAsync(CancellationToken ct) =>
@@ -541,7 +541,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             else if (scope.Key is not null && principal is IParentScopedPrincipal held)
             {
-                await HoldAsync(target, "levee_scope_parent_hold", held.ParentKey ?? "", principal, scope, ct);
+                await HoldAsync(target, "levee_scope_parent_hold", held.ParentKey, principal, scope, ct);
             }
             else if (scope.Key is not null)
             {

@@ -177,14 +177,14 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name, operation!.Name));
         }
-        var job = running as OperationContext;
-        if (job is { Discarding: true } && (action.Billed || action.Acts != Acts.Reads))
+        var context = running as OperationContext;
+        if (context is { Discarding: true } && (action.Billed || action.Acts != Acts.Reads))
         {
             throw new InvalidOperationException(ProviderChecks.SentFromDiscard.Format(_provider.Name, action.Name,
-                action.Billed ? "is billed" : $"changes the vendor's state (Acts.{action.Acts})", job.Descriptor.Name));
+                action.Billed ? "is billed" : $"changes the vendor's state (Acts.{action.Acts})", context.Descriptor.Name));
         }
         // What changes the vendor is held to its job's deadline: past it, nothing is recorded or sent.
-        var deadline = action.Acts == Acts.Reads ? null : job?.Deadline;
+        var deadline = action.Acts == Acts.Reads ? null : context?.Deadline;
         if (deadline is { } due && _time.GetUtcNow() > due)
         {
             return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
