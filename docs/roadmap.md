@@ -50,6 +50,26 @@ Fixes from the alpha.5 published trial.
   holding a failure to its declared kind), and the document published beside `catalog.json`, `levee diff` failing on a
   change that breaks a partner.
 
+## 0.0.1-alpha.6.6
+
+A consumer's gaps, from an SMS context: vendor sends billed, inbound texts by webhook, delivery as jobs.
+
+- **A credential in several headers.** `ProviderCredential.Headers(connection, (name, value)...)`: one connection on the
+  billed send, every part held to the wire and kept out of logs, spans, exceptions and `VendorSend`, refused as a whole
+  by `reply.CredentialRefused()` and had again whole by a `ProviderCredentialExchange`.
+- **Where an action's key goes.** `Acts.ByKey`'s key in a header, a query parameter or a body member, as the action
+  declares, held to the wire as the header is.
+- **A job's deadline and its discard.** A deadline on an enqueued job, after which it isn't run again; an operation the
+  app declares, sent once per job as its enqueuer in its scope when the job is discarded (attempts run out, deadline
+  passed, cancelled), carrying its input, its last `Error`, and whether a billed send of it may have reached the vendor.
+- **A webhook's caller from its raw body.** The caller delegate verifying a signature over the request's bytes, which
+  the route's `LeveeBody<T>` still reads: documented, with its size held.
+- **A feed read in commit order.** "Everything after this cursor" over an app's own rows, never skipping a row that
+  commits late, as a drain reads the audit (`txid` below the oldest transaction still running).
+- **Work handed from a parent to one of its partitions.** A webhook authenticated for an organization's connection
+  writing into the project routing chose, under row-level security and with no widened read, deduplicated across the
+  organization: decides [the open decision](decisions/a-scope-at-the-parent-level.md) or a narrower shape beside it.
+
 ## 0.0.1-alpha.7
 
 ### Web
