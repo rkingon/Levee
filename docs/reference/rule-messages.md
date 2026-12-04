@@ -653,6 +653,16 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 …, this assembly's [assembly: Vocabulary], …
 ```
 
+## LEVEE123: A job's discard is an internal write of its job's scope
+
+```text wrap
+… declares its discard … but no write: a discard records the end of a job whose write didn't commit, in the unit its success would have committed in. Fix: declare … Effects = Effects.Write, the write its job runs, or take IDiscardedAs<…> off it
+```
+
+```text wrap
+…'s discard … …: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare … [Operation("<your-area>.<your-verb>", "<your-access>", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent…)]…, as … is, its handler recording the end through its ports and sending nothing else
+```
+
 ## LEVEE124: A parent's level only reads
 
 ```text wrap

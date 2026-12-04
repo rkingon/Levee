@@ -219,6 +219,10 @@ there to write it with.
 - `RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: As `IChangeSignals.RaiseAsync`, into `scope`: a platform operation's, changing one scope's rows.
 - `WatchAsync(string! kind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.ChangeSignal!>!>!`: The signals of `kind` in the subscription's own scope (every scope's, for a platform subscription), as they commit: called from a subscription's handler, scoped by what the dispatcher authorized it for. It returns once Levee is listening, so watch, then read what's there, then follow the signals, and nothing that commits between is missed. A signal whose `ChangeSignal.Key` is null means anything of the kind may have changed (the listening connection dropped and came back, say): read again.
 
+**`Levee.IDiscardedAs<TDiscard>`**: The operation a job of this one sends, once, when Levee ends the job without its success: its attempts spent on a transient failure, a refusal that won't pass, or its deadline (`JobOptions.Deadline`). Declared on the job's operation, which writes; `TDiscard` is an internal write in the same scope kind (LEVEE123), made here from what the job's input says and how it ended, and sent as the job's caller in the job's scope.
+
+- `Discarded(Levee.JobDiscarded! discarded) -> TDiscard`: The write that records the end, from this input and `discarded`: what it was, never a message.
+
 **`Levee.IEventDrain`**: Where product events go: an object store, a vendor's API, a file. Delivered in batches, at least once: a batch that throws is delivered again, so a receiver dedupes on `ProductEvent.EventId`, or keys what it writes by the batch's `EventBatch.Id`. Not in commit order (see docs/events.md): an aggregate's own events are ordered by their versions. Its committed and observed batches are delivered independently, so it may be called for both at once. Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
@@ -292,8 +296,25 @@ there to write it with.
 - `None = 3 -> Levee.Idempotency`
 - `Safe = 0 -> Levee.Idempotency`: No effects: retry freely.
 
+**`Levee.JobDiscarded`**: How a job ended without its success, as Levee recorded it once: why, the last failure's code and kind (codes only, never a message, which is whatever a handler wrote), how many attempts ran its operation, and whether a billed send of the job's may have reached its vendor (one with no outcome, or one handed to the wire, its credential not refused).
+
+- `Attempts { get; init; } -> int`
+- `End { get; init; } -> Levee.JobEnd`
+- `ErrorCode { get; init; } -> string!`
+- `ErrorKind { get; init; } -> Levee.ErrorKind`
+- `JobDiscarded(Levee.JobEnd End, string! ErrorCode, Levee.ErrorKind ErrorKind, int Attempts, bool MayHaveReached) -> void`
+- `MayHaveReached { get; init; } -> bool`
+
+**`Levee.JobEnd`**: Why a job ended without its success.
+
+- `Abandoned = 3 -> Levee.JobEnd`: Oxbow ended it with no Levee worker deciding (cancelled through its client, its crash margin spent): sent best-effort.
+- `AttemptsSpent = 0 -> Levee.JobEnd`: Its last attempt failed transiently with none left, or a run found it past its attempts (its runs crashed).
+- `DeadlinePassed = 2 -> Levee.JobEnd`: Its deadline passed, before a run or before a send to a vendor (`job.deadline_passed`).
+- `Refused = 1 -> Levee.JobEnd`: It failed with a refusal another attempt can't change (a validation, a conflict, the caller's access).
+
 **`Levee.JobOptions`**: When and where a job runs. `Unique` skips the insert while an equal job is still to run: the same operation and input, enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 
+- `Deadline { get; init; } -> System.DateTimeOffset?`: The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the vendor isn't sent (`job.deadline_passed`). An operation's job only; a process takes none. Not part of what `Unique` compares: an equal job still to run keeps its own.
 - `JobOptions(System.DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false) -> void`
 - `MaxAttempts { get; init; } -> int?`
 - `Queue { get; init; } -> string?`
@@ -343,6 +364,7 @@ there to write it with.
 - `const InvalidIdempotencyKey = "idempotency.invalid_key" -> string!`: An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.
 - `const InvalidInput = "input.invalid" -> string!`: The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
+- `const JobDeadlinePassed = "job.deadline_passed" -> string!`: A job's deadline (`JobOptions.Deadline`) passed: the job isn't run, and nothing more of it that changes a vendor is handed to one. Repeating it can't help.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
@@ -461,6 +483,7 @@ there to write it with.
 
 **`Levee.OperationContext`**
 
+- `Deadline { get; } -> System.DateTimeOffset?`: The latest time a send of its job's is handed to a vendor (`JobOptions.Deadline`), carried to what its handler sends; null outside a job that set one.
 - `Descriptor { get; } -> Levee.OperationDescriptor!`
 - `NewId() -> System.Guid`: A UUIDv7 at the operation's time, later than every one this operation made before it: ids minted in one operation share its one time, so a 42-bit counter in the version's sequence bits (RFC 9562's method 1, extended into the random bits) keeps them in creation order, and every one carries the operation's own time.
 - `Now { get; } -> System.DateTimeOffset`: The operation's one time, at the store's precision (microseconds), so what's written reads back equal.
@@ -847,7 +870,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's key has none: Levee's jobs sweep it once its process's job is gone.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions (0.0.1-alpha.6.6). Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
