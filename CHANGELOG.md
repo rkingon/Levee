@@ -16,6 +16,10 @@
 - **`ProcessContext.HeartbeatAsync`**: tells the queue a step that computes without sending is alive, so the rescuer
   doesn't take it; it doesn't extend the timeout.
 
+### Docs
+- **The queue's metrics:** [Telemetry](docs/telemetry.md#the-queues-metrics) lists Oxbow's instruments, their tags and
+  what each says, beside Levee's.
+
 ## 0.0.1-alpha.6.7 (2026-12-04)
 
 A vendor's webhook kept before it's answered, then processed as its connection, each write once

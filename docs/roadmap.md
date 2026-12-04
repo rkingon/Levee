@@ -104,7 +104,7 @@ never published from inputs that have since moved; and jobs that run long.
   the stamp owes the value's recompute before it commits; a recompute whose inputs have moved since ends superseded,
   neither retried nor discarded; a read answers the last good value and whether it's current; a basis activated after
   its rollout refreshes every stale root, a page at a time.
-- **Oxbow's metrics, documented:** the queue's instruments beside Levee's.
+- **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
 
 ## 0.0.1-alpha.7
 
