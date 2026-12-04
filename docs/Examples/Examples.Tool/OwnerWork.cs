@@ -1,4 +1,5 @@
 using Examples.Adapters;
+using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
@@ -70,6 +71,32 @@ public static class OwnerWork
                 """, connection, seed) { Parameters = { new() { Value = subject } } };
             await insert.ExecuteNonQueryAsync(ct);
             await seed.CommitAsync(ct);
+        }
+        // end-snippet
+
+        // begin-snippet: tool-claims-backfill
+        // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
+        // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the
+        // backfill stays where it began.
+        if (args is ["backfill-claims"])
+        {
+            await using var backfill = await connection.BeginTransactionAsync(ct);
+            await LeveeOwner.AcrossScopesAsync(backfill, ct);
+            await using var texts = new NpgsqlCommand("select project, connection, event_id, line, phone from inbound_texts order by id", connection, backfill);
+            List<(string Project, string Connection, string EventId, string Line, string Phone)> written = [];
+            await using (var read = await texts.ExecuteReaderAsync(ct))
+            {
+                while (await read.ReadAsync(ct))
+                {
+                    written.Add((read.GetString(0), read.GetString(1), read.GetString(2), read.GetString(3), read.GetString(4)));
+                }
+            }
+            foreach (var text in written)
+            {
+                await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Dedup, $"event:{text.Connection}:{text.EventId}", text.Project, ct);
+                await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Route, $"conversation:{text.Line}:{text.Phone}", text.Project, ct);
+            }
+            await backfill.CommitAsync(ct);
         }
         // end-snippet
     }

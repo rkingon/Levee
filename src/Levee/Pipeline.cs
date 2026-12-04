@@ -213,7 +213,7 @@ internal sealed record OwnedRelations(IReadOnlyList<string> Names,
 /// <see cref="Partition"/> and <see cref="Subscope"/>, never parsed by hand. A partition may be under a parent (a project
 /// under its organization), which the database reads from the app's own table (<c>EnableScopeParents</c>), never the key.
 /// </summary>
-/// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's or none's.</param>
+/// <param name="Key">The scope row-level security holds the operation to; null when it's every scope's, none's or a parent's.</param>
 /// <param name="ReadOnly">Whether its transaction is read-only, as its contract declares.</param>
 public sealed record WorkScope(string? Key, bool ReadOnly)
 {
@@ -223,8 +223,14 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// <summary>In no one's scope: no tenant's rows, only what every scope shares (<see cref="OperationAttribute.Unscoped"/>).</summary>
     public bool Unscoped { get; init; }
 
+    /// <summary>
+    /// At a parent's level (<see cref="ScopeLevel.Parent"/>): the parent its caller is held to (<see cref="IParentScopedPrincipal"/>),
+    /// whose own rows it reads, with no partition's; null at every other level.
+    /// </summary>
+    public string? Parent { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
-    public bool Platform => Key is null && !Unscoped;
+    public bool Platform => Key is null && !Unscoped && Parent is null;
 
     /// <summary>The key's partition: what's before its first <c>:</c>, or the whole key when it has none; null with no key.</summary>
     public string? Partition => Key is null ? null : Key.IndexOf(PartitionSeparator, StringComparison.Ordinal) is var at and >= 0 ? Key[..at] : Key;
@@ -247,6 +253,19 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
 }
 
 public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope);
+
+/// <summary>The level an operation's scope is at: its declaration's (a partition's, its input's or its caller's; none; every scope), or its caller's parent's.</summary>
+public enum ScopeLevel
+{
+    /// <summary>The scope its declaration names: <see cref="IScopedOperation"/>, <c>CallerScoped</c>, <c>Unscoped</c> or <c>Platform</c>.</summary>
+    Partition,
+
+    /// <summary>
+    /// Its caller's parent (<see cref="IParentScopedPrincipal.ParentKey"/>), with no partition: a read of the parent's own
+    /// rows (<c>EnableScopeParentIsolation</c>) and what every scope shares, and of no partition's.
+    /// </summary>
+    Parent,
+}
 
 /// <summary>
 /// The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the

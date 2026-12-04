@@ -8,6 +8,9 @@ public static partial class LeveeSchema
     /// <summary>The one table, and its two columns, the app named as where its partitions' parents are.</summary>
     internal const string ScopeParentsSourceTable = "levee_scope_parents_source";
 
+    /// <summary>Keys claimed under a parent by work its caller hands one of its partitions (<see cref="IPartitionClaims"/>).</summary>
+    internal const string PartitionClaimTable = "levee_partition_claim";
+
     /// <summary>
     /// What a transaction's <c>levee.parent</c> holds once the unit of work pins it: this, then the parent (nothing after it
     /// for none). Set on purpose, it can't be mistaken for the empty value a setting falls back to after a transaction that
@@ -33,8 +36,18 @@ public static partial class LeveeSchema
               partition_column name not null,
               parent_column name not null
             );
+            create table if not exists {{schema}}.{{PartitionClaimTable}} (
+              parent text not null,
+              kind text not null check (kind in ('dedup', 'route')),
+              key text not null check (key <> ''),
+              partition text not null,
+              at timestamptz not null default now(),
+              primary key (parent, kind, key)
+            );
+            create index if not exists {{PartitionClaimTable}}_partition on {{schema}}.{{PartitionClaimTable}} (partition) where kind = 'route';
             revoke all on table {{schema}}.{{ScopeParentTable}} from public;
             revoke all on table {{schema}}.{{ScopeParentsSourceTable}} from public;
+            revoke all on table {{schema}}.{{PartitionClaimTable}} from public;
             -- The scope's own partition's parent, looked up: what a pin holds, and what an unpinned transaction reads each time.
             create or replace function {{schema}}.levee_scope_parent_lookup() returns text language sql stable security definer
               set search_path = {{schema}}, pg_temp
@@ -53,6 +66,89 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_scope_parent_pin() returns text language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select '{{PinnedParent}}' || case when {{schema}}.levee_platform() then '' else coalesce({{schema}}.levee_scope_parent_lookup(), '') end $$;
+            -- What the unit of work pins a partition's transaction with for a caller held to p_parent (an organization's webhook),
+            -- in place of levee_scope_parent_pin: the partition's row, held for share in a write so a move waits for its commit,
+            -- is p_parent's, or nothing is pinned and it answers false. Read-only, a statement sees one snapshot, so the pin
+            -- holds what it read without a lock (Postgres takes none there).
+            create or replace function {{schema}}.levee_scope_parent_hold(p_parent text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_parent text;
+              begin
+                if {{schema}}.levee_platform() or {{schema}}.levee_scope() = '' or coalesce(p_parent, '') = '' then
+                  return false;
+                end if;
+                if current_setting('transaction_read_only') = 'on' then
+                  select p.parent into v_parent from {{schema}}.{{ScopeParentTable}} p
+                    where p.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1);
+                else
+                  select p.parent into v_parent from {{schema}}.{{ScopeParentTable}} p
+                    where p.partition = split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) for share;
+                end if;
+                if v_parent is distinct from p_parent then
+                  return false;
+                end if;
+                perform set_config('levee.parent', '{{PinnedParent}}' || v_parent, true);
+                perform set_config('levee.parent_held', v_parent, true);
+                return true;
+              end $$;
+            -- A read at p_parent's level: no partition (levee.scope is ''), read-only, its parent pinned. False, pinning nothing,
+            -- for any other transaction.
+            create or replace function {{schema}}.levee_scope_parent_pin_level(p_parent text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if {{schema}}.levee_platform() or {{schema}}.levee_scope() <> '' or coalesce(p_parent, '') = ''
+                  or current_setting('transaction_read_only') <> 'on' then
+                  return false;
+                end if;
+                perform set_config('levee.parent', '{{PinnedParent}}' || p_parent, true);
+                return true;
+              end $$;
+            -- Whether the transaction reads at a parent's level: no partition, its parent pinned. It reads the transaction's own
+            -- settings and nothing else, as levee_scope() does, so every role a policy that calls it holds may.
+            create or replace function {{schema}}.levee_parent_level() returns boolean language sql stable security invoker
+              set search_path = {{schema}}, pg_temp
+              as $$ select not {{schema}}.levee_platform() and {{schema}}.levee_scope() = ''
+                and starts_with(coalesce(current_setting('levee.parent', true), ''), '{{PinnedParent}}')
+                and length(current_setting('levee.parent', true)) > {{PinnedParent.Length}} $$;
+            -- A claim of p_key under the transaction's held parent, for its partition: made, or the partition holding it. Its
+            -- partition's row is held for share again and must still be the held parent's (a transient refusal, retried,
+            -- otherwise), so a move waits for this transaction and its claims commit or roll back with its write.
+            create or replace function {{schema}}.levee_partition_claim(p_kind text, p_key text) returns table (acquired boolean, holder text)
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_partition text := split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1);
+              declare v_held text := coalesce(current_setting('levee.parent_held', true), '');
+              declare v_parent text;
+              declare v_holder text;
+              begin
+                if {{schema}}.levee_platform() or {{schema}}.levee_scope() = '' or v_held = ''
+                  or coalesce(current_setting('levee.parent', true), '') <> '{{PinnedParent}}' || v_held then
+                  raise exception 'A claim is made in a partition''s write by a caller held to its parent' using errcode = '42501';
+                end if;
+                if p_kind is null or p_kind not in ('dedup', 'route') or coalesce(p_key, '') = '' then
+                  raise exception 'A claim is a dedup or a route, of a key that isn''t empty' using errcode = '22023';
+                end if;
+                select p.parent into v_parent from {{schema}}.{{ScopeParentTable}} p where p.partition = v_partition for share;
+                if v_parent is distinct from v_held then
+                  raise exception 'The partition moved from its parent since its transaction was pinned' using errcode = '40001';
+                end if;
+                insert into {{schema}}.{{PartitionClaimTable}} as c (parent, kind, key, partition) values (v_held, p_kind, p_key, v_partition)
+                  on conflict do nothing returning c.partition into v_holder;
+                if v_holder is not null then
+                  return query select true, v_holder;
+                  return;
+                end if;
+                select c.partition into v_holder from {{schema}}.{{PartitionClaimTable}} c where c.parent = v_held and c.kind = p_kind and c.key = p_key;
+                return query select false, v_holder;
+              end $$;
+            -- The partition holding p_key's route under the parent a parent-level read is pinned to; null for any other transaction.
+            create or replace function {{schema}}.levee_partition_route(p_key text) returns text language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ select c.partition from {{schema}}.{{PartitionClaimTable}} c
+                    where {{schema}}.levee_parent_level() and c.parent = {{schema}}.levee_parent() and c.kind = 'route' and c.key = p_key $$;
             -- Whether a parent is declared at all: the unit of work pins only then, so an app with none spends no round trip on it.
             create or replace function {{schema}}.levee_scope_parents_declared() returns boolean language sql stable security definer
               set search_path = {{schema}}, pg_temp
@@ -115,6 +211,8 @@ public static partial class LeveeSchema
               as $$
               declare s record;
               declare v_touched text[];
+              declare v_partitions text[];
+              declare v_parents text[];
               declare v_empty text;
               declare v_was text := current_setting('levee.platform', true);
               begin
@@ -124,6 +222,7 @@ public static partial class LeveeSchema
                 end if;
                 if tg_op = 'TRUNCATE' then
                   delete from {{schema}}.{{ScopeParentTable}};
+                  delete from {{schema}}.{{PartitionClaimTable}} c where c.kind = 'route';
                 else
                   if tg_op = 'INSERT' then
                     execute format('select array_agg(%1$I::text) from new_rows', s.partition_column) into v_touched;
@@ -139,9 +238,18 @@ public static partial class LeveeSchema
                   if v_empty is not null then
                     raise exception 'A partition''s parent is never empty: %', v_empty using errcode = '23514';
                   end if;
-                  delete from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched);
-                  execute format('insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select %1$I::text, %2$I::text from %3$s where %1$I::text = any ($1)',
-                    s.partition_column, s.parent_column, s.relation) using v_touched;
+                  -- Taken for update, in one order: a write a caller held to a parent sends holds its partition's row for share from
+                  -- its pin to its commit, so a move waits for it, never lands between its pin and its claims.
+                  perform 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) order by m.partition for update;
+                  execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text = any ($1)',
+                    s.partition_column, s.parent_column, s.relation) into v_partitions, v_parents using v_touched;
+                  delete from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) and not (m.partition = any (v_partitions));
+                  insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select * from unnest(v_partitions, v_parents)
+                    on conflict (partition) do update set parent = excluded.parent where {{schema}}.{{ScopeParentTable}}.parent is distinct from excluded.parent;
+                  -- A route is its partition's under its parent: a partition moved or gone takes its routes with it. An event's
+                  -- claim is the parent's, and stays.
+                  delete from {{schema}}.{{PartitionClaimTable}} c where c.kind = 'route' and c.partition = any (v_touched)
+                    and not exists (select 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = c.partition and m.parent = c.parent);
                   perform set_config('levee.platform', coalesce(v_was, ''), true);
                 end if;
                 if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
@@ -157,11 +265,17 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_scope_parents_unheld(regclass) from public;
             revoke all on function {{schema}}.levee_scope_parents_mistyped(regclass, name) from public;
             revoke all on function {{schema}}.levee_scope_parent_sync() from public;
+            revoke all on function {{schema}}.levee_scope_parent_hold(text) from public;
+            revoke all on function {{schema}}.levee_scope_parent_pin_level(text) from public;
+            revoke all on function {{schema}}.levee_partition_claim(text, text) from public;
+            revoke all on function {{schema}}.levee_partition_route(text) from public;
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
                 execute format('grant execute on function {{schema}}.levee_parent(), {{schema}}.levee_scope_parent_pin(), '
-                  || '{{schema}}.levee_scope_parents_declared(), {{schema}}.levee_scope_parents_problems() to %I', {{schema}}.levee_runtime());
+                  || '{{schema}}.levee_scope_parents_declared(), {{schema}}.levee_scope_parents_problems(), '
+                  || '{{schema}}.levee_scope_parent_hold(text), {{schema}}.levee_scope_parent_pin_level(text), '
+                  || '{{schema}}.levee_partition_claim(text, text), {{schema}}.levee_partition_route(text) to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -239,6 +353,8 @@ public static partial class LeveeSchema
               delete from {{schema}}.{{ScopeParentTable}};
               execute format('insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select %1$I::text, %2$I::text from %3$s',
                 '{{partitionColumn}}', '{{parentColumn}}', v_table);
+              delete from {{schema}}.{{PartitionClaimTable}} c where c.kind = 'route'
+                and not exists (select 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = c.partition and m.parent = c.parent);
               perform set_config('levee.platform', coalesce(v_was, ''), true);
               if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
                 perform {{schema}}.levee_read_generation_count('');

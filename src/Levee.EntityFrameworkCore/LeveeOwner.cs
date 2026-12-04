@@ -64,6 +64,65 @@ public static class LeveeOwner
         await moved.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>
+    /// Claims <paramref name="key"/> for <paramref name="partition"/> under the parent the partition is mapped to, in the owner's
+    /// transaction held across scopes (<see cref="AcrossScopesAsync(System.Data.Common.DbTransaction, CancellationToken)"/>):
+    /// a Tool's backfill of what was written before claims were (a conversation's route, an event already written), so that
+    /// routing that reads them finds them. A claim made already, live or by an earlier run, is kept, never moved; a partition
+    /// with no parent claims nothing. The partition's mapping row is held for share, so a move waits for the backfill's commit.
+    /// </summary>
+    /// <returns>Whether it made the claim.</returns>
+    public static Task<bool> BackfillClaimAsync(System.Data.Common.DbTransaction transaction, ClaimKind kind, string key, string partition, CancellationToken ct) =>
+        BackfillClaimAsync(transaction, kind, key, partition, "public", ct);
+
+    /// <summary>As <see cref="BackfillClaimAsync(System.Data.Common.DbTransaction, ClaimKind, string, string, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> BackfillClaimAsync(System.Data.Common.DbTransaction transaction, ClaimKind kind, string key, string partition, string schema,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(schema, "^[a-z_][a-z0-9_]{0,62}$"))
+        {
+            throw new ArgumentException(PostgresChecks.NotAnIdentifier.Format(schema, nameof(schema)), nameof(schema));
+        }
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first claim.");
+        await using var claim = connection.CreateCommand();
+        claim.Transaction = transaction;
+        // Across scopes, as only the owner's transaction is by AcrossScopesAsync: the claim names a partition no scope chose.
+        claim.CommandText = $"""
+            with mapped as (
+              select m.parent, m.partition from {schema}.{LeveeSchema.ScopeParentTable} m
+              where m.partition = $3 and {schema}.levee_platform() for share
+            )
+            insert into {schema}.{LeveeSchema.PartitionClaimTable} (parent, kind, key, partition)
+              select mapped.parent, $1, $2, mapped.partition from mapped
+              on conflict do nothing
+            returning 1
+            """;
+        foreach (var value in new object[] { kind == ClaimKind.Route ? "route" : "dedup", key, partition })
+        {
+            var parameter = claim.CreateParameter();
+            parameter.Value = value;
+            claim.Parameters.Add(parameter);
+        }
+        if (await PlatformAsync(transaction, schema, ct) is false)
+        {
+            throw new InvalidOperationException(PostgresChecks.BackfillNotAcrossScopes.Format(schema));
+        }
+        return await claim.ExecuteScalarAsync(ct) is not null;
+    }
+
+    private static async Task<bool> PlatformAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
+    {
+        await using var platform = transaction.Connection!.CreateCommand();
+        platform.Transaction = transaction;
+        platform.CommandText = $"select {schema}.levee_platform()";
+        return await platform.ExecuteScalarAsync(ct) is true;
+    }
+
     /// <summary>Lets the context run commands outside an operation until disposed.</summary>
     public static IDisposable Run()
     {

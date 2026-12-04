@@ -132,8 +132,9 @@ Raw SQL is held to the same rule: a constant or interpolated statement that begi
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
 savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
-tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`)
-and `levee_audit_write`: SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever
+tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`),
+`levee_audit_write` and what pins or holds a parent (`levee_scope_parent_pin*`, `levee_scope_parent_hold`), and only
+`IPartitionClaims` claims across a parent's partitions (`levee_partition_claim`, `levee_partition_route`): SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever
 it's written) is refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the
@@ -1698,7 +1699,7 @@ public sealed record ChargeCard(Guid Id, string Tenant, decimal Amount) : IOpera
 ## LEVEE106: Every operation declares its scope
 
 Scope is whose rows an operation may see; Postgres holds it with row-level security. Forgetting it can't silently
-widen access, so each operation declares exactly one of four.
+widen access, so each operation declares exactly one of five.
 
 ```csharp
 // Scoped: the tenant (household, account) whose rows it touches
@@ -1719,6 +1720,10 @@ public sealed record Ping : IOperation<string>;
 // Platform: an operator's operation across every scope; the access policy decides who may
 [Operation("tenants.list", "platform-admin", Platform = true)]
 public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
+
+// Its caller's parent's: a read of an organization's own rows, by a caller held to it (an IParentScopedPrincipal)
+[Operation("texts.route", "webhook", Level = ScopeLevel.Parent)]
+public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 ```
 
 `Unscoped` isn't a smaller `Platform`: platform scope sees every tenant's rows, an unscoped operation sees none.
@@ -1851,7 +1856,15 @@ The build refuses a policy (outside tests) that never reads the scope's `Key`, i
 (`request.Scope.Key`), a property pattern (`request is { Scope.Key: var tenant }`) or a deconstruction that binds it, in its
 own code: a helper of its own that takes the scope and reads `Key` counts, one elsewhere doesn't. Reading only
 `Scope.Platform` doesn't count. A policy that grants nothing (every path returns one of `Error`'s refusals, or throws)
-needn't read it. Reading it is the build's to see; comparing it rightly is the policy's, and the access
+needn't read it, and neither does a grant in a branch that holds only for a caller held to a parent (a switch arm or a
+condition whose pattern requires an `IParentScopedPrincipal`, never negated or or-ed with another): the database holds
+that caller's work to its parent's partitions, refusing any other `scope.parent` as the unit of work opens, and Levee
+never runs it across every scope ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)).
+
+```csharp
+// Right: an organization's webhook, granted as its own case
+("webhook", TextConnection) => null,
+``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
 ## LEVEE114: A versioned operation writes
@@ -2265,5 +2278,44 @@ public static class Terms
 
     public const string ImportedFrom = "Where the notes came from, as the caller names it.";
 }
+```
+<!-- end-snippet -->
+
+## LEVEE124: A parent's level only reads
+
+`Level = ScopeLevel.Parent` runs an operation at its caller's parent's level: the parent an `IParentScopedPrincipal` is
+held to (an organization, for its webhook), reading the parent's own rows (`EnableScopeParentIsolation`) and what every
+scope shares, and no partition's. It's a read, and only a read:
+
+- **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
+  kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
+  ([open](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
+  to the caller's parent.
+- **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
+- **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database holds
+the rest (the transaction is read-only, and its parent pinned by the unit of work alone).
+
+Wrong: an organization's own write, at its level.
+
+<!-- snippet: levee124-wrong -->
+```csharp
+// An organization's own write, run at its level: no project's audit, keys or jobs to keep it under.
+[Operation("keywords.add", "webhook", Summary = "Adds a keyword route.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record AddKeyword(string Keyword, string Project) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the routing read at the organization's level, then the write in the project it chose.
+
+<!-- snippet: parent-level-read -->
+```csharp
+// What an organization's webhook sends first: at its organization's level, reading the organization's own rows (its
+// keywords) and its route claims, and no project's.
+[Operation("texts.route", "webhook", Summary = "Which of the organization's projects an inbound text goes to.", Level = ScopeLevel.Parent,
+    Internal = true)]
+public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 ```
 <!-- end-snippet -->

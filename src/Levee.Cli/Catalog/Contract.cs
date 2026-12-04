@@ -270,13 +270,14 @@ internal readonly record struct Discriminator(string? Name, int? Number)
     }
 }
 
-/// <summary>Whose rows an operation sees: its input's scope, its caller's, none, or every tenant's.</summary>
+/// <summary>Whose rows an operation sees: its input's scope, its caller's, none, every tenant's, or its caller's parent's own.</summary>
 internal enum OperationScope
 {
     Input,
     Caller,
     Unscoped,
     Platform,
+    Parent,
 }
 
 /// <summary>

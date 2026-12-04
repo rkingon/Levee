@@ -61,6 +61,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("webhook", TextConnection) => null, // the database holds an organization's webhook to its own projects
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
@@ -71,7 +72,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member) or ("platform-admin", Operator) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            ("member", Member) or ("platform-admin", Operator) or ("webhook", TextConnection) or ("system", SystemPrincipal) or ("anyone", _) => true,
             _ => false,
         });
 }
@@ -125,6 +126,7 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | The Host's authentication | Who the caller is: it makes the principal | The app; Levee takes the principal as given |
 | The principal | What the access policy decides on, and the audit's subject | Made only in Composition, a Host, a Tool or a test (LEVEE021); never read from the input; never with a blank subject |
 | The access policy | Whether this caller may run this operation in this scope | Asked once per operation, before the transaction opens; reads the scope's key (LEVEE113) |
+| A caller held to a parent | Which parent's partitions it may hand work to, and the parent its parent-level reads are at (`IParentScopedPrincipal.ParentKey`) | Made where the Host authenticates (a webhook's signature), never from the input; the database compares it with the partition's parent as each unit of work opens ([below](#work-handed-from-a-parent-to-one-of-its-partitions)) |
 | The scope | Which rows the operation reaches, and who the jobs it enqueues run as | Set by the unit of work as transaction settings (`levee.scope`, `levee.platform`, the parent its partition is under, `levee.parent`, and its caller's `levee.subject`, `levee.system`, `levee.caller_scope`); row-level security holds every table, and every job inserted, to it |
 | The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; granted Levee's tables a policy holds and, with jobs, enqueuing alone: it sees only what its own transaction enqueued ([Postgres & RLS](postgres.md#the-runtime-role)) |
 | The jobs role | Working Oxbow's queue: claiming, running and finishing jobs, a process's steps | A login of its own, no superuser, owning nothing, granted Oxbow's tables alone; start refuses one that reaches an app's table, or the runtime role in its place. A job's operation runs through the pipeline as the runtime role ([Jobs](jobs.md#the-jobs-role)) |
@@ -142,6 +144,7 @@ What someone who has each can and can't do:
 |---|---|---|
 | A caller's credentials | Run what the access policy grants that principal, in the scopes it grants | Reach a tenant the policy doesn't grant by naming it in an input; see a `[Secret]` again after the write that issued it |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
+| A parent's credentials (an organization's webhook secret) | Run what the policy grants its principal in any partition under that parent, and read the parent's own rows and its routes | Reach a partition under another parent, or one moved away since its transaction opened; read a partition's rows at the parent's level; enqueue, start a process, open a stream or run across every scope |
 | Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
 | Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
@@ -264,6 +267,181 @@ one as unknown would protect nothing, and would make the listing a second policy
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
   leaves.
 
+## Work handed from a parent to one of its partitions
+
+An organization's webhook is authenticated for the organization (its vendor connection), and its work belongs in one of
+the organization's projects, which routing of the app's own chooses. The principal is held to the parent, never named by
+the input:
+
+<!-- snippet: parent-principal -->
+```csharp
+// An organization's vendor connection, as its webhook's signature proves it: the organization is where the Host keeps the
+// connection, never what the request says.
+public sealed record TextConnection(string Subject, string Organization) : Principal(Subject), IParentScopedPrincipal
+{
+    string IParentScopedPrincipal.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+The route sends a read at the organization's level first: its own rows (`EnableScopeParentIsolation`) and the claims its
+projects made, and no project's rows.
+
+<!-- snippet: parent-level-read -->
+```csharp
+// What an organization's webhook sends first: at its organization's level, reading the organization's own rows (its
+// keywords) and its route claims, and no project's.
+[Operation("texts.route", "webhook", Summary = "Which of the organization's projects an inbound text goes to.", Level = ScopeLevel.Parent,
+    Internal = true)]
+public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: parent-level-read-handler -->
+```csharp
+internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes keywords) : IOperationHandler<RouteText, TextRoute>
+{
+    // The conversation's project, where it began; a new one by the organization's keyword.
+    public async Task<Result<TextRoute>> HandleAsync(RouteText operation, OperationContext context, CancellationToken ct) =>
+        new TextRoute(await claims.FindAsync($"conversation:{operation.Line}:{operation.Phone}", ct)
+            ?? await keywords.ProjectForAsync(operation.Line, operation.Keyword, ct));
+}
+```
+<!-- end-snippet -->
+
+Then the write, in the project the read chose. Its claims are made in its own transaction, so they commit or roll back
+with what they guard: a delivery's (`ClaimKind.Dedup`), so a redelivery is a duplicate whichever project it's routed to,
+and a conversation's (`ClaimKind.Route`), so it stays in the project it began in.
+
+<!-- snippet: parent-handed-write -->
+```csharp
+// Then the project's write: in the project the route chose, which the database holds to the webhook's organization.
+[Operation("texts.receive", "webhook", Summary = "Writes an inbound text into its project, once per delivery across the organization.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["routing.elsewhere"])]
+public sealed record ReceiveText(string Project, string Connection, string EventId, string Line, string Phone, [property: Personal] string Body)
+    : IOperation<TextReceived>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: parent-handed-write-handler -->
+```csharp
+internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) : IOperationHandler<ReceiveText, TextReceived>
+{
+    public async Task<Result<TextReceived>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
+    {
+        // Once per delivery across the organization: a redelivery is answered, and written nowhere.
+        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{operation.Connection}:{operation.EventId}", ct)).Acquired)
+        {
+            return new TextReceived(Duplicate: true);
+        }
+        // The conversation stays where it began: begun in another project since the route was read, this write fails, its
+        // claims rolled back with it, and the route sends it there.
+        var route = await claims.ClaimAsync(ClaimKind.Route, $"conversation:{operation.Line}:{operation.Phone}", ct);
+        if (route.Partition != context.Scope.Partition)
+        {
+            return Error.Conflict("routing.elsewhere", "The conversation began in another project.")
+                with { Fields = new Dictionary<string, IReadOnlyList<string>> { ["project"] = [route.Partition] } };
+        }
+        await inbox.AddAsync(context.NewId(), operation.Project, operation.Connection, operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
+        return new TextReceived(Duplicate: false);
+    }
+}
+```
+<!-- end-snippet -->
+
+The Host's route, once the webhook's caller is verified from its raw body and made the principal:
+
+<!-- snippet: parent-webhook-route -->
+```csharp
+internal static class TextWebhook
+{
+    // Sent where the routing read says, then once more where the conversation began if it began elsewhere since: the claims
+    // of the write that was refused rolled back with it. Acknowledged only once a write committed or answered a duplicate,
+    // so the vendor redelivers anything else, and a redelivery is a duplicate wherever it's routed.
+    public static async Task<IResult> DeliverAsync(Dispatcher dispatcher, TextConnection caller, string connection, InboundText text, CancellationToken ct)
+    {
+        var routed = await dispatcher.SendAsync(new RouteText(text.Line, text.Phone, text.Keyword), caller, ct);
+        if (!routed.IsSuccess || routed.Value.Project is not { } project)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        var received = await dispatcher.SendAsync(Receive(project), caller, ct);
+        if (received.Error is { Code: "routing.elsewhere", Fields: { } held } && held["project"] is [var elsewhere])
+        {
+            received = await dispatcher.SendAsync(Receive(elsewhere), caller, ct);
+        }
+        return received.IsSuccess ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        ReceiveText Receive(string to) => new(to, connection, text.EventId, text.Line, text.Phone, text.Body);
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Held to the parent as the unit of work opens.** A partition's transaction sent by an `IParentScopedPrincipal` pins its
+  parent by comparing the partition's current parent with the principal's `ParentKey`, before anything is read: another
+  parent's partition, one with no parent, or one moved since the call was authorized is refused `scope.parent`. A write
+  holds the partition's row of the parent mapping for share from that pin to its commit, so a move waits for it, claims
+  or not, and never lands between its pin and its claims. The policy may grant such a caller by its kind alone
+  ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), and Levee never runs it across every scope.
+- **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
+  the parent), and a stream (it opens no transaction). Each is refused as it's asked.
+- **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
+  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
+  ([LEVEE124](rules.md#levee124-a-parents-level-only-reads)), run only by a caller held to a parent. Its transaction is
+  read-only, with no partition and its parent pinned: it sees the parent's own tables and every scope's shared ones, no
+  partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
+- **Two claims, two lifetimes.** An event's claim is the parent's: kept when the partition that made it moves, so a
+  redelivery after a move is still a duplicate. A route's is the partition's: dropped as the partition moves to another
+  parent, whose routes it no longer gives. A claim is made only by such a caller's write, in a partition under its parent;
+  a route is found only from a parent-level read. The runtime role reaches the claims through Levee's functions alone.
+- **Rerouted once.** A route read before another write claimed the conversation sends the write to the wrong project: the
+  write fails `routing.elsewhere`, rolling back its claims, and the route sends it to the project that holds the
+  conversation. A retry after a lost answer is a duplicate there, or wherever it's routed.
+
+### Switching routing to claims
+
+Texts written before claims have none, so routing turns to them in three steps:
+
+1. **Dual-write.** Deploy the write that claims both, while routing still reads what it read before.
+2. **Backfill.** A Tool claims, across scopes as the owner, what was written before: each delivery and each conversation.
+   A claim made live since is kept, so a conversation begun during the backfill stays where it began.
+3. **Switch.** Routing reads the claims. A delivery whose answer was lost before the switch is a duplicate after it.
+
+<!-- snippet: tool-claims-backfill -->
+```csharp
+// Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
+// route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the
+// backfill stays where it began.
+if (args is ["backfill-claims"])
+{
+    await using var backfill = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.AcrossScopesAsync(backfill, ct);
+    await using var texts = new NpgsqlCommand("select project, connection, event_id, line, phone from inbound_texts order by id", connection, backfill);
+    List<(string Project, string Connection, string EventId, string Line, string Phone)> written = [];
+    await using (var read = await texts.ExecuteReaderAsync(ct))
+    {
+        while (await read.ReadAsync(ct))
+        {
+            written.Add((read.GetString(0), read.GetString(1), read.GetString(2), read.GetString(3), read.GetString(4)));
+        }
+    }
+    foreach (var text in written)
+    {
+        await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Dedup, $"event:{text.Connection}:{text.EventId}", text.Project, ct);
+        await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Route, $"conversation:{text.Line}:{text.Phone}", text.Project, ct);
+    }
+    await backfill.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+Writes at a parent's level (an organization's own: inviting a member) stay the platform's
+([open](decisions/a-scope-at-the-parent-level.md)).
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
@@ -271,7 +449,7 @@ one as unknown would protect nothing, and would make the listing a second policy
   application from a Host, making or holding a principal outside where the app composes (LEVEE004, LEVEE005, LEVEE012,
   LEVEE013, LEVEE018, LEVEE021). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
   declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
-  secret isn't cached (LEVEE121). Turning the rules
+  secret isn't cached (LEVEE121); a parent's level only reads (LEVEE124). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
 - **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
@@ -284,7 +462,8 @@ one as unknown would protect nothing, and would make the listing a second policy
   subject is refused as it's made, and a projection answers it `internal`
   ([run-time checks](reference/run-time-checks.md#security)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
-  and any change to an audit record (no grant of it).
+  any change to an audit record (no grant of it), and a caller held to a parent in a partition that isn't under it as its
+  unit of work opens (`scope.parent`), a move waiting for its write to commit.
 - **Every call is authorized, listed or not:** the projections ask `ListsAsync` only to list, and a tool or an operation
   it hides, called anyway, is refused by `AuthorizeAsync` as before.
 - **Where it stops:**
@@ -321,6 +500,8 @@ one as unknown would protect nothing, and would make the listing a second policy
   own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
   refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
+- **Where a parent's work goes:** the routing (keywords, a conversation's first project) is the app's; a caller held to
+  a parent is an `IParentScopedPrincipal`, and its keys are claimed through `IPartitionClaims`.
 - **What's personal and what's secret:** `[Personal]` and `[Secret]`, on the contract.
 
 How each decision is enforced (once, before the handler; isolation by the database; the audit) is Levee's.

@@ -173,6 +173,10 @@ public sealed class ProviderClient<TClient>
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
         HoldToOperation(action, operation);
+        if (action.Billed && running?.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name, operation!.Name));
+        }
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;

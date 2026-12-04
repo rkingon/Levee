@@ -24,6 +24,9 @@ internal static class ContractChecks
         + "vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's "
         + "idempotency key taken from this operation's input (LEVEE105).");
 
+    public static readonly StartupCheck ParentLevelActs = new(Area,
+        "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2} (LEVEE124).");
+
     public static readonly StartupCheck NotInLanguage = new(Area, "{0} isn't in the contract language." + Language);
 
     public static readonly StartupCheck NotOwnRecord = new(Area, "{0} is {1}'s, not the contract's own." + Language);

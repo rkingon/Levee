@@ -88,6 +88,7 @@ public sealed class CatalogDiffTests
         ["an input choice, with a case"] = o => o with { Types = With("App.Pay", new ChoiceShape([new(new("card", null), new NamedRef("App.Card", false)), new(new("cash", null), new NamedRef("App.Line", false))])) },
         ["its access"] = o => o with { Access = "admin" },
         ["its scope"] = o => o with { Scope = OperationScope.Caller },
+        ["now at its caller's parent's level"] = o => o with { Scope = OperationScope.Parent },
         ["its streaming"] = o => o with { Streams = true },
         ["internal"] = o => o with { Internal = true },
         ["now writing the world outside"] = o => o with { Effects = Effects.Write | Effects.External },
@@ -138,6 +139,7 @@ public sealed class CatalogDiffTests
         { "a result choice, without a case", true, true, "result.card no longer has its card case: an answer kept under its key before" },
         { "its access", true, true, "access is 'admin', was 'member'" },
         { "its scope", true, true, "scoped by caller, was input" },
+        { "now at its caller's parent's level", true, true, "scoped by parent, was input" },
         { "its streaming", true, true, "now a subscription, and was answered once" },
         { "internal", true, false, "now internal, so no client can call it" },
         { "now writing the world outside", true, false, "declares write|external (conflicts), was write (conflicts): a repeat is less safe" },
@@ -158,6 +160,24 @@ public sealed class CatalogDiffTests
         var found = Assert.Single(Between([read], [Built["an input member, new with a default"](read)]));
 
         Assert.False(found.Breaking, found.Message);
+    }
+
+    /// <summary>
+    /// An operation moved to its caller's parent's level reads another level's rows: a catalog published before the level
+    /// existed (alpha.6.5's, every scope one of four) is read as its input's, and the build's is breaking against it.
+    /// </summary>
+    [Fact]
+    public void An_operation_moved_to_its_callers_parents_level_breaks_against_a_catalog_from_before_the_level()
+    {
+        var read = Op("routes.find") with { Effects = Effects.Read, Idempotency = Idempotency.Safe, Errors = [], Replayable = false };
+        var published = CatalogFile.Serialize(new([read]));
+        Assert.Contains("\"scope\": \"input\"", published, StringComparison.Ordinal);
+
+        var moved = Assert.Single(CatalogDiff.Of(published, "catalog.json", new([read with { Scope = OperationScope.Parent }])));
+
+        Assert.True(moved.Breaking, moved.Message);
+        Assert.StartsWith("scoped by parent, was input", moved.Message, StringComparison.Ordinal);
+        Assert.Contains("\"scope\": \"parent\"", CatalogFile.Serialize(new([read with { Scope = OperationScope.Parent }])), StringComparison.Ordinal);
     }
 
     [Theory]

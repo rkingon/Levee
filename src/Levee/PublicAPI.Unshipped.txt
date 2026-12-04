@@ -23,3 +23,36 @@ static Levee.FeedCursor.operator ==(Levee.FeedCursor left, Levee.FeedCursor righ
 static Levee.FeedPage<T>.operator !=(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
 static Levee.FeedPage<T>.operator ==(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
 ~override Levee.FeedCursor.Equals(object obj) -> bool
+*REMOVED*static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!
+Levee.ClaimKind
+Levee.ClaimKind.Dedup = 0 -> Levee.ClaimKind
+Levee.ClaimKind.Route = 1 -> Levee.ClaimKind
+Levee.IParentScopedPrincipal
+Levee.IParentScopedPrincipal.ParentKey.get -> string!
+Levee.IPartitionClaims
+Levee.IPartitionClaims.ClaimAsync(Levee.ClaimKind kind, string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.PartitionClaim!>!
+Levee.IPartitionClaims.FindAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!
+Levee.OperationAttribute.Level.get -> Levee.ScopeLevel
+Levee.OperationAttribute.Level.set -> void
+Levee.OperationDescriptor.Level.get -> Levee.ScopeLevel
+Levee.PartitionClaim
+Levee.PartitionClaim.<Clone>$() -> Levee.PartitionClaim!
+Levee.PartitionClaim.Acquired.get -> bool
+Levee.PartitionClaim.Acquired.init -> void
+Levee.PartitionClaim.Deconstruct(out bool Acquired, out string! Partition) -> void
+Levee.PartitionClaim.Equals(Levee.PartitionClaim? other) -> bool
+Levee.PartitionClaim.Partition.get -> string!
+Levee.PartitionClaim.Partition.init -> void
+Levee.PartitionClaim.PartitionClaim(bool Acquired, string! Partition) -> void
+Levee.ScopeLevel
+Levee.ScopeLevel.Parent = 1 -> Levee.ScopeLevel
+Levee.ScopeLevel.Partition = 0 -> Levee.ScopeLevel
+Levee.WorkScope.Parent.get -> string?
+Levee.WorkScope.Parent.init -> void
+const Levee.LeveeErrors.ParentElsewhere = "scope.parent" -> string!
+override Levee.PartitionClaim.Equals(object? obj) -> bool
+override Levee.PartitionClaim.GetHashCode() -> int
+override Levee.PartitionClaim.ToString() -> string!
+static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!
+static Levee.PartitionClaim.operator !=(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool
+static Levee.PartitionClaim.operator ==(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool

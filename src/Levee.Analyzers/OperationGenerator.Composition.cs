@@ -205,6 +205,7 @@ public sealed partial class OperationGenerator
             + (op.Errors.Count == 0 || op.Streams ? "" : $", errors: new string[] {{ {string.Join(", ", op.Errors.Select(Literal))} }}")
             + (op.CallerScoped ? ", callerScoped: true" : "")
             + (op.Unscoped ? ", unscoped: true" : "")
+            + (op.ParentLevel && !op.Streams ? ", level: global::Levee.ScopeLevel.Parent" : "")
             // A reference type's nullability is the contract's, lost to the type at run time: carried, so every side reads it.
             + (op.Result is { IsReferenceType: true, NullableAnnotation: not NullableAnnotation.NotAnnotated } ? ", resultNullable: true" : "");
         return op.Streams
