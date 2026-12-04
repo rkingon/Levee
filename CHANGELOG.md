@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+A vendor's webhook kept before it's answered, then processed as its connection, each write once
+([decision](docs/decisions/a-webhooks-delivery-kept-before-its-acknowledged.md), [guide](docs/inbound.md)).
+
+**Upgrading:**
+
+- **The schema, as its owner:** `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the grants again.
+  Until then nothing changes for an app with no inbound source; a delivery accepted before is refused by the database.
+- **Workers first:** register every source in every process that works a queue before a Host maps its webhook, so a
+  delivery's job is never taken by a worker that doesn't know its kind.
+
+### Levee
+- **`IInboundSource<TRecord>`**: a vendor's source, in a Projection: `EventId` from what the signature covers, `Verify`
+  over the raw `InboundEnvelope` with the connection's `InboundMaterial`, and `DeliverAsync`, sending through its
+  `InboundSender` as the connection: `WriteAsync(step, write)` kept under the delivery and the step, `DecideAsync(step,
+  read, decides)` recorded once it decides, `ReadAsync(read)` sent now.
+- **`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)`**: registered where the app composes; `Connect`
+  reads a connection once (`InboundConnection`: its principal, its `InboundBinding`, its material) as a delivery is
+  accepted and again as it's processed. `InboundOptions`: `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes`, `Queue`,
+  `IdentifyByBody`, `Naming`.
+- **`InboundBinding.InScope(namespace, scope)` and `UnderParent(namespace, parent)`**: where a delivery is processed,
+  required again as it's processed; every operation its hook sends, reads included, is held to it.
+- **`InboundSignatures`**: `StandardWebhooks` (checked against the specification's own vector), `HmacSha256`,
+  `Equal` in constant time, `Fresh` for a signed timestamp's skew.
+- **Codes:** `inbound.undecided`, `inbound.unreadable`, `inbound.binding_changed`, `inbound.attempts_spent`.
+
+### Levee.AspNetCore
+- **`MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")`**: the body read once under its cap, the connection
+  read, the delivery verified and kept with its processing, then 2xx; a duplicate 2xx, an unknown connection or a
+  signature that doesn't verify 401, a body over the cap 413, a store unavailable 503, never 4xx for the payload's shape.
+
+### Levee.Oxbow
+- **A delivery's processing** (`levee_inbound`) runs as its connection, its writes held to its attempt and its binding,
+  retried while it may pass and its attempts last, then settled once; `levee_inbound_settle` gives a stranded delivery a
+  job again and sweeps settled ones, wherever a source is registered. What a delivery keeps is sealed by Oxbow's args
+  protector (`AddArgsEncryption`); a Host with a source and none doesn't start.
+
+### Levee.EntityFrameworkCore
+- **The inbox** (`levee_inbound`, `levee_inbound_decision`): Levee's tables, reached through `levee_inbound_*` alone.
+
+### Levee.Analyzers
+- **LEVEE004** refuses the inbox's functions and its mark (`levee.inbound`) to the app's SQL.
+
 ## 0.0.1-alpha.6.6 (2026-12-03)
 
 A consumer's SMS gaps: a vendor credential in several headers and a key wherever the vendor reads it, a job's deadline and

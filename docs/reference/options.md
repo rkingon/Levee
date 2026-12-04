@@ -6,6 +6,21 @@ What an app sets on Levee's options types, by package: each setting, its type, i
 
 ## Levee
 
+### InboundOptions
+
+A source's settings, where the app composes.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Connect` | `Func<IServiceProvider, string, CancellationToken, ValueTask<InboundConnection?>>?` |  | The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again). |
+| `MaxAttempts` | `int` | `10` | How many times a delivery is processed before it's kept as failed: a failure that may pass spends one. |
+| `Retain` | `TimeSpan` | `TimeSpan.FromDays(3)` | How long a delivery's key is kept after it was last received, so the vendor's retries are its duplicates: the app's choice, at least the vendor's retry window. |
+| `ReplayFor` | `TimeSpan` | `TimeSpan.FromDays(7)` | How long a delivery that didn't process keeps its payload, to be replayed. |
+| `MaxBytes` | `int` | `256 * 1024` | The largest body taken: over it, 413 as it's read. |
+| `Queue` | `string` | `"default"` | The queue its processing runs on; some process works it. |
+| `IdentifyByBody` | `bool` |  | Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two. |
+| `Naming` | `System.Text.Json.Serialization.JsonKnownNamingPolicy` | `System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase` | How the vendor names members on the wire, where its record's `[JsonPropertyName]` doesn't say; camelCase when unset. |
+
 ### JobOptions
 
 When and where a job runs. `Unique` skips the insert while an equal job is still to run: the same operation and input, enqueued by the same caller in the same scope, since who it runs as is part of what's stored.

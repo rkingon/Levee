@@ -57,7 +57,8 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
         _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
         o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-    .AddDrains(builder.Configuration, builder.Environment); // product events, to the app's drains
+    .AddDrains(builder.Configuration, builder.Environment)  // product events, to the app's drains
+    .AddTextsInbox();                                       // a vendor's texts, kept before they're answered
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
@@ -72,5 +73,8 @@ app.MapOpenApi();                          // /openapi/public.json
 app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
 app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
 app.MapTextsWebhook();                               // an organization's connection, its text routed to a project
+// end-snippet
+// begin-snippet: inbound-map
+app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
 // end-snippet
 app.Run();

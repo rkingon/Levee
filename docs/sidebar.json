@@ -19,6 +19,7 @@
         "caching",
         "jobs",
         "providers",
+        "inbound",
         "subscriptions",
         "clients",
         "web",

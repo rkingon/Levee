@@ -305,7 +305,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 refused = snapshot.Error;
             }
         }
-        var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
+        var scoped = HoldToBinding(Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal), descriptor, principal);
         // A discard records its job's end where the job was authorized, never where its input now points.
         if (scoped.IsSuccess && job?.Target is { } target
             && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped))

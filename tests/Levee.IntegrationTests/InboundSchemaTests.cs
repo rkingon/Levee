@@ -211,7 +211,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Task<string?> Requeue(bool platform = true) => AsAppAsync(new Settings(Platform: platform), (c, t) => ScalarAsync(c, t,
             "select public.levee_inbound_requeue($1, $2::regclass, 'default')", id, Jobs));
         async Task<bool> Stranded() => (await AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
-            "select bool_or(s = $2) from public.levee_inbound_stranded($1::regclass) s", Jobs, id))) == "True";
+            "select bool_or(s = $2) from public.levee_inbound_stranded($1::regclass, 'acme') s", Jobs, id))) == "True";
 
         Assert.False(await Stranded());
         Assert.Equal("live", await Requeue());

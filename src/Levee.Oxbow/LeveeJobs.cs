@@ -107,6 +107,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.AddWorker<ProcessJob, ProcessJobWorker>();
         oxbow.AddWorker<SweepProcessKeys, SweepProcessKeysWorker>();
         oxbow.AddWorker<SettleJobEnds, SettleJobEndsWorker>();
+        oxbow.AddWorker<InboundJob, InboundJobWorker>();
+        oxbow.AddWorker<SettleInbound, SettleInboundWorker>();
         oxbow.AddDiscardHandler<JobEndHook>();
         var services = oxbow.Services;
         oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
@@ -120,6 +122,12 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                     new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
                 o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
                     new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                // Only where a vendor's source is registered: an installation without the inbox runs none of its functions.
+                if (services.Any(d => d.ServiceType == typeof(InboundSource)))
+                {
+                    o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
+                        new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                }
             }
         });
         // Read at first use, once the composition has registered every process.
@@ -131,6 +139,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             StartChecks.Add(oxbow.Services, SealedAtStart.Instance);
         }
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
+        oxbow.Services.AddSingleton<IInboundQueue, OxbowInboundQueue>();
         oxbow.Services.AddSingleton<JobEndings>();
         oxbow.Services.AddSingleton(sp => new JobEndsUsed(sp.GetRequiredService<OperationCatalog>()));
         oxbow.Services.AddScoped<IJobs, OxbowJobs>();

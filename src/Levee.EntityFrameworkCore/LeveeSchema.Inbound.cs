@@ -197,7 +197,8 @@ public static partial class LeveeSchema
                 end if;
               end $$;
             -- Pending deliveries no run of their job will process: its row gone, or final. Levee's own, as the platform.
-            create or replace function {{schema}}.levee_inbound_stranded(p_jobs regclass) returns setof uuid
+            drop function if exists {{schema}}.levee_inbound_stranded(regclass);
+            create or replace function {{schema}}.levee_inbound_stranded(p_jobs regclass, p_source text) returns setof uuid
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
@@ -206,9 +207,9 @@ public static partial class LeveeSchema
                   raise exception 'A vendor''s stranded deliveries are read by Levee alone' using errcode = '42501';
                 end if;
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
-                return query execute format('select i.id from {{schema}}.{{InboundTable}} i where i.state = ''pending'' and i.job_table = $1 '
+                return query execute format('select i.id from {{schema}}.{{InboundTable}} i where i.state = ''pending'' and i.job_table = $1 and i.source = $2 '
                   || 'and not exists (select 1 from %s j where j.id = i.job_id and j.state::text not in (''completed'', ''cancelled'', ''discarded'')) '
-                  || 'order by i.received_at, i.id', p_jobs) using p_jobs;
+                  || 'order by i.received_at, i.id', p_jobs) using p_jobs, p_source;
               end $$;
             -- A stranded delivery given a job again while it has attempts left, its count carried; failed once they're spent.
             create or replace function {{schema}}.levee_inbound_requeue(p_receipt uuid, p_jobs regclass, p_queue text) returns text
@@ -282,7 +283,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_inbound_decide(uuid, text, text)",
         $"{schema}.levee_inbound_decision(uuid, text)",
         $"{schema}.levee_inbound_settle(regclass, bigint, timestamptz, text, text, text)",
-        $"{schema}.levee_inbound_stranded(regclass)",
+        $"{schema}.levee_inbound_stranded(regclass, text)",
         $"{schema}.levee_inbound_requeue(uuid, regclass, text)",
         $"{schema}.levee_inbound_sweep(text, interval, interval)",
     ];

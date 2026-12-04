@@ -1,1 +1,3 @@
 #nullable enable
+Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions
+static Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions.MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
