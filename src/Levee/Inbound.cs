@@ -264,7 +264,11 @@ public static class InboundSignatures
     }
 
     /// <summary>The Standard Webhooks event id: <c>webhook-id</c>, which its signature covers.</summary>
-    public static string? StandardWebhooksId(InboundEnvelope envelope) => envelope?.Header("webhook-id");
+    public static string? StandardWebhooksId(InboundEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        return envelope.Header("webhook-id");
+    }
 }
 
 /// <summary>A delivery's sends: as its connection, bound to where it was accepted, each write a step answered what it committed.</summary>
