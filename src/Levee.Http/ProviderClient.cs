@@ -177,6 +177,18 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name, operation!.Name));
         }
+        var job = running as OperationContext;
+        if (job is { Discarding: true } && (action.Billed || action.Acts != Acts.Reads))
+        {
+            throw new InvalidOperationException(ProviderChecks.SentFromDiscard.Format(_provider.Name, action.Name,
+                action.Billed ? "is billed" : $"changes the vendor's state (Acts.{action.Acts})", job.Descriptor.Name));
+        }
+        // What changes the vendor is held to its job's deadline: past it, nothing is recorded or sent.
+        var deadline = action.Acts == Acts.Reads ? null : job?.Deadline;
+        if (deadline is { } due && _time.GetUtcNow() > due)
+        {
+            return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
+        }
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
@@ -187,7 +199,7 @@ public sealed class ProviderClient<TClient>
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString());
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString()) { Deadline = deadline };
             if (retryOf is { } refusedSend)
             {
                 call.RetryOf(refusedSend.Call);

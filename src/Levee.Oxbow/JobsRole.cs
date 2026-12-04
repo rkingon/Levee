@@ -56,6 +56,32 @@ internal static partial class JobsRoleChecks
         "Job {0} runs as {1}, but was enqueued by {2}, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as "
         + "the transaction's unit of work runs; a job's row is never written by hand.");
 
+    public static readonly StartupCheck GuardHoldsNoOperation = new(Area,
+        "{0} declare a discard, and Oxbow's attempt guard holds a process's attempt alone, so such a job's run couldn't hold its own and "
+        + "every one would end as superseded. " + GrantsFix);
+
+    /// <summary>
+    /// A Host whose jobs' operations declare a discard: the guard holds an operation's job's attempt too, as this release's
+    /// grants make it. Asked of the guard itself, as the caller the start's transaction runs as.
+    /// </summary>
+    internal static async Task<IReadOnlyList<string>> EndsAsync(DbConnection connection, DbTransaction? transaction, IReadOnlyList<string> discarding,
+        CancellationToken ct)
+    {
+        if (discarding.Count == 0)
+        {
+            return [];
+        }
+        // Named only once it's known to be there: a statement naming a missing function fails as it's planned.
+        var holds = await ScalarAsync<bool?>(connection, transaction, """
+            select coalesce(has_function_privilege(to_regprocedure('public.levee_oxbow_runs_as(text, jsonb, boolean)'), 'execute'), false)
+            """, ct) == true
+            && await ScalarAsync<bool?>(connection, transaction, """
+                select public.levee_oxbow_runs_as('levee_operation', jsonb_build_array(coalesce(current_setting('levee.subject', true), ''),
+                  coalesce(current_setting('levee.system', true), '') = 'on', null, false), true)
+                """, ct) == true;
+        return holds ? [] : [GuardHoldsNoOperation.Format(discarding.Count == 1 ? $"{discarding[0]} is a job's operation that would" : $"{string.Join(", ", discarding)} are jobs' operations that")];
+    }
+
     /// <summary>Oxbow's job table as configured, in <c>public</c>, where Levee holds it.</summary>
     private static string JobTableOf(OxbowOptions options) => $"public.{options.TablePrefix}job";
 

@@ -224,6 +224,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ProviderCredentialRefused = "provider.credential_refused";
 
+    /// <summary>
+    /// A job's deadline (<c>JobOptions.Deadline</c>) passed: the job isn't run, and nothing more of it that changes a vendor is
+    /// handed to one. Repeating it can't help.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string JobDeadlinePassed = "job.deadline_passed";
+
     /// <summary>An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string InvalidIdempotencyKey = "idempotency.invalid_key";
@@ -252,7 +259,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused,
+        ProviderCredentialRefused, JobDeadlinePassed,
     };
 }
 

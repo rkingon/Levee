@@ -33,6 +33,18 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation's one time, at the store's precision (microseconds), so what's written reads back equal.</summary>
     public DateTimeOffset Now { get; } = now;
 
+    /// <summary>
+    /// The latest time a send of its job's is handed to a vendor (<see cref="JobOptions.Deadline"/>), carried to what its handler
+    /// sends; null outside a job that set one.
+    /// </summary>
+    public DateTimeOffset? Deadline { get; internal init; }
+
+    /// <summary>The job whose run this is, which its billed sends name; null outside a job that declares a discard.</summary>
+    internal JobLink? Job { get; init; }
+
+    /// <summary>A job's discard: it sends no write and no billed or vendor-changing action, so its record covers what it did.</summary>
+    internal bool Discarding { get; init; }
+
     private readonly Lock _ids = new();
     private long _idSequence = -1;
 

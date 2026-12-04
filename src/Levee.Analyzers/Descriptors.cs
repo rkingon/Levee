@@ -585,6 +585,14 @@ internal static class Descriptors
         "LEVEE122", "A contract's vocabulary describes its members",
         "{0}, this assembly's [assembly: Vocabulary], {1}");
 
+    public static readonly DiagnosticDescriptor DiscardOnRead = Rule(
+        "LEVEE123", "A job's discard is an internal write of its job's scope",
+        "{0} declares its discard {1} but no write: a discard records the end of a job whose write didn't commit, in the unit its success would have committed in. Fix: declare {0} Effects = Effects.Write, the write its job runs, or take IDiscardedAs<{1}> off it");
+
+    public static readonly DiagnosticDescriptor DiscardUnfit = Rule(
+        "LEVEE123", "A job's discard is an internal write of its job's scope",
+        "{0}'s discard {1} {2}: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare {1} [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent{3})]{4}, as {0} is, its handler recording the end through its ports and sending nothing else");
+
     public static readonly DiagnosticDescriptor ParentLevelActs = Rule(
         "LEVEE124", "A parent's level only reads",
         "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
@@ -598,6 +606,7 @@ internal static class Descriptors
         "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
+        "LEVEE123",
         "LEVEE124",
     ];
 }

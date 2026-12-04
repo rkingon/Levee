@@ -122,6 +122,11 @@ internal static class ProviderChecks
         "{0} {1} is billed, and was sent from {2}, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. "
         + "Fix: send it from the partition's write the route hands the work to, which records it under that partition.");
 
+    public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
+        "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "
+        + "so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the "
+        + "discard's handler enqueues.");
+
     public static readonly RunTimeCheck BilledOutsideOperation = new("Vendor calls",
         "{0} {1} is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): "
         + "there's no operation for its record to be held to, so it's refused before anything is sent. "

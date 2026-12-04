@@ -511,6 +511,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
         }
         var scoped = type.AllInterfaces.Any(i => Known.Is(i, "IScopedOperation", 0));
+        Discarded(type, name, effects, ScopeKind(platform, callerScoped, unscoped), location, context);
         var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0) + (parentLevel ? 1 : 0);
         if (scopes != 1)
         {
@@ -525,6 +526,69 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
             errors, callerScoped, unscoped, parentLevel, location);
+    }
+
+    private static string ScopeKind(bool platform, bool callerScoped, bool unscoped) =>
+        platform ? "Platform" : callerScoped ? "CallerScoped" : unscoped ? "Unscoped" : "IScopedOperation";
+
+    /// <summary>
+    /// LEVEE123: a job's discard (<c>IDiscardedAs&lt;TDiscard&gt;</c>) is declared on a write, and is an internal write of the
+    /// same scope kind that may run again and declares no discard of its own.
+    /// </summary>
+    private static void Discarded(INamedTypeSymbol type, string name, int effects, string kind, Location location, SourceProductionContext? context)
+    {
+        foreach (var declared in type.AllInterfaces.Where(i => Known.Is(i, "IDiscardedAs", 1)))
+        {
+            if (declared.TypeArguments[0] is not INamedTypeSymbol discard)
+            {
+                continue;
+            }
+            var at = type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>()
+                .SelectMany(d => d.BaseList?.Types ?? default).FirstOrDefault(b => b.Type.ToString().Contains("IDiscardedAs", StringComparison.Ordinal))?.GetLocation() ?? location;
+            if ((effects & 2) == 0)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.DiscardOnRead, at, name, discard.Name));
+            }
+            var attribute = discard.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute);
+            var why = new List<string>();
+            if (attribute is null)
+            {
+                why.Add("isn't an operation");
+            }
+            else
+            {
+                var named = attribute.NamedArguments.Where(a => a.Value.Kind != TypedConstantKind.Array).ToDictionary(a => a.Key, a => a.Value.Value);
+                var theirs = named.TryGetValue("Effects", out var e) && e is int ei ? ei : 1;
+                if (!(named.TryGetValue("Internal", out var it) && it is true))
+                {
+                    why.Add("isn't Internal, so a client could send it");
+                }
+                if (theirs != 2)
+                {
+                    why.Add($"declares Effects.{EffectsText(theirs).Replace(" | ", " | Effects.")}, where it only writes in the platform");
+                }
+                if (named.TryGetValue("Idempotency", out var i) && i is 3)
+                {
+                    why.Add("declares Idempotency.None");
+                }
+                var own = ScopeKind(named.TryGetValue("Platform", out var p) && p is true, named.TryGetValue("CallerScoped", out var c) && c is true,
+                    named.TryGetValue("Unscoped", out var u) && u is true);
+                if (own != kind)
+                {
+                    why.Add($"is {own}, where {name} is {kind}");
+                }
+            }
+            if (discard.AllInterfaces.Any(i => Known.Is(i, "IDiscardedAs", 1)))
+            {
+                why.Add("declares a discard of its own");
+            }
+            if (why.Count > 0)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.DiscardUnfit, at, name, discard.Name, string.Join(", and ", why),
+                    kind switch { "Platform" => ", Platform = true", "CallerScoped" => ", CallerScoped = true", "Unscoped" => ", Unscoped = true", _ => "" },
+                    kind == "IScopedOperation" ? $" implementing IScopedOperation" : ""));
+            }
+        }
     }
 
     internal static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceSymbol ns)

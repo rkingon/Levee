@@ -61,6 +61,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         CancellationToken ct) =>
         SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct);
 
+    /// <summary>As the other, for a job's run: its deadline, its attempt's lock, and its end, held by <paramref name="job"/>.</summary>
+    internal Task<Result<JsonElement>> SendJsonAsync(Entry entry, string name, JsonElement input, Principal principal, string? pinned, ActivityContext enqueuedBy,
+        JobRun job, CancellationToken ct) =>
+        SendFoundAsync(entry, Find(name, fromClient: false), input, principal, pinned, key: null, enqueuedBy, ct, job: job);
+
     /// <summary>As <see cref="SendJsonAsync(Entry, string, JsonElement, Principal, CancellationToken)"/>, for a client: what a projection sends. Internal operations aren't there.</summary>
     internal Task<Result<JsonElement>> SendFromClientAsync(Entry entry, string name, JsonElement input, Principal principal, CancellationToken ct) =>
         SendFoundAsync(entry, Find(name, fromClient: true), input, principal, pinned: null, key: null, enqueuedBy: default, ct);
@@ -201,7 +206,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     private async Task<Result<JsonElement>> SendFoundAsync(Entry entry, Result<OperationDescriptor> found, JsonElement input, Principal principal,
-        string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct, HttpArrival? http = null)
+        string? pinned, string? key, ActivityContext enqueuedBy, CancellationToken ct, HttpArrival? http = null, JobRun? job = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
@@ -215,7 +220,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return operation.Error;
         }
-        var result = await RunAsync(descriptor, operation.Value, principal, input, pinned, key, observed, ct);
+        var result = await RunAsync(descriptor, operation.Value, principal, input, pinned, key, observed, ct, job: job);
         return result.IsSuccess ? (JsonElement)result.Value! : result.Error;
     }
 
@@ -260,6 +265,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         await unit.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// <paramref name="run"/> in a unit of work of its own, as <paramref name="principal"/> in <paramref name="scope"/>, committed
+    /// once it returns: Levee's own bookkeeping, which runs no operation (a job's end decided, looked up, refused).
+    /// </summary>
+    internal async Task<T> InUnitAsync<T>(WorkScope scope, Principal principal, string what, Func<IServiceProvider, CancellationToken, Task<T>> run,
+        CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, what);
+        await using var unit = await services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+        var value = await run(services.ServiceProvider, ct);
+        await unit.CommitAsync(ct);
+        return value;
+    }
+
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to)
             && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent)
@@ -271,7 +290,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
     // which answerWire answers as JSON too.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
-        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false)
+        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false, JobRun? job = null)
     {
         var run = Runs.TryGetValue(principal, out var held) ? held : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
@@ -291,6 +310,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
         }
         var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
+        // A discard records its job's end where the job was authorized, never where its input now points.
+        if (scoped.IsSuccess && job?.Target is { } target
+            && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped))
+        {
+            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in.");
+        }
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
@@ -330,6 +355,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             HoldToSender(descriptor, observed);
+            if (observed.SentBy is { Discarding: true } discarding && !descriptor.ReadOnly)
+            {
+                throw new InvalidOperationException(JobEndChecks.DiscardSendsWrite.Format(discarding.Descriptor.Name, descriptor.Name));
+            }
             // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it.
             if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
                 && ReferenceEquals(current.Run, run))
@@ -342,12 +371,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job)
                 : scoped.Error);
         }
-        catch (AttemptSuperseded)
+        catch (Exception e) when (e is AttemptSuperseded or DiscardSettled)
         {
-            // Rolled back with the transaction the lock failed; the process's run ends, and its rescuer's goes on.
+            // Rolled back with the transaction the lock failed; the run ends, and its rescuer's goes on.
             var superseded = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was sent by a process whose attempt was superseded.");
             await RecordOutcomeAsync(new OperationOutcome(descriptor, input ?? SafeRedact(operation), scoped.IsSuccess ? scoped.Value : null, principal, superseded),
                 CancellationToken.None);
@@ -394,7 +423,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
         JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
-        CancellationToken ct)
+        CancellationToken ct, JobRun? job = null)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -412,12 +441,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 await enlist(services.ServiceProvider, ct);
             }
+            // Before the handler can send anything billed: a superseded attempt, or a discard delivered since, sends nothing.
+            if (job?.Open is { } open)
+            {
+                await open(services.ServiceProvider, ct);
+            }
             // Named before its admissions read, so what they read of the root is seen as it's read, tracked or not.
             if (operation is IVersionedOperation named)
             {
                 unit.Name(named);
             }
-            var context = new OperationContext(principal, descriptor, scope, Now()) { Unit = unit };
+            // What the job's run holds, it holds for what its handler sends too.
+            var sender = observed.SentBy;
+            var context = new OperationContext(principal, descriptor, scope, Now())
+            {
+                Unit = unit,
+                Deadline = job is not null ? job.Deadline : sender?.Deadline,
+                Job = job is not null ? job.Link : sender?.Job,
+                Discarding = job?.Discarding ?? sender?.Discarding ?? false,
+            };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
@@ -549,6 +591,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 observed.Result = SafeRedactResult(descriptor, typed);
                 observed.Tracked = context.Tracked;
+            }
+            if (job?.Committing is { } committing)
+            {
+                await committing(services.ServiceProvider, ct);
             }
             await unit.CommitAsync(ct);
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.

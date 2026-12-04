@@ -73,8 +73,9 @@ public static partial class LeveeSchema
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
     /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each
-    /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and a caller held to
-    /// a parent, its reads at the parent's level and its claims across the parent's partitions (0.0.1-alpha.6.6). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
+    /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
+    /// end with the job a billed send was made in. Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -83,7 +84,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // Parents before what reads a transaction's parent (idempotency keys, generations); generations before the billed
         // sends' writers, which count in them.
-        return Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
+        return Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema);
     }
 
     /// <summary>

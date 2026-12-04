@@ -30,7 +30,11 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                 await connection.OpenAsync(ct);
                 await using var tx = await connection.BeginTransactionAsync(ct);
                 await ScopeAsync(connection, tx, call!.Scope, target, ct);
-                await using var begin = new NpgsqlCommand($"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8)", connection, tx)
+                // Named only in a job whose end reads it, so a Host with none needs no writer of this release.
+                var job = (call as OperationContext)?.Job;
+                await using var begin = new NpgsqlCommand(job is null
+                    ? $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8)"
+                    : $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9::regclass, $10)", connection, tx)
                 {
                     Parameters =
                     {
@@ -40,6 +44,11 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                         new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
                     },
                 };
+                if (job is not null)
+                {
+                    begin.Parameters.Add(new() { Value = job.Table });
+                    begin.Parameters.Add(new() { Value = job.Id });
+                }
                 if (await begin.ExecuteScalarAsync(ct) is not Guid recorded || recorded != send.Id)
                 {
                     throw new InvalidOperationException(BilledSendChecks.Unacknowledged.Format(send.Provider, send.Action, send.Id));

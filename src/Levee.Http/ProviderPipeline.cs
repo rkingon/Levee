@@ -266,6 +266,11 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
         }
+        // Checked here, on every attempt, after any backoff: the deadline is the latest time Levee hands a send to the transport.
+        if (call.PastDeadline())
+        {
+            throw new DeadlinePassedException();
+        }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
         {
@@ -291,3 +296,6 @@ internal sealed class TransportEdge : DelegatingHandler
         return response;
     }
 }
+
+/// <summary>An attempt its job's deadline stopped at the transport's edge, before anything of it was handed over.</summary>
+internal sealed class DeadlinePassedException() : Exception("The job's deadline passed before the attempt was handed to the transport.");

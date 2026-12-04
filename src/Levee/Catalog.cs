@@ -266,6 +266,10 @@ public sealed class OperationCatalog
         RefuseUnheldExternal(list);
         RefuseUncacheable(list);
         RefuseParentLevelEffects(list);
+        if (JobDiscards.Refusals(list).ToList() is { Count: > 0 } undiscardable)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, undiscardable));
+        }
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;

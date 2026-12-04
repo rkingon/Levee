@@ -56,3 +56,34 @@ override Levee.PartitionClaim.ToString() -> string!
 static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!
 static Levee.PartitionClaim.operator !=(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool
 static Levee.PartitionClaim.operator ==(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool
+Levee.IDiscardedAs<TDiscard>
+Levee.IDiscardedAs<TDiscard>.Discarded(Levee.JobDiscarded! discarded) -> TDiscard
+Levee.JobDiscarded
+Levee.JobDiscarded.<Clone>$() -> Levee.JobDiscarded!
+Levee.JobDiscarded.Attempts.get -> int
+Levee.JobDiscarded.Attempts.init -> void
+Levee.JobDiscarded.Deconstruct(out Levee.JobEnd End, out string! ErrorCode, out Levee.ErrorKind ErrorKind, out int Attempts, out bool MayHaveReached) -> void
+Levee.JobDiscarded.End.get -> Levee.JobEnd
+Levee.JobDiscarded.End.init -> void
+Levee.JobDiscarded.Equals(Levee.JobDiscarded? other) -> bool
+Levee.JobDiscarded.ErrorCode.get -> string!
+Levee.JobDiscarded.ErrorCode.init -> void
+Levee.JobDiscarded.ErrorKind.get -> Levee.ErrorKind
+Levee.JobDiscarded.ErrorKind.init -> void
+Levee.JobDiscarded.JobDiscarded(Levee.JobEnd End, string! ErrorCode, Levee.ErrorKind ErrorKind, int Attempts, bool MayHaveReached) -> void
+Levee.JobDiscarded.MayHaveReached.get -> bool
+Levee.JobDiscarded.MayHaveReached.init -> void
+Levee.JobEnd
+Levee.JobEnd.Abandoned = 3 -> Levee.JobEnd
+Levee.JobEnd.AttemptsSpent = 0 -> Levee.JobEnd
+Levee.JobEnd.DeadlinePassed = 2 -> Levee.JobEnd
+Levee.JobEnd.Refused = 1 -> Levee.JobEnd
+Levee.JobOptions.Deadline.get -> System.DateTimeOffset?
+Levee.JobOptions.Deadline.init -> void
+Levee.OperationContext.Deadline.get -> System.DateTimeOffset?
+const Levee.LeveeErrors.JobDeadlinePassed = "job.deadline_passed" -> string!
+override Levee.JobDiscarded.Equals(object? obj) -> bool
+override Levee.JobDiscarded.GetHashCode() -> int
+override Levee.JobDiscarded.ToString() -> string!
+static Levee.JobDiscarded.operator !=(Levee.JobDiscarded? left, Levee.JobDiscarded? right) -> bool
+static Levee.JobDiscarded.operator ==(Levee.JobDiscarded? left, Levee.JobDiscarded? right) -> bool
