@@ -105,8 +105,9 @@ public static partial class LeveeSchema
                 perform set_config('levee.parent', '{{PinnedParent}}' || p_parent, true);
                 return true;
               end $$;
-            -- Whether the transaction reads at a parent's level: no partition, its parent pinned.
-            create or replace function {{schema}}.levee_parent_level() returns boolean language sql stable security definer
+            -- Whether the transaction reads at a parent's level: no partition, its parent pinned. It reads the transaction's own
+            -- settings and nothing else, as levee_scope() does, so every role a policy that calls it holds may.
+            create or replace function {{schema}}.levee_parent_level() returns boolean language sql stable security invoker
               set search_path = {{schema}}, pg_temp
               as $$ select not {{schema}}.levee_platform() and {{schema}}.levee_scope() = ''
                 and starts_with(coalesce(current_setting('levee.parent', true), ''), '{{PinnedParent}}')
@@ -266,7 +267,6 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_scope_parent_sync() from public;
             revoke all on function {{schema}}.levee_scope_parent_hold(text) from public;
             revoke all on function {{schema}}.levee_scope_parent_pin_level(text) from public;
-            revoke all on function {{schema}}.levee_parent_level() from public;
             revoke all on function {{schema}}.levee_partition_claim(text, text) from public;
             revoke all on function {{schema}}.levee_partition_route(text) from public;
             do $levee$
@@ -274,7 +274,7 @@ public static partial class LeveeSchema
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
                 execute format('grant execute on function {{schema}}.levee_parent(), {{schema}}.levee_scope_parent_pin(), '
                   || '{{schema}}.levee_scope_parents_declared(), {{schema}}.levee_scope_parents_problems(), '
-                  || '{{schema}}.levee_scope_parent_hold(text), {{schema}}.levee_scope_parent_pin_level(text), {{schema}}.levee_parent_level(), '
+                  || '{{schema}}.levee_scope_parent_hold(text), {{schema}}.levee_scope_parent_pin_level(text), '
                   || '{{schema}}.levee_partition_claim(text, text), {{schema}}.levee_partition_route(text) to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
