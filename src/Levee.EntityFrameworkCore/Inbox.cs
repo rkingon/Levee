@@ -96,3 +96,37 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
             row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset());
     }
 }
+
+internal static class InboxChecksAtStart
+{
+    public static readonly StartupCheck NotInstalled = new("Inbound",
+        "The inbound sources {0} keep what they accept in Levee's inbox, and {1}, so the app doesn't start. "
+        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
+        + "(LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
+
+    /// <summary>What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted.</summary>
+    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, CancellationToken ct)
+    {
+        if (sources.Count == 0)
+        {
+            return null;
+        }
+        var schema = db.LeveeSchemaName();
+        var functions = LeveeSchema.InboundFunctions(schema);
+        var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
+            select case
+              when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
+                then 'missing'
+              when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
+                then 'ungranted'
+              else 'ok' end as "Value"
+            """, new object[] { functions })).SingleAsync(ct);
+        var named = string.Join(", ", sources);
+        return found switch
+        {
+            "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
+            "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
+            _ => null,
+        };
+    }
+}

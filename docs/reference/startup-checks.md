@@ -285,6 +285,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ## Inbound
 
+### Not installed
+
+```text wrap
+The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+```
+
 ### Unsealed at start
 
 ```text wrap

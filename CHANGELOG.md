@@ -8,7 +8,7 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
 **Upgrading:**
 
 - **The schema, as its owner:** `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the grants again.
-  Until then nothing changes for an app with no inbound source; a delivery accepted before is refused by the database.
+  Until then a Host with an inbound source doesn't start, its message naming the fix; every other Host runs as before.
 - **Workers first:** register every source in every process that works a queue before a Host maps its webhook, so a
   delivery's job is never taken by a worker that doesn't know its kind.
 

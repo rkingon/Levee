@@ -279,6 +279,29 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
     }
 
     [Fact]
+    public async Task A_delivery_whose_job_ended_before_it_settled_is_given_a_job_again_and_processed()
+    {
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+        await using (var api = await StartAsync(works: false, queue: "held"))
+        {
+            using var http = api.GetTestClient();
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Signed(connection, key, Note(id, tenant), "evt_cancelled"), Ct)).StatusCode);
+        }
+        await postgres.ExecuteAsync("""
+            update oxbow_job set state = 'cancelled', finalized_at = now()
+              where id = (select job_id from levee_inbound where event_key = 'evt_cancelled')
+            """);
+        await using var worker = await StartAsync(queue: "held");
+
+        await InboundJobWorker.SettleAsync(worker.Services.GetRequiredService<Dispatcher>(), worker.Services.GetServices<InboundSource>(),
+            worker.Services.GetRequiredService<JobTable>(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, Ct);
+
+        Assert.Equal("processed", await SettledAsync("evt_cancelled"));
+        Assert.Equal(1, await NotesAsync(id));
+    }
+
+    [Fact]
     public async Task A_delivery_missing_the_id_its_signature_covers_is_refused()
     {
         await using var app = await StartAsync();
