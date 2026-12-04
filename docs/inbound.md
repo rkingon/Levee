@@ -157,6 +157,13 @@ A delivery's payload, what it decided and what its writes answered are sealed by
 (`AddArgsEncryption`), over the key ring every node that accepts or processes deliveries shares. A Host with a source and
 no protector doesn't start.
 
+## Observed
+
+`levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `unknown`,
+`unverified`, `unavailable`) and as its processing settled it (`processed`, `refused`, `failed`, `rejected`), tagged
+`levee.inbound.source` and `levee.inbound.outcome`: the names the app registered, never a connection's, so the series stay
+few. A connection gone quiet (an endpoint its vendor disabled) is the app's to watch, from its own rows.
+
 ## Polled, or held open
 
 Webhooks only, for now. A vendor polled into the same inbox under the same event keys, as a backstop for deliveries a

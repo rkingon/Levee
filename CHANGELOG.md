@@ -37,6 +37,7 @@ A vendor's webhook kept before it's answered, then processed as its connection, 
   retried while it may pass and its attempts last, then settled once; `levee_inbound_settle` gives a stranded delivery a
   job again and sweeps settled ones, wherever a source is registered. What a delivery keeps is sealed by Oxbow's args
   protector (`AddArgsEncryption`); a Host with a source and none doesn't start.
+- **`levee.inbound.deliveries`**: each delivery as it was answered or settled, tagged by source and outcome alone.
 
 ### Levee.EntityFrameworkCore
 - **The inbox** (`levee_inbound`, `levee_inbound_decision`): Levee's tables, reached through `levee_inbound_*` alone.

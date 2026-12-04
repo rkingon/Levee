@@ -491,6 +491,27 @@ internal static partial class Telemetry
         return lag;
     }
 
+    private static Counter<long>? _deliveries;
+
+    /// <summary>
+    /// A vendor's delivery, as the webhook answered it (accepted, duplicate, unknown, unverified, unavailable) or as its
+    /// processing settled it (processed, refused, failed, rejected), by its source: names the app registered, never a
+    /// connection's, so the series stay few.
+    /// </summary>
+    internal static void Delivery(string source, string outcome, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _deliveries) ?? Interlocked.CompareExchange(ref _deliveries,
+                Meter.CreateCounter<long>("levee.inbound.deliveries", "{delivery}", "A vendor's deliveries, by source, as each was answered or settled."), null) ?? _deliveries;
+            counter!.Add(1, new KeyValuePair<string, object?>("levee.inbound.source", source), new KeyValuePair<string, object?>("levee.inbound.outcome", outcome));
+        }
+        catch (Exception e)
+        {
+            LogListenerFailed(log, e, "levee.inbound.deliveries");
+        }
+    }
+
     private static Counter<long>? _dropped;
 
     /// <summary>Observed product events the buffer had no room for: what a crash or a slow drain cost, as a metric beside the events.dropped event.</summary>

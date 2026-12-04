@@ -143,6 +143,13 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
 
     public async Task<InboundAnswer> AcceptAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct)
     {
+        var answer = await AnswerAsync(source, connection, envelope, ct);
+        Telemetry.Delivery(source.Name, answer.ToString().ToLowerInvariant(), log);
+        return answer;
+    }
+
+    private async Task<InboundAnswer> AnswerAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct)
+    {
         var queue = root.GetService<IInboundQueue>() is { Seal: { } seal } held ? (held.Table, seal) : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         InboundConnection? found;

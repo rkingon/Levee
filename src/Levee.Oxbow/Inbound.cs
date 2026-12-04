@@ -62,7 +62,11 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         {
             return;
         }
-        Task Settle(string state, string? code, string? reason = null) => OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
+        async Task Settle(string state, string? code, string? reason = null)
+        {
+            await OwnAsync((inbox, token) => inbox.SettleAsync(job, attempted, state, code, reason, token), ct);
+            Telemetry.Delivery(receipt.Source, state, log);
+        }
         if (receipt.Attempts > receipt.MaxAttempts)
         {
             await Settle("failed", LeveeErrors.InboundAttemptsSpent);
