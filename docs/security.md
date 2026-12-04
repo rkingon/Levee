@@ -59,6 +59,7 @@ internal sealed class AccessPolicy : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
+            ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,

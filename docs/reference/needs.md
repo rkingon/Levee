@@ -52,6 +52,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it](#a-vendor-token-the-app-exchanges-itself-per-connection-its-connections-in-its-own-database-so-not-one-registrations-client-credentials-had-again-when-the-vendor-refuses-it) → `WithCredential(exchange)` and `reply.CredentialRefused()`: Levee has the token again and sends once more, linked
 - [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
+- [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)` and making the connection's principal; the route's `LeveeBody<T>` binds the same bytes
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
@@ -216,6 +217,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `[Provider]`: A typed provider client in its adapter: a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own. ([Vendor calls: The typed client](../providers.md#the-typed-client))
 - `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a fake of the vendor's wire, red until the vendor's answer is mapped; previewed until `--write`, and never over an edit. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
+
+### A vendor's webhook (a signed callback: an inbound text, a payment's event)
+
+- `LeveeHttpRequestExtensions`: A Projection route in MapLeveeApi's group, as any public route, its LeveeBody&lt;T> the vendor's payload; its caller the delegate the Host or Composition supplies, which reads Request.LeveeRawBodyAsync(maxBytes, ct), looks up the connection's secret where the app composes, verifies the vendor's signature over those bytes (an HMAC compared with CryptographicOperations.FixedTimeEquals, or the vendor's public key over its timestamp and payload) and makes a principal for that connection, or null for 401. The route's LeveeBody&lt;T> binds the same bytes; a body over the cap is 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the body read again from the stream. ([Clients, catalog & MCP: A webhook](../clients.md#a-webhook))
 
 ### A write a client may send again (a lost answer, a retry)
 

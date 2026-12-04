@@ -165,6 +165,122 @@ under `x-levee-operation`, `x-levee-access` and `x-levee-effects`. The access wo
 policy, not an OAuth scope: how a caller signs in is the app's, added in `AddLeveeOpenApi`'s `configure`. Which code
 answers which status isn't promised yet: a code's kind is chosen as it's returned.
 
+### A webhook
+
+A vendor's webhook (an inbound text, a payment's event) is a public route whose caller is its signature. The route is
+mapped as any other, its body the vendor's payload:
+
+<!-- snippet: webhook-route -->
+```csharp
+// A vendor's webhook: its caller is the connection whose signature the delegate verified, over the bytes LeveeBody binds.
+public static RouteGroupBuilder MapNotesWebhook(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> caller)
+{
+    var hooks = endpoints.MapLeveeApi("/webhooks", caller, document: "webhooks");
+    hooks.MapPost("/{connection}/tenants/{tenant}/notes", (string tenant, LeveeBody<InboundNote> note) => new CreateNote(note.Value.Id, tenant, note.Value.Text));
+    return hooks;
+}
+```
+<!-- end-snippet -->
+
+Its caller is the delegate, where the app composes: it reads the body with `Request.LeveeRawBodyAsync(maxBytes, ct)`,
+looks up the connection's secret, verifies the vendor's signature over those bytes (an HMAC compared in constant time,
+or ed25519 over the timestamp and payload with the vendor's public key), and makes a principal for that connection, or
+null for a 401. The body is read once and kept for the request, so the route's `LeveeBody<T>` binds the same bytes,
+strictly, as any route's:
+
+<!-- snippet: webhook-caller -->
+```csharp
+// A vendor's connection, the caller its webhook runs as: what it writes is recorded as the connection, in its tenant.
+internal sealed record WebhookConnection(string Id, string Tenant) : Principal($"connection/{Id}");
+
+// Where the app keeps each connection's secret, the one the vendor was given when it was connected.
+internal interface IWebhookConnections
+{
+    ValueTask<(string Tenant, byte[] Secret)?> FindAsync(string connection, CancellationToken ct);
+}
+
+internal static class WebhookCallers
+{
+    private const int MaxBytes = 64 * 1024;
+    private const long SkewSeconds = 300;
+
+    // The vendor signs "{timestamp}.{body}" with the connection's secret. Null, for a stale timestamp or a signature that
+    // doesn't verify, answers 401; a body over the cap, 413.
+    public static async ValueTask<Principal?> CallerAsync(HttpContext http)
+    {
+        var now = TimeProvider.System.GetUtcNow().ToUnixTimeSeconds();
+        if (http.GetRouteValue("connection") is not string id
+            || !long.TryParse(http.Request.Headers["Webhook-Timestamp"], NumberStyles.None, CultureInfo.InvariantCulture, out var sent)
+            || sent < now - SkewSeconds || sent > now + SkewSeconds
+            || await http.RequestServices.GetRequiredService<IWebhookConnections>().FindAsync(id, http.RequestAborted) is not ({ } tenant, { } secret))
+        {
+            return null;
+        }
+        var body = await http.Request.LeveeRawBodyAsync(MaxBytes, http.RequestAborted); // the bytes the route's LeveeBody<T> binds
+        using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, secret);
+        hmac.AppendData(Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{sent}.")));
+        hmac.AppendData(body.Span);
+        var expected = Encoding.ASCII.GetBytes(Convert.ToHexStringLower(hmac.GetHashAndReset()));
+        return CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(http.Request.Headers["Webhook-Signature"].ToString()))
+            ? new WebhookConnection(id, tenant)
+            : null;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: webhook-map -->
+```csharp
+app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
+app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
+```
+<!-- end-snippet -->
+
+The access policy grants the connection what its webhook sends, in its tenant, and nothing else; what it writes is
+recorded as the connection. A signature checked in the operation, or a `SystemPrincipal` sending what the payload says,
+authenticates past the access policy ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
+
+- **Its size is held as it's read:** over `maxBytes`, by its `Content-Length` or as a chunked body arrives,
+  `LeveeRawBodyAsync` throws `BadHttpRequestException` 413. In `MapLeveeApi`'s group that's answered as a problem
+  (`input.invalid`, status 413) before anything is sent; a later call holds the kept bytes to its own cap.
+- **A hand-written webhook** (a form body, an answer the vendor expects) answers the 413 itself, since the server in
+  front of it may not:
+
+<!-- snippet: webhook-hand-written -->
+```csharp
+// A vendor that posts a form and wants 204: hand-written, so its body over the cap is this route's to answer.
+public static IEndpointRouteBuilder MapNotesFormWebhook(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal?>> caller)
+{
+    endpoints.MapPost("/webhooks/{connection}/tenants/{tenant}/forms", async (string tenant, HttpContext http, Dispatcher dispatcher) =>
+    {
+        Principal? connection;
+        ReadOnlyMemory<byte> body;
+        try
+        {
+            connection = await caller(http);
+            body = await http.Request.LeveeRawBodyAsync(MaxBytes, http.RequestAborted); // the bytes the delegate verified, kept
+        }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return Results.Problem(e.Message, statusCode: e.StatusCode);
+        }
+        if (connection is null)
+        {
+            return LeveeProblems.Result(Error.Unauthenticated("The webhook's signature didn't verify."), http);
+        }
+        var form = QueryHelpers.ParseQuery(Encoding.UTF8.GetString(body.Span));
+        if (!Guid.TryParse(form["id"], out var id) || form["text"] is not [{ } text])
+        {
+            return LeveeProblems.Result(Error.Validation(LeveeErrors.InvalidInput, "Send the note's id and text."), http);
+        }
+        var created = await dispatcher.SendAsync(new CreateNote(id, tenant, text), connection, http.RequestAborted);
+        return created.IsSuccess ? Results.NoContent() : LeveeProblems.Result(created.Error, http);
+    });
+    return endpoints;
+}
+```
+<!-- end-snippet -->
+
 ## The published catalog
 
 `catalog.json`, beside the Host, is what clients and queued jobs were built against, written one way (ordered,
@@ -425,7 +541,8 @@ with Levee's version). Nor a process's input: a queued process is found by its i
 - **A public API's routes,** as they're built (the first request, or the document): a route whose handler returns an
   operation the catalog doesn't serve, a subscription, a write on GET or HEAD, or a body read by ASP.NET Core's own
   binding rather than `LeveeBody<T>` is refused, and so is `.Created` or `.Translates` on a route the dispatcher doesn't
-  answer. A filter of the app's own on a route may still answer instead (a rate limit, a refusal); nothing is sent.
+  answer. A filter of the app's own on a route may still answer instead (a rate limit, a refusal); nothing is sent. A
+  body over the cap its caller read it with is 413, never the caller's lookup failing (`caller.unconfirmed`).
 
 `src/Shared/ContractLanguage.cs` holds the language's refusals (a choice's case, an enum, a retired name) once, compiled
 into the analyzer, the start check and the CLI, so a build can't publish a catalog its own parse refuses: they're
