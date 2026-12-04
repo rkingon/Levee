@@ -108,6 +108,7 @@ public sealed class MessageTests
             .MessageFormat.ToString(CultureInfo.InvariantCulture);
 
         Assert.Contains("a job's end (levee_job_end_*, levee.job_end)", message, StringComparison.Ordinal);
+        Assert.Contains("a vendor's delivery (levee_inbound_*, levee.inbound)", message, StringComparison.Ordinal);
         Assert.Contains("a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>)", Fix("LEVEE004", "row-level security"), StringComparison.Ordinal);
     }
 

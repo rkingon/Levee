@@ -136,7 +136,9 @@ tenant's rows. Only the unit of work sets them, and only it calls the idempotenc
 `levee_audit_write` and what pins or holds a parent (`levee_scope_parent_pin*`, `levee_scope_parent_hold`), only
 `IPartitionClaims` claims across a parent's partitions (`levee_partition_claim`, `levee_partition_route`), and only Levee's
 jobs record a job's end (`levee_job_end_*`, in a transaction they mark with `levee.job_end`): a platform operation's SQL
-could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. SQL that does (text that
+could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. Only Levee's inbox keeps
+and settles a vendor's delivery (`levee_inbound_*`, in a transaction it marks with `levee.inbound`): the app's SQL could
+otherwise accept one no signature verified, or settle one unprocessed. SQL that does (text that
 begins as a statement does, `select`, `with` or a `DO` block, wherever it's written) is refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the

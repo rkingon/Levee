@@ -1,0 +1,263 @@
+using Levee.EntityFrameworkCore;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A vendor's deliveries as the app's own role reaches them, through Levee's functions alone: kept once with the one job that
+/// processes them, held to that job's attempt and the binding they were accepted under, settled once, and swept.
+/// </summary>
+public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Jobs = "public.oxbow_job";
+
+    private sealed record Settings(bool Own = true, bool Platform = false, string? Scope = null, string? Subject = null, string? Parent = null);
+
+    private async Task<T> AsAppAsync<T>(Settings settings, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> run)
+    {
+        await using var connection = new NpgsqlConnection(postgres.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        foreach (var (name, value) in new[]
+                 {
+                     ("levee.inbound", settings.Own ? LeveeSchema.OwnInbound : null),
+                     ("levee.platform", settings.Platform ? "on" : null),
+                     ("levee.scope", settings.Scope),
+                     ("levee.subject", settings.Subject),
+                     ("levee.parent", settings.Parent is null ? null : LeveeSchema.PinnedParent + settings.Parent),
+                 })
+        {
+            if (value is not null)
+            {
+                await using var set = new NpgsqlCommand("select set_config($1, $2, true)", connection, transaction) { Parameters = { new() { Value = name }, new() { Value = value } } };
+                await set.ExecuteNonQueryAsync(Ct);
+            }
+        }
+        var result = await run(connection, transaction);
+        await transaction.CommitAsync(Ct);
+        return result;
+    }
+
+    private static async Task<string?> ScalarAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql, params object?[] parameters)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        foreach (var p in parameters)
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = p ?? DBNull.Value });
+        }
+        return (await command.ExecuteScalarAsync(Ct))?.ToString();
+    }
+
+    private Task<string?> AcceptAsync(Guid id, string ns, string key, string? scope = "t1", string? parent = null, string subject = "connection/c1",
+        int maxAttempts = 5) =>
+        AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', $4, 'c1', $5, $6, $7, 'sealed', 'default', $8)::text",
+            Jobs, id, ns, key, subject, scope, parent, maxAttempts));
+
+    private Task<string> OwnerAsync(string sql, params object[] parameters) => postgres.TextAsync(sql, parameters);
+
+    private async Task<(long Job, DateTimeOffset Attempted)> RunningAsync(Guid receipt)
+    {
+        var job = long.Parse(await OwnerAsync("select job_id::text from levee_inbound where id = $1", receipt), System.Globalization.CultureInfo.InvariantCulture);
+        var attempted = DateTimeOffset.Parse(await OwnerAsync(
+            "update oxbow_job set state = 'running', attempt = attempt + 1, attempted_at = clock_timestamp() where id = $1 returning to_char(attempted_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+            job), System.Globalization.CultureInfo.InvariantCulture);
+        return (job, attempted);
+    }
+
+    private static async Task<PostgresException> RefusedAsync(Func<Task> run) => await Assert.ThrowsAsync<PostgresException>(run);
+
+    [Fact]
+    public async Task A_delivery_is_kept_once_with_one_job_and_a_repeat_is_its_duplicate()
+    {
+        var id = Guid.CreateVersion7();
+        var ns = $"ns{Guid.NewGuid():N}";
+
+        var first = await AcceptAsync(id, ns, "evt_1");
+        var again = await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1");
+
+        Assert.Contains("\"duplicate\": false", first, StringComparison.Ordinal);
+        Assert.Contains($"\"id\": \"{id}\"", again, StringComparison.Ordinal);
+        Assert.Contains("\"duplicate\": true", again, StringComparison.Ordinal);
+        Assert.Equal("1", await OwnerAsync("select count(*)::text from oxbow_job where kind = 'levee_inbound' and args ->> 'receipt' = $1", id.ToString()));
+        // Oxbow keeps a few attempts past the delivery's own, for runs that crash before Levee decides.
+        Assert.Equal($"{5 + LeveeSchema.InboundAttemptMargin}", await OwnerAsync("select j.max_attempts::text from oxbow_job j join levee_inbound i on i.job_id = j.id where i.id = $1", id));
+        Assert.Equal("true", await OwnerAsync("select (last_received_at > received_at)::text from levee_inbound where id = $1", id));
+    }
+
+    [Fact]
+    public async Task The_same_key_in_another_namespace_is_another_delivery()
+    {
+        var ns = $"ns{Guid.NewGuid():N}";
+        await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1");
+
+        var reassigned = await AcceptAsync(Guid.CreateVersion7(), ns + "-2", "evt_1");
+
+        Assert.Contains("\"duplicate\": false", reassigned, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_delivery_is_kept_only_in_a_transaction_Levee_marked_its_own()
+    {
+        var refused = await RefusedAsync(() => AsAppAsync(new Settings(Own: false), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5)::text",
+            Jobs, Guid.CreateVersion7())));
+
+        Assert.Equal("42501", refused.SqlState);
+    }
+
+    [Fact]
+    public async Task The_apps_role_queues_no_delivery_job_of_its_own()
+    {
+        var refused = await RefusedAsync(() => AsAppAsync(new Settings(Scope: "t1", Subject: "connection/c1"), (c, t) => ScalarAsync(c, t,
+            """
+            insert into oxbow_job (kind, args, metadata) values ('levee_inbound', jsonb_build_object('receipt', gen_random_uuid()),
+              jsonb_build_object('levee:by', jsonb_build_object('subject', 'connection/c1', 'system', false, 'scope', 't1', 'unscoped', false)))
+            returning id
+            """)));
+
+        Assert.Equal("42501", refused.SqlState);
+    }
+
+    [Fact]
+    public async Task An_attempt_is_counted_once_however_often_it_loads_and_a_superseded_one_loads_nothing()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1");
+        var (job, attempted) = await RunningAsync(id);
+
+        Task<string?> Load(DateTimeOffset at) => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_load($1::regclass, $2, $3) ->> 'attempts'", Jobs, job, at));
+
+        Assert.Equal("1", await Load(attempted));
+        Assert.Equal("1", await Load(attempted));
+        Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => Load(attempted.AddSeconds(-1)))).SqlState);
+        var (_, next) = await RunningAsync(id);
+        Assert.Equal("2", await Load(next));
+    }
+
+    [Fact]
+    public async Task A_write_is_held_to_its_jobs_attempt_and_the_binding_its_delivery_was_accepted_under()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: "t1");
+        var (job, attempted) = await RunningAsync(id);
+
+        Task Hold(Settings settings, DateTimeOffset at) => AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", id, Jobs, job, at));
+
+        await Hold(new Settings(Scope: "t1", Subject: "connection/c1"), attempted);
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t2", Subject: "connection/c1"), attempted))).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t1", Subject: "connection/c2"), attempted))).SqlState);
+        Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => Hold(new Settings(Scope: "t1", Subject: "connection/c1"), attempted.AddSeconds(-1)))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_parents_delivery_writes_in_any_partition_its_parent_pins_and_no_other()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, parent: "org1");
+        var (job, attempted) = await RunningAsync(id);
+
+        Task Hold(string scope, string parent) => AsAppAsync(new Settings(Own: false, Scope: scope, Subject: "connection/c1", Parent: parent), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", id, Jobs, job, attempted));
+
+        await Hold("p1", "org1");
+        await Hold("p2", "org1");
+        Assert.Equal("42501", (await RefusedAsync(() => Hold("p3", "org2"))).SqlState);
+    }
+
+    [Fact]
+    public async Task What_a_step_decided_first_is_what_every_rerun_reads()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1");
+
+        var first = await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_decide($1, 'route', 'p1')", id));
+        var second = await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_decide($1, 'route', 'p2')", id));
+        var read = await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_decision($1, 'route')", id));
+
+        Assert.Equal(("p1", "p1", "p1"), (first, second, read));
+    }
+
+    [Fact]
+    public async Task A_processed_delivery_drops_its_payload_and_decisions_and_settles_once()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1");
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_decide($1, 'route', 'p1')", id));
+        var (job, attempted) = await RunningAsync(id);
+
+        Task Settle(DateTimeOffset at) => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'processed', null, null)::text", Jobs, job, at));
+
+        Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => Settle(attempted.AddSeconds(-1)))).SqlState);
+        await Settle(attempted);
+        Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => Settle(attempted))).SqlState);
+        Assert.Equal("processed||0", await OwnerAsync(
+            "select i.state || '|' || coalesce(i.payload, '') || '|' || (select count(*) from levee_inbound_decision d where d.receipt = i.id) from levee_inbound i where i.id = $1", id));
+    }
+
+    [Fact]
+    public async Task A_stranded_delivery_is_given_a_job_again_until_its_attempts_are_spent()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", maxAttempts: 2);
+        var (job, attempted) = await RunningAsync(id);
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_load($1::regclass, $2, $3)::text", Jobs, job, attempted));
+
+        Task<string?> Requeue(bool platform = true) => AsAppAsync(new Settings(Platform: platform), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_requeue($1, $2::regclass, 'default')", id, Jobs));
+        async Task<bool> Stranded() => (await AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
+            "select bool_or(s = $2) from public.levee_inbound_stranded($1::regclass) s", Jobs, id))) == "True";
+
+        Assert.False(await Stranded());
+        Assert.Equal("live", await Requeue());
+        await OwnerAsync("update oxbow_job set state = 'discarded', finalized_at = now() where id = $1 returning id", job);
+        Assert.True(await Stranded());
+        Assert.Equal("42501", (await RefusedAsync(() => Requeue(platform: false))).SqlState);
+
+        Assert.Equal("requeued", await Requeue());
+        var (next, again) = await RunningAsync(id);
+        Assert.NotEqual(job, next);
+        Assert.Equal($"{1 + LeveeSchema.InboundAttemptMargin}", await OwnerAsync("select max_attempts::text from oxbow_job where id = $1", next));
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_load($1::regclass, $2, $3)::text", Jobs, next, again));
+        await OwnerAsync("delete from oxbow_job where id = $1 returning id", next);
+
+        Assert.Equal("failed", await Requeue());
+        Assert.Equal("failed|inbound.attempts_spent", await OwnerAsync("select state || '|' || code from levee_inbound where id = $1", id));
+    }
+
+    [Fact]
+    public async Task A_settled_deliverys_payload_keys_and_row_are_swept_as_its_source_keeps_them()
+    {
+        var source = $"s{Guid.NewGuid():N}";
+        var id = Guid.CreateVersion7();
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_accept($1::regclass, $2, $3, 'ns', 'vendor', 'k', 'c1', 'connection/c1', 't1', null, 'sealed', 'default', 5)::text",
+            Jobs, id, source));
+        var (job, attempted) = await RunningAsync(id);
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'failed', 'inbound.attempts_spent', null)::text", Jobs, job, attempted));
+        await postgres.ExecuteAsync($"""
+            insert into levee_idempotency (scope, subject, operation, key, input_hash, result, expires_at)
+              values ('t1', 'connection/c1', 'texts.receive', 'inbound' || chr(31) || '{id}' || chr(31) || 'abc', '\x00', 'null', 'infinity')
+            """);
+
+        Task Sweep(string retain, string replay, bool platform = true) => AsAppAsync(new Settings(Platform: platform), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_sweep($1, $2::interval, $3::interval)::text", source, retain, replay));
+        Task<string> Kept() => OwnerAsync(
+            "select coalesce(max(coalesce(i.payload, '-')), 'gone') || '|' || (select count(*) from levee_idempotency k where starts_with(k.key, 'inbound' || chr(31) || $1 || chr(31))) from levee_inbound i where i.id = $1::uuid",
+            id.ToString());
+
+        Assert.Equal("42501", (await RefusedAsync(() => Sweep("0", "0", platform: false))).SqlState);
+        await Sweep("1 day", "1 day");
+        Assert.Equal("sealed|1", await Kept());
+        await Sweep("1 day", "0");
+        Assert.Equal("-|0", await Kept());
+        await Sweep("0", "0");
+        Assert.Equal("gone|0", await Kept());
+    }
+}
