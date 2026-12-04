@@ -110,7 +110,8 @@ internal static class Feeds
             }
             expression = call.Arguments[0];
         }
-        if (expression is not EntityQueryRootExpression root || root.EntityType.ClrType != typeof(T))
+        // Exactly the set's own root: a subclass (FromSql's) reads whatever its SQL joins.
+        if (expression is not EntityQueryRootExpression root || root.GetType() != typeof(EntityQueryRootExpression) || root.EntityType.ClrType != typeof(T))
         {
             var what = expression.NodeType == ExpressionType.Extension ? expression.GetType().Name : expression.NodeType.ToString();
             throw new InvalidOperationException(FeedChecks.FeedQueryShape.Format(typeof(T).Name, what));

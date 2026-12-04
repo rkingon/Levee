@@ -40,7 +40,7 @@ public sealed class JobEndUpgradeTests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var app = new NpgsqlConnectionStringBuilder(owner) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(owner) { Username = "jobs", Password = "jobs" }.ConnectionString;
-        IHost Build()
+        IHost Build(bool declares = true)
         {
             var builder = Host.CreateApplicationBuilder();
             builder.Configuration["Sample:BannedWords"] = "list";
@@ -50,6 +50,10 @@ public sealed class JobEndUpgradeTests
             builder.Services.AddDataProtection();
             builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs)).AddLeveeJobs();
             builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            if (!declares)
+            {
+                builder.Services.AddSingleton(new JobEndsUsed(new OperationCatalog([])));
+            }
             return builder.Build();
         }
         async Task<string> StartAsync()
@@ -64,6 +68,11 @@ public sealed class JobEndUpgradeTests
         }
 
         var before = await StartAsync();
+        // A Host whose catalog declares no discard settles nothing where the schema keeps no ends.
+        using (var undeclared = Build(declares: false))
+        {
+            await undeclared.Services.GetRequiredService<JobEndings>().SettleAsync(Ct);
+        }
         await AsOwner(LeveeSchema.Upgrade());
         await AsOwner(LeveeJobsSchema.Upgrade());
         var guardStale = await StartAsync();
@@ -114,6 +123,6 @@ public sealed class JobEndUpgradeTests
               || '|' || has_function_privilege('app', 'levee.levee_job_end_succeed(regclass, bigint, timestamptz)', 'execute')::text
             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'levee'
             """, connection);
-        Assert.Equal("14|4|true", await made.ExecuteScalarAsync(Ct));
+        Assert.Equal("15|4|true", await made.ExecuteScalarAsync(Ct));
     }
 }

@@ -28,6 +28,9 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     // Its own purpose, apart from the kind's args and a process's results, so none is read as another.
     private const string Purpose = "levee_job_end.discard";
 
+    /// <summary>What a pending end is refused with once its discard is no longer what its job's operation declares.</summary>
+    internal const string Undeclared = "job.discard_undeclared";
+
     // Levee's own bookkeeping of ends: the platform's, as no app's caller.
     private static readonly SystemPrincipal Ender = new("levee.job-ends");
 
@@ -55,13 +58,6 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             return new JobSnoozeException(Wait);
         }
-        if (restored.Principal is not { } principal)
-        {
-            await RefuseAsync(link, LeveeErrors.Unauthenticated, new JobDiscarded(JobEnd.Refused, LeveeErrors.Unauthenticated, ErrorKind.Unauthenticated,
-                attempt.Number - 1, MayHaveReached: false), caller, target, ct);
-            attempt.Outcome(JobEndRow.Refused);
-            return null;
-        }
         JobDiscarded? ended = null;
         if (attempt.Number > ending.Attempts)
         {
@@ -73,6 +69,13 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         }
         try
         {
+            if (restored.Principal is not { } principal)
+            {
+                await RefuseAsync(link, attempt.AttemptedAt, LeveeErrors.Unauthenticated, new JobDiscarded(JobEnd.Refused, LeveeErrors.Unauthenticated,
+                    ErrorKind.Unauthenticated, attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                attempt.Outcome(JobEndRow.Refused);
+                return null;
+            }
             if (ended is null)
             {
                 var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun
@@ -126,13 +129,14 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         var read = ContractWire.ReadInput(descriptor, job.Input, _ => { });
         if (!read.IsSuccess)
         {
-            await RefuseAsync(link, read.Error.Code, ended, caller, target, ct);
+            await RefuseAsync(link, attempted, read.Error.Code, ended, caller, target, ct);
             return null;
         }
         var discards = dispatcher.Catalog.Find(discard)!;
         return await dispatcher.InUnitAsync(target, principal, "a job's end", async (sent, t) =>
         {
             var ends = sent.GetRequiredService<IJobEnds>();
+            await ends.OwnAsync(t);
             var facts = ended with { MayHaveReached = await ends.ReachedAsync(link, attempted, t) };
             var made = JobDiscards.Make(read.Value, discard, facts);
             var written = JobDiscards.Written(discards, made).GetRawText();
@@ -159,7 +163,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             }
             if (restored.Principal is null)
             {
-                await RefuseAsync(row.Job, LeveeErrors.Unauthenticated, facts, row.Caller, row.Target, ct);
+                await RefuseAsync(row.Job, attempted: null, LeveeErrors.Unauthenticated, facts, row.Caller, row.Target, ct);
                 outcome(JobEndRow.Refused);
                 return null;
             }
@@ -200,7 +204,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             LogWaits(log, row.Job.Id, row.Discard!, sent.Error.Code);
             return snoozes ? new JobSnoozeException(sent.Error.RetryAfter ?? Wait) : null;
         }
-        await RefuseAsync(row.Job, sent.Error.Code, facts, row.Caller, row.Target, ct);
+        await RefuseAsync(row.Job, attempted: null, sent.Error.Code, facts, row.Caller, row.Target, ct);
         LogRefused(log, row.Job.Id, row.Discard!, sent.Error.Code);
         outcome(JobEndRow.Refused);
         return null;
@@ -208,11 +212,13 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
 
     /// <summary>
     /// Levee's periodic settling: the ends whose job's row is gone are swept, and a pending end no run of its job will deliver
-    /// (it died after deciding, or the job was cancelled or pruned since) is delivered. Nothing where no operation declares a discard.
+    /// (it died after deciding, or the job was cancelled or pruned since) is delivered, or refused once its discard is no
+    /// operation's now. Run wherever the schema keeps ends, whatever the catalog declares now: a job queued with a discard
+    /// outlives the declaration. Nothing where it keeps none.
     /// </summary>
     public async Task SettleAsync(CancellationToken ct)
     {
-        if (used.Discarding.Count == 0)
+        if (!await AsLeveeAsync((ends, t) => ends.InstalledAsync(t), ct))
         {
             return;
         }
@@ -223,6 +229,11 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             await using var run = OwnedScope.Of(scopes, log, "a job's discard");
             try
             {
+                if (!used.Discards.Contains(row.Discard!))
+                {
+                    await UndeclaredAsync(row, ct);
+                    continue;
+                }
                 await DeliverAsync(run.ServiceProvider, row, principal: null, default, _ => { }, snoozes: false, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
@@ -230,6 +241,29 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 LogUnsettled(log, e, row.Job.Id, row.Discard ?? "(none)");
             }
         }
+    }
+
+    /// <summary>
+    /// A run of a job enqueued with a discard its operation no longer declares (removed, renamed, or another in its place):
+    /// the end recorded stands, and a pending one is refused, since what it was decided with is no longer what the operation
+    /// declares; either way the operation isn't run again. False with none recorded, when it runs as a job without one.
+    /// </summary>
+    public async Task<bool> EndedAsync(JobAttempt attempt, CancellationToken ct)
+    {
+        var found = await AsLeveeAsync((ends, t) => ends.FindAsync(new JobLink(table.Name, attempt.Id), t), ct);
+        if (found is null)
+        {
+            return false;
+        }
+        attempt.Outcome(found.State == JobEndRow.Pending ? await UndeclaredAsync(found, ct) : found.State);
+        return true;
+    }
+
+    private async Task<string> UndeclaredAsync(JobEndRow row, CancellationToken ct)
+    {
+        await RefuseAsync(row.Job, attempted: null, Undeclared, row.Discarded!, row.Caller, row.Target, ct);
+        LogUndeclared(log, row.Job.Id, row.Discard!);
+        return JobEndRow.Refused;
     }
 
     /// <summary>
@@ -274,7 +308,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             if (!restored.Waits)
             {
-                await RefuseAsync(link, LeveeErrors.Unauthenticated, facts, caller, ending.Scope, ct);
+                await RefuseAsync(link, attempted: null, LeveeErrors.Unauthenticated, facts, caller, ending.Scope, ct);
             }
             return;
         }
@@ -289,7 +323,12 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     private IJobArgsProtector Protector => services.GetRequiredService<IJobArgsProtector>();
 
     private Task<T> AsLeveeAsync<T>(Func<IJobEnds, CancellationToken, Task<T>> run, CancellationToken ct) =>
-        dispatcher.InUnitAsync(Platform, Ender, "a job's end", (sent, t) => run(sent.GetRequiredService<IJobEnds>(), t), ct);
+        dispatcher.InUnitAsync(Platform, Ender, "a job's end", async (sent, t) =>
+        {
+            var ends = sent.GetRequiredService<IJobEnds>();
+            await ends.OwnAsync(t);
+            return await run(ends, t);
+        }, ct);
 
     private async Task AsLeveeAsync(Func<IJobEnds, CancellationToken, Task> run, CancellationToken ct) =>
         await AsLeveeAsync(async (ends, t) =>
@@ -298,8 +337,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return true;
         }, ct);
 
-    private Task RefuseAsync(JobLink link, string code, JobDiscarded facts, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
-        AsLeveeAsync((ends, t) => ends.RefusedAsync(link, code, facts, caller, target, t), ct);
+    private Task RefuseAsync(JobLink link, DateTimeOffset? attempted, string code, JobDiscarded facts, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
+        AsLeveeAsync((ends, t) => ends.RefusedAsync(link, attempted, code, facts, caller, target, t), ct);
 
     /// <summary>
     /// The caller restored as the job's envelope names it. One the app's restorer rejects, or restores as another, is refused
@@ -341,6 +380,10 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Job {Job}'s discard {Discard} was refused for good ({Code}): its end is recorded refused, and nothing more is sent")]
     private static partial void LogRefused(ILogger logger, long job, string discard, string code);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Job {Job}'s pending discard {Discard} is no longer what its operation declares: its end is recorded refused ("
+        + Undeclared + "), nothing is sent, and its operation isn't run again")]
+    private static partial void LogUndeclared(ILogger logger, long job, string discard);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job}'s discard {Discard} failed for now ({Code}): it's sent again later")]
     private static partial void LogWaits(ILogger logger, long job, string discard, string code);

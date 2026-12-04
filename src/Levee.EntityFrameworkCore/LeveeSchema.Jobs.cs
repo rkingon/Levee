@@ -8,9 +8,10 @@ public static partial class LeveeSchema
     /// <summary>
     /// The end of each job whose operation declares a discard (0.0.1-alpha.6.6), by the job's table and id alone: decided once,
     /// under the job's attempt's lock, then delivered. The runtime role reaches it only through its functions, which hold what
-    /// they write to the attempt that holds the lock, or the caller and scope the end names; Levee's own bookkeeping (a
-    /// lookup, a refusal, what's stranded, the sweep) runs as the platform. A billed send made in such a job's run names it,
-    /// so the end says whether one may have reached its vendor.
+    /// they write to the attempt that holds the lock, or to a transaction Levee marked its own (<c>levee.job_end</c>, set by
+    /// Levee's code alone, as the unit of work sets <c>levee.scope</c>, and refused to the app's by LEVEE004): its
+    /// bookkeeping (a lookup, a decision, a refusal, what's stranded, the sweep), which runs no app code, or one job's
+    /// discard's unit. A billed send made in such a job's run names it, so the end says whether one may have reached its vendor.
     /// </summary>
     private static string JobEnds(string schema) => $$"""
             create table if not exists {{schema}}.{{JobEndTable}} (
@@ -75,6 +76,16 @@ public static partial class LeveeSchema
               language sql stable set search_path = {{schema}}, pg_temp
               as $$ select e.subject = current_setting('levee.subject', true) and e.system = (coalesce(current_setting('levee.system', true), '') = 'on')
                        and e.scope = {{schema}}.levee_scope() and e.platform = {{schema}}.levee_platform() $$;
+            -- The transaction as Levee marked it: '{{OwnJobEnds}}' for its bookkeeping, or p_mark for one job's discard's unit. A
+            -- platform operation's SQL is no part of either, whatever its scope.
+            create or replace function {{schema}}.levee_job_end_guard(p_mark text) returns void
+              language plpgsql stable set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if coalesce(current_setting('levee.job_end', true), '') <> p_mark then
+                  raise exception 'A job''s end is written and read by Levee alone' using errcode = '42501';
+                end if;
+              end $$;
             -- The job's operation committing: its success, under its attempt's lock. An end decided already is the job's, so
             -- this attempt's commit fails as a superseded one's does.
             create or replace function {{schema}}.levee_job_end_succeed(p_jobs regclass, p_job bigint, p_attempted timestamptz) returns void
@@ -122,6 +133,7 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 perform {{schema}}.levee_job_end_held(p_jobs, p_job, p_attempted);
                 return {{schema}}.levee_job_end_reached_of(p_jobs, p_job);
               end $$;
@@ -135,6 +147,7 @@ public static partial class LeveeSchema
               as $$
               declare v_reached boolean;
               begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 perform {{schema}}.levee_job_end_held(p_jobs, p_job, p_attempted);
                 v_reached := {{schema}}.levee_job_end_reached_of(p_jobs, p_job);
                 if v_reached is distinct from p_reached then
@@ -148,17 +161,21 @@ public static partial class LeveeSchema
                   on conflict do nothing;
                 return (select to_jsonb(e) from {{schema}}.{{JobEndTable}} e where e.job_table = p_jobs and e.job_id = p_job);
               end $$;
-            -- An end, read and never changed: the platform's, or one of the transaction's own caller in its scope.
+            -- An end, read and never changed.
             create or replace function {{schema}}.levee_job_end_find(p_jobs regclass, p_job bigint) returns jsonb
-              language sql stable security definer set search_path = {{schema}}, pg_temp
-              as $$ select to_jsonb(e) from {{schema}}.{{JobEndTable}} e
-                    where e.job_table = p_jobs and e.job_id = p_job and ({{schema}}.levee_platform() or {{schema}}.levee_job_end_caller(e)) $$;
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
+                return (select to_jsonb(e) from {{schema}}.{{JobEndTable}} e where e.job_table = p_jobs and e.job_id = p_job);
+              end $$;
             -- A discard's unit, before its handler: the pending end, locked until it commits, as its own caller in its scope.
             -- False once it's delivered or refused, so a second delivery stops.
             create or replace function {{schema}}.levee_job_end_take(p_jobs regclass, p_job bigint) returns boolean
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
+                perform {{schema}}.levee_job_end_guard(p_job || '@' || p_jobs::oid);
                 perform 1 from {{schema}}.{{JobEndTable}} e
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard' and {{schema}}.levee_job_end_caller(e) for update;
                 return found;
@@ -167,6 +184,7 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
+                perform {{schema}}.levee_job_end_guard(p_job || '@' || p_jobs::oid);
                 update {{schema}}.{{JobEndTable}} e set state = 'discarded', settled_at = clock_timestamp()
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard' and {{schema}}.levee_job_end_caller(e);
                 if not found then
@@ -174,14 +192,26 @@ public static partial class LeveeSchema
                 end if;
               end $$;
             -- Levee's own, as the platform: the discard refused for good, or the end refused before any was decided (its caller
-            -- not restored as who enqueued it).
-            create or replace function {{schema}}.levee_job_end_refuse(p_jobs regclass, p_job bigint, p_refused text, p_scope text, p_platform boolean,
-              p_subject text, p_system boolean, p_caller_scope text, p_credential text, p_ended text, p_code text, p_kind text, p_attempts integer) returns void
+            -- not restored as who enqueued it), by a run whose attempt (p_attempted) is still the one running, under its lock,
+            -- so a superseded run's refusal loses to its rescuer's end.
+            create or replace function {{schema}}.levee_job_end_refuse(p_jobs regclass, p_job bigint, p_attempted timestamptz, p_refused text, p_scope text,
+              p_platform boolean, p_subject text, p_system boolean, p_caller_scope text, p_credential text, p_ended text, p_code text, p_kind text,
+              p_attempts integer) returns void
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
+              declare v_held boolean;
               begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 if not {{schema}}.levee_platform() then
                   raise exception 'A job''s discard is refused by Levee alone' using errcode = '42501';
+                end if;
+                if p_attempted is not null then
+                  perform {{schema}}.levee_job_end_hold_of(p_jobs);
+                  execute format('select true from %s where id = $1 and state = ''running'' and attempted_at = $2 for share', p_jobs)
+                    into v_held using p_job, p_attempted;
+                  if v_held is null then
+                    raise exception 'Job %''s attempt from % is no longer the one running', p_job, p_attempted using errcode = 'LVJ01';
+                  end if;
                 end if;
                 update {{schema}}.{{JobEndTable}} e set state = 'discard_refused', refused = p_refused, settled_at = clock_timestamp()
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard';
@@ -198,6 +228,7 @@ public static partial class LeveeSchema
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 if not {{schema}}.levee_platform() then
                   raise exception 'A job''s stranded ends are read by Levee alone' using errcode = '42501';
                 end if;
@@ -212,6 +243,7 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 if not {{schema}}.levee_platform() then
                   raise exception 'A job''s ends are swept by Levee alone' using errcode = '42501';
                 end if;
@@ -232,6 +264,7 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_job_end_hold_of(regclass) from public;
             revoke all on function {{schema}}.levee_job_end_hold(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_caller({{schema}}.{{JobEndTable}}) from public;
+            revoke all on function {{schema}}.levee_job_end_guard(text) from public;
             revoke all on function {{schema}}.levee_job_end_succeed(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_held(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_reached_of(regclass, bigint) from public;
@@ -240,7 +273,7 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_job_end_find(regclass, bigint) from public;
             revoke all on function {{schema}}.levee_job_end_take(regclass, bigint) from public;
             revoke all on function {{schema}}.levee_job_end_delivered(regclass, bigint) from public;
-            revoke all on function {{schema}}.levee_job_end_refuse(regclass, bigint, text, text, boolean, text, boolean, text, text, text, text, text, integer) from public;
+            revoke all on function {{schema}}.levee_job_end_refuse(regclass, bigint, timestamptz, text, text, boolean, text, boolean, text, text, text, text, text, integer) from public;
             revoke all on function {{schema}}.levee_job_end_stranded(regclass) from public;
             revoke all on function {{schema}}.levee_job_end_sweep(regclass) from public;
             revoke all on function {{schema}}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint) from public;
@@ -252,6 +285,9 @@ public static partial class LeveeSchema
             end $levee$;
             """;
 
+    /// <summary>What <c>levee.job_end</c> holds in a transaction of Levee's own bookkeeping of ends.</summary>
+    internal const string OwnJobEnds = "levee";
+
     /// <summary>What the runtime role is granted of a job's end and a job's billed send: every one of their functions it calls.</summary>
     internal static string[] JobEndFunctions(string schema) =>
     [
@@ -262,7 +298,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_job_end_find(regclass, bigint)",
         $"{schema}.levee_job_end_take(regclass, bigint)",
         $"{schema}.levee_job_end_delivered(regclass, bigint)",
-        $"{schema}.levee_job_end_refuse(regclass, bigint, text, text, boolean, text, boolean, text, text, text, text, text, integer)",
+        $"{schema}.levee_job_end_refuse(regclass, bigint, timestamptz, text, text, boolean, text, boolean, text, text, text, text, text, integer)",
         $"{schema}.levee_job_end_stranded(regclass)",
         $"{schema}.levee_job_end_sweep(regclass)",
         $"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint)",

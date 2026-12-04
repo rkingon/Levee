@@ -191,8 +191,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
-    /// Each feed's table with what <see cref="LeveeSchema.Feed"/> made: an insert's transaction set by Levee's trigger, enabled,
-    /// before every row, and an update of it or the key refused, so no row lands behind a cursor already handed out.
+    /// Each feed's table with what <see cref="LeveeSchema.Feed"/> made: an insert's transaction set by Levee's trigger, enabled
+    /// as origin or always (a replica's fires in no ordinary session), before every row, and an update of it or the key refused, so no row lands behind a cursor already handed out.
     /// </summary>
     private async Task<List<string>> FeedsUnheldAsync(CancellationToken ct)
     {
@@ -207,12 +207,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = t.rel and a.attname = '{{Feeds.Column}}'
                                   and a.atttypid = 'xid8'::regtype and a.attnotnull and not a.attisdropped)
                 union all
-                select {2} || ': no levee_feed_insert trigger before each insert' from t
-                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled <> 'D' and g.tgtype = 7
+                select {2} || ': no levee_feed_insert trigger firing before each insert' from t
+                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled in ('O', 'A') and g.tgtype = 7
                                   and g.tgfoid = to_regprocedure('{{Schema}}.levee_feed_insert()'))
                 union all
-                select {2} || ': no levee_feed_kept trigger before each update of {{Feeds.Column}} and ' || {1} from t
-                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled <> 'D' and g.tgtype = 19
+                select {2} || ': no levee_feed_kept trigger firing before each update of {{Feeds.Column}} and ' || {1} from t
+                where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = t.rel and g.tgenabled in ('O', 'A') and g.tgtype = 19
                                   and g.tgfoid = to_regprocedure('{{Schema}}.levee_feed_kept()')
                                   and g.tgattr::int2[] @> array(select a.attnum from pg_catalog.pg_attribute a
                                                                 where a.attrelid = t.rel and a.attname in ('{{Feeds.Column}}', {1})))
@@ -522,7 +522,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
         }
-        var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        // A read held to a parent takes no lock on the mapping its hold checked, so it reads the snapshot its first statement
+        // took, before the hold: a move and a write under the new parent committed since are none of what it sees. A write
+        // holds the mapping's row until it commits instead.
+        var snapshot = scope.ReadOnly && (scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal));
+        var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
         witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
         try

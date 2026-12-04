@@ -27,6 +27,8 @@ public interface IParentWorkStore
 
     Task<ProbeSeen> SeenAsync(CancellationToken ct);
 
+    Task<long> TextsAsync(CancellationToken ct);
+
     Task AddPlanAsync(CancellationToken ct);
 }
 
@@ -47,6 +49,8 @@ internal sealed class EfParentWorkStore(ParentWorkDb db) : IParentWorkStore
         await db.Database.SqlQuery<long>($"select count(*) as \"Value\" from projects").SingleAsync(ct),
         await db.Database.SqlQuery<string>($"select current_setting('levee.parent') as \"Value\"").SingleAsync(ct));
 
+    public Task<long> TextsAsync(CancellationToken ct) => db.Database.SqlQuery<long>($"select count(*) as \"Value\" from texts").SingleAsync(ct);
+
     public Task AddPlanAsync(CancellationToken ct) => db.Database.ExecuteSqlAsync($"insert into plans (id, name) values ({Guid.NewGuid()}, 'parent')", ct);
 }
 
@@ -57,6 +61,8 @@ public interface IParentWorkHooks
     Func<Task>? Authorizing { get; }
 
     Func<Task>? Writing { get; }
+
+    Func<Task>? Reading { get; }
 }
 
 [Adapter]
@@ -65,6 +71,8 @@ internal sealed class ParentWorkHooks : IParentWorkHooks
     public Func<Task>? Authorizing { get; set; }
 
     public Func<Task>? Writing { get; set; }
+
+    public Func<Task>? Reading { get; set; }
 }
 
 [Refuses("access.denied")]
@@ -135,6 +143,28 @@ internal sealed class WriteProbeProjectNoteHandler(IParentWorkStore store, IPare
             await writing();
         }
         return Unit.Value;
+    }
+}
+
+public sealed record ProbeTextsRead(long First, long Then);
+
+/// <summary>A project's read, counting its texts twice, a hook between.</summary>
+[Operation("probe.project_reads", "webhook")]
+public sealed record ReadProbeProjectTexts(string Project) : IOperation<ProbeTextsRead>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class ReadProbeProjectTextsHandler(IParentWorkStore store, IParentWorkHooks hooks) : IOperationHandler<ReadProbeProjectTexts, ProbeTextsRead>
+{
+    public async Task<Result<ProbeTextsRead>> HandleAsync(ReadProbeProjectTexts operation, OperationContext context, CancellationToken ct)
+    {
+        var first = await store.TextsAsync(ct);
+        if (hooks.Reading is { } reading)
+        {
+            await reading();
+        }
+        return new ProbeTextsRead(first, await store.TextsAsync(ct));
     }
 }
 

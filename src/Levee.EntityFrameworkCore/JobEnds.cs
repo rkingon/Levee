@@ -14,6 +14,12 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
 {
     private string Schema => db.LeveeSchemaName();
 
+    public Task OwnAsync(CancellationToken ct) => MarkAsync(LeveeSchema.OwnJobEnds, ct);
+
+    public async Task<bool> InstalledAsync(CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_job_end_sweep(regclass)'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
+
     public Task HoldAsync(JobLink job, DateTimeOffset attempted, CancellationToken ct) =>
         Held(() => PerformAsync("levee_job_end_hold({0}::regclass, {1}, {2})", [job.Table, job.Id, attempted.ToUniversalTime()], ct));
 
@@ -39,23 +45,31 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
             job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts,
             discarded.MayHaveReached, discard, input, @sealed, Text(caller.Scope), Text(caller.Credential?.ToString()))).SingleAsync(ct)));
 
-    public async Task<bool> TakeAsync(JobLink job, CancellationToken ct) =>
-        await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+    public async Task<bool> TakeAsync(JobLink job, CancellationToken ct)
+    {
+        await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            "select set_config('levee.job_end', {0}::text || '@' || {1}::regclass::oid::text, true) as \"Value\"", job.Id, job.Table)).SingleAsync(ct);
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select {Schema}.levee_job_end_take({{0}}::regclass, {{1}}) as \"Value\"", job.Table, job.Id)).SingleAsync(ct);
+    }
 
     public Task DeliveredAsync(JobLink job, CancellationToken ct) =>
         PerformAsync("levee_job_end_delivered({0}::regclass, {1})", [job.Table, job.Id], ct);
 
-    public Task RefusedAsync(JobLink job, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target, CancellationToken ct) =>
-        PerformAsync("levee_job_end_refuse({0}::regclass, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12})",
-            [job.Table, job.Id, code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope), Text(caller.Credential?.ToString()),
-                Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts], ct);
+    public Task RefusedAsync(JobLink job, DateTimeOffset? attempted, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target,
+        CancellationToken ct) =>
+        Held(() => PerformAsync("levee_job_end_refuse({0}::regclass, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13})",
+            [job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope),
+                Text(caller.Credential?.ToString()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts], ct));
 
     public async Task<IReadOnlyList<JobEndRow>> StrandedAsync(string jobs, CancellationToken ct) =>
         [.. (await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select s::text as \"Value\" from {Schema}.levee_job_end_stranded({{0}}::regclass) s", jobs)).ToListAsync(ct)).Select(r => Row(jobs, r))];
 
     public Task SweepAsync(string jobs, CancellationToken ct) => PerformAsync("levee_job_end_sweep({0}::regclass)", [jobs], ct);
+
+    private Task<string> MarkAsync(string mark, CancellationToken ct) =>
+        db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.job_end', {0}, true) as \"Value\"", mark)).SingleAsync(ct);
 
     // A void function read as a row, since SqlQuery reads one.
     private Task<int> PerformAsync(string call, object[] arguments, CancellationToken ct) =>

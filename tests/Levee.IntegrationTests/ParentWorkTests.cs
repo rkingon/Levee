@@ -211,6 +211,32 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(LeveeErrors.ParentElsewhere, (await dispatcher.SendAsync(new WriteProbeProjectNote(Rocket, "after"), Webhook(Acme), Ct)).Error?.Code);
     }
 
+    /// <summary>
+    /// A connection's read of a project, past its hold: the project moved to another organization and written there since is
+    /// none of what its next statement sees.
+    /// </summary>
+    [Fact]
+    public async Task A_read_held_to_its_parent_sees_nothing_written_after_a_move_since_its_hold()
+    {
+        var db = await DatabaseAsync();
+        var (entered, release) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var hooks = new ParentWorkHooks { Reading = async () => { entered.SetResult(); await release.Task; } };
+        using var host = Build(db, hooks);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        Assert.True((await dispatcher.SendAsync(new WriteProbeProjectNote(Rocket, "before"), Webhook(Acme), Ct)).IsSuccess);
+
+        var reading = dispatcher.SendAsync(new ReadProbeProjectTexts(Rocket), Webhook(Acme), Ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await MoveAsync(db, Rocket, Globex);
+        var written = await dispatcher.SendAsync(new WriteProbeProjectNote(Rocket, "after"), Webhook(Globex), Ct);
+        release.SetResult();
+        var read = await reading;
+
+        Assert.True(written.IsSuccess, written.Error?.Message);
+        Assert.Equal("after,before", await TextsAsync(db, Rocket));
+        Assert.Equal(new ProbeTextsRead(1, 1), read.Value);
+    }
+
     [Fact]
     public async Task A_read_at_the_parents_level_sees_its_parents_rows_and_what_every_scope_shares_and_nothing_of_a_partitions()
     {

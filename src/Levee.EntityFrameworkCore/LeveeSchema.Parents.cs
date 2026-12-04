@@ -68,8 +68,8 @@ public static partial class LeveeSchema
               as $$ select '{{PinnedParent}}' || case when {{schema}}.levee_platform() then '' else coalesce({{schema}}.levee_scope_parent_lookup(), '') end $$;
             -- What the unit of work pins a partition's transaction with for a caller held to p_parent (an organization's webhook),
             -- in place of levee_scope_parent_pin: the partition's row, held for share in a write so a move waits for its commit,
-            -- is p_parent's, or nothing is pinned and it answers false. Read-only, a statement sees one snapshot, so the pin
-            -- holds what it read without a lock (Postgres takes none there).
+            -- is p_parent's, or nothing is pinned and it answers false. Read-only, Postgres takes no lock: the unit of work runs
+            -- such a read at repeatable read, so every statement after sees the snapshot this one checked.
             create or replace function {{schema}}.levee_scope_parent_hold(p_parent text) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$

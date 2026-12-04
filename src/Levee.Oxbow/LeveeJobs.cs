@@ -659,10 +659,17 @@ internal static class Run
             {
                 return new JobCancelException($"{refused} It was enqueued before it declared so, and isn't run.");
             }
-            // Its end is Levee's while the discard it was enqueued with is still the one its operation declares.
-            if (now is not null && job.Ending is { } ending && JobDiscards.StillDeclared(dispatcher.Catalog, now, ending.Discard) is { } discard)
+            if (job.Ending is { } ending)
             {
-                return await endings.RunAsync(services, job, ending, now, discard, attempt, enqueuedBy, ct);
+                if (now is not null && JobDiscards.StillDeclared(dispatcher.Catalog, now, ending.Discard) is { } discard)
+                {
+                    return await endings.RunAsync(services, job, ending, now, discard, attempt, enqueuedBy, ct);
+                }
+                // Its declaration gone or changed since it was queued: an end recorded is still the job's, never run past.
+                if (await endings.EndedAsync(attempt, ct))
+                {
+                    return null;
+                }
             }
             if (job.Deadline is { } due && time.GetUtcNow() > due)
             {

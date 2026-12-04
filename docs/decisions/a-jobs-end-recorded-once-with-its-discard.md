@@ -18,9 +18,15 @@ enqueued it is refused with no app code run. A pending end whose job is cancelle
 periodic settling. A discard sends no write, no billed send and no vendor-changing action. The attempt guard holds an
 operation's job too, taken as its unit opens, before anything billed is sent.
 
+The ends are Levee's alone: held to the attempt's lock, the discard's own unit, or a transaction Levee's bookkeeping
+marks its own (`levee.job_end`), which runs no app code, and refused to app SQL at build (LEVEE004). A job queued with a
+discard its operation no longer declares keeps its recorded end; a pending one is refused `job.discard_undeclared`, and
+settling runs wherever the schema keeps ends, whatever the catalog declares now.
+
 Held: the ends Oxbow decides with no run of Levee's (a cancel through its client, a unique key's conflict, the crash
 margin spent) are logged and their discard sent through Oxbow's own hook, best-effort, under the same record, not
-guaranteed. A job enqueued before 0.0.1-alpha.6.6 has none.
+guaranteed. A job enqueued before 0.0.1-alpha.6.6 has none, and a worker from before it ignores a discard, so workers are
+upgraded before a producer enqueues one.
 
 **Why:** Oxbow's discard hook is best-effort (a node that dies loses it, and it may run twice), and what an app writes in
 its place (a catch in the handler, a sweep over rows stuck in sending) misses the crash between the operation's

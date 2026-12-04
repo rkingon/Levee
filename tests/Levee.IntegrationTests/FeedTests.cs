@@ -374,6 +374,8 @@ public sealed class FeedTests(PostgresFixture postgres) : IClassFixture<Postgres
             .SelectMany(t => db.Set<Dispatch>().Where(d => d.Id == t.DispatchId)).AfterAsync(FeedCursor.Start, 10, Ct));
         var ordered = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<Dispatch>().OrderBy(d => d.Body).AfterAsync(FeedCursor.Start, 10, Ct));
         var notFeed = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<DispatchTag>().AfterAsync(FeedCursor.Start, 10, Ct));
+        var raw = await Assert.ThrowsAsync<InvalidOperationException>(() => db.Set<Dispatch>()
+            .FromSqlRaw("select d.* from dispatches d join dispatch_tags t on t.\"DispatchId\" = d.\"Id\"").AfterAsync(FeedCursor.Start, 10, Ct));
         var filtered = await db.Set<Dispatch>().AsNoTracking().Where(d => d.Ready).Where(d => db.Set<DispatchTag>().Any(t => t.DispatchId == d.Id))
             .AfterAsync(FeedCursor.Start, 10, Ct);
 
@@ -381,6 +383,7 @@ public sealed class FeedTests(PostgresFixture postgres) : IClassFixture<Postgres
         Assert.Contains("with SelectMany on it", many.Message, StringComparison.Ordinal);
         Assert.Contains("with OrderBy on it", ordered.Message, StringComparison.Ordinal);
         Assert.StartsWith("DispatchTag isn't a feed", notFeed.Message, StringComparison.Ordinal);
+        Assert.Contains("with FromSqlQueryRootExpression on it", raw.Message, StringComparison.Ordinal);
         Assert.Empty(filtered.Rows);
     }
 
@@ -447,9 +450,21 @@ public sealed class FeedTests(PostgresFixture postgres) : IClassFixture<Postgres
             await feed.ExecuteNonQueryAsync(Ct);
         }
         await StartAsync();
+        // A replica's trigger fires in no ordinary session.
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var replica = new NpgsqlCommand("alter table dispatches enable replica trigger levee_feed_insert; "
+                + "alter table dispatch_notes enable replica trigger levee_feed_kept", connection);
+            await replica.ExecuteNonQueryAsync(Ct);
+        }
+        var replicas = await Assert.ThrowsAsync<InvalidOperationException>(StartAsync);
 
         Assert.Contains("A feed's table isn't held as Levee holds it", unheld.Message, StringComparison.Ordinal);
         Assert.Contains("dispatches: no levee_feed_insert trigger", unheld.Message, StringComparison.Ordinal);
         Assert.Contains("dispatches: no levee_feed_kept trigger", unheld.Message, StringComparison.Ordinal);
+        Assert.Contains("dispatches: no levee_feed_insert trigger", replicas.Message, StringComparison.Ordinal);
+        Assert.Contains("dispatch_notes: no levee_feed_kept trigger", replicas.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("dispatches: no levee_feed_kept trigger", replicas.Message, StringComparison.Ordinal);
     }
 }

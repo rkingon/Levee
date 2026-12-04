@@ -149,16 +149,26 @@ internal sealed class MarkMessageFailedHandler(MeterApi meter) : IOperationHandl
 
 /// <summary>
 /// Restores members as <see cref="RestoreMembers"/> does; one whose subject begins <c>gone@</c> is restored as someone else,
-/// and the first restore of one beginning <c>slow@</c> waits until it's released.
+/// and the first restore of one beginning <c>slow@</c> waits until it's released; that of one beginning <c>late@</c> waits
+/// too, then restores someone else.
 /// </summary>
 internal sealed class RestoreOrRefuse : IJobPrincipals
 {
     public static readonly ConcurrentDictionary<string, TaskCompletionSource> Held = new();
 
+    /// <summary>Set as a <c>late@</c> restore answers someone else.</summary>
+    public static readonly ConcurrentDictionary<string, TaskCompletionSource> Refused = new();
+
     public async ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct)
     {
         if (job.Subject.StartsWith("gone@", StringComparison.Ordinal))
         {
+            return new Member("someone-else@" + job.Subject[5..], job.Subject[5..]);
+        }
+        if (job.Subject.StartsWith("late@", StringComparison.Ordinal) && Held.TryRemove(job.Subject, out var late))
+        {
+            await late.Task.WaitAsync(ct);
+            Refused.GetOrAdd(job.Subject, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
             return new Member("someone-else@" + job.Subject[5..], job.Subject[5..]);
         }
         if (job.Subject.StartsWith("slow@", StringComparison.Ordinal) && Held.TryRemove(job.Subject, out var held))

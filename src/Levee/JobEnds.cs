@@ -84,10 +84,20 @@ internal sealed record JobEndCaller(string Subject, bool System, string? Scope, 
 
 /// <summary>
 /// Levee's record of each job's end (<c>levee_job_end</c>), reached only through its functions, in the unit of work open in
-/// the current DI scope: the operation's (the attempt's lock, its success, a discard's delivery), or one of Levee's own.
+/// the current DI scope: the operation's (the attempt's lock, its success, a discard's delivery), or one of Levee's own,
+/// which runs no app code and is marked so first (<see cref="OwnAsync"/>).
 /// </summary>
 internal interface IJobEnds
 {
+    /// <summary>
+    /// Marks this transaction Levee's own bookkeeping of ends, which every function but the attempt's lock and the discard's
+    /// own requires: never in a unit that runs a handler, whose SQL would then reach every job's end.
+    /// </summary>
+    Task OwnAsync(CancellationToken ct);
+
+    /// <summary>Whether the schema keeps job ends and the role may reach them: an installation from before 0.0.1-alpha.6.6 doesn't.</summary>
+    Task<bool> InstalledAsync(CancellationToken ct);
+
     /// <summary>Takes the attempt's lock in this transaction, or throws <see cref="AttemptSuperseded"/>.</summary>
     Task HoldAsync(JobLink job, DateTimeOffset attempted, CancellationToken ct);
 
@@ -109,14 +119,20 @@ internal interface IJobEnds
     Task<JobEndRow> DecideAsync(JobLink job, DateTimeOffset? attempted, JobDiscarded discarded, string discard, string input, bool @sealed, JobEndCaller caller,
         CancellationToken ct);
 
-    /// <summary>Locks the pending end in this transaction (a discard's unit): false when it's been delivered or refused since.</summary>
+    /// <summary>
+    /// Marks this transaction the job's discard's unit, then locks the pending end in it: false when it's been delivered or
+    /// refused since.
+    /// </summary>
     Task<bool> TakeAsync(JobLink job, CancellationToken ct);
 
     /// <summary>The pending end delivered, as the discard's unit commits.</summary>
     Task DeliveredAsync(JobLink job, CancellationToken ct);
 
-    /// <summary>The discard refused for good, in a transaction of Levee's own; recorded with <paramref name="discarded"/> where no end was yet.</summary>
-    Task RefusedAsync(JobLink job, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target, CancellationToken ct);
+    /// <summary>
+    /// The discard refused for good, in a transaction of Levee's own; recorded with <paramref name="discarded"/> where no end
+    /// was yet. By a run, under its attempt's lock (<paramref name="attempted"/>), or throws <see cref="AttemptSuperseded"/>.
+    /// </summary>
+    Task RefusedAsync(JobLink job, DateTimeOffset? attempted, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target, CancellationToken ct);
 
     /// <summary>The pending ends of <paramref name="jobs"/> whose job is gone or final: what no run of the job will deliver.</summary>
     Task<IReadOnlyList<JobEndRow>> StrandedAsync(string jobs, CancellationToken ct);
@@ -252,6 +268,10 @@ internal static class JobEndChecks
 internal sealed class JobEndsUsed(OperationCatalog catalog)
 {
     public IReadOnlyList<string> Discarding { get; } = [.. catalog.All.Where(o => JobDiscards.Of(o.InputType).Count > 0).Select(o => o.Name)];
+
+    /// <summary>The discards those operations declare, by name: what a pending end may still be delivered as.</summary>
+    public IReadOnlySet<string> Discards { get; } = catalog.All.SelectMany(o => JobDiscards.Of(o.InputType)).Select(d => catalog.Find(d)?.Name)
+        .OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The operations in <paramref name="discarding"/> as a start check names them, before what they declare.</summary>
     public static string Named(IReadOnlyList<string> discarding) =>

@@ -24,7 +24,8 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
 
     public void Dispose() => _wire.Dispose();
 
-    private IHost Build(bool seal = false, bool works = true)
+    /// <param name="declares">False for a Host whose catalog declares no discard now: one deployed after the last was removed.</param>
+    private IHost Build(bool seal = false, bool works = true, bool declares = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -47,6 +48,10 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         builder.Services.AddScoped<IJobPrincipals, RestoreOrRefuse>();
         builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
+        if (!declares)
+        {
+            builder.Services.AddSingleton(new JobEndsUsed(new OperationCatalog([])));
+        }
         return builder.Build();
     }
 
@@ -78,6 +83,16 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         postgres.TextAsync("select coalesce(max(state || coalesce('|' || refused, '')), '') from levee_job_end where job_id = $1 and job_table = 'public.oxbow_job'::regclass", job);
 
     private Task<long> NotesAsync(Guid id) => postgres.CountAsync("select count(*) from notes where id = $1", id);
+
+    /// <summary>The job queued again, its envelope's discard renamed: what a run sees once its operation declares another, or none.</summary>
+    private Task RequeueUndeclaredAsync(long job) => postgres.ExecuteAsync($"""
+        update oxbow_job set state = 'available', scheduled_at = now(), finalized_at = null,
+          args = (select jsonb_object_agg(k, case when lower(k) = 'ending'
+                    then (select jsonb_object_agg(d, case when lower(d) = 'discard' then to_jsonb('probe.retired_discard'::text) else w end) from jsonb_each(v) i(d, w))
+                    else v end)
+                  from jsonb_each(args) o(k, v))
+        where id = {job}
+        """);
 
     [Fact]
     public async Task A_job_whose_attempts_are_spent_is_discarded_once_with_its_last_code()
@@ -423,9 +438,9 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
-    /// <summary>The app's role reaches a job's end only through Levee's functions, and decides none it doesn't hold.</summary>
+    /// <summary>The app's role reaches a job's end only through Levee's functions, and decides none outside Levee's own transaction.</summary>
     [Fact]
-    public async Task The_apps_role_reads_no_end_and_decides_none_without_its_attempts_lock()
+    public async Task The_apps_role_reads_no_end_and_decides_none_outside_levees_own_transaction()
     {
         await using var app = new NpgsqlConnection(postgres.App);
         await app.OpenAsync(Ct);
@@ -439,6 +454,136 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
             "select levee_job_end_decide('public.oxbow_job'::regclass, 999999, now(), 'refused', 'x', 'Conflict', 1, false, 'probe.mark_message_failed', '{}', false, null, null)",
             app, tx);
         var held = await Assert.ThrowsAsync<PostgresException>(() => decide.ExecuteScalarAsync(Ct));
-        Assert.Equal("LVJ01", held.SqlState);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, held.SqlState);
+    }
+
+    /// <summary>
+    /// A platform operation's SQL, in its own transaction, can neither end a job before it runs nor read or settle another's
+    /// end: the job then runs and its success is what's recorded.
+    /// </summary>
+    [Fact]
+    public async Task A_platform_operations_sql_writes_and_reads_no_jobs_end()
+    {
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var ops = new SystemPrincipal($"ops-{Guid.NewGuid():N}");
+        long job;
+        string[] tried;
+        using (var queuer = Build(works: false))
+        {
+            job = await EnqueueAsync(queuer, ada, id, EndWork.Succeeds);
+            var dispatcher = queuer.Services.GetRequiredService<Dispatcher>();
+            tried = [.. await Task.WhenAll(((string[])[
+                $"select levee_job_end_refuse('public.oxbow_job'::regclass, {job}, null, 'forged', '', true, 'ops', true, null, null, 'refused', 'x', 'Conflict', 1)",
+                $"select levee_job_end_decide('public.oxbow_job'::regclass, {job}, null, 'refused', 'x', 'Conflict', 1, false, 'probe.mark_message_failed', '{{}}', false, null, null)",
+                $"select levee_job_end_find('public.oxbow_job'::regclass, {job})",
+                "select count(*) from levee_job_end_stranded('public.oxbow_job'::regclass)",
+                $"select levee_job_end_delivered('public.oxbow_job'::regclass, {job})",
+            ]).Select(async sql => (await dispatcher.SendAsync(new RunPlatformSql(sql), ops, Ct)).Value))];
+        }
+        using var host = Build();
+        await host.StartAsync(Ct);
+
+        Assert.All(tried, t => Assert.Equal("refused: 42501", t));
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal("succeeded", await EndAsync(job));
+        Assert.Equal(1, await NotesAsync(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// An attempt whose restorer answers late, after its rescuer took the job, and refuses the caller: the refusal is a
+    /// superseded attempt's, so the rescuer's success is the job's end.
+    /// </summary>
+    [Fact]
+    public async Task An_old_attempts_refused_caller_loses_to_its_rescuers_end()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, late) = NewTenant("late");
+        var id = Guid.CreateVersion7();
+        var restoring = RestoreOrRefuse.Held.GetOrAdd(late.Subject, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var (rescuing, release) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        Ends.InHandler[id] = async _ =>
+        {
+            rescuing.TrySetResult();
+            await release.Task;
+        };
+
+        var job = await EnqueueAsync(host, late, id, EndWork.Succeeds);
+        await StepHosts.EventuallyAsync(async () => await postgres.TextAsync("select state::text from oxbow_job where id = $1", job) == "running");
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'available', scheduled_at = now() where id = {job}");
+        await rescuing.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        restoring.SetResult();
+        await RestoreOrRefuse.Refused.GetOrAdd(late.Subject, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await Task.Delay(500, Ct);
+        release.SetResult();
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal("succeeded", await EndAsync(job));
+        Assert.Equal(1, await NotesAsync(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>Its end recorded, the job is run again once its operation declares another discard: it completes, running nothing.</summary>
+    [Fact]
+    public async Task A_jobs_recorded_end_stands_once_its_discard_is_no_longer_declared()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+        Assert.Equal("completed", await EndedAsync(job));
+
+        await RequeueUndeclaredAsync(job);
+        await StepHosts.EventuallyAsync(async () => await postgres.TextAsync("select state::text || attempt::text from oxbow_job where id = $1", job) == "completed2");
+
+        Assert.Equal(1, Ends.Ran[id]);
+        Assert.Single(Ends.Of(id));
+        Assert.Equal("discarded", await EndAsync(job));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A pending discard whose job's operation no longer declares it: refused with Levee's code, nothing sent, the operation
+    /// not run again, whether a run of the job or the settling finds it, in a Host whose catalog declares no discard at all.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pending_discard_no_longer_declared_is_refused_and_its_operation_never_runs_again(bool byRun)
+    {
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        long job;
+        using (var host = Build())
+        {
+            await host.StartAsync(Ct);
+            job = await EnqueueAsync(host, ada, id, EndWork.DiscardWaitsUntilReleased);
+            await StepHosts.EventuallyAsync(async () => await EndAsync(job) == "pending_discard" && Ends.DiscardTried.ContainsKey(id));
+            await host.StopAsync(Ct);
+        }
+        Ends.Gate(id).SetResult();
+
+        if (byRun)
+        {
+            await RequeueUndeclaredAsync(job);
+            using var host = Build();
+            await host.StartAsync(Ct);
+            Assert.Equal("completed", await EndedAsync(job));
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            await postgres.ExecuteAsync($"update oxbow_job set state = 'cancelled', finalized_at = now() where id = {job}");
+            using var settling = Build(works: false, declares: false);
+            await settling.Services.GetRequiredService<JobEndings>().SettleAsync(Ct);
+        }
+
+        Assert.Equal($"discard_refused|{JobEndings.Undeclared}", await EndAsync(job));
+        Assert.Equal(1, Ends.Ran[id]);
+        Assert.Empty(Ends.Of(id));
     }
 }

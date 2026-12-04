@@ -14,9 +14,10 @@ work handed from an organization to one of its projects.
   parent's level, doesn't start, its message naming the fix, and a caller held to a parent is refused at its first
   operation; every other Host runs as before. The upgrade keeps alpha.6.5's billed-send writer, so an instance still
   running records through it.
-- **Workers first:** upgrade every process that works a queue before a producer sets `JobOptions.Deadline` (an older
-  worker ignores it). A job enqueued before the upgrade has no discard. Levee's jobs add the periodic job
-  `levee_job_ends` on the first queue a process works.
+- **Workers first:** upgrade every process that works a queue before a producer enqueues a job whose operation declares
+  a discard or sets `JobOptions.Deadline`: an alpha.6.5 worker ignores both, so it would finish or cancel such a job
+  without recording its end or sending its discard, or run it past its deadline. A job enqueued before the upgrade has
+  no discard. Levee's jobs add the periodic job `levee_job_ends` on the first queue a process works.
 - **A feed:** a Host whose model declares `HasFeed()` refuses to start until its migration has run `EnableFeed` on that
   table; Levee's own schema doesn't change for it.
 - **A webhook moving its routing to claims** dual-writes them first, backfills what came before
@@ -95,8 +96,11 @@ work handed from an organization to one of its projects.
   the same lock, and delivers the discard once, as the job's caller in its scope, sealed where jobs seal until then. A
   discard refused (the access policy, an admission, its handler, a bug, another scope) is recorded refused and logged at
   error; one that fails for now snoozes, using no attempt. A caller `IJobPrincipals` rejects, or restores as someone
-  else, is refused with no app code run. The periodic `levee_job_ends` delivers a pending end whose job was cancelled or
-  pruned, and sweeps settled ends once their job's row is gone. An end Oxbow decides with no run of Levee's (a cancel
+  else, is refused with no app code run, by a run whose attempt is still the one running: a superseded run's refusal
+  loses to its rescuer's end. The periodic `levee_job_ends` delivers a pending end whose job was cancelled or pruned,
+  and sweeps settled ends once their job's row is gone, wherever the schema keeps ends, whatever the catalog declares
+  now. A job enqueued with a discard its operation no longer declares (removed, or another in its place) keeps its
+  recorded end and never runs past it; a pending one is refused `job.discard_undeclared`, logged at error, nothing sent. An end Oxbow decides with no run of Levee's (a cancel
   through its client, a unique key's conflict, the crash margin spent) is logged and discarded through Oxbow's hook,
   best-effort. An enqueue whose discard carries a `[Secret]` is refused unless jobs seal.
 - **The attempt guard holds an operation's job** (`levee_oxbow_runs_as`, by the grants), plain or sealed, as its caller
@@ -114,17 +118,20 @@ work handed from an organization to one of its projects.
   order of commit is promised. A row is covered if it matches the filters from its insert through paging; one that comes
   to match later can be behind the cursor.
 - **Refused:** at run, `AfterAsync` on an entity that isn't a feed, on a query that isn't its set with only `Where`
-  (`AsNoTracking`, `AsTracking` and `TagWith` aside), and a cursor whose key isn't the feed's; at the Host's start, a
-  feed's table without `EnableFeed`'s triggers.
+  (`AsNoTracking`, `AsTracking` and `TagWith` aside; a `FromSql` root is no set), and a cursor whose key isn't the
+  feed's; at the Host's start, a feed's table without `EnableFeed`'s triggers, or with one disabled or firing on a
+  replica alone.
 - **`levee_job_end`** (`LeveeSchema.Create`, `Upgrade`): each such job's end by its job alone, reached through Levee's
-  functions only (the runtime role reads none of it), held to the attempt's lock or the end's own caller and scope;
-  Levee's lookups, refusals and settling run as the platform. Refused at start: a Host whose jobs declare a discard on an
+  functions only (the runtime role reads none of it), held to the attempt's lock or to a transaction Levee's jobs mark
+  their own (`levee.job_end`): its bookkeeping, which runs no app code, or one job's discard's unit. An operation's SQL,
+  a platform one's included, reads and writes no end. Refused at start: a Host whose jobs declare a discard on an
   installation without it, or a runtime role not granted its functions.
 - **A billed send made in such a job names the job** (`levee_billed_send.job_table`, `job_id`, through a writer of this
   release's beside alpha.6.5's), so the end says whether one may have reached its vendor: one with no outcome, or one
   handed to the wire, its credential not refused.
 - **The hold:** a partition's write sent by a caller held to a parent holds the partition's row of the parent mapping
-  for share from its pin to its commit, claims or not, so a move waits for it. The mapping's sync keeps rows by upsert,
+  for share from its pin to its commit, claims or not, so a move waits for it. Its read, and a read at the parent's
+  level, runs at repeatable read, so it sees nothing a move and a write under the new parent commit after its hold. The mapping's sync keeps rows by upsert,
   taking them for update, and drops a moved or removed partition's route claims.
 - **The schema:** `levee_scope_parent_hold`, `levee_scope_parent_pin_level`, `levee_partition_claim`,
   `levee_partition_route` and the claims' table, in `Create` and `Upgrade`; the runtime role reaches the claims through
@@ -151,7 +158,8 @@ work handed from an organization to one of its projects.
   fails the build, and the catalog refuses it alike.
 - **LEVEE106** counts `Level = ScopeLevel.Parent` as a scope's one declaration. **LEVEE113** credits a grant in a branch
   that holds only for an `IParentScopedPrincipal` (a switch arm, a condition, an `if`). **LEVEE004** refuses SQL that
-  pins, holds or claims for a parent.
+  pins, holds or claims for a parent, that calls a job end's functions (`levee_job_end_*`), or that sets
+  `levee.job_end`.
 
 ### Levee.Cli
 - **The catalog shows a parent-level operation's scope as `parent`**, and `levee diff` breaks on an operation moved to

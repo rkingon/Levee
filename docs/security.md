@@ -145,8 +145,8 @@ What someone who has each can and can't do:
 | A caller's credentials | Run what the access policy grants that principal, in the scopes it grants | Reach a tenant the policy doesn't grant by naming it in an input; see a `[Secret]` again after the write that issued it |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
 | A parent's credentials (an organization's webhook secret) | Run what the policy grants its principal in any partition under that parent, and read the parent's own rows and its routes | Reach a partition under another parent, or one moved away since its transaction opened; read a partition's rows at the parent's level; enqueue, start a process, open a stream or run across every scope |
-| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
-| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
+| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or a job's end or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
+| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; set `levee.job_end` and record or refuse any job's end; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
 | The jobs role's password (held by each process that works the queue, never one that only enqueues) | Read and change every tenant's queued jobs: their inputs (a sealed one's excepted), steps and outcomes; send Oxbow's control messages; enqueue a job that runs as anyone | Read or write the app's tables; write the audit |
 | A separate context's role | What the owner granted it: its library's schema, when provisioned so | Connect as the app's role: start refuses the same user name. Levee checks nothing else of its grants |
@@ -423,15 +423,17 @@ internal static class TextWebhook
   parent by comparing the partition's current parent with the principal's `ParentKey`, before anything is read: another
   parent's partition, one with no parent, or one moved since the call was authorized is refused `scope.parent`. A write
   holds the partition's row of the parent mapping for share from that pin to its commit, so a move waits for it, claims
-  or not, and never lands between its pin and its claims. The policy may grant such a caller by its kind alone
-  ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), and Levee never runs it across every scope.
+  or not, and never lands between its pin and its claims. A read takes no lock, so it runs at repeatable read: every
+  statement sees the snapshot its pin checked, none of what a move and a write under the new parent commit after. The
+  policy may grant such a caller by its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)),
+  and Levee never runs it across every scope.
 - **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
   the parent), and a stream (it opens no transaction). Each is refused as it's asked.
 - **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
   ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
   ([LEVEE124](rules.md#levee124-a-parents-level-only-reads)), run only by a caller held to a parent. Its transaction is
-  read-only, with no partition and its parent pinned: it sees the parent's own tables and every scope's shared ones, no
-  partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
+  read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
+  scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
 - **Two claims, two lifetimes.** An event's claim is the parent's: kept when the partition that made it moves, so a
   redelivery after a move is still a duplicate. A route's is the partition's: dropped as the partition moves to another
   parent, whose routes it no longer gives. A claim is made only by such a caller's write, in a partition under its parent;

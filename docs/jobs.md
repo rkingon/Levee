@@ -233,7 +233,15 @@ internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHand
   caller the app's `IJobPrincipals` no longer restores as who enqueued it is refused with no code of the app's run, and
   so is a discard whose input points at another scope than its job's.
 - **Nothing is stranded.** A pending end whose job was cancelled or pruned before its discard went out is delivered by
-  Levee's own periodic settling, and an end is swept once it's settled and its job's row is gone.
+  Levee's own periodic settling, and an end is swept once it's settled and its job's row is gone. Settling runs wherever
+  the schema keeps ends, whatever the catalog declares now.
+- **A declaration changed is no fresh start.** A job queued with a discard its operation no longer declares (removed, or
+  another in its place) keeps the end recorded for it and isn't run past it; a pending one is refused
+  `job.discard_undeclared` and logged at error, nothing sent. With none recorded, it runs as a job without one.
+- **Levee's alone.** The ends are reached through Levee's functions, in the job's run under its attempt's lock, the
+  discard's own unit, or a transaction of Levee's bookkeeping that runs no app code: an operation's SQL, a platform
+  one's included, reads and writes none ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses it
+  at build). A run's refusal is held to its attempt, so a superseded run's loses to its rescuer's end.
 - **Its effect is its unit's.** A discard writes in the platform and nothing else: an operation it sends that writes, a
   billed send, and an action that changes a vendor are refused, so its record covers all it did.
 - **What isn't Levee's.** Oxbow ends a few jobs with no run of Levee's deciding: a cancel through its client (which no
@@ -242,7 +250,9 @@ internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHand
   hook, best-effort, under the same record: not guaranteed.
 
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
-([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start.
+([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
+before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
+that works a queue is upgraded before any producer enqueues one.
 
 ## Long-running work
 
