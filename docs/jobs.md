@@ -142,6 +142,118 @@ transaction, changing one aggregate, retried on its own, and the job's handler c
 since `Unique` only skips a job still to run. [Aggregates](aggregates.md#a-rule-across-rows-without-a-row-lock) has the
 shape, with the test that holds it.
 
+## A job's deadline
+
+`JobOptions.Deadline` is the latest time Levee hands a send of the job's to a vendor. A run that starts past it doesn't
+run the operation; and in its handler, an action that changes the vendor (`Acts.Idempotently`, `Acts.ByKey`) is checked
+against it before its billed record is opened and again before each attempt is handed to the transport, after any
+backoff and on a resend after a refused credential. Past it, the send is answered `job.deadline_passed`, never transient:
+nothing is sent, and a billed send whose record had committed keeps it, as one that never reached the wire. A read is
+sent whatever the time. A job past its deadline is cancelled with it, or ended with its discard where its operation
+declares one (below).
+
+<!-- snippet: job-deadline -->
+```csharp
+internal sealed class ScheduleReminderHandler(IJobs jobs) : IOperationHandler<ScheduleReminder, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ScheduleReminder operation, OperationContext context, CancellationToken ct)
+    {
+        // A reminder that lands after the morning is no reminder: past the deadline, nothing more of it reaches the vendor.
+        var morning = new DateTimeOffset(context.Now.UtcDateTime.Date, TimeSpan.Zero).AddDays(1).AddHours(8);
+        var queued = await jobs.EnqueueAsync(new RemindFollowers(operation.NoteId, operation.Tenant, SendId: $"note-reminder:{operation.NoteId}"),
+            new JobOptions(RunAt: morning, Queue: "mail", MaxAttempts: 5) { Deadline = morning.AddHours(2) }, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+`OperationContext.Deadline` carries it to the handler, and to what the handler sends. It's an operation's job's alone:
+a process's steps each commit on their own, so `IJobs.StartAsync` with a deadline is refused. It isn't part of what
+`Unique` compares: an equal job still to run keeps its own. A worker from before 0.0.1-alpha.6.6 ignores a deadline,
+so every process that works a queue is upgraded before any producer sets one.
+
+## A job that ends unfinished
+
+A job that doesn't succeed ends when its attempts are spent on a failure that may pass, at a refusal that won't, or at
+its deadline. What the app does then (a message marked failed, a hold released) is a write, recorded once for that end:
+its operation declares it with `IDiscardedAs<TDiscard>`, and Levee records the end and sends the discard. The app writes
+no catch in the handler and no sweep over stuck rows.
+
+<!-- snippet: job-discard -->
+```csharp
+// Run as a job until its attempts or its deadline run out; then the tenant is told, once, that its followers weren't.
+[Operation("notes.remind_followers", "member", Summary = "Mails the tenant's followers a reminder of a note.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RemindFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation,
+    IDiscardedAs<RecordReminderFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    // Made from the input and the end's codes, once: what's recorded is what every delivery sends.
+    public RecordReminderFailed Discarded(JobDiscarded discarded) =>
+        new(NoteId, Tenant, discarded.End, discarded.ErrorCode, discarded.MayHaveReached);
+}
+
+[Operation("notes.record_reminder_failed", "member", Summary = "Records that a note's reminder didn't go out.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End, string Code, bool MayHaveReached) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: job-discard-handler -->
+```csharp
+// Sent once for the end Levee recorded, in the job's scope as its caller: it writes, and sends nothing to a vendor.
+internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHandler<RecordReminderFailed, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordReminderFailed operation, OperationContext context, CancellationToken ct)
+    {
+        var told = operation.MayHaveReached ? "may have been mailed" : "wasn't mailed";
+        await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, $"The reminder {told} ({operation.End}, {operation.Code}).", context.Now), ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **One record per job.** The job's end is a row of Levee's, by its job alone. Its success is recorded in its
+  operation's own unit of work, under its attempt's lock, as it commits: a run that finds it (Oxbow running the job
+  again after a crash) completes the job and runs nothing. Otherwise the run that ends it records the end once, under
+  the same lock, and a success committed first stands.
+- **Decided once, then delivered.** `JobDiscarded` is frozen as the end is recorded: why (`JobEnd`), the last failure's
+  code and kind (codes, never a message), how many attempts ran, and whether a billed send of the job's may have reached
+  its vendor (one with no outcome, or one handed to the wire, its credential not refused). The discard is made from it
+  and the job's input once, kept (sealed where jobs seal) and sent as the job's caller in the scope the job was
+  authorized in; its unit records it delivered as it commits, so a run that finds it delivered sends nothing.
+- **A refusal is final.** A discard refused for good (the access policy, an admission, a refusal of its handler's, or
+  a bug) is recorded refused and logged at error; one that fails for now waits and is sent again, using no attempt. A
+  caller the app's `IJobPrincipals` no longer restores as who enqueued it is refused with no code of the app's run, and
+  so is a discard whose input points at another scope than its job's.
+- **Nothing is stranded.** A pending end whose job was cancelled or pruned before its discard went out is delivered by
+  Levee's own periodic settling, and an end is swept once it's settled and its job's row is gone. Settling runs wherever
+  the schema keeps ends, whatever the catalog declares now.
+- **A declaration changed is no fresh start.** A job queued with a discard its operation no longer declares (removed, or
+  another in its place) keeps the end recorded for it and isn't run past it; a pending one is refused
+  `job.discard_undeclared` and logged at error, nothing sent. With none recorded, it runs as a job without one.
+- **Levee's alone.** The ends are reached through Levee's functions, in the job's run under its attempt's lock, the
+  discard's own unit, or a transaction of Levee's bookkeeping that runs no app code: an operation's SQL, a platform
+  one's included, reads and writes none ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses it
+  at build). A run's refusal is held to its attempt, so a superseded run's loses to its rescuer's end.
+- **Its effect is its unit's.** A discard writes in the platform and nothing else: an operation it sends that writes, a
+  billed send, and an action that changes a vendor are refused, so its record covers all it did.
+- **What isn't Levee's.** Oxbow ends a few jobs with no run of Levee's deciding: a cancel through its client (which no
+  app code holds, LEVEE018), a scheduler's unique-key conflict, and the few attempts it keeps past the app's for runs
+  that crash, spent (repeated crashes, a database outage). Each is logged, and its discard sent through Oxbow's own
+  hook, best-effort, under the same record: not guaranteed.
+
+A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
+([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
+before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
+that works a queue is upgraded before any producer enqueues one.
+
 ## Long-running work
 
 An operation is one transaction, so work that runs for minutes isn't one operation. It's a process: an
@@ -392,7 +504,8 @@ prints after them, in the same migration.
 ## What holds it
 
 - **The build:** a write declares what a repeat does, and an operation that acts outside the platform is `Idempotent`
-  (LEVEE105); each process input has one process (LEVEE112); what a job keeps, a process's input and a step's result, is
+  (LEVEE105); each process input has one process (LEVEE112); a job's discard is declared on a write and is an internal
+  write of its scope kind (LEVEE123); what a job keeps, a process's input and a step's result, is
   in the contract language (LEVEE115); a check (an access policy, an admission) holds no `IJobs` (LEVEE117); and Oxbow's
   transaction accessor is Levee's to read, and Oxbow's client no app code's (LEVEE018); SQL that notifies or listens on
   Oxbow's channels is refused (LEVEE022), since Postgres grants no channel. A process's input that wouldn't read back as
@@ -418,20 +531,22 @@ internal sealed class Charge : IProcess<ChargeDue>
   the jobs role (one lacking any of Oxbow's grants included), a jobs role that reaches an app's table, a process that
   works queues with no jobs role, an app's role granted more than enqueuing or reached by a policy of anyone's but
   Levee's on Oxbow's tables, and a queue without Levee's guard or with row-level security forced on it
-  ([Startup checks](reference/startup-checks.md#jobs)).
+  ([Startup checks](reference/startup-checks.md#jobs)); a job's discard that isn't an internal write of its scope kind, and
+  one whose installation has no record of a job's end or whose guard doesn't hold an operation's job's attempt.
 - **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
-  a process sending what may not run again.
+  a process sending what may not run again; a process started with a deadline; a discard that sends a write.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and
   scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
-  under its attempt's lock, taken in its own transaction.
+  under its attempt's lock, taken in its own transaction; so does a job's success, and a job's end is recorded once, through
+  Levee's functions alone.
 
 ## Your choice
 
-Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts` and `Unique`, and whether
-jobs seal their inputs. `IJobPrincipals` turns the subject a job stores back into the app's own principal.
+Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts`, `Unique` and `Deadline`,
+whether a job's operation declares a discard and what it writes, and whether jobs seal their inputs. `IJobPrincipals` turns the subject a job stores back into the app's own principal.
 
 ## Not here
 

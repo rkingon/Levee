@@ -16,6 +16,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `Queue` | `string?` | `null` |  |
 | `MaxAttempts` | `int?` | `null` |  |
 | `Unique` | `bool` | `false` |  |
+| `Deadline` | `DateTimeOffset?` |  | The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the vendor isn't sent (`job.deadline_passed`). An operation's job only; a process takes none. Not part of what `Unique` compares: an equal job still to run keeps its own. |
 
 ### LeveeOptions
 

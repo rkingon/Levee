@@ -51,7 +51,7 @@ public sealed partial class Dispatcher
         {
             // Where it was asked, by kind: a platform's and an unscoped request share an empty scope key, and aren't one request.
             writer.WriteStartArray();
-            writer.WriteStringValue(scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped");
+            writer.WriteStringValue(scope.Kind);
             // No input at all reads as an empty object, so it's that.
             if (input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
             {

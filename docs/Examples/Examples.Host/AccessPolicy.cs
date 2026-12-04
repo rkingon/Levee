@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Examples.Contracts;
 using Levee;
 
 namespace Examples.Host;
@@ -44,7 +45,9 @@ internal sealed class AccessPolicy : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
+            ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("webhook", TextConnection) => null, // the database holds an organization's webhook to its own projects
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
@@ -55,7 +58,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member) or ("platform-admin", Operator) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            ("member", Member) or ("platform-admin", Operator) or ("webhook", TextConnection) or ("system", SystemPrincipal) or ("anyone", _) => true,
             _ => false,
         });
 }

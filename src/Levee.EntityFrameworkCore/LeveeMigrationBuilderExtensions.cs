@@ -81,6 +81,17 @@ public static class LeveeMigrationBuilderExtensions
         return migrationBuilder;
     }
 
+    /// <summary>
+    /// In the migration EF writes for an entity's <see cref="LeveeFeedExtensions.HasFeed"/>, after the table or its column:
+    /// see <see cref="LeveeSchema.Feed"/>.
+    /// </summary>
+    public static MigrationBuilder EnableFeed(this MigrationBuilder migrationBuilder, string table, string key, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.Feed(table, key, schema));
+        return migrationBuilder;
+    }
+
     /// <summary>In the migration that creates <paramref name="table"/>: see <see cref="LeveeSchema.Shared"/>.</summary>
     public static MigrationBuilder ShareAcrossScopes(this MigrationBuilder migrationBuilder, string table, string schema = "public")
     {

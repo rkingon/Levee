@@ -58,7 +58,7 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), or writes the audit or an idempotency key, all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped or Platform) and let the dispatcher set it; read it with current_setting; every write is audited, and a retried one keyed, by the dispatcher
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key or a job's end (levee_job_end_*, levee.job_end), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>)
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -276,7 +276,11 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… isn't held to a key, and sends an idempotency key, which it has no header for. Fix: if the vendor holds the action to the key, declare it [ProviderAction("…", Acts.ByKey)]; otherwise send no key
+… isn't held to a key, and sends an idempotency key, which it has no place for. Fix: if the vendor holds the action to the key, declare it [ProviderAction("…", Acts.ByKey)]; otherwise send no key
+```
+
+```text wrap
+… names its key in more than one place, …: a key goes where the vendor reads it, once, and a vendor that read it in one place would take the other for a request's own. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction("…", Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key
 ```
 
 ```text wrap
@@ -510,7 +514,7 @@ Operation name '…' is declared by …. Fix: rename one; a name is the wire con
 ## LEVEE106: Every operation declares its scope
 
 ```text wrap
-… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or household, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
+… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or household, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) and it reads that parent's own rows; Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
 ```
 
 ## LEVEE107: Every port is bound
@@ -552,7 +556,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE113: An access policy decides by scope
 
 ```text wrap
-… authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>), and, as a separate case, grant platform scope (request.Scope.Platform) only to the platform's operators
+… authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>), and, as a separate case, grant platform scope (request.Scope.Platform) only to the platform's operators; a caller held to a parent (an IParentScopedPrincipal) may be granted as a case of its own, since the database holds its work to its parent's partitions
 ```
 
 ## LEVEE114: A versioned operation writes
@@ -647,4 +651,20 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 
 ```text wrap
 …, this assembly's [assembly: Vocabulary], …
+```
+
+## LEVEE123: A job's discard is an internal write of its job's scope
+
+```text wrap
+… declares its discard … but no write: a discard records the end of a job whose write didn't commit, in the unit its success would have committed in. Fix: declare … Effects = Effects.Write, the write its job runs, or take IDiscardedAs<…> off it
+```
+
+```text wrap
+…'s discard … …: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare … [Operation("<your-area>.<your-verb>", "<your-access>", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent…)]…, as … is, its handler recording the end through its ports and sending nothing else
+```
+
+## LEVEE124: A parent's level only reads
+
+```text wrap
+… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: …
 ```

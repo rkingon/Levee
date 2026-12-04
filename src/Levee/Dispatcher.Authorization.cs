@@ -33,6 +33,10 @@ public sealed partial class Dispatcher
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
+        if (HeldToParent(descriptor, principal, "is enqueued") is { } held)
+        {
+            return held;
+        }
         // A confined process's enqueue is held to its scope as its own steps are.
         var scope = Confine(ScopeOf(descriptor, operation, principal), descriptor, principal);
         if (!scope.IsSuccess)
@@ -130,7 +134,8 @@ public sealed partial class Dispatcher
     {
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
-        if (admissions.Count == 0)
+        // A caller held to a parent is held to it as a unit of work opens, so one opens to ask, admissions or not.
+        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal && scope.Key is not null))
         {
             return null;
         }
@@ -166,6 +171,15 @@ public sealed partial class Dispatcher
         }
     }
 
+    /// <summary>
+    /// What a caller held to a parent may not ask for: work no unit of work holds to its parent as it's asked (a stream, which
+    /// opens none; a job, which runs later as whoever enqueued it).
+    /// </summary>
+    internal static Error? HeldToParent(OperationDescriptor descriptor, Principal principal, string what) =>
+        principal is IParentScopedPrincipal
+            ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} {what} by a caller held to a parent, which nothing holds to that parent as it runs.")
+            : null;
+
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)
     {
@@ -199,19 +213,32 @@ public sealed partial class Dispatcher
             {
                 return Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}'s caller is now scoped elsewhere than when it was asked for.");
             }
-            var scoped = Scoping(descriptor, operation, caller);
+            var scoped = descriptor.Level == ScopeLevel.Parent
+                ? AtParent(descriptor, operation, (principal as IParentScopedPrincipal)?.ParentKey)
+                : Scoping(descriptor, operation, caller);
             return principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
                 ? Error.Unauthenticated($"{descriptor.Name} runs in its caller's own scope: sign in first.")
                 // Every tenant's rows are never what anyone may do, whatever the policy grants: that's Unscoped, which sees none.
                 : principal is AnonymousPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
                     ? Error.Unauthenticated($"{descriptor.Name} runs across every scope: sign in first.")
-                    : scoped;
+                    // A policy may grant a caller held to a parent without reading the scope (LEVEE113), since the database holds
+                    // each partition's work to that parent: so it never reaches every partition's rows at once.
+                    : principal is IParentScopedPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
+                        ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs across every scope, and its caller is held to a parent.")
+                        : scoped;
         }
         catch (Exception e)
         {
             return Unexpected(e, descriptor);
         }
     }
+
+    private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, string? parent) =>
+        descriptor.Platform || descriptor.Unscoped || descriptor.CallerScoped || operation is IScopedOperation
+            ? Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, its caller's parent's, none, or the platform's.")
+            : parent is { } key && !string.IsNullOrWhiteSpace(key)
+                ? new WorkScope(null, descriptor.ReadOnly) { Parent = key }
+                : Error.Forbidden(LeveeErrors.CallerUnscoped, $"{descriptor.Name} runs at its caller's parent's level, and this caller is held to no parent.");
 
     private static Result<WorkScope> Scoping(OperationDescriptor descriptor, IOperation operation, string? caller) =>
         (descriptor.Platform || descriptor.Unscoped, descriptor.CallerScoped, operation) switch

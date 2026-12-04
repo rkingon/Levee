@@ -54,7 +54,9 @@ public sealed class JobEnvelopeShapeTests
         _ = alpha3;
         var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
-        Assert.Equal(["TraceParent", "Credential"], members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
+        // An operation's deadline and its end are what it's held to, not what it is: an equal job still to run keeps its own.
+        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending"] : ["TraceParent", "Credential"],
+            members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
     }
 
     [Theory]

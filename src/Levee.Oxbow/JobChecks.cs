@@ -27,6 +27,16 @@ internal static class JobChecks
     public static readonly RunTimeCheck NoProcess = new(Area,
         "No IProcess<{0}> is registered to run what this starts. Fix: implement it in Application, where the generated registration finds it.");
 
+    public static readonly RunTimeCheck ProcessDeadline = new(Area,
+        "A process of {0} is started with a deadline, and a process's steps are operations of their own, each committed as it runs, so no "
+        + "one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, "
+        + "new JobOptions {{ Deadline = <yourDeadline> }}, ct)), or check the time in a step.");
+
     public static readonly RunTimeCheck StartedFromRead = new(Area,
         "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
+
+    public static readonly RunTimeCheck StartedByParent = new(Area,
+        "{0} starts a process as {1}, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing "
+        + "holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation "
+        + "the partition's own caller, or the platform, sends.");
 }

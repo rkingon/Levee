@@ -7,7 +7,7 @@ namespace Levee.Http;
 /// getter runs again; its headers the same on every attempt; a keyed action's key, which the wire's handler holds every
 /// attempt to; and the origin it's held to.
 /// </summary>
-internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, KeyValuePair<string, string>? key,
+internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, HeldKey? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null)
 {
     /// <summary>The address as it leaves for the vendor, its credential's query or path segment included.</summary>
@@ -29,8 +29,8 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>The connection the request is authenticated with, as the app names it, or null for the provider's own.</summary>
     public string? Connection => credential?.Connection;
 
-    /// <summary>A keyed action's header and the key it carries in it, or null for an action that sends none.</summary>
-    public KeyValuePair<string, string>? Key => key;
+    /// <summary>A keyed action's key and where it goes, or null for an action that sends none.</summary>
+    public HeldKey? Key => key;
 
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
@@ -44,9 +44,9 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             message.Headers.Add(name, value);
         }
-        if (key is { } keyed)
+        if (key is { At.Place: KeyPlace.Header } keyed)
         {
-            message.Headers.Add(keyed.Key, keyed.Value);
+            message.Headers.Add(keyed.At.Name, keyed.Value);
         }
         if (sendId is { } id)
         {
@@ -54,7 +54,10 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         }
         if (credential is { Place: CredentialPlace.Header } header)
         {
-            message.Headers.TryAddWithoutValidation(header.Name, header.Value);
+            foreach (var (name, value) in header.Parts)
+            {
+                message.Headers.TryAddWithoutValidation(name, value);
+            }
         }
         if (bearer is { } token)
         {
@@ -79,12 +82,40 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     public bool OnOrigin(Uri? address) => OnOrigin(address, origin);
 
     /// <summary>
-    /// Whether <paramref name="request"/> carries the key as it was taken, alone: the one value of its header, which no
-    /// handler between rewrote, appended to or took away.
+    /// Whether <paramref name="request"/> carries the key as it was taken, alone: the one value of its header, or the one
+    /// occurrence of its query parameter, which no handler between rewrote, appended to or took away. A key in the body is
+    /// held by <see cref="BodyHeldAsync"/>.
     /// </summary>
-    public bool KeyHeld(HttpRequestMessage request) =>
-        key is not { } keyed
-        || (request.Headers.TryGetValues(keyed.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, keyed.Value, StringComparison.Ordinal));
+    public bool KeyHeld(HttpRequestMessage request) => key switch
+    {
+        { At.Place: KeyPlace.Header } header => request.Headers.TryGetValues(header.At.Name, out var sent) && sent.ToArray() is [var only]
+            && string.Equals(only, header.Value, StringComparison.Ordinal),
+        { At.Place: KeyPlace.Query } query => Queried(request.RequestUri, query.At.Name) is [var only] && string.Equals(only, query.Value, StringComparison.Ordinal),
+        _ => true,
+    };
+
+    /// <summary>
+    /// Whether <paramref name="request"/> sends the body as it was written, its bytes and what they are, where it carries
+    /// the action's key: a handler that rewrote it would send another key, or none.
+    /// </summary>
+    public async Task<bool> BodyHeldAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (key is not { At.Place: KeyPlace.Member } || body is null)
+        {
+            return true;
+        }
+        if (request.Content is not { } content
+            || content.Headers.ContentType is not { } type
+            || !string.Equals(type.MediaType, body.MediaType, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(type.CharSet, "utf-8", StringComparison.OrdinalIgnoreCase)
+            || type.Parameters.Count != 1)
+        {
+            return false;
+        }
+        // Buffered first, so content a handler made of a stream is still there to send once it's read.
+        await content.LoadIntoBufferAsync(ct);
+        return (await content.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
+    }
 
     /// <summary>Whether <paramref name="request"/> carries the send id as it was taken, alone, as its record names it.</summary>
     public bool SendIdHeld(HttpRequestMessage request) =>
@@ -92,17 +123,19 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         || (request.Headers.TryGetValues(id.Key, out var sent) && sent.ToArray() is [var only] && string.Equals(only, id.Value, StringComparison.Ordinal));
 
     /// <summary>
-    /// Whether <paramref name="request"/> carries the per-call credential as it was taken: its header's one value, or the
-    /// address it was resolved to, which holds it in the query, or its segment in the path, still where the path named it.
-    /// A handler that authenticates the provider's own way and rewrites it would have the vendor authenticate another
-    /// connection than the record names.
+    /// Where <paramref name="request"/> no longer carries the per-call credential as it was taken, to name in a refusal, or
+    /// null where it does: each header's one value, or the address it was resolved to, which holds it in the query, or its
+    /// segment in the path, still where the path named it. A handler that authenticates the provider's own way and
+    /// rewrites any part would have the vendor authenticate another connection than the record names.
     /// </summary>
-    public bool CredentialHeld(HttpRequestMessage request) => credential switch
+    public string? CredentialUnheld(HttpRequestMessage request) => credential switch
     {
-        null => true,
-        { Place: CredentialPlace.Header } header => request.Headers.TryGetValues(header.Name, out var sent) && sent.ToArray() is [var only]
-            && string.Equals(only, header.Value, StringComparison.Ordinal),
-        _ => string.Equals(request.RequestUri?.AbsoluteUri, Shown.AbsoluteUri, StringComparison.Ordinal),
+        null => null,
+        { Place: CredentialPlace.Header } header => header.Parts
+            .Where(p => !(request.Headers.TryGetValues(p.Name, out var sent) && sent.ToArray() is [var only] && string.Equals(only, p.Value, StringComparison.Ordinal)))
+            .Select(p => p.Name)
+            .FirstOrDefault(),
+        _ => string.Equals(request.RequestUri?.AbsoluteUri, Shown.AbsoluteUri, StringComparison.Ordinal) ? null : CredentialName,
     };
 
     /// <summary>A path credential put into the address it leaves on, once it was held as it was taken.</summary>
@@ -114,11 +147,12 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         }
     }
 
-    /// <summary>Where the credential goes, to name in a refusal: never its value.</summary>
+    /// <summary>Where the credential goes, to name in a refusal: its headers' names, never a value.</summary>
     public string? CredentialName => credential switch
     {
         { Place: CredentialPlace.Path } => "the path",
-        _ => credential?.Name,
+        { } held => string.Join(" and ", held.Parts.Select(p => p.Name)),
+        _ => null,
     };
 
     /// <summary>The address as it was taken with <paramref name="value"/> as its path credential, to compare a send against: never to show.</summary>
@@ -146,4 +180,20 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
 
     internal static bool OnOrigin(Uri? address, Uri origin) =>
         address is { IsAbsoluteUri: true } && Uri.Compare(address, origin, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) == 0;
+
+    /// <summary>Every value of the query parameter <paramref name="name"/> in <paramref name="address"/>, unescaped, as a vendor reads them.</summary>
+    internal static string[] Queried(Uri? address, string name) => address is { IsAbsoluteUri: true } ? Queried(address.Query, name) : [];
+
+    /// <summary>Every value of the parameter <paramref name="name"/> in a query's text (with or without its <c>?</c>), unescaped.</summary>
+    internal static string[] Queried(string query, string name) =>
+        [.. query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .Where(pair => Unescaped(pair[0]) == name)
+            .Select(pair => pair.Length == 2 ? Unescaped(pair[1]) : "")];
+
+    // A vendor's server reads a + in a query as a space, as a form's.
+    private static string Unescaped(string text) => Uri.UnescapeDataString(text.Replace('+', ' '));
 }
+
+/// <summary>A keyed action's key as it was taken, and where it goes.</summary>
+internal sealed record HeldKey(ActionKey At, string Value);

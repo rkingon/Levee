@@ -99,6 +99,24 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal("conn-tenant-own|", await postgres.TextAsync("select string_agg(coalesce(connection, ''), '|' order by at, id) from levee_billed_send where scope = $1", tenant));
     }
 
+    /// <summary>A credential in two headers is one connection on the record; one in the action's send id header is refused before its record.</summary>
+    [Fact]
+    public async Task A_credential_in_several_headers_is_recorded_as_its_one_connection_and_one_in_the_send_ids_header_is_never_recorded()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var read = await dispatcher.SendAsync(new ReadMeter(tenant, "p-1", Connection: "conn-parts", KeyHeader: "X-Meter-Key"), ada, Ct);
+        var refused = await dispatcher.SendAsync(new ReadMeter(tenant, "p-2", Connection: "conn-parts", KeyHeader: "X-Request-Id"), ada, Ct);
+
+        Assert.Equal(2.5m, read.Value);
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Assert.Equal(("account-of-conn-parts", "key-of-conn-parts"), Assert.Single(_wire.Accounts));
+        Assert.Equal("conn-parts|answered", await postgres.TextAsync("select string_agg(concat_ws('|', connection, outcome), ',') from levee_billed_send where scope = $1", tenant));
+    }
+
     /// <summary>A token the vendor refused and the app's exchange had again: two sends, the second recorded as a retry of the first.</summary>
     [Fact]
     public async Task A_send_whose_credential_was_refused_and_had_again_is_linked_to_its_resend_and_read_back_so()

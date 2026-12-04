@@ -33,6 +33,30 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 
 ## Jobs
 
+### Discard null
+
+```text wrap
+….Discarded answered null, and a job's end is sent as the … it makes. Fix: make one from the input and the end's codes.
+```
+
+### Discard secret unsealed
+
+```text wrap
+…'s discard … carries …, a secret, and a job's end keeps its discard's input until it's sent, but jobs don't seal. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Discard sends write
+
+```text wrap
+… is a job's discard, and sent …, a write: what a discard does is its own unit's, so its record covers all of it. Fix: write it in …'s handler, through its ports.
+```
+
+### Discard unwritable
+
+```text wrap
+…, a job's discard, isn't one the contract wire writes, so it can't be recorded to send. Fix: give it the contract language's members only (LEVEE104).
+```
+
 ### Forged enqueuer
 
 ```text wrap
@@ -57,6 +81,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 … can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
 ```
 
+### Process deadline
+
+```text wrap
+A process of … is started with a deadline, and a process's steps are operations of their own, each committed as it runs, so no one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, new JobOptions { Deadline = <yourDeadline> }, ct)), or check the time in a step.
+```
+
 ### Secret input
 
 ```text wrap
@@ -67,6 +97,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 
 ```text wrap
 … can't start a process: its input … is a secret, and a process's input is stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Started by parent
+
+```text wrap
+… starts a process as …, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation the partition's own caller, or the platform, sends.
 ```
 
 ### Started from read
@@ -151,6 +187,36 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own …'s Levee schema: across scopes is the owner's bootstrap, never the app's. Fix: open the Tool's connection as the schema's owner, from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner") (Postgres:Logins:owner); what the app's role does across scopes is a platform operation, sent through the Dispatcher.
 ```
 
+### Backfill not across scopes
+
+```text wrap
+A claim is backfilled in a transaction that isn't held across scopes (…'s levee_platform() is off), so it would claim for a partition no scope chose. Fix: await LeveeOwner.AcrossScopesAsync(transaction, ct) first, as the owner, in the Tool's own transaction.
+```
+
+### Cursor of another feed
+
+```text wrap
+The cursor isn't one of …'s pages: its key isn't a …. Fix: hand AfterAsync the Next of …'s last page, or FeedCursor.Start.
+```
+
+### Feed query shape
+
+```text wrap
+A page of …'s feed was asked of a query with … on it: only the set's own rows, filtered, are read once each in the feed's order (a join or SelectMany can repeat a row, a projection or GroupBy loses its key, an order or a Take is the feed's). Fix: <yourContext>.Set<…>().Where(x => <yourCondition>).AfterAsync(<yourCursor>, <yourTake>, ct), and map or join what it answers after.
+```
+
+### Feed unkeyed
+
+```text wrap
+… is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
+```
+
+### Not a feed
+
+```text wrap
+… isn't a feed, so a page past a cursor could skip a row whose transaction commits after a later one's. Fix: e.HasFeed() in the context's model for …, and EnableFeed("<your_table>", "<YourKey>") in the migration EF writes for it.
+```
+
 ### Not an identifier
 
 ```text wrap
@@ -161,6 +227,12 @@ LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own
 
 ```text wrap
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
+```
+
+### Parent hold not installed
+
+```text wrap
+… runs as …, a caller held to a parent (IParentScopedPrincipal), and …'s Levee schema can't hold it to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Step keys not installed
@@ -207,6 +279,30 @@ The drain … filters by type, and … is neither an operation in the catalog no
 
 ```text wrap
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
+```
+
+### Claimed by unheld
+
+```text wrap
+… claimed … as …, which isn't held to a parent (IParentScopedPrincipal): a claim is a parent's, made by work its caller hands one of its partitions. Fix: send the write as the principal the Host made for the parent's credentials (an organization's webhook), in the partition it routes to.
+```
+
+### Claimed outside handler
+
+```text wrap
+IPartitionClaims was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds a claim to its write. Fix: claim in the handler of the partition's write, awaited before it returns.
+```
+
+### Claimed outside partition
+
+```text wrap
+… claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
+```
+
+### Found outside parent level
+
+```text wrap
+… looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
 ## Subscriptions
@@ -325,6 +421,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### Billed at parent level
+
+```text wrap
+… … is billed, and was sent from …, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. Fix: send it from the partition's write the route hands the work to, which records it under that partition.
+```
+
 ### Billed handed twice
 
 ```text wrap
@@ -347,6 +449,24 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … …'s per-call credential, in …, was changed by a handler of the provider's before it was sent: the vendor would authenticate another connection than its record names. Fix: authenticate an action that sends a credential per call by its ProviderCredential alone; a handler of the provider's leaves … as the request carries it, and adds it only where it's missing.
+```
+
+### Credential header propagated
+
+```text wrap
+…'s credential names …, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read it. Fix: name the header the vendor reads the credential from, ProviderCredential.Header(<yourConnectionId>, "<Your-Header>", <yourKey>).
+```
+
+### Credential header twice
+
+```text wrap
+…'s credential names … twice: a header of the credential's has one value, the one it's held to. Fix: name each header once, ProviderCredential.Headers(<yourConnectionId>, ("<Your-Account-Header>", <yourAccountId>), ("<Your-Key-Header>", <yourKey>)).
+```
+
+### Credential in actions place
+
+```text wrap
+… … sends …'s credential in …, where the action sends its …: the vendor would read one, and the record name the other. Fix: send the credential where the vendor reads it, apart from the action's …; if the vendor reads its … there, name another place in [ProviderAction].
 ```
 
 ### Credential is connection
@@ -409,16 +529,28 @@ A billed send's record would be written somewhere else than the operation's own 
 … … sends its key in …, and was sent with that header set by WithHeader: a key has one value, the one it's held to. Fix: send the key WithIdempotencyKey(...) alone.
 ```
 
+### Key member unheld
+
+```text wrap
+… … sends its key in its body's member …, and its body …: the vendor holds it to the key it reads there, so every send would be a new act, or another's. Fix: put the key the action is handed in the body's … too, as the wire names it, ProviderRequest.Post("<your-path>", new <YourRequest>(<yourFields>, <yourSendId>)).WithIdempotencyKey(<yourSendId>).
+```
+
 ### Key missing
 
 ```text wrap
 … … is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.
 ```
 
+### Key query set by hand
+
+```text wrap
+… … sends its key in the query's …, and was sent with … set by WithQuery or written into its path's query: a key has one value, the one it's held to. Fix: take … off the path and WithQuery, and send the key WithIdempotencyKey(...) alone: Levee puts it in the query.
+```
+
 ### Key unexpected
 
 ```text wrap
-… … acts …, and was sent with an idempotency key, which it has no header for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
+… … acts …, and was sent with an idempotency key, which it has no place for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
 ```
 
 ### No unit
@@ -449,6 +581,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
+```
+
+### Sent from discard
+
+```text wrap
+… … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
 ```
 
 ### Token changed

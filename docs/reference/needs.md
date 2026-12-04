@@ -22,6 +22,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - [A brand's look (colors, fonts, corners), for one web or several](#a-brands-look-colors-fonts-corners-for-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A button on each row of a live list (archive it, mark it done, set its status)](#a-button-on-each-row-of-a-live-list-archive-it-mark-it-done-set-its-status) → `dotnet levee generate action`
+- [A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions](#a-caller-authenticated-for-a-parent-an-organizations-webhook-that-hands-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
@@ -30,6 +31,8 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A fact the operation itself doesn't say (a trial converted, a quota crossed)](#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
+- [A job whose failure must be recorded (a message marked failed once its sends are spent, a hold released when the work never happened)](#a-job-whose-failure-must-be-recorded-a-message-marked-failed-once-its-sends-are-spent-a-hold-released-when-the-work-never-happened) → `IDiscardedAs<TDiscard>` on the job's operation
+- [A job whose vendor send is worthless after a time (a reminder that lands after the appointment)](#a-job-whose-vendor-send-is-worthless-after-a-time-a-reminder-that-lands-after-the-appointment) → `new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`
 - [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
@@ -49,9 +52,13 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-each-event-that-calls-for-one) → `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever
 - [A vendor call that's billed per request](#a-vendor-call-thats-billed-per-request) → `[ProviderAction(..., Billed = true)]`: Levee records each send before it leaves, read back with `IBilledSends`
 - [A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path](#a-vendor-credential-chosen-per-call-a-tenants-own-key-the-platforms-where-the-vendor-reads-it-a-bearer-token-a-header-the-query-or-a-segment-of-the-urls-path) → `WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path` into the path's `ProviderCredential.InPath`
+- [A vendor credential read from several headers together (an account's id and its key), chosen per call](#a-vendor-credential-read-from-several-headers-together-an-accounts-id-and-its-key-chosen-per-call) → `ProviderCredential.Headers(connection, (name, value), ...)`: one connection, every part held to the wire
+- [A vendor that reads an action's idempotency key from a query parameter or a member of the body, not a header](#a-vendor-that-reads-an-actions-idempotency-key-from-a-query-parameter-or-a-member-of-the-body-not-a-header) → `[ProviderAction(..., Acts.ByKey, KeyQuery = "...")]` or `KeyMember = "..."`: the key where the vendor reads it
 - [A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it](#a-vendor-token-the-app-exchanges-itself-per-connection-its-connections-in-its-own-database-so-not-one-registrations-client-credentials-had-again-when-the-vendor-refuses-it) → `WithCredential(exchange)` and `reply.CredentialRefused()`: Levee has the token again and sends once more, linked
 - [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
+- [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)` and making the connection's principal; the route's `LeveeBody<T>` binds the same bytes
+- [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
@@ -61,6 +68,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, a household, an account)](#data-that-belongs-to-one-tenant-a-team-a-household-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
+- [Everything since a client last asked (a sync, an export, a partner's poll), none of it missed, even a row whose transaction commits late](#everything-since-a-client-last-asked-a-sync-an-export-a-partners-poll-none-of-it-missed-even-a-row-whose-transaction-commits-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`
 - [Field descriptions kept in one vocabulary, not repeated on each member](#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member) → `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
@@ -90,6 +98,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A button on each row of a live list (archive it, mark it done, set its status)
 
 - `dotnet levee generate action`: Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw, the row's Version, into the member an IVersionedOperation's ExpectedVersion reads, whatever it's named) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The &lt;HxButton Post="@Archive.For(Tenant, item.Id, item.Version)"> goes inside the list's row, so each push renders it with the row's version as it is now. ([Webs: Actions on a live list's rows](../web.md#actions-on-a-live-lists-rows))
+
+### A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions
+
+- `IParentScopedPrincipal`: A principal that is an IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its partition's operations are held by the database to partitions under that parent (scope.parent otherwise), its routing read is [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims deduplicates and routes across the parent's partitions. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A caller bound to one tenant by its credentials (an API key issued to it)
 
@@ -124,6 +136,14 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
 - `IJobPrincipals`: An IJobPrincipals in Composition, turning the JobPrincipal stored with each job back into the app's own principal; one restored as someone else cancels the job. ([Jobs & processes: An operation as a job](../jobs.md#an-operation-as-a-job))
+
+### A job whose failure must be recorded (a message marked failed once its sends are spent, a hold released when the work never happened)
+
+- `IDiscardedAs<TDiscard>`: IDiscardedAs&lt;TDiscard> on the job's operation (Effects.Write), Discarded(JobDiscarded discarded) making an internal Effects.Write operation of the same scope kind from the input and the end's codes (discarded.End, discarded.ErrorCode, discarded.MayHaveReached): Levee records the end once and sends it once, as the job's caller in its scope. Never a catch in the handler or a sweep of the app's own over stuck rows. ([Jobs & processes: A job that ends unfinished](../jobs.md#a-job-that-ends-unfinished))
+
+### A job whose vendor send is worthless after a time (a reminder that lands after the appointment)
+
+- `JobOptions`: new JobOptions(...) { Deadline = &lt;when> } on IJobs.EnqueueAsync: past it the job isn't run, and Levee.Http hands nothing that changes the vendor to the transport (job.deadline_passed), checked before the billed record and before every attempt. Never a time check of the handler's own before the send, which a backoff or a slow record outlasts. ([Jobs & processes: A job's deadline](../jobs.md#a-jobs-deadline))
 
 ### A key, a password, a token, or an identifier only the handler reads (a tax id)
 
@@ -204,6 +224,14 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `ProviderCredential`: The action takes a ProviderCredential made at the adapter's edge from the connection the app chose, ProviderCredential.Bearer(&lt;yourConnectionId>, &lt;yourToken>), .Header(...), .Query(...), or .Path(&lt;yourConnectionId>, &lt;yourKey>) into the segment the action's path names ProviderCredential.InPath (ProviderRequest.Get($"{ProviderCredential.InPath}/&lt;your-path>")), and sends it WithCredential(credential): it goes to the wire alone, escaped as a path segment where it's one, and no log, span, exception or VendorSend shows it; the billed send's record names the connection. A vendor that refuses it is answered reply.CredentialRefused() in the action's read. Never a key interpolated into the path by hand, or set by WithHeader or WithQuery. ([Vendor calls: Which connection it was made with](../providers.md#which-connection-it-was-made-with))
 
+### A vendor credential read from several headers together (an account's id and its key), chosen per call
+
+- `ProviderCredential`: ProviderCredential.Headers(&lt;yourConnectionId>, ("&lt;Your-Account-Header>", &lt;yourAccountId>), ("&lt;Your-Key-Header>", &lt;yourKey>)), sent WithCredential(credential): one connection on the billed send's record, every part held to the wire on every attempt, none in a log, span, exception or VendorSend, refused as a whole by reply.CredentialRefused() and had again whole by a ProviderCredentialExchange. Never a part set by WithHeader beside it. ([Vendor calls: A credential in several headers](../providers.md#a-credential-in-several-headers))
+
+### A vendor that reads an action's idempotency key from a query parameter or a member of the body, not a header
+
+- `[ProviderAction]`: [ProviderAction("name", Acts.ByKey, KeyQuery = "&lt;your_key_parameter>")], and WithIdempotencyKey(sendId) puts the key there; or KeyMember = "&lt;your_key_member>", the body's top-level member as the wire names it, which the body carries equal to the key WithIdempotencyKey(sendId) is handed. One of KeyHeader, KeyQuery, KeyMember, where the vendor's reference documents the key for that endpoint; never the key set by WithQuery, written into the path, or a body that doesn't carry it. ([Vendor calls: Where the key goes](../providers.md#where-the-key-goes))
+
 ### A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it
 
 - `ProviderCredential`: The action takes a ProviderCredentialExchange and sends WithCredential(exchange), its read answering reply.CredentialRefused() where the vendor refuses the token (a 401): Levee has the credential from the exchange before the send, and on that refusal has it again (the refused one handed in, never handed back) and sends once more, the second billed send recorded as a retry of the first (BilledSend.RetryOf), the first's Failure provider.credential_refused. The adapter passes (refused, ct) => &lt;yourTokens>.TokenAsync(&lt;yourConnectionId>, refused, ct), answering ProviderCredential.Bearer(&lt;yourConnectionId>, &lt;yourToken>). No 401 loop, second send or retry link of the app's own. ([Vendor calls: A token the app exchanges itself](../providers.md#a-token-the-app-exchanges-itself))
@@ -216,6 +244,14 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `[Provider]`: A typed provider client in its adapter: a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own. ([Vendor calls: The typed client](../providers.md#the-typed-client))
 - `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a fake of the vendor's wire, red until the vendor's answer is mapped; previewed until `--write`, and never over an edit. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
+
+### A vendor's webhook (a signed callback: an inbound text, a payment's event)
+
+- `LeveeHttpRequestExtensions`: A Projection route in MapLeveeApi's group, as any public route, its LeveeBody&lt;T> the vendor's payload; its caller the delegate the Host or Composition supplies, which reads Request.LeveeRawBodyAsync(maxBytes, ct), looks up the connection's secret where the app composes, verifies the vendor's signature over those bytes (an HMAC compared with CryptographicOperations.FixedTimeEquals, or the vendor's public key over its timestamp and payload) and makes a principal for that connection, or null for 401. The route's LeveeBody&lt;T> binds the same bytes; a body over the cap is 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the body read again from the stream. ([Clients, catalog & MCP: A webhook](../clients.md#a-webhook))
+
+### A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in
+
+- `IPartitionClaims`: IPartitionClaims, taken by the handler of the partition's write its IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, "event:&lt;connection>:&lt;id>") not Acquired is a duplicate, answered without writing; ClaimAsync(ClaimKind.Route, "conversation:&lt;line>:&lt;phone>") held by another Partition fails the write with that partition, and the route sends it there. FindAsync(key) from the parent-level routing read. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A write a client may send again (a lost answer, a retry)
 
@@ -252,6 +288,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Data that belongs to one tenant (a team, a household, an account)
 
 - `IScopedOperation`: An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation), so it sees only that scope's rows. An operation over every tenant is Platform = true; one over none, Unscoped = true. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+
+### Everything since a client last asked (a sync, an export, a partner's poll), none of it missed, even a row whose transaction commits late
+
+- `FeedCursor`: The table's entity HasFeed() in the model and EnableFeed(table, key) in its migration; the read is the entity's set with its Where filters, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back to the client as a FeedCursor. Never "where id > last" or "where created_at > last": a row whose transaction took a lower id or an earlier time and committed later is behind the cursor for good. ([Postgres & RLS: A feed](../postgres.md#a-feed))
 
 ### Field descriptions kept in one vocabulary, not repeated on each member
 

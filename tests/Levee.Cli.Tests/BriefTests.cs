@@ -235,7 +235,7 @@ public sealed class BriefTests
     {
         // Both alpha.5 trials keyed a send by the id of what it was about, so a second send about it was answered as
         // the first; a version the caller read is shared by two sends one edit decides.
-        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey)], keyed by a send id", StringComparison.Ordinal));
 
         Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
         Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
@@ -261,7 +261,7 @@ public sealed class BriefTests
     {
         // The third alpha.5 trials read the index alone and keyed by the entity: "once per thing it's for" reads as
         // one key per entity, and nothing on the line said where the send id comes from.
-        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey", StringComparison.Ordinal));
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey)], keyed by a send id", StringComparison.Ordinal));
 
         Assert.DoesNotContain("once per thing", shape.Need, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("once per send", shape.Need, StringComparison.Ordinal);

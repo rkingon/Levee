@@ -6,8 +6,9 @@ from: an audit
 
 # A vendor with no idempotency key for an action that acts, or one that takes its key in the body
 
-Open. Waits for an app that needs one; then a body-field key, or a pending marker recorded before the send, is what
-would hold it.
+Open for a vendor with no key at all. Waits for an app that needs one; then a pending marker recorded before the send is
+what would hold it. A key in the body (or the query) is built in 0.0.1-alpha.6.6: [where an action's key
+goes](where-an-actions-key-goes.md).
 
 **Why:** Such an action can't be declared `Acts.ByKey`, and declaring it `Acts.Reads` or `Acts.Idempotently` would be
 untrue: its sends repeat at the vendor.

@@ -57,6 +57,16 @@ internal sealed partial class ProviderCall
     public Activity? Activity { get; }
     public int Attempts => Volatile.Read(ref _attempts);
 
+    /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
+    public DateTimeOffset? Deadline { get; init; }
+
+    /// <summary>Whether its deadline has passed: the attempt goes no further than the transport's edge.</summary>
+    public bool PastDeadline() => Deadline is { } due && _time.GetUtcNow() > due;
+
+    /// <summary>A send its job's deadline stopped before the transport: nothing of it reached the vendor, and another try can't either.</summary>
+    public static Error DeadlinePassed(string provider, string action) =>
+        Error.Conflict(LeveeErrors.JobDeadlinePassed, $"{provider} {action} wasn't sent: its job's deadline passed.");
+
     /// <summary>The call a message of the provider's carries: only a typed client sends through the provider's client.</summary>
     public static ProviderCall Of(HttpRequestMessage request) =>
         request.Options.TryGetValue(Key, out var call)
@@ -188,6 +198,7 @@ internal sealed partial class ProviderCall
     /// </summary>
     public Error? Failure(Exception exception) => exception switch
     {
+        DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
         TimeoutRejectedException or OperationCanceledException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
         HttpRequestException e => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} failed: {e.HttpRequestError}.", null),
         IOException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} broke off.", null),

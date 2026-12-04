@@ -97,14 +97,13 @@ public sealed class LeveeBody<T>
     public static async ValueTask<LeveeBody<T>?> BindAsync(HttpContext context, ParameterInfo parameter)
     {
         ArgumentNullException.ThrowIfNull(context);
-        // Buffered, so an empty body is no body however it was sent (no Content-Length, chunked).
-        using var body = new MemoryStream();
-        await context.Request.Body.CopyToAsync(body, context.RequestAborted);
-        if (body.Length == 0)
+        // The bytes a caller delegate verified, if it read them; buffered, so an empty body is no body however it was sent.
+        var bytes = await LeveeRawBody.ReadAsync(context.Request, int.MaxValue, context.RequestAborted);
+        if (bytes.Length == 0)
         {
             throw new LeveeBodyUnreadException(Error.Validation(LeveeErrors.InvalidInput, "This route reads a JSON body: send one."));
         }
-        body.Position = 0;
+        using var body = new MemoryStream(bytes, writable: false);
         T? value;
         try
         {
@@ -186,8 +185,9 @@ internal static class LeveeApiRoutes
     }
 
     /// <summary>
-    /// The caller first, as on <c>/ops</c>, before anything of the request is read; then what the request's binding refuses
-    /// (a route value or query that isn't its type, a body that isn't the route's) is answered <c>input.invalid</c>,
+    /// The caller first, as on <c>/ops</c>, before the route binds anything (a delegate verifying a signature reads the body
+    /// itself, held to its cap, and a body over it is answered 413 before anything is sent); then what the request's binding
+    /// refuses (a route value or query that isn't its type, a body that isn't the route's) is answered <c>input.invalid</c>,
     /// whether or not the host throws on a bad request.
     /// </summary>
     public static void Hold(EndpointBuilder endpoint, Func<HttpContext, ValueTask<Principal?>> caller)
@@ -205,31 +205,48 @@ internal static class LeveeApiRoutes
         var answer = Answer.Of(endpoint, endpoint.Metadata.OfType<LeveeApiRoute>().First(), Named(endpoint));
         endpoint.RequestDelegate = async http =>
         {
-            var (principal, failure) = await LeveeEndpointRouteBuilderExtensions.IdentifyAsync(http, caller);
-            if (principal is null)
-            {
-                await LeveeProblems.Result(answer.Translate(failure!), http, LeveeJson.Options).ExecuteAsync(http);
-                return;
-            }
-            http.Items[Caller] = principal;
-            Error? unread = null;
+            Error? refused = null;
             try
             {
-                await inner(http);
+                var (principal, failure) = await LeveeEndpointRouteBuilderExtensions.IdentifyAsync(http, caller);
+                if (principal is null)
+                {
+                    refused = failure!;
+                }
+                else
+                {
+                    http.Items[Caller] = principal;
+                    await inner(http);
+                }
             }
             catch (LeveeBodyUnreadException e) when (!http.Response.HasStarted)
             {
-                unread = e.Error;
+                refused = e.Error;
             }
             catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status400BadRequest && !http.Response.HasStarted)
             {
-                unread = Error.Validation(LeveeErrors.InvalidInput, e.Message);
+                refused = Error.Validation(LeveeErrors.InvalidInput, e.Message);
             }
-            if (unread is not null)
+            catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge && !http.Response.HasStarted)
             {
-                await LeveeProblems.Result(answer.Translate(unread), http, LeveeJson.Options).ExecuteAsync(http);
+                await TooLarge(answer.Translate(Error.Validation(LeveeErrors.InvalidInput, e.Message)), http).ExecuteAsync(http);
+                return;
+            }
+            if (refused is not null)
+            {
+                await LeveeProblems.Result(answer.Translate(refused), http, LeveeJson.Options).ExecuteAsync(http);
             }
         };
+    }
+
+    /// <summary>
+    /// A body over its cap: unreadable as any body the route can't read, answered 413 rather than its kind's 400, so the
+    /// sender knows to send less rather than to send it again.
+    /// </summary>
+    private static IResult TooLarge(Error error, HttpContext http)
+    {
+        var problem = LeveeProblems.Problem(error, http) with { Title = "Content Too Large", Status = StatusCodes.Status413PayloadTooLarge };
+        return Results.Json(problem, LeveeJson.Options, "application/problem+json", problem.Status);
     }
 
     /// <summary>What only a route the dispatcher answers can carry, refused on any other as the routes are built.</summary>

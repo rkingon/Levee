@@ -204,6 +204,26 @@ public sealed class CheckTests
     [InlineData("request.Principal is Member ? Error.Forbidden(\"access.denied\", \"Not yet.\") : Error.Unauthenticated(\"Sign in.\")", false)]
     [InlineData("request.Operation.Access switch { \"member\" => Error.Forbidden(\"access.denied\", \"Not yet.\"), _ => throw new System.InvalidOperationException() }", false)]
     [InlineData("request.Principal is Member ? null : Error.Unauthenticated(\"Sign in.\")", true)]
+    // A caller held to a parent is credited branch by branch: the database holds its work to its parent.
+    [InlineData("request.Principal is Connection ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("request.Principal is Connection { Organization: \"o\" } ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("""
+        (request.Operation.Access, request.Principal) switch
+        {
+            ("webhook", Connection) => null,
+            _ => Error.Forbidden("access.denied", "No."),
+        }
+        """, false)]
+    [InlineData("""
+        (request.Operation.Access, request.Principal) switch
+        {
+            ("webhook", Connection) => null,
+            ("member", Member) => null,
+            _ => Error.Forbidden("access.denied", "No."),
+        }
+        """, true)]
+    [InlineData("request.Principal is Connection or Member ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
+    [InlineData("request.Principal is not Connection ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
     public async Task An_access_policy_reads_the_key_of_the_scope_it_authorizes(string decision, bool refused, string helper = "")
     {
         var output = await CompileNamedByRole("Host", $$"""
@@ -211,6 +231,10 @@ public sealed class CheckTests
             using System.Threading;
             using System.Threading.Tasks;
             internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+            internal sealed record Connection(string Subject, string Organization) : Principal(Subject), IParentScopedPrincipal
+            {
+                string IParentScopedPrincipal.ParentKey => Organization;
+            }
             [Refuses("access.denied")]
             internal sealed class Access : IAccessPolicy
             {
@@ -226,6 +250,40 @@ public sealed class CheckTests
         {
             Assert.Contains("request.Scope.Key == m.<YourTenant>", Message(output, "LEVEE113"), StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData("request.Principal is Connection", false)]
+    [InlineData("request.Principal is Connection c && c.Organization != \"\"", false)]
+    [InlineData("request.Principal is Member", true)]
+    public async Task A_branch_that_grants_only_a_caller_held_to_a_parent_is_credited(string condition, bool refused)
+    {
+        var output = await CompileNamedByRole("Host", $$"""
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
+            internal sealed record Connection(string Subject, string Organization) : Principal(Subject), IParentScopedPrincipal
+            {
+                string IParentScopedPrincipal.ParentKey => Organization;
+            }
+            [Refuses("access.denied")]
+            internal sealed class Access : IAccessPolicy
+            {
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct)
+                {
+                    if ({{condition}})
+                    {
+                        return ValueTask.FromResult<Error?>(null);
+                    }
+                    return ValueTask.FromResult<Error?>(Error.Forbidden("access.denied", "No."));
+                }
+            }
+            public static class Program { public static void Main() { } }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
     }
 
     [Fact]

@@ -41,8 +41,10 @@ public sealed class AgentToolsTests : IAsyncLifetime
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Sql = $"""
-                create table notes ("Id" uuid primary key, "Tenant" text not null, "Text" text not null, "CreatedAt" timestamptz not null);
+                create table notes ("Id" uuid primary key, "Tenant" text not null, "Text" text not null, "CreatedAt" timestamptz not null,
+                  levee_txid xid8 not null default pg_current_xact_id());
                 {LeveeSchema.Isolation("notes", "Tenant")}
+                {LeveeSchema.Feed("notes", "Id")}
                 create table subscriptions ("Id" uuid primary key, "Tenant" text not null, "Monthly" numeric not null, "PaidThrough" date not null);
                 {LeveeSchema.Isolation("subscriptions", "Tenant")}
                 create table bills ("Id" uuid primary key, "Tenant" text not null, "DueAt" timestamptz not null, "IssuedAt" timestamptz);

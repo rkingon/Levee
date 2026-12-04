@@ -50,6 +50,33 @@ Fixes from the alpha.5 published trial.
   holding a failure to its declared kind), and the document published beside `catalog.json`, `levee diff` failing on a
   change that breaks a partner.
 
+## 0.0.1-alpha.6.6
+
+A consumer's gaps, from an SMS context: vendor sends billed, inbound texts by webhook, delivery as jobs.
+
+- **A credential in several headers:** built, [its decision](decisions/a-vendor-credential-in-several-headers.md).
+  `ProviderCredential.Headers(connection, (name, value)...)`: one connection on the billed send, every part held to
+  the wire and kept out of logs, spans, exceptions and `VendorSend`, refused as a whole by `reply.CredentialRefused()`
+  and had again whole by a `ProviderCredentialExchange`.
+- **Where an action's key goes:** built, [its decision](decisions/where-an-actions-key-goes.md). `Acts.ByKey`'s key in
+  a header, a query parameter or a body member, as the action declares, held to the wire as the header is.
+- **A job's deadline and its discard:** built, [the deadline](decisions/a-jobs-deadline.md) and [the
+  end](decisions/a-jobs-end-recorded-once-with-its-discard.md). A deadline on an enqueued job, after which it isn't
+  run again; an operation the app declares, sent once per job as its enqueuer in its scope when the job is discarded
+  (attempts run out, deadline passed, cancelled), carrying its input, its last `Error`, and whether a billed send of
+  it may have reached the vendor.
+- **A webhook's caller from its raw body:** built, [its decision](decisions/a-webhooks-caller-from-its-raw-body.md).
+  The caller delegate verifying a signature over the request's bytes, which the route's `LeveeBody<T>` still reads:
+  documented, with its size held.
+- **A feed that never skips a row:** built, [its decision](decisions/a-feed-that-never-skips-a-row.md). "Everything
+  after this cursor" over an app's own rows, never skipping a row that commits late, as a drain reads the audit; no
+  order of commit is promised.
+- **Work handed from a parent to one of its partitions:** built, [its
+  decision](decisions/work-handed-from-a-parent-to-one-of-its-partitions.md). A webhook authenticated for an
+  organization's connection writing into the project routing chose, under row-level security and with no widened read,
+  deduplicated across the organization; [writes at the parent's level](decisions/a-scope-at-the-parent-level.md) stay
+  open.
+
 ## 0.0.1-alpha.7
 
 ### Web

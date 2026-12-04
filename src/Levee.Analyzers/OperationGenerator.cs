@@ -451,6 +451,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var @internal = named.TryGetValue("Internal", out var it) && it is true;
         var callerScoped = named.TryGetValue("CallerScoped", out var cs) && cs is true;
         var unscoped = named.TryGetValue("Unscoped", out var un) && un is true;
+        var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -510,15 +511,57 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
         }
         var scoped = type.AllInterfaces.Any(i => Known.Is(i, "IScopedOperation", 0));
-        var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0);
+        Discarded(type, name, effects, DiscardFit.ScopeKind(platform, callerScoped, unscoped), location, context);
+        var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0) + (parentLevel ? 1 : 0);
         if (scopes != 1)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeUndeclared, location, name,
                 scopes == 0 ? "doesn't say whose rows it may see" : "declares more than one scope"));
         }
+        if (parentLevel && ParentLevel.Refusal(streams, (effects & ~1) != 0,
+                type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute")) is { } acts)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ParentLevelActs, location, name, acts.Why, acts.Fix));
+        }
 
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, location);
+            errors, callerScoped, unscoped, parentLevel, location);
+    }
+
+    /// <summary>
+    /// LEVEE123: a job's discard (<c>IDiscardedAs&lt;TDiscard&gt;</c>) is declared on a write, and is an internal write of the
+    /// same scope kind that may run again and declares no discard of its own.
+    /// </summary>
+    private static void Discarded(INamedTypeSymbol type, string name, int effects, string kind, Location location, SourceProductionContext? context)
+    {
+        foreach (var declared in type.AllInterfaces.Where(i => Known.Is(i, "IDiscardedAs", 1)))
+        {
+            if (declared.TypeArguments[0] is not INamedTypeSymbol discard)
+            {
+                continue;
+            }
+            var at = type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>()
+                .SelectMany(d => d.BaseList?.Types ?? default).FirstOrDefault(b => b.Type.ToString().Contains("IDiscardedAs", StringComparison.Ordinal))?.GetLocation() ?? location;
+            if ((effects & 2) == 0)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.DiscardOnRead, at, name, discard.Name));
+            }
+            var attribute = discard.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute);
+            var named = attribute?.NamedArguments.Where(a => a.Value.Kind != TypedConstantKind.Array).ToDictionary(a => a.Key, a => a.Value.Value);
+            var why = DiscardFit.Unfit(name, kind, named is null ? null
+                : (named.TryGetValue("Internal", out var it) && it is true,
+                    named.TryGetValue("Effects", out var e) && e is int ei ? ei : 1,
+                    named.TryGetValue("Idempotency", out var i) && i is 3,
+                    DiscardFit.ScopeKind(named.TryGetValue("Platform", out var p) && p is true, named.TryGetValue("CallerScoped", out var c) && c is true,
+                        named.TryGetValue("Unscoped", out var u) && u is true)),
+                discard.AllInterfaces.Any(d => Known.Is(d, "IDiscardedAs", 1)));
+            if (why is not null)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.DiscardUnfit, at, name, discard.Name, why,
+                    kind switch { "Platform" => ", Platform = true", "CallerScoped" => ", CallerScoped = true", "Unscoped" => ", Unscoped = true", _ => "" },
+                    kind == "IScopedOperation" ? " implementing IScopedOperation" : ""));
+            }
+        }
     }
 
     internal static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceSymbol ns)
@@ -591,7 +634,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
     private sealed record OperationModel(INamedTypeSymbol Type, ITypeSymbol Result, string Name, string Access, string Summary, int Effects,
         int Idempotency, bool Platform, bool Internal, bool Streams, List<string> Metadata, List<string> Errors, bool CallerScoped, bool Unscoped,
-        Location Location);
+        bool ParentLevel, Location Location);
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>
     private static string Construct(AttributeData attribute)

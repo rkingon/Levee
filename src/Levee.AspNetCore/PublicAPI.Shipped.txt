@@ -20,3 +20,5 @@ static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.MapLeveeApi(this 
 static Levee.AspNetCore.LeveeApiEndpointRouteBuilderExtensions.Translates(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! route, string! code, string! to) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!
 static Levee.AspNetCore.LeveeBody<T>.BindAsync(Microsoft.AspNetCore.Http.HttpContext! context, System.Reflection.ParameterInfo! parameter) -> System.Threading.Tasks.ValueTask<Levee.AspNetCore.LeveeBody<T>?>
 static Levee.AspNetCore.LeveeOpenApiServiceCollectionExtensions.AddLeveeOpenApi(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! document = "v1", System.Action<Microsoft.AspNetCore.OpenApi.OpenApiOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.AspNetCore.LeveeHttpRequestExtensions
+static Levee.AspNetCore.LeveeHttpRequestExtensions.LeveeRawBodyAsync(this Microsoft.AspNetCore.Http.HttpRequest! request, int maxBytes, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>

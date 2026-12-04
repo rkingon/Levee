@@ -102,6 +102,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_jobs_end_written_by_hand_is_told_Levees_jobs_record_it()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE004" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("row-level security", StringComparison.Ordinal))
+            .MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("a job's end (levee_job_end_*, levee.job_end)", message, StringComparison.Ordinal);
+        Assert.Contains("a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>)", Fix("LEVEE004", "row-level security"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_web_is_named_where_it_reaches_the_platform_and_takes_the_clock()
     {
         Assert.Contains("a Client or a Web reaches the application only by sending its operations through the LeveeClient", Fix("LEVEE002", "it may reference only"),
@@ -175,6 +185,16 @@ public sealed class MessageTests
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
         Assert.Contains("public sealed record {2}(string {3})", fix, StringComparison.Ordinal);
         Assert.Contains("so {1} reads one (WithIdempotencyKey({1}))", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_named_in_two_places_is_told_to_keep_the_one_the_vendor_documents()
+    {
+        var fix = Fix("LEVEE023", "names its key in more than one place");
+
+        Assert.StartsWith("Fix: keep the one the vendor's reference documents for this endpoint", fix, StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"{2}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"", fix,
+            StringComparison.Ordinal);
     }
 
     [Fact]

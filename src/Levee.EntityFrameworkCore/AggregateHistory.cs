@@ -13,7 +13,7 @@ internal sealed class PostgresAggregateHistory<TContext>(TContext db) : IAggrega
     {
         ArgumentNullException.ThrowIfNull(id);
         var (root, key) = Root(typeof(TId).Name);
-        var schema = db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
+        var schema = db.LeveeSchemaName();
         var named = AuditedAggregate.Of(root, key, id);
         // Its table resolved as the writes' were; the aggregate's rows found by text equality, which row-level security lets the index serve.
         return await db.Database.SqlQuery<AggregateChange>(FormattableStringFactory.Create($$"""

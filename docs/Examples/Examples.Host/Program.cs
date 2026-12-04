@@ -68,4 +68,9 @@ app.MapLeveeOperations(Authentication.Principal);           // the caller, from 
 app.MapNotesApi(Authentication.Principal); // the public API, as the same caller
 app.MapOpenApi();                          // /openapi/public.json
 // end-snippet
+// begin-snippet: webhook-map
+app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
+app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
+app.MapTextsWebhook();                               // an organization's connection, its text routed to a project
+// end-snippet
 app.Run();

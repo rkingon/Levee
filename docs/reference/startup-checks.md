@@ -259,6 +259,12 @@ since) is checked by its first operation, which fails with the same message.
 … has a member or constructor besides its parameters, or a JSON attribute on one. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
 ```
 
+### Parent level acts
+
+```text wrap
+… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
+```
+
 ### Read answers secret
 
 ```text wrap
@@ -283,6 +289,30 @@ since) is checked by its first operation, which fails with the same message.
 
 ```text wrap
 The app's role … isn't held to enqueuing on Oxbow's queue: …. Its operations' SQL would read or change every tenant's queued jobs. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Discard on read
+
+```text wrap
+… declares its discard …, but it doesn't write, and a discard records the end of a write's job, in the unit its success commits in. Fix: declare the discard on the write the job runs (Effects.Write), IDiscardedAs<TDiscard> on a write's operation, TDiscard an internal Effects.Write operation of its scope kind.
+```
+
+### Discard uncatalogued
+
+```text wrap
+…'s discard … isn't an operation in the catalog, so nothing would run it. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] with a handler.
+```
+
+### Discard unfit
+
+```text wrap
+…'s discard … …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] in …'s scope kind, as LEVEE123 says.
+```
+
+### Guard holds no operation
+
+```text wrap
+… a discard, and Oxbow's attempt guard holds a process's attempt alone, so such a job's run couldn't hold its own and every one would end as superseded. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
 ```
 
 ### Guard missing
@@ -319,6 +349,18 @@ Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and nothing is registe
 
 ```text wrap
 Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has no UniqueKeySecret (ArgsEncryptionOptions): a unique job's key is a keyed hash of its sealed input, and every process is sealed, so the first job or process enqueued with Unique would fail long after the start. Fix: services.AddDataProtection() with a key ring every node shares, and AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), the secret at least 32 random bytes, the same on every node, a [Secret] of a settings record (openssl rand -base64 32).
+```
+
+### Not installed
+
+```text wrap
+… a discard, and …: each job's end is recorded there before its discard is sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+```
+
+### Several discards
+
+```text wrap
+… declares several discards (…), and a job's end is recorded by one. Fix: keep one IDiscardedAs<TDiscard>; what else its end does is that operation's handler's.
 ```
 
 ### Unmade
@@ -365,6 +407,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 …, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
 ```
 
+### Feed unheld
+
+```text wrap
+A feed's table isn't held as Levee holds it, so an insert could carry an old transaction and sit behind a cursor for good: …. Fix: EnableFeed("<your_table>", "<YourKey>") in the migration that adds the table's levee_txid, after the column: it makes the triggers.
+```
+
 ### Internal service provider
 
 ```text wrap
@@ -387,6 +435,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 
 ```text wrap
 Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+```
+
+### Parent level not installed
+
+```text wrap
+… … at the caller's parent's level (Level = ScopeLevel.Parent), and …'s Levee schema can't hold a caller to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Parents unheld
@@ -564,10 +618,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
 ```
 
+### Key header propagated
+
+```text wrap
+….… sends its key in …, a header .NET writes the current trace into, which Levee takes off every request before it leaves: the vendor would never read the key. Fix: name the header the vendor reads its idempotency key from, KeyHeader = "<Your-Key-Header>".
+```
+
 ### Key header unkeyed
 
 ```text wrap
-….… acts … and names a key header, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take KeyHeader off.
+….… acts … and names where a key goes, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take … off.
+```
+
+### Key placed twice
+
+```text wrap
+….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
 ```
 
 ### Named twice

@@ -49,6 +49,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.ToTable("notes");
             e.HasKey(n => n.Id);
+            e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
@@ -138,6 +139,13 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   under one of these policies itself (no partition chooses its own parent), and a schema has one such table; a parent's
   table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
   [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
+- **Work a parent hands its partitions.** A caller held to a parent (an organization's webhook, an
+  `IParentScopedPrincipal`) runs a partition's operation only where the partition's parent is its own as the unit of work
+  pins it, and a write holds the partition's mapping row for share until it commits, so a move waits for it. A read at the
+  parent's level (`Level = ScopeLevel.Parent`) is pinned to the caller's parent with no partition: read-only, it sees the
+  parent's tables and the shared ones, no partition's and no billed send. Keys claimed across the parent's partitions
+  (`IPartitionClaims`) are Levee's, reached only through its functions; a partition's routes go with it as it moves
+  ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)).
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
   and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
@@ -153,7 +161,10 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
   installation from before 0.0.1-alpha.6.1 is upgraded, a Host that registers a billed vendor action doesn't start, its
-  message naming this fix.
+  message naming this fix. Until one from before 0.0.1-alpha.6.6 is upgraded (with `LeveeJobsSchema.Upgrade` too where it
+  has jobs) and the grants run again after it, neither does a Host whose catalog reads at a parent's level, nor one whose jobs' operations
+  declare a discard ([Jobs & processes](jobs.md#a-job-that-ends-unfinished)); and a caller held to a parent is refused at
+  its first operation.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
@@ -411,7 +422,11 @@ The grants are an allow-list:
   write as it commits ([Caching](caching.md#when-its-dropped)).
 - **Parents:** nothing of the mapping (`levee_scope_parent`) or of the table naming its source, only `levee_parent()`,
   which the parent policies read, `levee_scope_parent_pin()`, which the unit of work pins the transaction's own parent
-  with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own.
+  with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own. For a
+  caller held to a parent, `levee_scope_parent_hold(parent)`, which answers whether its own partition's parent is that
+  one and pins it, and `levee_scope_parent_pin_level(parent)`, which pins a read-only transaction with no partition to it;
+  nothing of the claims (`levee_partition_claim`), only `levee_partition_claim(kind, key)`, from a write the hold pinned,
+  and `levee_partition_route(key)`, from a read at the parent's level.
 
 Levee's grants run first, then the app's own (a table with a policy of the app's; a view), since `Grants` revokes what
 came before. With jobs, the runtime role may only enqueue on Oxbow's queue: insert one of Levee's jobs, naming the caller
@@ -479,7 +494,8 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 1. `begin`; `set transaction read only` when the operation declares only reads.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
-   transaction.
+   transaction; then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
+   its own, or refused `scope.parent`), or a parent-level read's parent.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again. An equal request still in flight is waited for, so equal requests at once make one write. After
@@ -622,6 +638,79 @@ or mapping an entity of the app's. The build
 refuses the app's own code holding it (LEVEE018), so only the library's registration names it; what the app needs of
 identity comes through an operation or a port.
 
+## A feed
+
+"Everything since I last asked" (a client's sync, an export, a partner's poll) is a feed: a table read in pages past a
+cursor. `where id > last` or `where created_at > last` skips rows: a transaction that took a lower id or an earlier time,
+then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads as a drain
+reads the audit ([the cursor](events.md#the-cursor)): by the transaction that inserted each row, then its key, and only
+below the oldest transaction still running, so a row that commits late is read once it has, never skipped. No order of
+commit is promised.
+
+The entity is a feed in the model (`e.HasFeed()`, after its key, as [above](#you-write)), and EF's migration for it
+holds it:
+
+<!-- snippet: feed-migration -->
+```csharp
+migrationBuilder.AddColumn<ulong>(
+    name: "levee_txid",
+    table: "notes",
+    type: "xid8",
+    nullable: false,
+    defaultValueSql: "pg_current_xact_id()");
+
+migrationBuilder.CreateIndex(
+    name: "IX_notes_levee_txid_Id",
+    table: "notes",
+    columns: new[] { "levee_txid", "Id" });
+
+migrationBuilder.EnableFeed("notes", "Id"); // each insert's transaction its own, and kept with the key
+```
+<!-- end-snippet -->
+
+The rows already there get the migration's transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
+its own transaction, whatever the insert says, and an update of `levee_txid` or the key is refused, so no row is ever
+placed behind a cursor already handed out. The key is one column of a uuid, an integer or text, or a typed id converted
+to one.
+
+A read is the entity's set, with its filters, paged by `AfterAsync`, behind a port:
+
+<!-- snippet: feed-read -->
+```csharp
+internal sealed class EfNoteFeed(AppDbContext db) : INoteFeed
+{
+    // The set and its filters, paged, then mapped. Row-level security holds it to the tenant's notes.
+    public async Task<FeedPage<NoteView>> AfterAsync(FeedCursor after, int take, CancellationToken ct)
+    {
+        var page = await db.Notes.AfterAsync(after, take, ct);
+        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next);
+    }
+}
+```
+<!-- end-snippet -->
+
+The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back.
+
+<!-- snippet: feed-contract -->
+```csharp
+// A sync: the client keeps Next and sends it back as After, FeedCursor.Start ("") the first time.
+[Operation("notes.since", "member", Summary = "The tenant's notes past a cursor, a page at a time.")]
+public sealed record NotesSince(string Tenant, FeedCursor After) : IOperation<NotesPage>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next);
+```
+<!-- end-snippet -->
+
+What's covered: every row present when a page is read is handed out once, past the cursor, in `(levee_txid, key)` order.
+A deleted row isn't. A filter is the app's, and covers a row that matches it from its insert through every page read
+after: one that comes to match later (a status that changes) can already be behind the cursor, and isn't read again. A
+row that moves through states is a feed of its own changes (a row inserted per change), not a filter on its state.
+`AfterAsync` refuses a query that isn't the entity's set with only `Where` on it (`AsNoTracking` and `TagWith` aside):
+a join or `SelectMany` can repeat a row, a projection loses its key, and an order or a `Take` is the feed's.
+
 ## What holds it
 
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
@@ -630,12 +719,13 @@ identity comes through an operation or a port.
   (LEVEE040). [The rules](rules.md) have each one's why and shape.
 - **The Host's start:** outside Development, every data source over verified TLS
   ([TLS to Postgres](#tls-to-postgres)); the contexts registered and how each is configured, and the role and every
-  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)); an aggregate's mapping too
-  ([Aggregates](reference/startup-checks.md#aggregates)).
-- **At run time:** a command outside an operation, a name Levee can't write into SQL
-  ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first operation on it.
-- **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, and a change to
-  an audit record are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
+  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them; an
+  aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
+- **At run time:** a command outside an operation, a name Levee can't write into SQL, a page of a query that isn't a
+  feed's set filtered ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first
+  operation on it.
+- **The database:** a write in a read-only transaction, a row outside the scope, a table with no policy, a change to
+  an audit record, and a feed's row given another transaction or key are Postgres's refusals, whatever code asked. `tests/Levee.IntegrationTests` proves each as the
   runtime role, never the owner.
 
 ## Your choice

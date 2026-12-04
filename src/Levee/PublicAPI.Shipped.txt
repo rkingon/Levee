@@ -692,7 +692,6 @@ static Levee.LeveeErrors.All.get -> System.Collections.Generic.IReadOnlySet<stri
 static Levee.LeveeJson.Options.get -> System.Text.Json.JsonSerializerOptions!
 static Levee.LeveeServiceCollectionExtensions.AddLevee(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Levee.LeveeServiceCollectionExtensions.AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.OperationDescriptor.CreateSubscription<TSubscription, TItem>(string! name, string! summary, string! access, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.OperationOutcome.operator !=(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
 static Levee.OperationOutcome.operator ==(Levee.OperationOutcome? left, Levee.OperationOutcome? right) -> bool
@@ -782,3 +781,90 @@ Levee.CachedAttribute.Seconds.get -> int
 Levee.CachedAttribute.Seconds.set -> void
 Levee.CachedAttribute.Shared.get -> bool
 Levee.CachedAttribute.Shared.set -> void
+Levee.FeedCursor
+Levee.FeedCursor.Equals(Levee.FeedCursor other) -> bool
+Levee.FeedCursor.FeedCursor() -> void
+Levee.FeedPage<T>
+Levee.FeedPage<T>.<Clone>$() -> Levee.FeedPage<T>!
+Levee.FeedPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! Rows, out Levee.FeedCursor Next) -> void
+Levee.FeedPage<T>.Equals(Levee.FeedPage<T>? other) -> bool
+Levee.FeedPage<T>.FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void
+Levee.FeedPage<T>.Next.get -> Levee.FeedCursor
+Levee.FeedPage<T>.Next.init -> void
+Levee.FeedPage<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+Levee.FeedPage<T>.Rows.init -> void
+override Levee.FeedCursor.GetHashCode() -> int
+override Levee.FeedCursor.ToString() -> string!
+override Levee.FeedPage<T>.Equals(object? obj) -> bool
+override Levee.FeedPage<T>.GetHashCode() -> int
+override Levee.FeedPage<T>.ToString() -> string!
+static Levee.FeedCursor.Start.get -> Levee.FeedCursor
+static Levee.FeedCursor.TryParse(string? text, out Levee.FeedCursor cursor) -> bool
+static Levee.FeedCursor.operator !=(Levee.FeedCursor left, Levee.FeedCursor right) -> bool
+static Levee.FeedCursor.operator ==(Levee.FeedCursor left, Levee.FeedCursor right) -> bool
+static Levee.FeedPage<T>.operator !=(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
+static Levee.FeedPage<T>.operator ==(Levee.FeedPage<T>? left, Levee.FeedPage<T>? right) -> bool
+~override Levee.FeedCursor.Equals(object obj) -> bool
+Levee.ClaimKind
+Levee.ClaimKind.Dedup = 0 -> Levee.ClaimKind
+Levee.ClaimKind.Route = 1 -> Levee.ClaimKind
+Levee.IParentScopedPrincipal
+Levee.IParentScopedPrincipal.ParentKey.get -> string!
+Levee.IPartitionClaims
+Levee.IPartitionClaims.ClaimAsync(Levee.ClaimKind kind, string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.PartitionClaim!>!
+Levee.IPartitionClaims.FindAsync(string! key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!
+Levee.OperationAttribute.Level.get -> Levee.ScopeLevel
+Levee.OperationAttribute.Level.set -> void
+Levee.OperationDescriptor.Level.get -> Levee.ScopeLevel
+Levee.PartitionClaim
+Levee.PartitionClaim.<Clone>$() -> Levee.PartitionClaim!
+Levee.PartitionClaim.Acquired.get -> bool
+Levee.PartitionClaim.Acquired.init -> void
+Levee.PartitionClaim.Deconstruct(out bool Acquired, out string! Partition) -> void
+Levee.PartitionClaim.Equals(Levee.PartitionClaim? other) -> bool
+Levee.PartitionClaim.Partition.get -> string!
+Levee.PartitionClaim.Partition.init -> void
+Levee.PartitionClaim.PartitionClaim(bool Acquired, string! Partition) -> void
+Levee.ScopeLevel
+Levee.ScopeLevel.Parent = 1 -> Levee.ScopeLevel
+Levee.ScopeLevel.Partition = 0 -> Levee.ScopeLevel
+Levee.WorkScope.Parent.get -> string?
+Levee.WorkScope.Parent.init -> void
+const Levee.LeveeErrors.ParentElsewhere = "scope.parent" -> string!
+override Levee.PartitionClaim.Equals(object? obj) -> bool
+override Levee.PartitionClaim.GetHashCode() -> int
+override Levee.PartitionClaim.ToString() -> string!
+static Levee.OperationDescriptor.Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!
+static Levee.PartitionClaim.operator !=(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool
+static Levee.PartitionClaim.operator ==(Levee.PartitionClaim? left, Levee.PartitionClaim? right) -> bool
+Levee.IDiscardedAs<TDiscard>
+Levee.IDiscardedAs<TDiscard>.Discarded(Levee.JobDiscarded! discarded) -> TDiscard
+Levee.JobDiscarded
+Levee.JobDiscarded.<Clone>$() -> Levee.JobDiscarded!
+Levee.JobDiscarded.Attempts.get -> int
+Levee.JobDiscarded.Attempts.init -> void
+Levee.JobDiscarded.Deconstruct(out Levee.JobEnd End, out string! ErrorCode, out Levee.ErrorKind ErrorKind, out int Attempts, out bool MayHaveReached) -> void
+Levee.JobDiscarded.End.get -> Levee.JobEnd
+Levee.JobDiscarded.End.init -> void
+Levee.JobDiscarded.Equals(Levee.JobDiscarded? other) -> bool
+Levee.JobDiscarded.ErrorCode.get -> string!
+Levee.JobDiscarded.ErrorCode.init -> void
+Levee.JobDiscarded.ErrorKind.get -> Levee.ErrorKind
+Levee.JobDiscarded.ErrorKind.init -> void
+Levee.JobDiscarded.JobDiscarded(Levee.JobEnd End, string! ErrorCode, Levee.ErrorKind ErrorKind, int Attempts, bool MayHaveReached) -> void
+Levee.JobDiscarded.MayHaveReached.get -> bool
+Levee.JobDiscarded.MayHaveReached.init -> void
+Levee.JobEnd
+Levee.JobEnd.Abandoned = 3 -> Levee.JobEnd
+Levee.JobEnd.AttemptsSpent = 0 -> Levee.JobEnd
+Levee.JobEnd.DeadlinePassed = 2 -> Levee.JobEnd
+Levee.JobEnd.Refused = 1 -> Levee.JobEnd
+Levee.JobOptions.Deadline.get -> System.DateTimeOffset?
+Levee.JobOptions.Deadline.init -> void
+Levee.OperationContext.Deadline.get -> System.DateTimeOffset?
+const Levee.LeveeErrors.JobDeadlinePassed = "job.deadline_passed" -> string!
+override Levee.JobDiscarded.Equals(object? obj) -> bool
+override Levee.JobDiscarded.GetHashCode() -> int
+override Levee.JobDiscarded.ToString() -> string!
+static Levee.JobDiscarded.operator !=(Levee.JobDiscarded? left, Levee.JobDiscarded? right) -> bool
+static Levee.JobDiscarded.operator ==(Levee.JobDiscarded? left, Levee.JobDiscarded? right) -> bool

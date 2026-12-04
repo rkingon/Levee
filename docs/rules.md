@@ -132,9 +132,12 @@ Raw SQL is held to the same rule: a constant or interpolated statement that begi
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
 savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
-tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`)
-and `levee_audit_write`: SQL that does (text that begins as a statement does, `select`, `with` or a `DO` block, wherever
-it's written) is refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
+tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`),
+`levee_audit_write` and what pins or holds a parent (`levee_scope_parent_pin*`, `levee_scope_parent_hold`), only
+`IPartitionClaims` claims across a parent's partitions (`levee_partition_claim`, `levee_partition_route`), and only Levee's
+jobs record a job's end (`levee_job_end_*`, in a transaction they mark with `levee.job_end`): a platform operation's SQL
+could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. SQL that does (text that
+begins as a statement does, `select`, `with` or a `DO` block, wherever it's written) is refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the
 owner's, run at migrate and never inside an operation, so it may write the audit (a backfill from an old one): the SQL
@@ -743,6 +746,12 @@ the operation, past the access policy, and reads a tenant's record as the system
 the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
 request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
 
+A vendor's webhook is the same: its caller is its signature. The delegate reads the body with
+`Request.LeveeRawBodyAsync(maxBytes, ct)`, looks up the connection's secret, verifies the signature over those bytes and
+makes a principal for that connection; the route's `LeveeBody<T>` binds the same bytes, and the access policy grants the
+connection what it sends ([A webhook](clients.md#a-webhook)). A route that sends what the payload says as a
+`SystemPrincipal`, the operation checking the signature, is the token in the input again.
+
 A Client or a Web isn't held to it: it holds no dispatcher, so a principal it makes goes nowhere. What it sends runs as
 whoever the platform makes of the credentials it forwards (a handler on the `LeveeClient`, LEVEE012's shape).
 
@@ -837,7 +846,7 @@ Every action is sent again (Levee's retries, a job's, a process's next run, a ru
 it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
 `Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
 held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, and no other
-action sends one, which it has no header for. A key is held by how it's written, not by following its values, since a
+action sends one, which it has no place for. A key is held by how it's written, not by following its values, since a
 rule that follows them through a method always misses one more way (a compound assignment, a helper, an alias): the
 request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is written in the key language, every
 part of it judged the same way:
@@ -870,7 +879,10 @@ So these are refused, each where it's written:
   ticket; same.Id = ...`), wherever in the key it's read (`$"order-{ticket.Id + "-v1"}"`);
 - a key with a part the culture writes (`$"order-{amount}"` of a `decimal`, `orderId + "-" + attempt` of an `int`) or a
   hole with a format;
-- a key sent by an action that isn't `Acts.ByKey`.
+- a key sent by an action that isn't `Acts.ByKey`;
+- a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its
+  reference documents for the endpoint, and takes what's elsewhere as the request's own
+  ([where the key goes](providers.md#where-the-key-goes)).
 
 What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
 its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
@@ -894,6 +906,18 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
 [ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
+```
+
+```csharp
+// Wrong: the key in two places; the vendor reads one, and the other is a header it ignores
+[ProviderAction("transfers.create", Acts.ByKey, KeyHeader = "Idempotency-Key", KeyMember = "request_id")]
+public Task<Result<AcmeTransfer>> TransferAsync(AcmeTransferRequest request, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", request).WithIdempotencyKey(sendId), ct);
+
+// Right: the one place its reference documents for the endpoint, the body carrying the key it's handed
+[ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
+public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
 A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body
@@ -1677,7 +1701,7 @@ public sealed record ChargeCard(Guid Id, string Tenant, decimal Amount) : IOpera
 ## LEVEE106: Every operation declares its scope
 
 Scope is whose rows an operation may see; Postgres holds it with row-level security. Forgetting it can't silently
-widen access, so each operation declares exactly one of four.
+widen access, so each operation declares exactly one of five.
 
 ```csharp
 // Scoped: the tenant (household, account) whose rows it touches
@@ -1698,6 +1722,10 @@ public sealed record Ping : IOperation<string>;
 // Platform: an operator's operation across every scope; the access policy decides who may
 [Operation("tenants.list", "platform-admin", Platform = true)]
 public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
+
+// Its caller's parent's: a read of an organization's own rows, by a caller held to it (an IParentScopedPrincipal)
+[Operation("texts.route", "webhook", Level = ScopeLevel.Parent)]
+public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 ```
 
 `Unscoped` isn't a smaller `Platform`: platform scope sees every tenant's rows, an unscoped operation sees none.
@@ -1830,7 +1858,15 @@ The build refuses a policy (outside tests) that never reads the scope's `Key`, i
 (`request.Scope.Key`), a property pattern (`request is { Scope.Key: var tenant }`) or a deconstruction that binds it, in its
 own code: a helper of its own that takes the scope and reads `Key` counts, one elsewhere doesn't. Reading only
 `Scope.Platform` doesn't count. A policy that grants nothing (every path returns one of `Error`'s refusals, or throws)
-needn't read it. Reading it is the build's to see; comparing it rightly is the policy's, and the access
+needn't read it, and neither does a grant in a branch that holds only for a caller held to a parent (a switch arm or a
+condition whose pattern requires an `IParentScopedPrincipal`, never negated or or-ed with another): the database holds
+that caller's work to its parent's partitions, refusing any other `scope.parent` as the unit of work opens, and Levee
+never runs it across every scope ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)).
+
+```csharp
+// Right: an organization's webhook, granted as its own case
+("webhook", TextConnection) => null,
+``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
 ## LEVEE114: A versioned operation writes
@@ -2244,5 +2280,110 @@ public static class Terms
 
     public const string ImportedFrom = "Where the notes came from, as the caller names it.";
 }
+```
+<!-- end-snippet -->
+
+## LEVEE123: A job's discard is an internal write of its job's scope
+
+A job's discard (`IDiscardedAs<TDiscard>`) records what became of a job that didn't succeed, and Levee sends it once, as
+the job's caller, in the scope the job was authorized in, recording it delivered as its unit commits. So it's held to
+the shape that makes that true:
+
+- **Declared on a write.** Its job's success is recorded in the job's operation's own unit, which a read doesn't commit.
+- **Internal.** A client that could send it would record an end that never was.
+- **A write and nothing else** (`Effects.Write`): its record covers what it did, so it acts at no vendor, and it sends no
+  write of its own; what a vendor must be told is a job its handler enqueues.
+- **May run again** (not `Idempotency.None`): it's sent at least once.
+- **No discard of its own.**
+- **The same scope kind** as its job (`IScopedOperation`, `CallerScoped`, `Unscoped`, `Platform`): the dispatcher compares
+  the scope it runs in with the job's, and refuses one elsewhere.
+
+The catalog refuses the same as it's made, for an assembly the build didn't judge.
+
+Wrong: a discard any client could send.
+
+<!-- snippet: levee123-wrong -->
+```csharp
+// A client could send the discard itself, and mark a reminder failed that never was.
+[Operation("notes.remind_followers", "member", Summary = "Mails the tenant's followers a reminder of a note.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RemindFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation, IDiscardedAs<RecordReminderFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    public RecordReminderFailed Discarded(JobDiscarded discarded) => new(NoteId, Tenant, discarded.ErrorCode);
+}
+
+[Operation("notes.record_reminder_failed", "member", Summary = "Records that a note's reminder didn't go out.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReminderFailed(Guid NoteId, string Tenant, string Code) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+Right: an internal write in the job's scope kind, made from the input and the end's codes.
+
+<!-- snippet: job-discard -->
+```csharp
+// Run as a job until its attempts or its deadline run out; then the tenant is told, once, that its followers weren't.
+[Operation("notes.remind_followers", "member", Summary = "Mails the tenant's followers a reminder of a note.", Internal = true,
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record RemindFollowers(Guid NoteId, string Tenant, string SendId) : IOperation<Unit>, IScopedOperation,
+    IDiscardedAs<RecordReminderFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    // Made from the input and the end's codes, once: what's recorded is what every delivery sends.
+    public RecordReminderFailed Discarded(JobDiscarded discarded) =>
+        new(NoteId, Tenant, discarded.End, discarded.ErrorCode, discarded.MayHaveReached);
+}
+
+[Operation("notes.record_reminder_failed", "member", Summary = "Records that a note's reminder didn't go out.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End, string Code, bool MayHaveReached) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE124: A parent's level only reads
+
+`Level = ScopeLevel.Parent` runs an operation at its caller's parent's level: the parent an `IParentScopedPrincipal` is
+held to (an organization, for its webhook), reading the parent's own rows (`EnableScopeParentIsolation`) and what every
+scope shares, and no partition's. It's a read, and only a read:
+
+- **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
+  kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
+  ([open](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
+  to the caller's parent.
+- **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
+- **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database holds
+the rest (the transaction is read-only, and its parent pinned by the unit of work alone).
+
+Wrong: an organization's own write, at its level.
+
+<!-- snippet: levee124-wrong -->
+```csharp
+// An organization's own write, run at its level: no project's audit, keys or jobs to keep it under.
+[Operation("keywords.add", "webhook", Summary = "Adds a keyword route.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record AddKeyword(string Keyword, string Project) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the routing read at the organization's level, then the write in the project it chose.
+
+<!-- snippet: parent-level-read -->
+```csharp
+// What an organization's webhook sends first: at its organization's level, reading the organization's own rows (its
+// keywords) and its route claims, and no project's.
+[Operation("texts.route", "webhook", Summary = "Which of the organization's projects an inbound text goes to.", Level = ScopeLevel.Parent,
+    Internal = true)]
+public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 ```
 <!-- end-snippet -->

@@ -16,7 +16,7 @@ public static class AdapterOperation
     {
         var descriptor = new OperationDescriptor<Tested, Unit>(Name, "An adapter's own test.", "test", effects,
             effects == Effects.Read ? Idempotency.None : Idempotency.Idempotent, platform: false, @internal: true, metadata: [], errors: [],
-            callerScoped: false, unscoped: true, resultNullable: false);
+            callerScoped: false, unscoped: true, resultNullable: false, ScopeLevel.Partition);
         var context = new OperationContext(new SystemPrincipal("adapter-test"), descriptor, new WorkScope(null, ReadOnly: effects == Effects.Read) { Unscoped = true },
             DateTimeOffset.UtcNow);
         return AmbientOperation.Enter(context);

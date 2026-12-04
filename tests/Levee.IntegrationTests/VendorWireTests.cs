@@ -19,6 +19,14 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
     public Task<Result<PartRecord>> ReserveAsync(PartReservation reservation, string key, CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Post("reservations", reservation).WithIdempotencyKey(key), ct);
 
+    [ProviderAction("parts.reserve_queried", Acts.ByKey, KeyQuery = "idempotency_key")]
+    public Task<Result<PartRecord>> ReserveQueriedAsync(PartReservation reservation, string key, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("reservations", reservation).WithIdempotencyKey(key), ct);
+
+    [ProviderAction("parts.reserve_membered", Acts.ByKey, KeyMember = "reservation_id")]
+    public Task<Result<PartRecord>> ReserveMemberedAsync(KeyedReservation reservation, string key, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("reservations", reservation).WithIdempotencyKey(key), ct);
+
     [ProviderAction("parts.stock", Acts.Reads)]
     public Task<Result<PartRecord>> StockAsync(CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Get("parts/p-1/stock").WithQuery("currency", "usd").WithHeader("X-Api-Key", "{key}"), ct);
@@ -43,6 +51,25 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
 internal sealed record PartRecord(string PartNumber, decimal UnitPrice);
 
 internal sealed record PartReservation(string PartNumber, int Quantity);
+
+internal sealed record KeyedReservation(string PartNumber, int Quantity, string ReservationId);
+
+/// <summary>A handler of the app's that rewrites what a key is in after Levee took it: a query parameter added again, a body made afresh.</summary>
+internal sealed class Rekeying(bool body) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (body)
+        {
+            request.Content = new StringContent("""{"part_number":"p-1","quantity":3,"reservation_id":"other"}""", System.Text.Encoding.UTF8, "application/json");
+        }
+        else
+        {
+            request.RequestUri = new Uri($"{request.RequestUri!.AbsoluteUri}&idempotency_key=other");
+        }
+        return base.SendAsync(request, cancellationToken);
+    }
+}
 
 [Provider("rates")]
 internal sealed class RatesApi(ProviderClient<RatesApi> rates)
@@ -272,6 +299,68 @@ public sealed class VendorWireTests
         var sent = Assert.Single(wire.Sent);
         Assert.True(sent.Carries(tenants));
         Assert.Throws<InvalidOperationException>(() => sent.Header("X-Tenant-Key"));
+    }
+
+    [Fact]
+    public async Task A_credential_in_several_headers_is_compared_whole_and_none_of_its_headers_read()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+        var tenants = ProviderCredential.Headers("tenant-7", ("X-Tenant-Account", "acct-7"), ("X-Tenant-Key", Secret));
+
+        await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct, tenants);
+
+        var sent = Assert.Single(wire.Sent);
+        Assert.True(sent.Carries(tenants));
+        Assert.True(sent.Carries(ProviderCredential.Headers("tenant-7", ("x-tenant-key", Secret), ("X-TENANT-ACCOUNT", "acct-7"))));
+        Assert.False(sent.Carries(ProviderCredential.Headers("tenant-7", ("X-Tenant-Account", "acct-7"), ("X-Tenant-Key", "another"))));
+        Assert.Equal("tenant-7", sent.Connection);
+        Assert.Throws<InvalidOperationException>(() => sent.Header("X-Tenant-Account"));
+        var key = Assert.Throws<InvalidOperationException>(() => sent.Header("x-tenant-key"));
+        Assert.Equal("2", sent.Header("X-Api-Version"));
+        Assert.DoesNotContain(Secret, $"{sent} {key.Message} {string.Join(", ", wire.Sent)}", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_in_the_query_or_the_body_is_carried_as_taken_on_every_attempt()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Unreachable().Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m)).Unreachable().Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m));
+
+        using (AdapterOperation.Enter())
+        {
+            var queried = await services.GetRequiredService<PartsApi>().ReserveQueriedAsync(new PartReservation("p-1", 3), "order-7:p-1", Ct);
+            var membered = await services.GetRequiredService<PartsApi>().ReserveMemberedAsync(new KeyedReservation("p-1", 3, "order-8:p-1"), "order-8:p-1", Ct);
+
+            Assert.True(queried.IsSuccess, queried.Error?.Message);
+            Assert.True(membered.IsSuccess, membered.Error?.Message);
+        }
+        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-8:p-1", "order-8:p-1"], wire.Sent.Select(s => s.Key));
+        Assert.Equal(["order-7:p-1", "order-7:p-1", null, null], wire.Sent.Select(s => s.Query("idempotency_key")));
+        Assert.Equal(["order-8:p-1", "order-8:p-1"], wire.Sent.Skip(2).Select(s => s.Read<KeyedReservation>().ReservationId));
+        Assert.All(wire.Sent, s => Assert.Null(s.Header("Idempotency-Key")));
+    }
+
+    [Theory]
+    [InlineData(false, "parts parts.reserve_queried's idempotency key, in the query's idempotency_key, was changed by a handler")]
+    [InlineData(true, "parts parts.reserve_membered's idempotency key, in the body's reservation_id, was changed by a handler")]
+    public async Task A_handler_that_rewrites_what_a_key_is_in_never_reaches_the_wire(bool body, string refused)
+    {
+        var (services, wire) = Compose(client: b => b.AddHttpMessageHandler(() => new Rekeying(body)));
+        await using var _ = services;
+        var api = services.GetRequiredService<PartsApi>();
+
+        using (AdapterOperation.Enter())
+        {
+            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => body
+                ? api.ReserveMemberedAsync(new KeyedReservation("p-1", 3, "order-8:p-1"), "order-8:p-1", Ct)
+                : api.ReserveQueriedAsync(new PartReservation("p-1", 3), "order-7:p-1", Ct));
+
+            Assert.Contains(refused, thrown.Message, StringComparison.Ordinal);
+        }
+        Assert.Empty(wire.Sent);
     }
 
     [Fact]

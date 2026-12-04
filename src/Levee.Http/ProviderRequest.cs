@@ -84,8 +84,9 @@ public sealed class ProviderRequest
     }
 
     /// <summary>
-    /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, in the header its
-    /// <see cref="Acts.ByKey"/> action names: what makes every send of it one act at the vendor. Taken from what the
+    /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, where its <see cref="Acts.ByKey"/>
+    /// action names: its header, or its query parameter, which this adds; or its body's member, which the body carries
+    /// itself and this is held to. What makes every send of it one act at the vendor. Taken from what the
     /// operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a
     /// new act each run. The request it's called on is unchanged: send what it returns.
     /// </summary>
@@ -179,11 +180,24 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(provider, action.Name));
         }
-        KeyValuePair<string, string>[] queried = _credential is { Place: CredentialPlace.Query } inQuery ? [.. _query, new(inQuery.Name, inQuery.Value)] : _query;
-        if (_credential is { } held && (_headers.Any(h => string.Equals(h.Key, held.Name, StringComparison.OrdinalIgnoreCase))
-            || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == held.Name))))
+        if (_credential is { } held && held.Parts.FirstOrDefault(p => _headers.Any(h => string.Equals(h.Key, p.Name, StringComparison.OrdinalIgnoreCase))
+            || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == p.Name))) is { Name: { } byHand })
         {
-            throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, held.Name));
+            throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, byHand));
+        }
+        var key = Keyed(action, provider);
+        if (_credential is { } credential && Clash(credential, action, key) is { } clash)
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialInActionsPlace.Format(provider, action.Name, credential.Connection, clash.Where, clash.What));
+        }
+        var queried = new List<KeyValuePair<string, string>>(_query);
+        if (key is { At.Place: KeyPlace.Query } inQueryKey)
+        {
+            queried.Add(new(inQueryKey.At.Name, inQueryKey.Value));
+        }
+        if (_credential is { Place: CredentialPlace.Query } inQuery)
+        {
+            queried.Add(new(inQuery.Single.Name, inQuery.Single.Value));
         }
         var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         string Addressed(string path) => query.Length == 0 ? path : $"{path}{(path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}";
@@ -206,6 +220,10 @@ public sealed class ProviderRequest
             }
         }
         var body = written ?? Written(wire);
+        if (key is { At.Place: KeyPlace.Member } member && Unheld(body, member) is { } unheld)
+        {
+            throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, member.At.Name, unheld));
+        }
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
         Uri? shown = null;
         if (_credential is { Place: CredentialPlace.Path } inPath)
@@ -214,12 +232,63 @@ public sealed class ProviderRequest
             shown = new Uri(baseAddress, Addressed(_path));
             var placeholder = Uri.EscapeDataString(ProviderCredential.InPath);
             if (shown.AbsoluteUri.Split(placeholder).Length != 2
-                || !string.Equals(shown.AbsoluteUri.Replace(placeholder, Uri.EscapeDataString(inPath.Value), StringComparison.Ordinal), target.AbsoluteUri, StringComparison.Ordinal))
+                || !string.Equals(shown.AbsoluteUri.Replace(placeholder, Uri.EscapeDataString(inPath.Single.Value), StringComparison.Ordinal), target.AbsoluteUri, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, inPath.Connection));
             }
         }
-        return new(_method, target, baseAddress, _headers, Keyed(action, provider), body, sent, _credential, bearer, shown);
+        return new(_method, target, baseAddress, _headers, key, body, sent, _credential, bearer, shown);
+    }
+
+    /// <summary>
+    /// Where a credential would go that the action sends something else of its own: its key's header or query parameter, or
+    /// its send id's header. Sent in one place, the vendor would read one and the record name the other.
+    /// </summary>
+    private static (string Where, string What)? Clash(ProviderCredential credential, ProviderAction action, HeldKey? key) => credential.Place switch
+    {
+        CredentialPlace.Header when key is { At.Place: KeyPlace.Header } header && credential.InHeader(header.At.Name) => (header.At.Name, "idempotency key"),
+        CredentialPlace.Header when action.SendIdHeader is { } sendId && credential.InHeader(sendId) => (sendId, "send id"),
+        CredentialPlace.Query when key is { At.Place: KeyPlace.Query } query && credential.Single.Name == query.At.Name => (query.At.Where, "idempotency key"),
+        _ => null,
+    };
+
+    /// <summary>
+    /// What's wrong with a body that's to carry the action's key as its member: null where it carries it once, at its top
+    /// level, as the wire names it, equal to the key; otherwise what it does instead, never the key or the body.
+    /// </summary>
+    private static string? Unheld(ProviderBody? body, HeldKey key)
+    {
+        if (body is null)
+        {
+            return "is empty";
+        }
+        string[] found;
+        if (body.MediaType == "application/x-www-form-urlencoded")
+        {
+            found = ProviderSnapshot.Queried(System.Text.Encoding.UTF8.GetString(body.Bytes), key.At.Name);
+        }
+        else
+        {
+            using var json = JsonDocument.Parse(body.Bytes);
+            if (json.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return "isn't an object";
+            }
+            // A null is no key, as a form leaves a null member out.
+            var members = json.RootElement.EnumerateObject().Where(m => m.Name == key.At.Name && m.Value.ValueKind != JsonValueKind.Null).Select(m => m.Value).ToList();
+            if (members.Any(m => m.ValueKind != JsonValueKind.String))
+            {
+                return "carries it as something other than text";
+            }
+            found = [.. members.Select(m => m.GetString()!)];
+        }
+        return found switch
+        {
+            [] => "doesn't carry it",
+            [var only] when string.Equals(only, key.Value, StringComparison.Ordinal) => null,
+            [_] => "carries another value there than the key it was sent with",
+            _ => "carries it more than once",
+        };
     }
 
     /// <summary>
@@ -234,7 +303,7 @@ public sealed class ProviderRequest
         var once = first >= 0 && first < end && _path.IndexOf(ProviderCredential.InPath, first + 1, StringComparison.Ordinal) < 0;
         return (_credential, first >= 0) switch
         {
-            ({ Place: CredentialPlace.Path } held, _) when once => _path.Replace(ProviderCredential.InPath, Uri.EscapeDataString(held.Value), StringComparison.Ordinal),
+            ({ Place: CredentialPlace.Path } held, _) when once => _path.Replace(ProviderCredential.InPath, Uri.EscapeDataString(held.Single.Value), StringComparison.Ordinal),
             ({ Place: CredentialPlace.Path } held, _) => throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, held.Connection)),
             (_, false) => _path,
             _ => throw new InvalidOperationException(ProviderChecks.CredentialPlaceholderUnfilled.Format(provider, action.Name)),
@@ -288,15 +357,29 @@ public sealed class ProviderRequest
 
     private static string Escaped(string text) => Uri.EscapeDataString(text).Replace("%20", "+", StringComparison.Ordinal);
 
-    private KeyValuePair<string, string>? Keyed(ProviderAction action, string provider) => (action.KeyHeader, _key) switch
+    private HeldKey? Keyed(ProviderAction action, string provider) => (action.Key, _key) switch
     {
-        ({ } header, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) =>
+        ({ Place: KeyPlace.Header, Name: var header }, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) =>
             throw new InvalidOperationException(ProviderChecks.KeyHeaderSetByHand.Format(provider, action.Name, header)),
-        ({ } header, { } key) => new(header, key),
+        ({ Place: KeyPlace.Query, Name: var parameter }, _) when _query.Any(q => q.Key == parameter) || PathQueries(parameter) =>
+            throw new InvalidOperationException(ProviderChecks.KeyQuerySetByHand.Format(provider, action.Name, parameter)),
+        ({ } at, { } key) => new(at, key),
         (null, null) => null,
         ({ }, null) => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
         (null, { }) => throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(provider, action.Name, action.Acts)),
     };
+
+    /// <summary>Whether the query written into the action's path names <paramref name="parameter"/>.</summary>
+    private bool PathQueries(string parameter)
+    {
+        var start = _path.IndexOf('?', StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return false;
+        }
+        var end = _path.IndexOf('#', start) is var hash and >= 0 ? hash : _path.Length;
+        return ProviderSnapshot.Queried(_path[(start + 1)..end], parameter).Length > 0;
+    }
 }
 
 /// <summary>A request's body as it's sent on every attempt: its bytes, and what they are.</summary>

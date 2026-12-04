@@ -59,6 +59,17 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
 
 internal sealed record AcmeArea(string City, string State);
 
+// begin-snippet: provider-credential-headers
+// Acme reads a connection's account and its key from two headers: one credential, one connection on the record.
+internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
+{
+    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
+        acme.LookupAsync(zip3, ProviderCredential.Headers(connection.Id, ("X-Acme-Account", connection.Account), ("X-Acme-Key", connection.Key)), ct);
+}
+// end-snippet
+
+internal sealed record AcmeConnection(string Id, string Account, string Key);
+
 [Provider("acme_reports", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeReportsApi(ProviderClient<AcmeReportsApi> acme)
 {

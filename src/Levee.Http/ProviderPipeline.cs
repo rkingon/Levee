@@ -234,6 +234,9 @@ internal sealed class TransportEdge : DelegatingHandler
 {
     private static readonly IReadOnlyCollection<string> Fields = DistributedContextPropagator.CreateDefaultPropagator().Fields;
 
+    /// <summary>Whether a header of <paramref name="name"/> is one taken off every request here: nothing the vendor is to read goes in one.</summary>
+    public static bool Propagated(string name) => Fields.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
@@ -243,11 +246,11 @@ internal sealed class TransportEdge : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
                 + "a provider's handlers authenticate its requests and never change where they go, by its address or its Host.");
         }
-        if (!call.Request.KeyHeld(request))
+        if (!call.Request.KeyHeld(request) || !await call.Request.BodyHeldAsync(request, cancellationToken))
         {
             throw new InvalidOperationException(
-                $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.Value.Key}, was changed by a handler of the provider's before it was sent: "
-                + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key.");
+                $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.At.Where}, was changed by a handler of the provider's before it was sent: "
+                + "the vendor would take each attempt as a new act. A provider's handlers authenticate its requests and never touch its key, or the body that carries it.");
         }
         if (!call.Request.SendIdHeld(request))
         {
@@ -255,13 +258,18 @@ internal sealed class TransportEdge : DelegatingHandler
                 $"{call.Provider.Name} {call.Action.Name}'s send id, in {call.Request.SendId!.Value.Key}, was changed by a handler of the provider's before it was sent: "
                 + "its record and the vendor's would name two sends. A provider's handlers authenticate its requests and never touch its send id.");
         }
-        if (!call.Request.CredentialHeld(request))
+        if (call.Request.CredentialUnheld(request) is { } changed)
         {
-            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, call.Request.CredentialName));
+            throw new InvalidOperationException(ProviderChecks.CredentialChanged.Format(call.Provider.Name, call.Action.Name, changed));
         }
         if (!call.Request.TokenHeld(request))
         {
             throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
+        }
+        // Checked here, on every attempt, after any backoff: the deadline is the latest time Levee hands a send to the transport.
+        if (call.PastDeadline())
+        {
+            throw new DeadlinePassedException();
         }
         // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
         if (call.HandOff() > 1 && call.Action.Billed)
@@ -288,3 +296,6 @@ internal sealed class TransportEdge : DelegatingHandler
         return response;
     }
 }
+
+/// <summary>An attempt its job's deadline stopped at the transport's edge, before anything of it was handed over.</summary>
+internal sealed class DeadlinePassedException() : Exception("The job's deadline passed before the attempt was handed to the transport.");

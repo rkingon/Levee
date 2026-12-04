@@ -115,6 +115,12 @@ namespace Examples.Adapters.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<ulong>("levee_txid")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("xid8")
+                        .HasColumnName("levee_txid")
+                        .HasDefaultValueSql("pg_current_xact_id()");
+
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -123,7 +129,11 @@ namespace Examples.Adapters.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("levee_txid", "Id");
+
                     b.ToTable("notes", (string)null);
+
+                    b.HasAnnotation("Levee:Feed", true);
                 });
 
             modelBuilder.Entity("Examples.Domain.OperatorAccount", b =>

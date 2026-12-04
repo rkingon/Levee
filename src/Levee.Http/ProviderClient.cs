@@ -146,18 +146,12 @@ public sealed class ProviderClient<TClient>
         {
             return again.Error;
         }
-        if (Same(again.Value, had.Value))
+        if (again.Value.Same(had.Value))
         {
             return first.Result;
         }
         return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
     }
-
-    /// <summary>The same credential where the vendor reads it: a header's name in any case, as HTTP reads it.</summary>
-    private static bool Same(ProviderCredential one, ProviderCredential other) =>
-        one.Place == other.Place
-        && string.Equals(one.Name, other.Name, one.Place == CredentialPlace.Header ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-        && string.Equals(one.Value, other.Value, StringComparison.Ordinal);
 
     private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
     {
@@ -179,6 +173,22 @@ public sealed class ProviderClient<TClient>
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
         HoldToOperation(action, operation);
+        if (action.Billed && running?.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name, operation!.Name));
+        }
+        var context = running as OperationContext;
+        if (context is { Discarding: true } && (action.Billed || action.Acts != Acts.Reads))
+        {
+            throw new InvalidOperationException(ProviderChecks.SentFromDiscard.Format(_provider.Name, action.Name,
+                action.Billed ? "is billed" : $"changes the vendor's state (Acts.{action.Acts})", context.Descriptor.Name));
+        }
+        // What changes the vendor is held to its job's deadline: past it, nothing is recorded or sent.
+        var deadline = action.Acts == Acts.Reads ? null : context?.Deadline;
+        if (deadline is { } due && _time.GetUtcNow() > due)
+        {
+            return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
+        }
         var address = _http.BaseAddress ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
@@ -189,7 +199,7 @@ public sealed class ProviderClient<TClient>
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString());
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString()) { Deadline = deadline };
             if (retryOf is { } refusedSend)
             {
                 call.RetryOf(refusedSend.Call);

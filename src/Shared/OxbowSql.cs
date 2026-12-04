@@ -153,10 +153,9 @@ internal static class OxbowSql
         drop trigger if exists levee_oxbow_enqueue on public.{prefix}job;
         create trigger levee_oxbow_enqueue before insert on public.{prefix}job for each row execute function public.levee_{prefix}enqueue();
 
-        -- A process's write, held to its attempt in the write's own transaction: the share lock lasts as that transaction does,
-        -- and the rescuer and the completer wait on it. Only for the process's own caller, where it may write (anywhere, for
-        -- one the platform started): any other call, or an attempt no longer running, raises {Superseded} alike, and locks
-        -- nothing.
+        -- A process's write, or an operation's job's unit, held to its attempt in its own transaction: the share lock lasts as
+        -- that transaction does, and the rescuer and the completer wait on it. Only for the job's own caller, where it may act:
+        -- any other call, or an attempt no longer running, raises {Superseded} alike, and locks nothing.
         create or replace function public.levee_{prefix}hold_attempt(job bigint, attempted timestamptz) returns void
           language plpgsql security definer set search_path = pg_catalog, public as $$
           declare
@@ -194,9 +193,13 @@ internal static class OxbowSql
           select caller ->> 0 = current_setting('{SubjectSetting}', true)
             and caller -> 1 = to_jsonb(coalesce(current_setting('{SystemSetting}', true), '') = 'on')
             and case
-              when holding then kind in ('levee_process', 'levee_process_sealed')
-                and ((caller -> 2 = 'null' and caller -> 3 = 'false')
-                  or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = '')))
+              when holding and kind in ('levee_process', 'levee_process_sealed') then
+                (caller -> 2 = 'null' and caller -> 3 = 'false')
+                  or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
+              -- An operation's job holds its attempt as its run's own unit of work, where its caller may act, as it enqueued it.
+              when holding then kind in ('levee_operation', 'levee_operation_sealed')
+                and ({schema}.levee_platform() or caller -> 2 = 'null'
+                  or caller ->> 2 in ({schema}.levee_scope(), current_setting('{CallerScopeSetting}', true)))
               when kind in ('levee_process', 'levee_process_sealed') then {schema}.levee_platform()
                 or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
               else {schema}.levee_platform() or caller -> 2 = 'null'

@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>One audited operation: who, what, where, with its input as the audit keeps it (secrets redacted). Append-only.</summary>
@@ -28,4 +30,10 @@ public sealed class LeveeAuditRecord
 
     /// <summary>The product events its handler tracked, which commit with it.</summary>
     public string? Events { get; init; }
+}
+
+internal static class LeveeSchemaOfModel
+{
+    /// <summary>The schema Levee's objects are in: where the model maps the audit table, <c>public</c> unless the app moved it.</summary>
+    public static string LeveeSchemaName(this DbContext db) => db.Model.FindEntityType(typeof(LeveeAuditRecord))?.GetSchema() ?? "public";
 }

@@ -470,7 +470,7 @@ public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<Post
 
         using var works = BuildEnqueueOnly(works: true);
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => works.StartAsync(Ct));
-        Assert.StartsWith("This process works Oxbow's queue or periodic jobs (default, levee_process_keys) but was given no jobs role's data source", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("This process works Oxbow's queue or periodic jobs (default, levee_job_ends, levee_process_keys) but was given no jobs role's data source", refused.Message, StringComparison.Ordinal);
     }
 
     private IHost BuildEnqueueOnly(bool works)

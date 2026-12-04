@@ -8,7 +8,8 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE113: an access policy reads the key of the scope it authorizes. An input-scoped operation runs in the scope its
 /// input names, so a policy that grants by the access word alone, or asks only whether the scope is the platform's, lets a
-/// caller into every tenant.
+/// caller into every tenant. A grant to a caller held to a parent (<c>IParentScopedPrincipal</c>) is credited branch by
+/// branch: the database holds its work to its parent's partitions, and its parent-level reads to that parent.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PolicyAnalyzer : DiagnosticAnalyzer
@@ -29,11 +30,12 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
-            start.RegisterSymbolStartAction(symbol => OnType(symbol, policy, scope), SymbolKind.NamedType);
+            var parent = start.Compilation.GetTypeByMetadataName("Levee.IParentScopedPrincipal");
+            start.RegisterSymbolStartAction(symbol => OnType(symbol, policy, scope, parent), SymbolKind.NamedType);
         });
     }
 
-    private static void OnType(SymbolStartAnalysisContext context, INamedTypeSymbol policy, INamedTypeSymbol scope)
+    private static void OnType(SymbolStartAnalysisContext context, INamedTypeSymbol policy, INamedTypeSymbol scope, INamedTypeSymbol? parent)
     {
         var type = (INamedTypeSymbol)context.Symbol;
         // Judged where AuthorizeAsync is written: a policy that inherits it is its base's.
@@ -48,7 +50,8 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
         var implementation = type.FindImplementationForInterfaceMember(authorize);
         context.RegisterOperationBlockAction(b =>
         {
-            if (SymbolEqualityComparer.Default.Equals(b.OwningSymbol, implementation) && b.OperationBlocks.All(block => Returns(block).All(Refuses)))
+            if (SymbolEqualityComparer.Default.Equals(b.OwningSymbol, implementation)
+                && b.OperationBlocks.All(block => Returns(block, parent).All(value => Refuses(value, parent))))
             {
                 Interlocked.Exchange(ref deniesAll, 1);
             }
@@ -85,8 +88,11 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
         _ => false,
     };
 
-    /// <summary>What the method returns, not what a lambda or local function in it does.</summary>
-    private static IEnumerable<IOperation> Returns(IOperation operation)
+    /// <summary>
+    /// What the method returns, not what a lambda or local function in it does, nor what an <c>if</c> returns only for a
+    /// caller held to a parent.
+    /// </summary>
+    private static IEnumerable<IOperation> Returns(IOperation operation, INamedTypeSymbol? parent)
     {
         foreach (var child in operation.ChildOperations)
         {
@@ -94,9 +100,16 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
             {
                 yield return value;
             }
+            else if (child is IConditionalOperation { Type: null or { SpecialType: SpecialType.System_Void } } branch && HeldToParent(branch.Condition, parent))
+            {
+                foreach (var nested in branch.WhenFalse is { } otherwise ? Returns(otherwise, parent) : [])
+                {
+                    yield return nested;
+                }
+            }
             else if (child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
             {
-                foreach (var nested in Returns(child))
+                foreach (var nested in Returns(child, parent))
                 {
                     yield return nested;
                 }
@@ -104,11 +117,38 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>A condition true only for a caller held to a parent: a pattern that requires one, alone or and-ed with others.</summary>
+    private static bool HeldToParent(IOperation condition, INamedTypeSymbol? parent) => parent is not null && condition switch
+    {
+        IIsPatternOperation test => Requires(test.Pattern, parent),
+        IIsTypeOperation { IsNegated: false } test => Is(test.TypeOperand, parent),
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd } both => HeldToParent(both.LeftOperand, parent) || HeldToParent(both.RightOperand, parent),
+        IParenthesizedOperation inner => HeldToParent(inner.Operand, parent),
+        _ => false,
+    };
+
+    /// <summary>A pattern that matches only a caller held to a parent: its type, or one of a tuple's or a property's patterns, never negated.</summary>
+    private static bool Requires(IPatternOperation pattern, INamedTypeSymbol parent) => pattern switch
+    {
+        IDeclarationPatternOperation declared => Is(declared.MatchedType, parent),
+        ITypePatternOperation typed => Is(typed.MatchedType, parent),
+        IRecursivePatternOperation recursive => Is(recursive.MatchedType, parent)
+            || recursive.DeconstructionSubpatterns.Any(p => Requires(p, parent))
+            || recursive.PropertySubpatterns.Any(p => Requires(p.Pattern, parent)),
+        IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Requires(both.LeftPattern, parent) || Requires(both.RightPattern, parent),
+        IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Requires(either.LeftPattern, parent) && Requires(either.RightPattern, parent),
+        _ => false,
+    };
+
+    private static bool Is(ITypeSymbol? type, INamedTypeSymbol parent) =>
+        type is not null && (SymbolEqualityComparer.Default.Equals(type, parent) || type.AllInterfaces.Contains(parent, SymbolEqualityComparer.Default));
+
     /// <summary>
     /// A value that's never a grant: one of Error's factories, a static readonly Error, a throw, or only those through a conditional, a switch or
-    /// a completed task. A policy that returns nothing else grants no scope, so it needn't read one.
+    /// a completed task. A policy that returns nothing else grants no scope, so it needn't read one. A grant in a branch that holds only
+    /// for a caller held to a parent is credited: the database holds that caller's work to its parent.
     /// </summary>
-    private static bool Refuses(IOperation value)
+    private static bool Refuses(IOperation value, INamedTypeSymbol? parent)
     {
         while (value is IConversionOperation conversion)
         {
@@ -121,10 +161,11 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
             IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true, NullableAnnotation: NullableAnnotation.NotAnnotated,
                 Type: { Name: "Error", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } } } => true,
             IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType: { Name: "Error", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } } } => true,
-            IInvocationOperation { TargetMethod: { Name: "FromResult", ContainingType.Name: "ValueTask" or "Task" }, Arguments.Length: 1 } wrap => Refuses(wrap.Arguments[0].Value),
-            IObjectCreationOperation { Type.Name: "ValueTask", Arguments.Length: 1 } wrap => Refuses(wrap.Arguments[0].Value),
-            IConditionalOperation { WhenFalse: { } whenFalse } conditional => Refuses(conditional.WhenTrue) && Refuses(whenFalse),
-            ISwitchExpressionOperation switched => switched.Arms.All(a => Refuses(a.Value)),
+            IInvocationOperation { TargetMethod: { Name: "FromResult", ContainingType.Name: "ValueTask" or "Task" }, Arguments.Length: 1 } wrap => Refuses(wrap.Arguments[0].Value, parent),
+            IObjectCreationOperation { Type.Name: "ValueTask", Arguments.Length: 1 } wrap => Refuses(wrap.Arguments[0].Value, parent),
+            IConditionalOperation { WhenFalse: { } whenFalse } conditional =>
+                (HeldToParent(conditional.Condition, parent) || Refuses(conditional.WhenTrue, parent)) && Refuses(whenFalse, parent),
+            ISwitchExpressionOperation switched => switched.Arms.All(a => (parent is not null && Requires(a.Pattern, parent)) || Refuses(a.Value, parent)),
             _ => false,
         };
     }

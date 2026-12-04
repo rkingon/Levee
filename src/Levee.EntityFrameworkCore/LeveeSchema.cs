@@ -73,7 +73,9 @@ public static partial class LeveeSchema
     /// idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the
     /// transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor
     /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each
-    /// partition's kept reads are under (0.0.1-alpha.6.1), and the parent above each partition (0.0.1-alpha.6.3). Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
+    /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
+    /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
+    /// end with the job a billed send was made in. Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
     /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -82,7 +84,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // Parents before what reads a transaction's parent (idempotency keys, generations); generations before the billed
         // sends' writers, which count in them.
-        return Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema);
+        return Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema);
     }
 
     /// <summary>
@@ -181,11 +183,12 @@ public static partial class LeveeSchema
             create or replace function {schema}.levee_billed_send_scope() returns text language sql stable
               as $$ select case when {schema}.levee_platform() then null else {schema}.levee_scope() end $$;
             -- A tenant's sends are its scope's; an unscoped operation's are kept under '' (its scope), apart from a platform
-            -- operation's, kept under null, which only the platform reads or writes.
+            -- operation's, kept under null, which only the platform reads or writes. A read at a parent's level has no scope
+            -- either, and isn't an unscoped operation: it reads none.
             drop policy if exists levee_scope on {schema}.{BilledSendTable};
             drop policy if exists levee_billed_send_read on {schema}.{BilledSendTable};
             create policy levee_billed_send_read on {schema}.{BilledSendTable} for select
-              using ({schema}.levee_platform() or scope = {schema}.levee_scope());
+              using ({schema}.levee_platform() or (scope = {schema}.levee_scope() and not {schema}.levee_parent_level()));
             drop policy if exists levee_billed_send_insert on {schema}.{BilledSendTable};
             create policy levee_billed_send_insert on {schema}.{BilledSendTable} for insert
               with check (scope is not distinct from {schema}.levee_billed_send_scope());
@@ -318,6 +321,46 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
+    /// Holds <paramref name="table"/>'s feed (<see cref="LeveeFeedExtensions.HasFeed"/>): every insert's <c>levee_txid</c> is
+    /// its own transaction's, whatever the insert said, and an update of it or of <paramref name="key"/> is refused, so no
+    /// row is ever placed behind a cursor already handed out. Run by the owner after the column is added; safe to run again.
+    /// <paramref name="schema"/> is where Levee's functions are.
+    /// </summary>
+    public static string Feed(string table, string key, string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        var relation = Relation(table, nameof(table));
+        var column = Quoted(key, nameof(key));
+        var literal = relation.Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            begin
+              if not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname = '{Feeds.Column}'
+                             and a.atttypid = 'xid8'::regtype and a.attnotnull and not a.attisdropped) then
+                raise exception '% has no {Feeds.Column} xid8 not null', v_table
+                  using hint = 'Fix: e.HasFeed() in the model, and this after the migration EF writes for it, which adds the column.';
+              end if;
+              if (select array_agg(a.attname::text) from pg_catalog.pg_index i
+                  join pg_catalog.pg_attribute a on a.attrelid = i.indrelid and a.attnum = any (i.indkey)
+                  where i.indrelid = v_table and i.indisprimary) is distinct from array['{key}'] then
+                raise exception '%''s primary key isn''t {key} alone, so a cursor can''t name the row it''s past', v_table;
+              end if;
+            end $levee$;
+            create or replace function {schema}.levee_feed_insert() returns trigger language plpgsql
+              as $$ begin NEW.{Feeds.Column} := pg_catalog.pg_current_xact_id(); return NEW; end $$;
+            create or replace function {schema}.levee_feed_kept() returns trigger language plpgsql
+              as $$ begin raise exception '%''s {Feeds.Column} and key are kept as inserted: a row moved in the feed could sit behind a cursor', tg_table_name; end $$;
+            drop trigger if exists levee_feed_insert on {relation};
+            create trigger levee_feed_insert before insert on {relation} for each row execute function {schema}.levee_feed_insert();
+            drop trigger if exists levee_feed_kept on {relation};
+            create trigger levee_feed_kept before update of {Feeds.Column}, {column} on {relation} for each row
+              when (OLD.{Feeds.Column} is distinct from NEW.{Feeds.Column} or OLD.{column} is distinct from NEW.{column})
+              execute function {schema}.levee_feed_kept();
+            """;
+    }
+
+    /// <summary>
     /// Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation
     /// writes. Every table the app's context maps has a policy, this one or <see cref="Isolation"/>: one with none is refused
     /// before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
@@ -345,7 +388,7 @@ public static partial class LeveeSchema
         return $"create trigger {trigger} before update or delete on {relation} for each row execute function {schema}.levee_append_only();";
     }
 
-    private static void Identifier(string name, string parameter)
+    internal static void Identifier(string name, string parameter)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_]{0,62}$"))
         {

@@ -33,7 +33,19 @@ public interface IJobs
 /// When and where a job runs. <c>Unique</c> skips the insert while an equal job is still to run: the same operation and input,
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>
-public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false);
+[Brief("A job whose vendor send is worthless after a time (a reminder that lands after the appointment)",
+    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job isn't run, and Levee.Http hands nothing that changes the vendor to the transport (job.deadline_passed), checked before the billed record and before every attempt. Never a time check of the handler's own before the send, which a backoff or a slow record outlasts.",
+    Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
+    Doc = "docs/jobs.md#A job's deadline")]
+public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false)
+{
+    /// <summary>
+    /// The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the
+    /// vendor isn't sent (<c>job.deadline_passed</c>). An operation's job only; a process takes none. Not part of what
+    /// <c>Unique</c> compares: an equal job still to run keeps its own.
+    /// </summary>
+    public DateTimeOffset? Deadline { get; init; }
+}
 
 /// <summary>The job inserted, or with <c>Duplicate</c> the equal one already queued.</summary>
 public readonly record struct Enqueued(long JobId, bool Duplicate);
