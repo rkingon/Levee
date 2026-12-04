@@ -28,6 +28,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
+| `scope.parent` | Forbidden | 403 | no | A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read. |
 | `scope.undeclared` | Forbidden | 403 | no | The operation declares no scope, or more than one: its contract is wrong (LEVEE106). |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
 | `store.constraint` | Conflict | 409 | no | The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help. |

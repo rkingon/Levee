@@ -22,6 +22,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - [A brand's look (colors, fonts, corners), for one web or several](#a-brands-look-colors-fonts-corners-for-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A button on each row of a live list (archive it, mark it done, set its status)](#a-button-on-each-row-of-a-live-list-archive-it-mark-it-done-set-its-status) → `dotnet levee generate action`
+- [A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions](#a-caller-authenticated-for-a-parent-an-organizations-webhook-that-hands-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
@@ -52,6 +53,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it](#a-vendor-token-the-app-exchanges-itself-per-connection-its-connections-in-its-own-database-so-not-one-registrations-client-credentials-had-again-when-the-vendor-refuses-it) → `WithCredential(exchange)` and `reply.CredentialRefused()`: Levee has the token again and sends once more, linked
 - [A vendor whose API takes a bearer token the app's own client id and secret are exchanged for (OAuth 2.0 client credentials)](#a-vendor-whose-api-takes-a-bearer-token-the-apps-own-client-id-and-secret-are-exchanged-for-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
+- [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
@@ -90,6 +92,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A button on each row of a live list (archive it, mark it done, set its status)
 
 - `dotnet levee generate action`: Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a live page generate live wrote: a post fragment sending the operation as the page's caller, its input filled from the page's route, the row (its id, and the version the reader saw, the row's Version, into the member an IVersionedOperation's ExpectedVersion reads, whatever it's named) and --set, answering the list read again, which is what the stream pushes too; a stale version or a refusal answers that list, 422, saying why above it. The &lt;HxButton Post="@Archive.For(Tenant, item.Id, item.Version)"> goes inside the list's row, so each push renders it with the row's version as it is now. ([Webs: Actions on a live list's rows](../web.md#actions-on-a-live-lists-rows))
+
+### A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions
+
+- `IParentScopedPrincipal`: A principal that is an IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its partition's operations are held by the database to partitions under that parent (scope.parent otherwise), its routing read is [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims deduplicates and routes across the parent's partitions. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A caller bound to one tenant by its credentials (an API key issued to it)
 
@@ -216,6 +222,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `[Provider]`: A typed provider client in its adapter: a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by what it does at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's own types. Never an HttpClient of its own. ([Vendor calls: The typed client](../providers.md#the-typed-client))
 - `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a fake of the vendor's wire, red until the vendor's answer is mapped; previewed until `--write`, and never over an edit. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
+
+### A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in
+
+- `IPartitionClaims`: IPartitionClaims, taken by the handler of the partition's write its IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, "event:&lt;connection>:&lt;id>") not Acquired is a duplicate, answered without writing; ClaimAsync(ClaimKind.Route, "conversation:&lt;line>:&lt;phone>") held by another Partition fails the write with that partition, and the route sends it there. FindAsync(key) from the parent-level routing read. ([Security: Work handed from a parent to one of its partitions](../security.md#work-handed-from-a-parent-to-one-of-its-partitions))
 
 ### A write a client may send again (a lost answer, a retry)
 

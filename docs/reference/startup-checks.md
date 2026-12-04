@@ -259,6 +259,12 @@ since) is checked by its first operation, which fails with the same message.
 … has a member or constructor besides its parameters, or a JSON attribute on one. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
 ```
 
+### Parent level acts
+
+```text wrap
+… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
+```
+
 ### Read answers secret
 
 ```text wrap
@@ -387,6 +393,12 @@ This process works Oxbow's queue or periodic jobs (…) but was given no jobs ro
 
 ```text wrap
 Oxbow's tables are installed but the app doesn't register Oxbow, which is what answers for them, so its role reaches a queue no one holds: …. Fix: register it where the app composes, services.AddLeveeOxbow(jobs) (Levee.Oxbow, on the jobs role's data source), or drop Oxbow's tables if the app runs no jobs; never isolate or share them.
+```
+
+### Parent level not installed
+
+```text wrap
+… … at the caller's parent's level (Level = ScopeLevel.Parent), and …'s Levee schema can't hold a caller to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Parents unheld
