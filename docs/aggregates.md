@@ -343,6 +343,7 @@ it again.
 | Two operations change different members of one team at once | `store.stale`, a 409, not transient | Both lock the team at the `xmin` they read; the second waits for the first's commit, then finds the version moved, and none of its save is written | Yes: a fresh call reads it again and succeeds |
 | A versioned edit of a member (`IVersionedOperation<TeamId>`) after the team moved | `store.stale`, a 409, not transient | A member's change is the team's, held to the version the caller saw; the fresh call carries the version it reads now | Yes: a fresh call reads it again and succeeds |
 | A write held to the team it only read (`IReadVersionedOperation<TeamId>`), after the team moved | `store.stale`, a 409, not transient | Its commit takes the team `for share` and finds it at another `xmin` than the one it names, so nothing it wrote commits | Yes: a fresh call reads it again and succeeds |
+| A write held to a root its scope reads but may not write (shared across scopes, a parent's rows) | `internal`, not transient | Postgres holds `for share` to the row's update policy, so the lock finds no row though the root is there; start refuses it on a table Levee's own policies share | No: the same call answers the same |
 | A member another operation removed after this one read it | `store.stale`, a 409, not transient | Under the lock, the table no longer holds a member this operation tracks | Yes: a fresh call reads it again and succeeds |
 | A member another operation changed after this one read it on its own | `store.stale`, a 409, not transient | The member's own `xmin` isn't the one read | Yes: a fresh call reads it again and succeeds |
 | The team reloaded (`Entry(team).ReloadAsync()`) after another operation added a member, or its members read before it | `store.stale`, a 409, not transient | A reload moves the root's version, not its collection: each member is noted with the team version it was read under, and these weren't read under the one the team is held to | Yes: a fresh call reads it again and succeeds |
@@ -410,6 +411,11 @@ by the commit alone.
 
 - **Its id** keys one root, as a versioned edit's does, and start refuses one that keys none or several. One operation
   may be both: an edit of one root held to the version its caller saw, and held to the version of another it read.
+- **A root its scope may read but not write** (`ShareAcrossScopes`, `EnableScopeParentIsolation`, or a policy of the app's
+  whose update is narrower than its select) can't be locked `for share`: Postgres holds the lock to the row's update
+  policy. The call fails `internal`, not transient, saying so, rather than `store.stale` every time; start refuses a
+  scope's operation held to a root on a table Levee's own policies share. Hold it from an operation that may write the
+  root, a platform operation, or derive it from a root of the caller's own scope.
 - **A write of the root it read** moves the root's version, so the call is `store.stale`, every time: an operation that
   changes the root is an edit, `IVersionedOperation<TId>`.
 - **Lock order.** The `for share` is taken after the save's own locks. Two calls each editing the root the other read

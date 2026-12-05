@@ -252,7 +252,8 @@ internal sealed class ReviewTheYear : IProcess<YearDue>
 <!-- end-snippet -->
 
 - **Finite:** a millisecond up to `JobOptions.MaxTimeout` (a little under fifty days, what a timer takes); anything else
-  is refused as it's asked. A job with none is held to the node's `JobTimeout`, which may be infinite.
+  is refused as it's asked. A job with none is held to the node's `JobTimeout`, which may be infinite. A stored one
+  outside that range (a row written by hand or by another writer) is read as none, and logged once per job.
 - **Cancellation, not a kill:** the token is signalled; a run that ignores it and returns still completes. One that ends
   on it has failed its attempt, retried until its attempts run out.
 - **The rescuer** takes a run it finds still running from a node that may have died: one that never heartbeat once both
@@ -620,7 +621,7 @@ internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs job
         {
             // One job per household, the same recompute its own writes start, on the backfill's queue, whose workers set the
             // pace. Unique skips one still queued or running.
-            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion),
+            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, operation.Engine, operation.Policy),
                 new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
             queued += started.Duplicate ? 0 : 1;
         }
@@ -655,6 +656,9 @@ internal sealed class StartForecastBackfillHandler(IJobs jobs) : IOperationHandl
   their records, and one whose write committed before its step was recorded is answered what it committed, so no page's
   jobs are queued twice (`A_run_that_dies_after_a_page_committed_resumes_at_the_next_and_queues_none_twice`). Renaming
   the walk walks again from the start, and no other step of the process is named as its pages are.
+- **A page's input is the same on every run.** Its write is kept under its input, so a run that resumes sends the page
+  it sent before only if the factory makes the same input from the cursor: a value of the clock's or the deploy's (a time,
+  `ForecastEngine.Version`) goes in the process's input, read from there (`due.Engine`), never taken in the factory.
 - **A page that fails** is answered as its failure, and no later page is sent: the process snoozes on one that may pass and
   fails on anything else, as on any step's failure. A page that isn't done and doesn't move its cursor is a bug, thrown before the
   same page is read again.

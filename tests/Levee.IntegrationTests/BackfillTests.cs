@@ -148,14 +148,16 @@ public sealed class BackfillTests(PostgresFixture postgres) : IClassFixture<Post
         await host.StopAsync(Ct);
     }
 
-    [Fact]
-    public async Task A_page_that_doesnt_move_its_cursor_fails_the_run_before_its_sent_again()
+    [Theory]
+    [InlineData(BackfillWork.Stuck, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(BackfillWork.StuckBytes, "YSBzZWNyZXQgY3Vyc29y")]
+    public async Task A_page_that_doesnt_move_its_cursor_fails_the_run_before_its_sent_again(BackfillWork work, string cursor)
     {
         using var host = BackfillHosts.Build(postgres, recomputeWorkers: null);
         await host.StartAsync(Ct);
         var (run, _) = await NotesAsync(inA: 1, inB: 0);
 
-        var started = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartNoteBackfill(run, 0, 2, BackfillWork.Stuck), Platform, Ct);
+        var started = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartNoteBackfill(run, 0, 2, work), Platform, Ct);
         Assert.True(started.IsSuccess, started.Error?.Message);
         var error = "";
         await StepHosts.EventuallyAsync(async () => (error = await postgres.TextAsync($"""
@@ -164,6 +166,10 @@ public sealed class BackfillTests(PostgresFixture postgres) : IClassFixture<Post
             """)) != "");
 
         Assert.Contains("would read the same page forever", error, StringComparison.Ordinal);
+        // The walk and the page, never the cursor, which may be a secret.
+        Assert.Contains($"Page 1 of {(work == BackfillWork.Stuck ? "notes" : "bytes")} answered not done", error, StringComparison.Ordinal);
+        Assert.DoesNotContain(cursor, error, StringComparison.Ordinal);
+        Assert.DoesNotContain("a secret cursor", error, StringComparison.Ordinal);
         // Sent once: each later attempt reads the page's record, and fails on it again.
         Assert.Single(Backfill.For(run).Pages);
         await host.StopAsync(Ct);

@@ -42,6 +42,8 @@ internal static partial class AggregateCases
             "A_versioned_edit_of_a_member_is_held_to_its_teams_version"),
         new("read-moved", "A write held to the team it only read (`IReadVersionedOperation<TeamId>`), after the team moved", Answer.Stale, Retry.FreshCallSucceeds,
             "A_write_held_to_the_team_it_read_is_stale_when_the_team_moved_before_it_commits"),
+        new("read-unwritable", "A write held to a root its scope reads but may not write (shared across scopes, a parent's rows)", Answer.Internal, Retry.SameAnswer,
+            "A_tenants_write_held_to_a_root_it_may_only_read_fails_internal_saying_why"),
         new("removed-elsewhere", "A member another operation removed after this one read it", Answer.Stale, Retry.FreshCallSucceeds,
             "A_member_another_operation_removed_is_stale_and_a_fresh_call_succeeds"),
         new("changed-elsewhere", "A member another operation changed after this one read it on its own", Answer.Stale, Retry.FreshCallSucceeds,

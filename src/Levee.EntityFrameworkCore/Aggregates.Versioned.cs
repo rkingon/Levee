@@ -75,6 +75,7 @@ internal sealed partial class Aggregates
         var (id, version) = ReadVersioned.Read(operation);
         unit.Read = new Identity(root!, [id]);
         unit.ReadVersion = version;
+        unit.ReadBy = operation.GetType().Name;
     }
 
     private static void SawRead(Unit unit, uint version)
@@ -103,7 +104,8 @@ internal sealed partial class Aggregates
     /// As the unit commits, after its last save and before its audit: the root the operation read, locked for share so no write
     /// of it commits before this unit does, still at the version read. Moved (this unit's own write of it included), gone, or
     /// not this scope's, the unit fails as stale, saying no more. Taken after the save's locks, so a writer of this root waiting
-    /// on a root the save locked is a cycle the store refuses as contention.
+    /// on a root the save locked is a cycle the store refuses as contention. One this scope reads but may not write (shared,
+    /// a parent's) can't be locked, since Postgres holds <c>for share</c> to the row's update policy: that's a bug, not stale.
     /// </summary>
     public static async Task HoldReadAsync(DbContext db, CancellationToken ct)
     {
@@ -117,10 +119,19 @@ internal sealed partial class Aggregates
             var sql = db.GetService<ISqlGenerationHelper>();
             var table = TableOf(read.Type);
             var key = read.Type.FindPrimaryKey()!.Properties[0];
-            await using var command = Command(db,
-                $"select xmin::text from {sql.DelimitIdentifier(table.Name, table.Schema)} where {sql.DelimitIdentifier(key.GetColumnName(table)!)} = @id for share", []);
-            command.Parameters.Add(new Npgsql.NpgsqlParameter("id", Stored(key, read.Key[0])));
-            if (await command.ExecuteScalarAsync(ct) as string != unit.ReadVersion.ToString(CultureInfo.InvariantCulture))
+            var select = $"select xmin::text from {sql.DelimitIdentifier(table.Name, table.Schema)} where {sql.DelimitIdentifier(key.GetColumnName(table)!)} = @id";
+            async Task<string?> VersionAsync(string query)
+            {
+                await using var command = Command(db, query, []);
+                command.Parameters.Add(new Npgsql.NpgsqlParameter("id", Stored(key, read.Key[0])));
+                return await command.ExecuteScalarAsync(ct) as string;
+            }
+            var held = await VersionAsync($"{select} for share");
+            if (held is null && await VersionAsync(select) is not null)
+            {
+                throw new RepeatedBugException(AggregateChecks.ReadHoldUnwritable.Format(unit.ReadBy, read.Type.ClrType.Name, table.Name));
+            }
+            if (held != unit.ReadVersion.ToString(CultureInfo.InvariantCulture))
             {
                 throw new DbUpdateConcurrencyException(
                     $"{read.Type.ClrType.Name} changed since the operation read it at version {unit.ReadVersion}, or isn't this scope's: what it wrote wasn't committed.");

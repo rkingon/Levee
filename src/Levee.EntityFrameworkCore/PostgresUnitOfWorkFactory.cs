@@ -491,6 +491,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(refused.Message);
                 }
+                problems.AddRange(await ReadHeldUnwritableAsync(ct));
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
@@ -514,6 +515,33 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 : PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
         }
         static NpgsqlException? Npgsql(Exception? e) => e switch { null => null, NpgsqlException n => n, _ => Npgsql(e.InnerException) };
+    }
+
+    /// <summary>
+    /// Each operation of a scope's held to a root it read whose table Levee's own policies leave to platform operations to write
+    /// (shared, a parent's): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
+    /// such a call commits.
+    /// </summary>
+    private async Task<List<string>> ReadHeldUnwritableAsync(CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var operation in (catalog?.All ?? []).Where(o => !o.Platform && ReadVersioned.Is(o.InputType)).OrderBy(o => o.Name, StringComparer.Ordinal))
+        {
+            if (VersionedRoots.ReadOf(db, operation.InputType).Root is not { } root)
+            {
+                continue;
+            }
+            var policy = await db.Database.SqlQuery<string>($"""
+                select p.polname::text as "Value" from pg_catalog.pg_policy p
+                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read')
+                """).FirstOrDefaultAsync(ct);
+            if (policy is not null)
+            {
+                problems.Add(AggregateChecks.ReadHoldShared.Format(operation.InputType.Name, root.ClrType.Name, TableOf(root).Name,
+                    policy == "levee_shared_read" ? "shared across scopes" : "a parent's rows"));
+            }
+        }
+        return problems;
     }
 
     public async Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)

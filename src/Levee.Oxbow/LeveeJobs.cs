@@ -319,7 +319,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 
     private static void CheckTimeout(string what, JobOptions? options)
     {
-        if (options?.Timeout is { } timeout && (timeout < TimeSpan.FromMilliseconds(1) || timeout > JobOptions.MaxTimeout))
+        if (options?.Timeout is { } timeout && !JobOptions.Takes(timeout))
         {
             throw new InvalidOperationException(JobChecks.Timeout.Format(what, timeout));
         }
@@ -419,7 +419,7 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
         Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
 
-    public TimeSpan? GetTimeout(Job<OperationJob> job) => job.Args.Timeout;
+    public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time,
@@ -429,7 +429,41 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
         Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
 
-    public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => job.Args.Timeout;
+    public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
+}
+
+/// <summary>
+/// A run's timeout as its envelope stores it, as each worker hands it to Oxbow: one <see cref="JobOptions.Timeout"/> wouldn't
+/// take (a row written by hand or by another writer, an infinite one) is none, so the run is held to the node's
+/// <c>JobTimeout</c>. Oxbow asks at each attempt and as its rescuer passes, so each job is warned of once.
+/// </summary>
+internal static partial class StoredTimeout
+{
+    private const int Remembered = 1024;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> Warned = new();
+
+    public static TimeSpan? Read(long job, TimeSpan? stored, ILogger log)
+    {
+        if (stored is not { } timeout || JobOptions.Takes(timeout))
+        {
+            return stored;
+        }
+        // Bounded: forgetting them all at once only warns of a job again.
+        if (Warned.Count >= Remembered)
+        {
+            Warned.Clear();
+        }
+        if (Warned.TryAdd(job, 0))
+        {
+            LogIgnored(log, job, timeout);
+        }
+        return null;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} stores a timeout of {Timeout}, which JobOptions.Timeout doesn't take (a millisecond up to "
+        + "JobOptions.MaxTimeout): it's held to the node's JobTimeout instead")]
+    private static partial void LogIgnored(ILogger logger, long job, TimeSpan timeout);
 }
 
 /// <summary>
@@ -460,7 +494,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
 
-    public TimeSpan? GetTimeout(Job<ProcessJob> job) => job.Args.Timeout;
+    public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, IJobArgsProtector protector,
@@ -476,7 +510,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
 
-    public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => job.Args.Timeout;
+    public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 /// <summary>

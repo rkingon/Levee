@@ -6,6 +6,7 @@ using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -20,9 +21,13 @@ public sealed class JobTimeoutTests(PostgresFixture postgres) : IClassFixture<Po
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(TimeSpan jobTimeout, TimeSpan? rescueAfter = null, bool works = true)
+    private IHost Build(TimeSpan jobTimeout, TimeSpan? rescueAfter = null, bool works = true, Logs? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -175,6 +180,34 @@ public sealed class JobTimeoutTests(PostgresFixture postgres) : IClassFixture<Po
             Assert.Equal("running", await postgres.TextAsync("select state::text from oxbow_job where id = $1", job));
             Assert.False(Timed.Runs.ContainsKey(id));
         }
+        await host.StopAsync(Ct);
+    }
+
+    [Theory]
+    [InlineData(TimedWork.Operation, "-00:00:00.001")]
+    [InlineData(TimedWork.Process, "-00:00:00.001")]
+    [InlineData(TimedWork.Operation, "00:00:00")]
+    [InlineData(TimedWork.Process, "10675199.02:48:05.4775807")]
+    public async Task A_stored_timeout_no_job_could_be_given_is_read_as_none_and_warned_of_once(TimedWork work, string stored)
+    {
+        var member = NewMember();
+        var id = Guid.CreateVersion7();
+        long job;
+        using (var queuer = Build(jobTimeout: TimeSpan.FromHours(1), works: false))
+        {
+            job = await QueueAsync(queuer, member, id, work, TimeSpan.FromHours(1));
+        }
+        // As a row another writer stored: an infinite run, one cancelled at once, one past what a timer takes.
+        await postgres.ExecuteAsync($"update oxbow_job set args = jsonb_set(args, '{{timeout}}', to_jsonb('{stored}'::text)) where id = {job}");
+        var logs = new Logs();
+
+        using var host = Build(jobTimeout: TimeSpan.FromMilliseconds(500), logs: logs);
+        await host.StartAsync(Ct);
+
+        // Held to the node's timeout instead: signalled, never left to run forever.
+        Assert.Equal("discarded", await SettledAsync(job));
+        Assert.True(Timed.Cancelled.ContainsKey(id), "The run's token was never signalled.");
+        Assert.Single(logs.Entries, e => e.Message.StartsWith($"Job {job} stores a timeout of", StringComparison.Ordinal));
         await host.StopAsync(Ct);
     }
 

@@ -31,6 +31,12 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+### Read hold unwritable
+
+```text wrap
+… is held to the … it read, which this scope may read but not write (…'s update policy is narrower than its select policy: shared across scopes, a parent's rows). Its commit takes the root for share, which Postgres holds to the update policy, so the hold would never be taken and every call would fail. Fix: hold the derived write from an operation that may write …, a platform operation (Platform = true on its [Operation]); or derive it from a root of the caller's own scope.
+```
+
 ## Inbound
 
 ### Decision unreadable
@@ -164,7 +170,7 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 ### Page stuck
 
 ```text wrap
-Page … of … answered not done, with the cursor it was sent (…) as its next: the walk would read the same page forever. Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.
+Page … of … answered not done, with the cursor it was sent as its next: the walk would read the same page forever. Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.
 ```
 
 ### Process deadline

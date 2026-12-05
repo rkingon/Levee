@@ -141,7 +141,8 @@ public sealed class ProcessContext
     /// transaction, and answers how many it queued, the cursor past its last root, and whether it was the last page. A page's
     /// write runs once, so a run that ends between pages resumes at the next, enqueuing none twice. A page that fails is
     /// answered as its failure, for the process to snooze or fail on; a page that isn't done and doesn't move its cursor is a
-    /// bug, thrown before it's sent again.
+    /// bug, thrown before it's sent again. A page's write is kept under its input, so <paramref name="page"/> must make the same
+    /// input on every run: a value of the clock's or the deploy's (a version constant) is the process's input, never the factory's.
     /// </summary>
     /// <param name="name">What the walk is, unique in the process: each page's step is named by it and its number, so renaming it walks again from <paramref name="start"/>.</param>
     /// <param name="start">The cursor before the first root.</param>
@@ -169,10 +170,12 @@ public sealed class ProcessContext
             {
                 return queued;
             }
-            // The next page would be this one again, recorded under another step: the walk would never end.
-            if (EqualityComparer<TCursor>.Default.Equals(answered.Value.Next, at))
+            // The next page would be this one again, recorded under another step: the walk would never end. Compared as the
+            // contract writes them, so a cursor equal only by value (a byte[]) is caught too.
+            if (JsonSerializer.SerializeToUtf8Bytes(answered.Value.Next, LeveeJson.Options).AsSpan()
+                .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(at, LeveeJson.Options)))
             {
-                throw new InvalidOperationException(ProcessChecks.PageStuck.Format(name, n, at));
+                throw new InvalidOperationException(ProcessChecks.PageStuck.Format(name, n));
             }
             cursor = answered.Value.Next;
         }

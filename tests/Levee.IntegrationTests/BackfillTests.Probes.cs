@@ -45,6 +45,7 @@ public enum BackfillWork
     RefusePageTwo,
     DieAfterPageTwo,
     Stuck,
+    StuckBytes,
 }
 
 /// <summary>What a run's backfills did: each copy's answer, each page sent, each note recomputed, and how many ran at once.</summary>
@@ -122,6 +123,12 @@ internal sealed class NoteBackfill : IProcess<NoteBackfillInput>
     {
         var run = Backfill.For(input.Run);
         var first = run.Runs.AddOrUpdate(input.Copy, 1, (_, n) => n + 1) == 1;
+        if (input.Work == BackfillWork.StuckBytes)
+        {
+            // A cursor whose type compares by reference: answered back as a copy of the one sent.
+            run.Answer(input.Copy).TrySetResult(await context.EachPageAsync("bytes", "a secret cursor"u8.ToArray(), after => new QueueBytesPage(input.Run, after), ct));
+            return;
+        }
         var sent = 0;
         var queued = await context.EachPageAsync("notes", Guid.Empty, after =>
         {
@@ -153,6 +160,21 @@ public sealed record QueueNotesPage(string Run, Guid After, int Take, BackfillWo
 public sealed record QueueTenantNotesPage(string Run, string Tenant, Guid After, int Take) : IOperation<NotesQueued>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record BytesQueued(int Queued, byte[] Next, bool Done) : IPageQueued<byte[]>;
+
+/// <summary>A page that reads nothing and answers the cursor it was sent, not done.</summary>
+[Operation("probe.queue_bytes_page", "platform", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true, Internal = true)]
+public sealed record QueueBytesPage(string Run, byte[] After) : IOperation<BytesQueued>;
+
+internal sealed class QueueBytesPageHandler : IOperationHandler<QueueBytesPage, BytesQueued>
+{
+    public Task<Result<BytesQueued>> HandleAsync(QueueBytesPage operation, OperationContext context, CancellationToken ct)
+    {
+        Backfill.For(operation.Run).Pages.Enqueue(Guid.Empty);
+        return Task.FromResult<Result<BytesQueued>>(new BytesQueued(0, [.. operation.After], false));
+    }
 }
 
 internal sealed record NoteRow(Guid Id, string Tenant);

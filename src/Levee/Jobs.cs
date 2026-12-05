@@ -61,6 +61,9 @@ public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = nu
 
     /// <summary>The longest <see cref="Timeout"/>: what a timer takes, a little under fifty days.</summary>
     public static readonly TimeSpan MaxTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    /// <summary>Whether <paramref name="timeout"/> is one <see cref="Timeout"/> takes: a millisecond up to <see cref="MaxTimeout"/>.</summary>
+    internal static bool Takes(TimeSpan timeout) => timeout >= TimeSpan.FromMilliseconds(1) && timeout <= MaxTimeout;
 }
 
 /// <summary>The job inserted, or with <c>Duplicate</c> the equal one already queued.</summary>

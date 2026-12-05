@@ -161,8 +161,8 @@ Oxbow's meter, `"Oxbow"`, which the exporter above subscribes to, measures the q
 Every operation's job is one Oxbow kind (`levee_operation`, `levee_operation_sealed`) and every process another
 (`levee_process`, `levee_process_sealed`), so `kind` says which of those an attempt was, never which operation:
 an operation's own outcome is Levee's metric, `levee.operation.duration`, whose calls a job sends are counted with every
-other. A queue's backlog is `oxbow.queue.depth` in `available` and `retryable`; a run cancelled at its timeout is an
-`errored` attempt.
+other. A queue's backlog is `oxbow.queue.depth` in `available` and `retryable`; a run cancelled at its timeout is a
+`discarded` attempt on its last attempt, an `errored` one otherwise.
 
 ## Why the handler never ran
 

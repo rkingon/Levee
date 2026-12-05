@@ -169,6 +169,21 @@ internal static class AggregateChecks
         + "Fix: leave it auto-included, as configurationBuilder.AddLeveeConventions() maps it (no AutoInclude(false)); an aggregate always "
         + "loads whole.");
 
+    private const string ReadHoldFix =
+        "Fix: hold the derived write from an operation that may write {1}, a platform operation (Platform = true on its [Operation]); "
+        + "or derive it from a root of the caller's own scope.";
+
+    /// <summary>{2} is the root's table, {3} what its policies make it ("shared across scopes", "a parent's rows").</summary>
+    public static readonly StartupCheck ReadHoldShared = new(Area,
+        "{0} is held to the {1} it read, but {2} is {3}, which only platform operations write, and {0} isn't one. Its commit takes "
+        + "the root for share, which Postgres holds to the row's update policy, so every call would fail. " + ReadHoldFix);
+
+    /// <summary>{2} is the root's table.</summary>
+    public static readonly RunTimeCheck ReadHoldUnwritable = new(Area,
+        "{0} is held to the {1} it read, which this scope may read but not write ({2}'s update policy is narrower than its select "
+        + "policy: shared across scopes, a parent's rows). Its commit takes the root for share, which Postgres holds to the update "
+        + "policy, so the hold would never be taken and every call would fail. " + ReadHoldFix);
+
     public static readonly StartupCheck Stray = new(Area,
         "{0} is deleted with {1} (a cascade key) but isn't one of "
         + "its child rows: {1} doesn't hold it in a collection, so a change to it is no change of the root "

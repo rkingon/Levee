@@ -30,6 +30,6 @@ internal static class ProcessChecks
         + "hashes the write; or send the secret in a write of its own, outside the process.");
 
     public static readonly RunTimeCheck PageStuck = new(Area,
-        "Page {1} of {0} answered not done, with the cursor it was sent ({2}) as its next: the walk would read the same page forever. "
+        "Page {1} of {0} answered not done, with the cursor it was sent as its next: the walk would read the same page forever. "
         + "Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.");
 }

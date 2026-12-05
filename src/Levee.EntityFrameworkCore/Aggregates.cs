@@ -75,6 +75,9 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
 
         public uint ReadVersion { get; set; }
 
+        /// <summary>The operation held to <see cref="Read"/>, by its type's name, for a refusal to name.</summary>
+        public string? ReadBy { get; set; }
+
         public uint? ReadSeenAt { get; set; }
 
         public ExceptionDispatchInfo? Failure { get; set; }

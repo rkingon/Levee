@@ -91,15 +91,19 @@ public sealed class JobEnvelopeShapeTests
     {
         _ = alpha3;
         var envelope = Envelope(name);
+        // An operation's job with everything alpha.6.7 wrote set, so each is shown to survive the trip.
+        var deadline = new DateTimeOffset(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
+        var ending = new JobEnding("notes.discard", 3, "acme", TargetUnscoped: false);
         object timed = envelope switch
         {
-            OperationJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
-            SealedOperationJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
+            OperationJob job => job with { Timeout = TimeSpan.FromMinutes(10), Deadline = deadline, Ending = ending },
+            SealedOperationJob job => job with { Timeout = TimeSpan.FromMinutes(10), Deadline = deadline, Ending = ending },
             ProcessJob job => job with { Timeout = TimeSpan.FromMinutes(10) },
             _ => ((SealedProcessJob)envelope) with { Timeout = TimeSpan.FromMinutes(10) },
         };
         var written = JsonSerializer.SerializeToNode(timed, timed.GetType(), Args)!.AsObject();
         var untimed = name.Contains("Operation", StringComparison.Ordinal) ? typeof(Alpha67OperationJob) : typeof(Alpha67ProcessJob);
+        Assert.Equal(untimed == typeof(Alpha67OperationJob), written.ContainsKey("deadline") && written.ContainsKey("ending"));
 
         // An alpha.6.7 worker skips the member it doesn't know, and reads everything else as written: the job runs, held to the
         // node's timeout.
@@ -299,7 +303,9 @@ internal sealed record Alpha3ProcessJob(string Process, JsonElement Input, strin
 [JobKind("levee_operation")]
 internal sealed record Alpha67OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null, string? TraceParent = null,
     CredentialKind? Credential = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    DateTimeOffset? Deadline = null) : IJobArgs;
+    DateTimeOffset? Deadline = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    JobEnding? Ending = null) : IJobArgs;
 
 /// <summary>A process as alpha.6.7 wrote it.</summary>
 [JobKind("levee_process")]
