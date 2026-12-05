@@ -1,0 +1,213 @@
+using System.Reflection;
+using System.Text.Json;
+
+namespace Levee;
+
+/// <summary>
+/// A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member
+/// is text, its secrets <see cref="SecretAttribute"/>. The build writes how it prints with the secrets left out, and holds
+/// its shape (LEVEE125). Kept on an entity as <see cref="Sealed{TCredential}"/>, never as its members.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class CredentialAttribute : Attribute;
+
+/// <summary>Seals a credential an entity keeps: <c>Key = Sealed.Of(new AcmeKey(account, key))</c>.</summary>
+public static class Sealed
+{
+    /// <summary>
+    /// <paramref name="credential"/>, to be sealed as the unit of work saves the entity holding it: held in memory until then,
+    /// and readable by no code of the app's, before or after.
+    /// </summary>
+    public static Sealed<TCredential> Of<TCredential>(TCredential credential)
+        where TCredential : class
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+        return new(SealedPayload.Write(credential));
+    }
+}
+
+/// <summary>
+/// A vendor credential an entity keeps, sealed at rest: encrypted as the unit of work saves it, under the app's Data
+/// Protection key ring, bound to the row and column it's saved in, so a copy in another row doesn't open. Nothing of the
+/// app's reads it: an adapter sends it, as a <c>ProviderCredential</c> made from it, in the operation that loaded it, and
+/// the send names the row it came from.
+/// </summary>
+/// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
+[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path",
+    Shape = "A tenant's own: a [Credential] sealed partial record of string members, its secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its own methods with Sealed.Of(credential) from an operation whose input carries it [property: Secret]; the port takes the Sealed<TCredential>, and the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (or .Header, .Headers, .Query, .Path, or .ClientCredentials for its own OAuth client, registered with AddLeveeConnectionClientCredentials). The first send after it's set is a job that loads the connection. Never a credential in a plain column, nor its text passed to the adapter.",
+    Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate, sent as `ProviderCredential.Bearer(sealed, c => c.Key)`",
+    Doc = "docs/connections.md")]
+public sealed class Sealed<TCredential> : ISealed
+    where TCredential : class
+{
+    internal Sealed(byte[] pending) => Pending = pending;
+
+    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy)
+    {
+        Ciphertext = ciphertext;
+        Slot = slot;
+        LoadedBy = loadedBy;
+    }
+
+    /// <summary>The payload not yet sealed: set by <see cref="Sealed.Of"/>, until the save that seals it.</summary>
+    private byte[]? Pending { get; }
+
+    private byte[]? Ciphertext { get; }
+
+    private SealedSlot? Slot { get; }
+
+    private object? LoadedBy { get; }
+
+    Type ISealed.Credential => typeof(TCredential);
+
+    byte[]? ISealed.Pending => Pending;
+
+    byte[]? ISealed.Ciphertext => Ciphertext;
+
+    SealedSlot? ISealed.Slot => Slot;
+
+    object? ISealed.LoadedBy => LoadedBy;
+
+    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
+    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null);
+
+    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy) => new Sealed<TCredential>(ciphertext, slot, loadedBy);
+
+    public override string ToString() => $"[sealed {typeof(TCredential).Name}]";
+}
+
+/// <summary>A <see cref="Sealed{TCredential}"/> whatever its credential, for Levee's packages that seal, bind and open it.</summary>
+internal interface ISealed
+{
+    Type Credential { get; }
+
+    byte[]? Pending { get; }
+
+    byte[]? Ciphertext { get; }
+
+    /// <summary>The row and column it was loaded from or saved to: what opens it, and what a send names.</summary>
+    SealedSlot? Slot { get; }
+
+    /// <summary>The unit of work that loaded it: it opens only there.</summary>
+    object? LoadedBy { get; }
+
+    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy);
+}
+
+/// <summary>
+/// Where a sealed credential is kept: its database, the schema its table resolves to, its table, its column and its row's key. The
+/// encryption context it's sealed under, so ciphertext copied anywhere else doesn't open; and, as <see cref="Connection"/>,
+/// the connection a send made with it names.
+/// </summary>
+internal sealed record SealedSlot(string Database, string Schema, string Table, string Column, Guid Key)
+{
+    public const string Purpose = "Levee.Sealed.v1";
+
+    // Each its own purpose, never joined: a schema and a table with a dot in either would otherwise name another's.
+    public string[] Purposes => [Purpose, Database, Schema, Table, Column, Key.ToString("D")];
+
+    public string Connection => $"{Schema}.{Table}/{Key:D}";
+}
+
+/// <summary>
+/// A credential as it's sealed: a version, then its record's members by name, each text or null. Read back by name, never
+/// into the record, so opening one runs no code of the app's.
+/// </summary>
+internal static class SealedPayload
+{
+    private const byte Version = 1;
+
+    public static byte[] Write<TCredential>(TCredential credential)
+        where TCredential : class
+    {
+        using var buffer = new MemoryStream();
+        buffer.WriteByte(Version);
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            foreach (var (name, property) in Members(typeof(TCredential)))
+            {
+                if (property.GetValue(credential) is string value)
+                {
+                    json.WriteString(name, value);
+                }
+                else
+                {
+                    json.WriteNull(name);
+                }
+            }
+            json.WriteEndObject();
+        }
+        return buffer.ToArray();
+    }
+
+    public static IReadOnlyDictionary<string, string?> Read(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length == 0 || payload[0] != Version)
+        {
+            throw new FormatException("A sealed credential of a version this release doesn't read.");
+        }
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var json = new Utf8JsonReader(payload[1..]);
+        json.Read();
+        while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
+        {
+            var name = json.GetString()!;
+            json.Read();
+            values[name] = json.TokenType == JsonTokenType.Null ? null : json.GetString();
+        }
+        return values;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, IReadOnlyList<(string Name, PropertyInfo Property)>> Positional = new();
+
+    /// <summary>The record's positional members, by their parameters' names: what's sealed, and all that's sealed.</summary>
+    public static IReadOnlyList<(string Name, PropertyInfo Property)> Members(Type credential) => Positional.GetOrAdd(credential, Find);
+
+    private static IReadOnlyList<(string Name, PropertyInfo Property)> Find(Type credential)
+    {
+        // The build refuses one it can see; a helper generic over what it seals hands this one it can't.
+        if (!credential.IsDefined(typeof(CredentialAttribute), inherit: false)
+            || !credential.Assembly.GetCustomAttributes<LeveeCredentialAttribute>().Any(a => a.Type == credential))
+        {
+            throw new InvalidOperationException(SealedChecks.SealedOfAnUnprintedRecord.Format(credential.Name));
+        }
+        var positional = credential.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(c => c.GetParameters() is { Length: > 0 } ps && ps.All(p => credential.GetProperty(p.Name!, BindingFlags.Public | BindingFlags.Instance)?.PropertyType == typeof(string)))
+            .OrderByDescending(c => c.GetParameters().Length)
+            .FirstOrDefault()
+            ?? throw new InvalidOperationException(
+                $"{credential.Name} has no positional member to seal. Fix: [Credential] public sealed partial record {credential.Name}(string <YourAccount>, [property: Secret] string <YourKey>);");
+        return [.. positional.GetParameters().Select(p => (p.Name!, credential.GetProperty(p.Name!, BindingFlags.Public | BindingFlags.Instance)!))];
+    }
+}
+
+/// <summary>
+/// The slots each unit of work sealed a credential into: none of them is sent before that unit ends, since it may still
+/// roll back, however the credential is had again (a query after a flush).
+/// </summary>
+internal static class SealedHere
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, HashSet<SealedSlot>> Slots = [];
+
+    public static void Remember(object unit, SealedSlot slot)
+    {
+        var slots = Slots.GetOrCreateValue(unit);
+        lock (slots)
+        {
+            slots.Add(slot);
+        }
+    }
+
+    public static bool In(object unit, SealedSlot slot)
+    {
+        if (!Slots.TryGetValue(unit, out var slots))
+        {
+            return false;
+        }
+        lock (slots)
+        {
+            return slots.Contains(slot);
+        }
+    }
+}

@@ -119,6 +119,19 @@ From a consumer whose CMS is the platform's own account: a webhook no tenant hol
   operations, held there by the dispatcher and, for each write, by the database.
 - **A delivery's caller through its hook and its streams:** open, [its decision](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
 
+## 0.0.1-alpha.6.10
+
+What every app with tenants that bring a vendor account writes: the connection stays the app's aggregate, and its
+credential becomes Levee's value on it.
+
+- **A tenant's vendor connection, its credential kept sealed:** built, [its decision](decisions/a-tenants-vendor-connection-kept-sealed.md),
+  [the guide](connections.md). `Sealed<TCredential>` on the app's aggregate, a `[Credential]` record (LEVEE125), sealed as
+  it's saved and bound to its row, opened only as an adapter sends it, in the operation that loaded it, the send naming the
+  row; a tenant's own OAuth client exchanged and its token kept per connection (`AddLeveeConnectionClientCredentials`).
+- **A connection table kept by Levee:** declined, [its decision](decisions/a-connection-table-kept-by-levee.md).
+- **A secret referenced in a vault:** open, [its decision](decisions/a-secret-referenced-in-a-vault.md).
+- **Inbound deliveries from a connection:** open, [its decision](decisions/inbound-from-a-connection.md).
+
 ## 0.0.1-alpha.7
 
 ### Web

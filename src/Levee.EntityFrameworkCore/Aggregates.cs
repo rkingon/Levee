@@ -39,6 +39,9 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
     /// </summary>
     private sealed class Unit
     {
+        /// <summary>What the unit seals a credential with, and the unit of work a credential it loads is bound to.</summary>
+        public SealedUnit? Sealing { get; init; }
+
         /// <summary>The tracker's events, unsubscribed as the unit ends, so no unit outlives its own on a context.</summary>
         public EventHandler<EntityTrackedEventArgs>? Tracked { get; set; }
 
@@ -174,10 +177,10 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
 
     public static StoreObjectIdentifier TableOf(IReadOnlyEntityType type) => StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema());
 
-    public static void Begin(DbContext db)
+    public static void Begin(DbContext db, SealedUnit? sealing = null)
     {
         End(db);
-        var unit = new Unit();
+        var unit = new Unit { Sealing = sealing };
         unit.Tracked = (_, e) =>
         {
             if (unit.Writing is not null && (IsRoot(e.Entry.Metadata) || IsPart(e.Entry)))

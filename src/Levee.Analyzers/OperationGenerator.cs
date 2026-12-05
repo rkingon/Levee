@@ -72,6 +72,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         // A process that sees no application (it only calls one, through an SDK) has nothing to compose.
         var application = referencedRoles.Contains(Role.Application) || handlers.Count > 0 || operations.Count > 0;
         var settings = SettingsOf(own, role, composed, application, adapters, context);
+        var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
         var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0;
         var refusals = Refusals(own, context);
@@ -93,6 +94,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             source.AppendLine($"[assembly: global::Levee.LeveeContract(typeof({op.Type.ToDisplayString(Global)}), {Literal(ContractShape.Of(op.Type, op.Result, replayable))})]");
         }
         PublishSettings(source, settings);
+        PublishCredentials(source, credentials);
         foreach (var declared in events)
         {
             source.AppendLine($"[assembly: global::Levee.LeveeEvent(typeof({declared.ToDisplayString(Global)}), {Literal(ContractShape.OfEvent(declared))})]");
@@ -219,6 +221,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
         context.AddSource("Levee.Assembly.g.cs", source.ToString());
         PrintSettings(context, settings);
+        PrintCredentials(context, credentials);
 
         if (role == Role.Composition || (role is Role.Host or Role.Tool or Role.Test && !composed && application))
         {

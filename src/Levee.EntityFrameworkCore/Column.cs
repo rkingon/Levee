@@ -28,8 +28,11 @@ internal sealed record Column(string Path, IProperty Property, IReadOnlyList<ICo
         return columns;
     });
 
-    /// <summary>What the audit keeps in place of this column's value, when it or a complex value it's in is a secret or personal.</summary>
-    public string? Marker => Marks.Select(m => LeveeJson.Redaction(m.Member, m.Owner)).FirstOrDefault(m => m is not null);
+    /// <summary>
+    /// What the audit keeps in place of this column's value, when it or a complex value it's in is a secret or personal; a
+    /// sealed credential is a secret, marked or not.
+    /// </summary>
+    public string? Marker => SealedColumns.IsSealed(Property.ClrType) ? "[secret]" : Marks.Select(m => LeveeJson.Redaction(m.Member, m.Owner)).FirstOrDefault(m => m is not null);
 
     public bool Marked => Marker is not null;
 

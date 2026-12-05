@@ -1,0 +1,69 @@
+using System.Text.Json.Serialization;
+using Examples.Application;
+using Examples.Domain;
+using Levee;
+using Levee.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Adapters;
+
+internal static class ConnectionModel
+{
+    public const string ConnectionsTable = "tenant_connections";
+
+    // begin-snippet: connection-mapping
+    // A sealed credential is a column of its own, its ciphertext (AddLeveeConventions maps it); the row keyed by an id the app
+    // picks, which the ciphertext is bound to.
+    public static void MapConnections(this ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<TenantConnection>(e =>
+        {
+            e.ToTable(ConnectionsTable);
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever();
+        });
+    // end-snippet
+}
+
+internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections
+{
+    public void Add(TenantConnection connection) => db.Set<TenantConnection>().Add(connection);
+
+    public Task<TenantConnection?> FindAsync(Guid id, CancellationToken ct) => db.Set<TenantConnection>().SingleOrDefaultAsync(c => c.Id == id, ct);
+}
+
+// begin-snippet: connection-send
+// The tenant's account goes where Acme reads it, opened as it's sent: what goes in each header is a member of the account, by name,
+// and the send is recorded as this connection.
+internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedgerApi ledger) : IAccountPrices
+{
+    public async Task<Result<decimal>> MedianAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct) =>
+        (await lookups.LookupAsync(area.Value, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct))
+            .Map(price => price.MedianPrice);
+
+    public async Task<Result<decimal>> BalanceAsync(string ledgerAccount, Sealed<AcmeLedgerClient> client, CancellationToken ct) =>
+        (await ledger.BalanceAsync(ledgerAccount, ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Available);
+}
+// end-snippet
+
+// begin-snippet: connection-client-credentials
+// Acme's ledger, through each tenant's own client there: the token endpoint is the deployment's, which members are the
+// client's is declared once, and Levee has each connection's token, keeps it for that connection, and has it again.
+[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeTenantLedgerApi(ProviderClient<AcmeTenantLedgerApi> ledger)
+{
+    [ProviderAction("balances.find", Acts.Reads)]
+    public Task<Result<AcmeBalance>> BalanceAsync(string account, ProviderCredential client, CancellationToken ct) =>
+        ledger.SendAsync<AcmeBalance>(ProviderRequest.Get($"accounts/{Uri.EscapeDataString(account)}/balance").WithCredential(client), ct);
+}
+
+internal static class AcmeTenantLedgerSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeTenantLedger(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeTenantLedgerApi, AcmeLedgerSettings>(settings => settings.Url)
+            .AddLeveeConnectionClientCredentials<AcmeLedgerSettings, AcmeLedgerClient>(settings => settings.TokenUrl, c => c.ClientId, c => c.Secret,
+                options => options.Scope = "balances.read");
+}
+// end-snippet

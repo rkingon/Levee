@@ -42,6 +42,12 @@ internal sealed class IsolationChecked
 
     /// <summary>Whether each installation holds a caller to its parent (0.0.1-alpha.6.6), asked once: one upgraded while the Host runs is held from its restart.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Holds { get; } = new();
+
+    /// <summary>
+    /// The schema each table that keeps a sealed credential resolves to, once per model and target: the relation itself,
+    /// which the search path finds, what a credential's encryption context names.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemas { get; } = new();
 }
 
 /// <summary>
@@ -53,7 +59,7 @@ internal sealed class ParentElsewhereException() : Exception("The caller is held
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
-    IEnumerable<InboundSource>? inbound = null) : IUnitOfWorkFactory
+    IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -458,6 +464,26 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true)) as scoped
         """).SingleAsync(ct);
 
+    private async Task<IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemasAsync(IsolationTarget target, CancellationToken ct)
+    {
+        if (isolated.SealedSchemas.TryGetValue((db.Model, target), out var known))
+        {
+            return known;
+        }
+        static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        var schemas = new Dictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>();
+        foreach (var type in db.Model.GetEntityTypes().Where(t => SealedColumns.Of(t).Count > 0))
+        {
+            var relation = type.GetSchema() is { } schema ? $"{Quote(schema)}.{Quote(type.GetTableName()!)}" : Quote(type.GetTableName()!);
+            schemas[type] = await db.Database.SqlQuery<string>($"""
+                select n.nspname::text as "Value" from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.oid = pg_catalog.to_regclass({relation})
+                """).SingleOrDefaultAsync(ct)
+                ?? throw new RepeatedBugException(SealedChecks.SealedTableUnresolved.Format(type.ClrType.Name, relation));
+        }
+        return isolated.SealedSchemas.GetOrAdd((db.Model, target), schemas);
+    }
+
     private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
     {
         if (!isolated.Passed.ContainsKey((db.Model, target)))
@@ -585,8 +611,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, await SealedSchemasAsync(target, ct), work));
+            return work;
         }
         catch
         {

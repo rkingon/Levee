@@ -2429,3 +2429,45 @@ Right: the routing read at the organization's level, then the write in the proje
 public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 ```
 <!-- end-snippet -->
+
+## LEVEE125: A sealed credential is a record of secrets
+
+A credential a tenant brings (its own API key, its OAuth client) is kept on the app's own connection aggregate as
+`Sealed<TCredential>`: sealed as the unit of work saves it, bound to its row, opened only as an adapter sends it
+([A tenant's vendor connection](connections.md)). What's sealed is a record, and a record prints every member it has:
+in a log line, an exception, a debugger's watch, a test's failure. So the record is held to one shape where it's
+declared, `[Credential]`:
+
+- **A sealed partial record:** the build writes how it prints, each `[Secret]` member as `[secret]`, as it does for a
+  settings record; a `ToString` or `PrintMembers` of its own is refused.
+- **Text alone, its parameters all it has:** a send reads each member from the sealed payload by name, never by running a
+  getter, so every member is a `string` (`string?` where a credential may not have one) and a property no parameter sets
+  (a computed `Bearer`) is refused.
+- **At least one `[Secret]`:** a record with nothing secret is a setting, or a value of the entity's own.
+
+And where it's sealed, `Sealed<T>` named or `Sealed.Of` called, its `T` is a `[Credential]` record; one from another
+assembly is one Levee's generator printed there, which that assembly publishes.
+
+Wrong: a record that prints its key, sealed on a connection.
+
+<!-- snippet: levee125-wrong -->
+```csharp
+// A credential that prints its key, kept on a connection.
+public sealed record AcmeAccount(string Account, string Key);
+
+public sealed class AcmeConnection
+{
+    public Sealed<AcmeAccount>? Account { get; private set; }
+}
+```
+<!-- end-snippet -->
+
+Right: a credential record, its key a secret the build leaves out of how it prints.
+
+<!-- snippet: credential-record -->
+```csharp
+// What a tenant's Acme account is, as Acme issued it: text alone, its key a secret the build leaves out of how it prints.
+[Credential]
+public sealed partial record AcmeAccount(string Account, [property: Secret] string Key);
+```
+<!-- end-snippet -->

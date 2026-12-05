@@ -371,6 +371,12 @@ provider's that rewrites it (its own authentication) is refused there, on any at
 authenticate another connection than the record names; and a credential whose connection is named by itself is refused
 where it's made ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 
+A tenant's own credential, kept on the app's connection, is sealed there: its forms take the `Sealed<TCredential>` and
+name each member that goes on the wire, `ProviderCredential.Bearer(sealed, c => c.Token)`, `.Header(sealed, name, c => c.Key)`,
+`.Headers(sealed, (name, c => c.Account), ...)`, `.Query` and `.Path`, opened only as the send is made, in the operation
+that loaded it, and named on the record as its row, never as text the adapter passes ([A tenant's vendor
+connection](connections.md)).
+
 A vendor that reads its key from the URL's path alone takes it as `ProviderCredential.Path(connectionId, key)`, and the
 action's path names the segment it goes in, `ProviderCredential.InPath` (`{credential}`), once, before any query:
 
@@ -602,6 +608,10 @@ they're two sends, each recorded where the action is billed, the first answered 
 `provider.credential_refused` and the second as a retry of it, `BilledSend.RetryOf`
 ([the decision](decisions/a-resend-after-a-refused-credential-names-the-send-it-follows.md)). A 401 to the token had
 afresh is the client refused: `provider.credential_refused`, answered without the action's read.
+
+Where each tenant brings its own client, the provider is registered with `AddLeveeConnectionClientCredentials` and an
+action sends `ProviderCredential.ClientCredentials(sealed)`: the same exchange, its token kept per connection
+([A tenant's own OAuth client](connections.md#a-tenants-own-oauth-client)).
 
 ### A grant Levee doesn't make
 

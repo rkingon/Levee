@@ -601,6 +601,14 @@ internal static class Descriptors
         "LEVEE124", "A parent's level only reads",
         "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
+    public static readonly DiagnosticDescriptor MalformedCredential = Rule(
+        "LEVEE125", "A sealed credential is a record of secrets",
+        "{0} is marked [Credential], but {1}. Fix: {2}");
+
+    public static readonly DiagnosticDescriptor UnmarkedCredential = Rule(
+        "LEVEE125", "A sealed credential is a record of secrets",
+        "{0} is sealed as a credential (Sealed<{0}>), but {1}. Fix: {2}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -611,6 +619,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124",
+        "LEVEE124", "LEVEE125",
     ];
 }

@@ -63,7 +63,7 @@ internal sealed class AggregateLanguage
             }
         }
         return _parts.Values.OrderBy(p => p.Type.Name, StringComparer.Ordinal).Select(p => Child(model, p)).FirstOrDefault(p => p is not null)
-            ?? Stray(model);
+            ?? Stray(model) ?? SealedColumns.Problem(model);
     }
 
     private static string? Unsupported(IEntityType root)

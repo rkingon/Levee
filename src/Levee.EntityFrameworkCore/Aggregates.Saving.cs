@@ -120,6 +120,7 @@ internal sealed partial class Aggregates
                 tracker.DetectChanges();
             }
             tracker.CascadeChanges();
+            SealedColumns.Seal(db, unit.Sealing);
             List<EntityEntry> changed;
             List<EntityEntry> parts;
             List<EntityEntry> children;

@@ -149,6 +149,28 @@ internal static class ProviderChecks
         "{0} {1} sets {2} by hand and sends its per-call credential there too: the vendor would read one, and the record name the other's connection. "
         + "Fix: take the {2} set by hand off; WithCredential(<yourCredential>) sends it.");
 
+    public static readonly StartupCheck ClientsOfBothKinds = new("Vendor calls",
+        "{0} is registered with both one client of its own (AddLeveeClientCredentials) and a client per connection "
+        + "(AddLeveeConnectionClientCredentials), so a send couldn't be told which. Fix: one of them: the provider's own client where the platform "
+        + "calls as itself, or a client per connection where each tenant brings its own.");
+
+    public static readonly RunTimeCheck ConnectionClientUnregistered = new("Vendor calls",
+        "{0} {1} was sent with a connection's own client (ProviderCredential.ClientCredentials), but {0} has no token endpoint for one. "
+        + "Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).");
+
+    public static readonly RunTimeCheck ConnectionClientOfAnotherKind = new("Vendor calls",
+        "{0} {1} was sent with a connection's client sealed as a {2}, but {0}'s registration reads its id and secret from a {3}. "
+        + "Fix: keep the connection's client as the {3} its registration names.");
+
+    public static readonly RunTimeCheck ConnectionClientFromAnExchange = new("Vendor calls",
+        "{0} {1}'s exchange answered a connection's own client (ProviderCredential.ClientCredentials), which an exchange can't have a token "
+        + "for. Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)) itself, its provider registered "
+        + "with AddLeveeConnectionClientCredentials.");
+
+    public static readonly RunTimeCheck ConnectionClientMissing = new("Vendor calls",
+        "{0} {1} was sent with no connection, but {0}'s calls are each authenticated by a connection's own client. "
+        + "Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)), the connection the call is for.");
+
     public static readonly RunTimeCheck CredentialIsConnection = new("Vendor calls",
         "A credential's connection is named by the credential itself, which a billed send's record and the call's span would keep. "
         + "Fix: name the connection by the id the app keeps the credential under: ProviderCredential.Bearer(<yourConnectionId>, <yourToken>).");

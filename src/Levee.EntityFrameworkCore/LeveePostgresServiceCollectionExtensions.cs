@@ -55,6 +55,7 @@ public static class LeveePostgresServiceCollectionExtensions
             provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
         StartChecks.Add(services, new TlsAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
+        StartChecks.Add(services, new SealedAtStart<TContext>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
     }

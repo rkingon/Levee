@@ -136,6 +136,7 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | The jobs role | Working Oxbow's queue: claiming, running and finishing jobs, a process's steps | A login of its own, no superuser, owning nothing, granted Oxbow's tables alone; start refuses one that reaches an app's table, or the runtime role in its place. A job's operation runs through the pipeline as the runtime role ([Jobs](jobs.md#the-jobs-role)) |
 | The audit | Who ran which write operation, when, with what input, and the aggregates its saves wrote | Appended only through `levee_audit_write`, at the database's time; never changed or removed by the runtime role |
 | The owner | Everything | Runs migrations and grants from a Tool; never the app's connection |
+| The app's Data Protection key ring | Opening every sealed credential, and every sealed job's input | The app's to keep: persisted, shared by every node under one application name, its keys protected at rest (a KMS key, Key Vault); a sealed credential is bound to its database, schema, table, column and row, so the ring opens it there alone ([A tenant's vendor connection](connections.md#the-key-ring)) |
 
 A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy decides again when it runs; an
 `IJobPrincipals` turns that back into the app's own principal, as it is now ([Jobs](jobs.md)).
@@ -202,6 +203,7 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | `IOperationOutcome`'s input and `Result` | `[secret]` | `[personal]` |
 | A product event, observed or committed ([Events](events.md#redaction-and-erasure)) | `[secret]` | `[personal]` |
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
+| An entity's column | As it is, with the audit's marker; a vendor credential an entity keeps is a `Sealed<TCredential>`, its column ciphertext under the app's key ring, opened only as an adapter sends it ([A tenant's vendor connection](connections.md)) | As it is |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
 | A key's input hash (`levee_idempotency`) | The wire as received, hashed with the secret as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |

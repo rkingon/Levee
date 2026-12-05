@@ -27,3 +27,5 @@ shown not to be made for a provider.
 the key to their actions as text and the record couldn't tell a tenant's send from the platform's, so neither invoice
 could be reconciled. The connection is named where the credential is, so the record keeps what authenticated the send,
 and nothing a vendor would take as the credential; holding it at the wire is what keeps the two the same.
+
+A tenant's own credential kept sealed on the app's connection, and sent naming its row: [built in 0.0.1-alpha.6.10](a-tenants-vendor-connection-kept-sealed.md).
