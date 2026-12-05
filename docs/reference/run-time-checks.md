@@ -57,12 +57,6 @@ A … not yet sealed reached the database: the unit of work seals it as it saves
 ….… was set to a sealed … read from no row (a query that selected the column alone), which can't be told from ciphertext copied from anywhere. Fix: set it from the credential itself, Sealed.Of(credential), or leave the value the entity loaded with.
 ```
 
-### Sealed key unreachable
-
-```text wrap
-… … was refused for now: …'s credential couldn't be opened because the key ring couldn't reach its key (its store, or what protects it, didn't answer). Nothing was sent, and the call may be tried again. Fix: keep the ring's key store and its protection (the KMS key, Key Vault) reachable from every node; a job is retried on its own.
-```
-
 ### Sealed of an unprinted record
 
 ```text wrap
@@ -73,12 +67,6 @@ A … was sealed, but it isn't a [Credential] record whose printing Levee's gene
 
 ```text wrap
 ….…, a sealed credential, was saved outside an operation's unit of work, where nothing seals it. Fix: change it in an operation's handler, which the dispatcher commits.
-```
-
-### Sealed part missing
-
-```text wrap
-… … was refused: …'s credential has no …, which the send puts on the wire. Nothing was sent. Fix: hold the credential's required members to a value where it's taken in (the operation's validation), or send a member every credential has.
 ```
 
 ### Sealed selection not a member
@@ -127,12 +115,6 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 
 ```text wrap
 … keeps sealed credentials, but its table … isn't found where the transaction resolves names. Fix: create it in the migration that maps …, in a schema the app's role's search path reaches, or map it with its schema (ToTable("<your_table>", "<your_schema>")).
-```
-
-### Sealed unreadable
-
-```text wrap
-… … was refused: …'s credential doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row). Nothing was sent. Fix: keep every key the ring has made, shared by every node under one application name; a row whose credential doesn't open is taken in again (the tenant enters it once more), never copied.
 ```
 
 ### Sealed with no key ring

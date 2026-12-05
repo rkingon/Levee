@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Http;
 
@@ -10,7 +12,7 @@ namespace Levee.Http;
 /// record that writes it holds the credential; a billed send's record names the connection.
 /// </summary>
 [Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path",
-    Shape = "The action takes a ProviderCredential made at the adapter's edge from the connection the app chose, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), .Header(...), .Query(...), or .Path(<yourConnectionId>, <yourKey>) into the segment the action's path names ProviderCredential.InPath (ProviderRequest.Get($\"{ProviderCredential.InPath}/<your-path>\")), and sends it WithCredential(credential): it goes to the wire alone, escaped as a path segment where it's one, and no log, span, exception or VendorSend shows it; the billed send's record names the connection. A vendor that refuses it is answered reply.CredentialRefused() in the action's read. Never a key interpolated into the path by hand, or set by WithHeader or WithQuery.",
+    Shape = "The action takes a ProviderCredential made at the adapter's edge from the connection the app chose, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), .Basic(<yourConnectionId>, <yourUsername>, <yourPassword>), .Header(...), .Query(...), or .Path(<yourConnectionId>, <yourKey>) into the segment the action's path names ProviderCredential.InPath (ProviderRequest.Get($\"{ProviderCredential.InPath}/<your-path>\")), and sends it WithCredential(credential): it goes to the wire alone, escaped as a path segment where it's one, and no log, span, exception or VendorSend shows it; the billed send's record names the connection. A vendor that refuses it is answered reply.CredentialRefused() in the action's read. Never a key interpolated into the path by hand, or set by WithHeader or WithQuery.",
     Index = "`WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path` into the path's `ProviderCredential.InPath`",
     Doc = "docs/providers.md#Which connection it was made with")]
 [Brief("A vendor credential read from several headers together (an account's id and its key), chosen per call",
@@ -122,6 +124,27 @@ public sealed class ProviderCredential
     public static ProviderCredential Path(string connection, string value) => new(connection, CredentialPlace.Path, [new(InPath, value)]);
 
     /// <summary>
+    /// HTTP Basic (RFC 7617): <c>Authorization: Basic</c>, the username and password joined by a colon as UTF-8, in base64.
+    /// The username holds no colon, and neither holds a control character; the password may be empty, as a vendor that takes
+    /// its key as the username has it.
+    /// </summary>
+    public static ProviderCredential Basic(string connection, string username, string password)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(username);
+        ArgumentNullException.ThrowIfNull(password);
+        if (BasicRefuses(username, password) is { } why)
+        {
+            throw new ArgumentException($"A Basic credential's {why}.", nameof(username));
+        }
+        // The constructor compares the connection with the value sent, which is encoded here: each part is compared as given.
+        if (string.Equals(connection, username, StringComparison.Ordinal) || string.Equals(connection, password, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(ProviderChecks.CredentialIsConnection.Format());
+        }
+        return new(connection, CredentialPlace.Header, [new("Authorization", BasicValue(username, password))]);
+    }
+
+    /// <summary>
     /// A bearer token from a credential an entity keeps sealed, its member named by <paramref name="token"/>
     /// (<c>c =&gt; c.Token</c>): opened as it's sent, in the operation that loaded it, and the send names its row.
     /// </summary>
@@ -165,6 +188,15 @@ public sealed class ProviderCredential
         where TCredential : class => new(credential, CredentialPlace.Path, [new(InPath, Member(value))]);
 
     /// <summary>
+    /// HTTP Basic from a credential an entity keeps sealed, its username and password two of its members (the password may be
+    /// empty): encoded as it's sent, never kept encoded. One whose username holds a colon, or either a control character, is
+    /// <c>provider.credential_unreadable</c>, nothing sent.
+    /// </summary>
+    public static ProviderCredential Basic<TCredential>(Sealed<TCredential> credential, Expression<Func<TCredential, string?>> username,
+        Expression<Func<TCredential, string?>> password)
+        where TCredential : class => new(credential, CredentialPlace.Header, [new("Authorization", Member(username), Password: Member(password))]);
+
+    /// <summary>
     /// The connection's own OAuth 2.0 client, from a credential an entity keeps sealed: Levee exchanges it for a token at the
     /// token endpoint the provider's <c>AddLeveeConnectionClientCredentials</c> registers, which also names the client's id
     /// and secret among its members, keeps the token per connection, and sends it as a bearer token.
@@ -188,60 +220,138 @@ public sealed class ProviderCredential
     }
 
     /// <summary>
-    /// The credential as it's sent: opened with the key ring, its parts read from the payload by name. Only in the operation
-    /// whose unit of work loaded it, never one that sealed it (it may still roll back), and only from a row.
+    /// The credential as it's sent: opened with the key ring, its parts read from the payload by name and held to what the
+    /// wire carries. One that doesn't open, or can't be sent, is answered, nothing sent.
     /// </summary>
-    internal ProviderCredential Open(IDataProtectionProvider? protection, object? unit, string provider, string action)
+    internal Result<ProviderCredential> Open(Opener opener) => Judged<ProviderCredential>(opener, (slot, payload) =>
     {
-        var (slot, payload) = Opened(protection, unit, provider, action);
         var parts = new CredentialPart[Selected.Count];
         for (var i = 0; i < parts.Length; i++)
         {
-            parts[i] = new(Selected[i].Name, Selected[i].Prefix + Required(payload, Selected[i].Member, slot, provider, action));
+            var part = Selected[i];
+            var value = Required(payload, part.Member, slot, opener);
+            if (!value.IsSuccess)
+            {
+                return value.Error;
+            }
+            string sent;
+            if (part.Password is { } member)
+            {
+                // An empty password is one: a vendor that takes its key as the username sends none.
+                if (payload.GetValueOrDefault(member) is not { } password)
+                {
+                    return Unreadable(opener, slot, $"it has no {member}, which the send puts on the wire");
+                }
+                if (BasicRefuses(value.Value, password) is { } why)
+                {
+                    return Unreadable(opener, slot, $"its Basic {why}");
+                }
+                sent = BasicValue(value.Value, password);
+            }
+            else if (Place == CredentialPlace.Header && !InAHeader(value.Value))
+            {
+                return Unreadable(opener, slot, $"its {part.Member} holds a control character, which a header can't carry");
+            }
+            else if (Place == CredentialPlace.Path && value.Value is "." or "..")
+            {
+                return Unreadable(opener, slot, $"its {part.Member} is a segment of dots, which a path can't carry as a key");
+            }
+            else
+            {
+                sent = part.Prefix + value.Value;
+            }
+            parts[i] = new(part.Name, sent);
         }
-        return new(slot.Connection, Place, parts);
-    }
+        return new ProviderCredential(slot.Connection, Place, parts);
+    });
 
     /// <summary>
-    /// The sealed credential's members and the row it's from, authenticated by the key ring: held to the operation that loaded
-    /// it, never one that sealed it, and only from a row.
+    /// The sealed credential opened and read by <paramref name="read"/>, judged once: held to the operation that loaded it,
+    /// never one that sealed it, and only from a row, each of which is a bug, thrown; then opened, and what it opened to
+    /// answered, the app's <see cref="ICredentialOpenings"/> told how it came out.
     /// </summary>
-    internal (SealedSlot Slot, IReadOnlyDictionary<string, string?> Payload) Opened(IDataProtectionProvider? protection, object? unit, string provider, string action)
+    internal Result<T> Judged<T>(Opener opener, Func<SealedSlot, IReadOnlyDictionary<string, string?>, Result<T>> read)
     {
         var source = Source!;
         if (source.Pending is not null)
         {
-            throw new InvalidOperationException(SealedChecks.SealedSentBeforeSaved.Format(provider, action, source.Credential.Name));
+            throw new InvalidOperationException(SealedChecks.SealedSentBeforeSaved.Format(opener.Provider, opener.Action, source.Credential.Name));
         }
         if (source.Slot is not { } slot)
         {
-            throw new InvalidOperationException(SealedChecks.SealedSentFromNoRow.Format(provider, action, source.Credential.Name));
+            throw new InvalidOperationException(SealedChecks.SealedSentFromNoRow.Format(opener.Provider, opener.Action, source.Credential.Name));
         }
-        if (unit is null || !ReferenceEquals(source.LoadedBy, unit))
+        var running = AmbientOperation.Current as OperationContext;
+        if (running?.Unit is not { } unit || !ReferenceEquals(source.LoadedBy, unit))
         {
-            throw new InvalidOperationException(SealedChecks.SealedSentOutsideItsOperation.Format(provider, action, slot.Connection));
+            throw new InvalidOperationException(SealedChecks.SealedSentOutsideItsOperation.Format(opener.Provider, opener.Action, slot.Connection));
         }
         if (SealedHere.In(unit, slot))
         {
-            throw new InvalidOperationException(SealedChecks.SealedSentWhereItWasSealed.Format(provider, action, slot.Connection));
+            throw new InvalidOperationException(SealedChecks.SealedSentWhereItWasSealed.Format(opener.Provider, opener.Action, slot.Connection));
         }
-        var protector = (protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(provider, action, slot.Connection)))
-            .CreateProtector(slot.Purposes);
-        var (outcome, payload, failure) = SealedOpen.Open(protector.Unprotect, source.Ciphertext!);
-        return outcome switch
+        var protection = opener.Protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(opener.Provider, opener.Action, slot.Connection));
+        var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.Purposes).Unprotect(bytes), source.Ciphertext!);
+        Result<T> judged;
+        try
         {
-            SealedOutcome.Opened => (slot, payload!),
-            // Not a bug: its call may succeed once the key's store or its protection answers again.
-            SealedOutcome.Unreachable => throw new InvalidOperationException(SealedChecks.SealedKeyUnreachable.Format(provider, action, slot.Connection), failure),
-            _ => throw new RepeatedBugException(SealedChecks.SealedUnreadable.Format(provider, action, slot.Connection)),
-        };
+            judged = outcome switch
+            {
+                SealedOutcome.Opened => read(slot, payload!),
+                // Not a bug: its call may succeed once the key's store or its protection answers again.
+                SealedOutcome.Unreachable => Unavailable(opener, slot, failure),
+                _ => Unreadable(opener, slot, "it doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row)", failure),
+            };
+        }
+        catch
+        {
+            // Opened, then refused as a bug (a part that names its own connection): still an opening, and nothing sent.
+            Tell(opener, source, slot, running, CredentialOpened.Unreadable);
+            throw;
+        }
+        Tell(opener, source, slot, running, judged.IsSuccess ? CredentialOpened.Opened
+            : judged.Error.Code == LeveeErrors.ProviderCredentialUnavailable ? CredentialOpened.Unavailable : CredentialOpened.Unreadable);
+        return judged;
     }
 
+    private static void Tell(Opener opener, ISealed source, SealedSlot slot, OperationContext running, CredentialOpened outcome) =>
+        opener.Told?.Tell(new CredentialOpening(source.Root!, slot.Schema, slot.Table, slot.Key, slot.Column, outcome, opener.Told.Time.GetUtcNow())
+        {
+            Operation = running.Descriptor, Scope = running.Scope, Caller = running.Principal, Provider = opener.Provider, Action = opener.Action,
+        });
+
     /// <summary>A member the send puts on the wire: there, and more than whitespace, before anything is formatted, recorded or exchanged.</summary>
-    internal static string Required(IReadOnlyDictionary<string, string?> payload, string member, SealedSlot slot, string provider, string action) =>
+    internal static Result<string> Required(IReadOnlyDictionary<string, string?> payload, string member, SealedSlot slot, Opener opener) =>
         payload.GetValueOrDefault(member) is { } value && !string.IsNullOrWhiteSpace(value)
             ? value
-            : throw new RepeatedBugException(SealedChecks.SealedPartMissing.Format(provider, action, slot.Connection, member));
+            : Unreadable(opener, slot, $"it has no {member}, which the send puts on the wire");
+
+    private static Error Unreadable(Opener opener, SealedSlot slot, string why, Exception? failure = null)
+    {
+        ProviderCall.Unopened(opener.Log, failure, opener.Provider, opener.Action, slot.Connection, LeveeErrors.ProviderCredentialUnreadable);
+        return Error.Forbidden(LeveeErrors.ProviderCredentialUnreadable,
+            $"{opener.Provider} {opener.Action} wasn't sent: {slot.Connection}'s credential can't be sent, since {why}. It's taken in again (the tenant enters it once more), never copied.");
+    }
+
+    private static Error Unavailable(Opener opener, SealedSlot slot, Exception? failure)
+    {
+        ProviderCall.Unopened(opener.Log, failure, opener.Provider, opener.Action, slot.Connection, LeveeErrors.ProviderCredentialUnavailable);
+        return Error.Unavailable(LeveeErrors.ProviderCredentialUnavailable,
+            $"{opener.Provider} {opener.Action} wasn't sent: the key ring couldn't reach the key {slot.Connection}'s credential is sealed under (its store, or what protects it, didn't answer). It may be tried again.");
+    }
+
+    /// <summary>Why a username and password can't be sent as HTTP Basic (RFC 7617 §2), or null.</summary>
+    private static string? BasicRefuses(string username, string password) =>
+        username.Contains(':', StringComparison.Ordinal) ? "username holds a colon, which ends it"
+        : username.Any(char.IsControl) ? "username holds a control character"
+        : password.Any(char.IsControl) ? "password holds a control character"
+        : null;
+
+    private static string BasicValue(string username, string password) =>
+        $"Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"))}";
+
+    /// <summary>Whether a header's field value (RFC 9110 §5.5) carries it: no control character but a tab.</summary>
+    private static bool InAHeader(string value) => !value.Any(c => char.IsControl(c) && c != '\t');
 
     /// <summary>A query or path credential's one part.</summary>
     internal CredentialPart Single => Parts[0];
@@ -264,8 +374,14 @@ public sealed class ProviderCredential
 /// <summary>One place a credential is sent: a header's name, or the query's, and its value.</summary>
 internal readonly record struct CredentialPart(string Name, string Value);
 
-/// <summary>One place a sealed credential is sent, and the member of its record that goes there, after a prefix (<c>Bearer </c>).</summary>
-internal readonly record struct SealedPart(string Name, string Member, string Prefix = "");
+/// <summary>
+/// One place a sealed credential is sent, and the member of its record that goes there, after a prefix (<c>Bearer </c>); with
+/// <paramref name="Password"/>, HTTP Basic, <paramref name="Member"/> its username.
+/// </summary>
+internal readonly record struct SealedPart(string Name, string Member, string Prefix = "", string? Password = null);
+
+/// <summary>What opens a sealed credential for a send, and who's told: the provider's key ring and its action.</summary>
+internal readonly record struct Opener(IDataProtectionProvider? Protection, CredentialOpeningsTold? Told, ILogger Log, string Provider, string Action);
 
 internal enum CredentialPlace
 {

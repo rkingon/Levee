@@ -120,7 +120,7 @@ internal static class SealedColumns
                 if (value.Pending is { } pending)
                 {
                     var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
-                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.Purposes).Protect(pending), slot, sealing.Work);
+                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.Purposes).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType);
                     SealedHere.Remember(sealing.Work, slot);
                 }
                 else if (value.Slot is not { } from)
@@ -150,7 +150,7 @@ internal static class SealedColumns
         {
             if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } read)
             {
-                Set(column, entity, read.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work));
+                Set(column, entity, read.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType));
             }
         }
     }

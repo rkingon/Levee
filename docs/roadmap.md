@@ -142,6 +142,17 @@ the connection's secret by hand: inbound from the connection the app keeps seale
   caller made by Levee, its webhook keys opened only as a delivery is accepted; LEVEE126.
 - **A secret referenced in a vault:** still open, [its decision](decisions/a-secret-referenced-in-a-vault.md).
 
+## 0.0.1-alpha.6.12
+
+From a consumer moving its connections onto `Sealed<T>`: what a send makes of a credential that won't open, HTTP Basic,
+and a record of every open.
+
+- **A sealed credential that doesn't open answered as a declared error:** built, [its decision](decisions/a-sealed-credentials-open-answered.md).
+  `provider.credential_unreadable` (`Forbidden`) and `provider.credential_unavailable` (`Unavailable`), nothing sent.
+- **A sealed credential judged before its send:** held, [its decision](decisions/a-sealed-credential-judged-before-its-send.md).
+- **HTTP Basic from a sealed credential:** built, [its decision](decisions/http-basic-from-a-sealed-credential.md).
+- **Every open of a sealed credential told:** built, [its decision](decisions/every-credential-opening-told.md).
+
 ## 0.0.1-alpha.7
 
 ### Web

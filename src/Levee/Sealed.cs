@@ -34,7 +34,7 @@ public static class Sealed
 /// </summary>
 /// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
 [Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path",
-    Shape = "A tenant's own: a [Credential] sealed partial record of string members, its secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its own methods with Sealed.Of(credential) from an operation whose input carries it [property: Secret]; the port takes the Sealed<TCredential>, and the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (or .Header, .Headers, .Query, .Path, or .ClientCredentials for its own OAuth client, registered with AddLeveeConnectionClientCredentials). The first send after it's set is a job that loads the connection. Never a credential in a plain column, nor its text passed to the adapter.",
+    Shape = "A tenant's own: a [Credential] sealed partial record of string members, its secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its own methods with Sealed.Of(credential) from an operation whose input carries it [property: Secret]; the port takes the Sealed<TCredential>, and the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (or .Basic(sealed, c => c.<YourUsername>, c => c.<YourPassword>), .Header, .Headers, .Query, .Path, or .ClientCredentials for its own OAuth client, registered with AddLeveeConnectionClientCredentials). The first send after it's set is a job that loads the connection. One that doesn't open answers provider.credential_unreadable, its key out of reach provider.credential_unavailable, nothing sent. Every open is told to the app's ICredentialOpenings, registered in Composition (services.AddScoped<ICredentialOpenings, <YourOpeningsLog>>()), off the send's path. Never a credential in a plain column, nor its text passed to the adapter.",
     Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate, sent as `ProviderCredential.Bearer(sealed, c => c.Key)`",
     Doc = "docs/connections.md")]
 public sealed class Sealed<TCredential> : ISealed
@@ -42,11 +42,12 @@ public sealed class Sealed<TCredential> : ISealed
 {
     internal Sealed(byte[] pending) => Pending = pending;
 
-    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy)
+    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root)
     {
         Ciphertext = ciphertext;
         Slot = slot;
         LoadedBy = loadedBy;
+        Root = root;
     }
 
     /// <summary>The payload not yet sealed: set by <see cref="Sealed.Of"/>, until the save that seals it.</summary>
@@ -58,6 +59,8 @@ public sealed class Sealed<TCredential> : ISealed
 
     private object? LoadedBy { get; }
 
+    private Type? Root { get; }
+
     Type ISealed.Credential => typeof(TCredential);
 
     byte[]? ISealed.Pending => Pending;
@@ -68,10 +71,12 @@ public sealed class Sealed<TCredential> : ISealed
 
     object? ISealed.LoadedBy => LoadedBy;
 
-    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
-    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null);
+    Type? ISealed.Root => Root;
 
-    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy) => new Sealed<TCredential>(ciphertext, slot, loadedBy);
+    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
+    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null);
+
+    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root) => new Sealed<TCredential>(ciphertext, slot, loadedBy, root);
 
     public override string ToString() => $"[sealed {typeof(TCredential).Name}]";
 }
@@ -91,7 +96,10 @@ internal interface ISealed
     /// <summary>The unit of work that loaded it: it opens only there.</summary>
     object? LoadedBy { get; }
 
-    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy);
+    /// <summary>The entity it's kept on, as the model maps it: what an opening names, never what opens it.</summary>
+    Type? Root { get; }
+
+    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root);
 }
 
 /// <summary>
@@ -200,6 +208,8 @@ internal enum SealedOutcome
 /// </summary>
 internal static class SealedOpen
 {
+    // unprotect makes the slot's protector as well as opening with it: a ring that can't reach a key may fail as the
+    // protector is made, which is judged too.
     public static (SealedOutcome Outcome, IReadOnlyDictionary<string, string?>? Payload, Exception? Failure) Open(Func<byte[], byte[]> unprotect, byte[] ciphertext)
     {
         byte[]? plain = null;

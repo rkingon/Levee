@@ -25,6 +25,12 @@ public sealed class LeveeOptions
     public TimeSpan OutcomeTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// How long the <see cref="ICredentialOpenings"/>, together, have to be told of an opening. Nothing that opened it waits:
+    /// past it, they're cancelled, logged, and left running.
+    /// </summary>
+    public TimeSpan CredentialOpeningTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred
     /// constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A
     /// process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.

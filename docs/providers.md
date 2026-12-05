@@ -350,7 +350,8 @@ it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postg
 An app whose tenants bring their own vendor credential (billed to the tenant) beside the platform's own sends each call
 with the one it chose, and the vendor bills each credential apart. A credential chosen per call fits no handler fixed
 where the client is registered, so the action takes it as a `ProviderCredential`, made at the adapter's edge from the
-connection the app chose (`ProviderCredential.Bearer(connectionId, token)`, `.Header(...)`, `.Query(...)`) and handed to
+connection the app chose (`ProviderCredential.Bearer(connectionId, token)`, `.Basic(connectionId, username, password)`,
+`.Header(...)`, `.Query(...)`) and handed to
 `WithCredential`. It goes to the wire alone, on every attempt, prints as its connection alone, and the record keeps the
 connection's id, never the credential:
 
@@ -372,10 +373,15 @@ authenticate another connection than the record names; and a credential whose co
 where it's made ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 
 A tenant's own credential, kept on the app's connection, is sealed there: its forms take the `Sealed<TCredential>` and
-name each member that goes on the wire, `ProviderCredential.Bearer(sealed, c => c.Token)`, `.Header(sealed, name, c => c.Key)`,
+name each member that goes on the wire, `ProviderCredential.Bearer(sealed, c => c.Token)`,
+`.Basic(sealed, c => c.Username, c => c.Password)`, `.Header(sealed, name, c => c.Key)`,
 `.Headers(sealed, (name, c => c.Account), ...)`, `.Query` and `.Path`, opened only as the send is made, in the operation
 that loaded it, and named on the record as its row, never as text the adapter passes ([A tenant's vendor
 connection](connections.md)).
+
+HTTP Basic (RFC 7617) is the username and password joined by a colon, as UTF-8, in base64, encoded as it's sent: a
+username holding a colon, or either holding a control character, is refused where it's made, or, sealed, answered
+`provider.credential_unreadable` at the send.
 
 A vendor that reads its key from the URL's path alone takes it as `ProviderCredential.Path(connectionId, key)`, and the
 action's path names the segment it goes in, `ProviderCredential.InPath` (`{credential}`), once, before any query:
@@ -494,6 +500,8 @@ transient, so a refusal is `Error.Validation`, `reply.CredentialRefused(...)` or
 | A 408, a 5xx, a timeout, the vendor unreached, an answer cut off, a provider's handler failing before anything left | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
 | An answer the action doesn't read (a status, a body that isn't its record, a redirect) | `provider.unexpected_response` | Conflict | no |
 | The vendor refusing the call's credential (`reply.CredentialRefused`, a client-credentials client or token refused) | `provider.credential_refused` | Forbidden | no |
+| A connection's sealed credential that doesn't open under its own row, or opens to what the send can't carry (a member missing, a control character in a header), nothing sent | `provider.credential_unreadable` | Forbidden | no |
+| The key ring unable to reach the key a connection's sealed credential is sealed under, nothing sent | `provider.credential_unavailable` | Unavailable | yes |
 
 A refused credential is `Forbidden`, a 403 to the caller, as `effects.undeclared` is: the platform's setup is what's
 wrong, and an operator fixes it. It's no `Unauthenticated`, which would tell the caller to sign in again to the platform,

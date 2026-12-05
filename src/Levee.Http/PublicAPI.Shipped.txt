@@ -93,3 +93,5 @@ static Levee.Http.ProviderCredential.ClientCredentials<TCredential>(Levee.Sealed
 static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
 Levee.Http.ClientCredentialsOptions.Connections.get -> int
 Levee.Http.ClientCredentialsOptions.Connections.set -> void
+static Levee.Http.ProviderCredential.Basic(string! connection, string! username, string! password) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Basic<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! password) -> Levee.Http.ProviderCredential!

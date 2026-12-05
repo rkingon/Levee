@@ -194,6 +194,37 @@ public sealed partial class ProviderTests
             make => Assert.Contains("A credential's connection is named by the credential itself", Assert.Throws<InvalidOperationException>(make).Message, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Basic_is_its_username_and_password_or_none_joined_by_a_colon_as_utf8_in_base64_and_never_told()
+    {
+        using var heard = Spans();
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""").Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var vendor = Vendor();
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("acct-mark:pä:ss-mark"));
+        var keyOnly = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("key-mark:"));
+
+        await Charging(() => vendor.PriceAsAsync(ProviderCredential.Basic("conn-acme", "acct-mark", "pä:ss-mark"), Ct));
+        await Charging(() => vendor.PriceAsAsync(ProviderCredential.Basic("conn-stripe", "key-mark", ""), Ct));
+
+        Assert.Equal([$"Basic {encoded}", $"Basic {keyOnly}"], _transport.Sent.Select(s => s.Auth));
+        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
+        Assert.All(told, t => Assert.DoesNotContain(encoded, t, StringComparison.Ordinal));
+        Assert.All(told, t => Assert.DoesNotContain(keyOnly, t, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Basic_refuses_a_username_with_a_colon_a_control_character_in_either_and_a_connection_named_by_either()
+    {
+        Assert.Contains("username holds a colon", Assert.Throws<ArgumentException>(() => ProviderCredential.Basic("conn-acme", "a:b", "p")).Message, StringComparison.Ordinal);
+        Assert.Contains("username holds a control character", Assert.Throws<ArgumentException>(() => ProviderCredential.Basic("conn-acme", "a\nb", "p")).Message,
+            StringComparison.Ordinal);
+        Assert.Contains("password holds a control character", Assert.Throws<ArgumentException>(() => ProviderCredential.Basic("conn-acme", "a", "p\u0001")).Message,
+            StringComparison.Ordinal);
+        Assert.All(new[] { ("same", "p"), ("u", "same") }, pair => Assert.Contains("A credential's connection is named by the credential itself",
+            Assert.Throws<InvalidOperationException>(() => ProviderCredential.Basic("same", pair.Item1, pair.Item2)).Message, StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// The provider's own authentication handler, on the first attempt or only on a retry, never swaps a per-call credential
     /// for its own: the vendor would authenticate another connection than the record names, so the attempt is refused at

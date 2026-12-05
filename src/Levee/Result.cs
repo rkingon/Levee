@@ -225,6 +225,21 @@ public static class LeveeErrors
     public const string ProviderCredentialRefused = "provider.credential_refused";
 
     /// <summary>
+    /// The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the
+    /// ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and
+    /// repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ProviderCredentialUnreadable = "provider.credential_unreadable";
+
+    /// <summary>
+    /// The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS
+    /// protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string ProviderCredentialUnavailable = "provider.credential_unavailable";
+
+    /// <summary>
     /// A job's deadline (<c>JobOptions.Deadline</c>) passed: the job isn't run, and nothing more of it that changes a vendor is
     /// handed to one. Repeating it can't help.
     /// </summary>
@@ -281,7 +296,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
     };
 }
 
