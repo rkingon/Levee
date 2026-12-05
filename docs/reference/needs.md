@@ -65,6 +65,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → an `IInboundSource<TRecord>`, registered with `AddLeveeInbound` and mapped with `MapLeveeWebhook`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
 - [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
+- [A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over](#a-write-derived-from-a-root-it-only-read-a-summary-a-recompute-which-an-older-one-mustnt-land-over) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`)
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools, or a client's list of operations, showing only what its caller may call](#an-agents-tools-or-a-clients-list-of-operations-showing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
@@ -282,6 +283,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A write a client may send again (a lost answer, a retry)
 
 - `Idempotency`: Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed. ([LEVEE105](../rules.md#levee105-operations-with-effects-declare-their-idempotency))
+
+### A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over
+
+- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and the version it read it at (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as the call commits, and nothing it wrote commits. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 
 ### Agents calling the platform's operations as tools
 

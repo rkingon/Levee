@@ -83,6 +83,8 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
+    public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);
+
     public void Expect() => Aggregates.Expect(db);
 
     private string Schema => db.LeveeSchemaName();
@@ -233,6 +235,8 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     public async Task CommitAsync(CancellationToken ct)
     {
         await Aggregates.SaveAsync(db, ct);
+        // After the last save, so a write of the root it read is held too; before the audit, so a refusal records nothing.
+        await Aggregates.HoldReadAsync(db, ct);
         // After the last save, so it names every aggregate the operation wrote.
         if (_audit is { } audit)
         {

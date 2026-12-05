@@ -96,8 +96,9 @@ A vendor's deliveries, from a consumer's inbound texts: kept before they're ackn
 From a consumer's financial plans: a value computed from a root's inputs, sometimes slowly, kept append-only. Levee adds
 the three pieces every such app ends up writing; the value, its fingerprint and when it's stale stay the app's.
 
-- **A write held to a root it only read:** an operation names the root it read and the version it read it at, and its
-  commit is refused `store.stale` if the root has moved since, so a slow, older recompute never lands over a newer one.
+- **A write held to a root it only read:** built, [its decision](decisions/a-write-held-to-a-root-it-only-reads.md).
+  `IReadVersionedOperation<TId>` names the root it read and the version it read it at, and its commit is refused
+  `store.stale` if the root has moved since, so a slow, older recompute never lands over a newer one.
 - **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an
   operation's job and a process, so a long process isn't held to the one global `JobTimeout`;
   `ProcessContext.HeartbeatAsync` for a step that computes without sending.

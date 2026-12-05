@@ -66,6 +66,17 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
         /// <summary>The version the named root was first seen at, other than its caller's, before the unit was held.</summary>
         public uint? ReadAt { get; set; }
 
+        /// <summary>
+        /// The root an <see cref="IReadVersionedOperation{TId}"/> read, apart from the named one: held to <see cref="ReadVersion"/>
+        /// as it's materialized once the unit is held (first seen at another before then, in <see cref="ReadSeenAt"/>), and as
+        /// the unit commits.
+        /// </summary>
+        public Identity? Read { get; set; }
+
+        public uint ReadVersion { get; set; }
+
+        public uint? ReadSeenAt { get; set; }
+
         public ExceptionDispatchInfo? Failure { get; set; }
 
         /// <summary>

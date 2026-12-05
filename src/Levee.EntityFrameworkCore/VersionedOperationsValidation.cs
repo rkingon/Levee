@@ -34,7 +34,7 @@ internal static class Validated
     }
 }
 
-/// <summary>Every versioned operation in the catalog names one root of the app's context.</summary>
+/// <summary>Every versioned operation in the catalog, and every one held to a root it read, names one root of the app's context.</summary>
 internal sealed class VersionedOperationsValidation(Type context, IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger log)
     : IValidateOptions<VersionedOperations>
 {
@@ -55,7 +55,9 @@ internal sealed class VersionedOperationsValidation(Type context, IServiceScopeF
             return ValidateOptionsResult.Success;
         }
         var problems = catalog.All.Where(o => typeof(IVersionedOperation).IsAssignableFrom(o.InputType))
-            .Select(o => VersionedRoots.Of(db, o.InputType).Problem).OfType<string>().ToList();
+            .Select(o => VersionedRoots.Of(db, o.InputType).Problem)
+            .Concat(catalog.All.Where(o => ReadVersioned.Is(o.InputType)).Select(o => VersionedRoots.ReadOf(db, o.InputType).Problem))
+            .OfType<string>().ToList();
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);
     });
 }

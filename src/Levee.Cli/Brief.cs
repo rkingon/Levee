@@ -149,9 +149,8 @@ internal static partial class Brief
             that shape in full and the section that documents it; then every rule the build holds, with its fix. This is the
             brief of the version the app pins, so it changes when the tool does.
 
-            Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it, as
-            markdown, from this version. `dotnet levee docs` lists every page and section; a link in a page
-            (`jobs.md#steps`) reads the same way.
+            Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it from this
+            version, and a page's link (`jobs.md#steps`) the same way; `dotnet levee docs` lists every page and section.
 
             {Unlisted}
 

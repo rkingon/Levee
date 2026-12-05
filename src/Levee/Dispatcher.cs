@@ -453,6 +453,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 unit.Name(named);
             }
+            if (ReadVersioned.Is(operation.GetType()))
+            {
+                unit.NameRead(operation);
+            }
             // What the job's run holds, it holds for what its handler sends too.
             var sender = observed.SentBy;
             var context = new OperationContext(principal, descriptor, scope, Now())
@@ -515,9 +519,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
             }
-            // Held to the version its caller saw from here, a fresh request's alone: a key's repeat answers what it did, whose own
-            // write moved that version. What an admission read of the root is held as it was read; what loads after, as it loads.
-            if (operation is IVersionedOperation)
+            // Held to the versions it names from here, a fresh request's alone: a key's repeat answers what it did, whose own write
+            // may have moved one. What an admission read of a root is held as it was read; what loads after, as it loads.
+            if (operation is IVersionedOperation || ReadVersioned.Is(operation.GetType()))
             {
                 unit.Expect();
             }

@@ -1930,6 +1930,46 @@ aggregate is an operation of its own, enqueued as a job. A change to one of the 
 held to the version the caller saw as the root's own is, and a child added to another root's collection changes that
 aggregate, so it's refused the same way.
 
+A write derived from a root it only read (`IReadVersionedOperation<TId>`, a summary, a recompute) is held to the version
+it read the root at, as it loads and again as it commits, so an older one never lands over a newer one. It writes for
+the same reason: a read answers what it read, and lands over nothing.
+
+Wrong: a read naming the version it reads.
+
+<!-- snippet: levee114-read-wrong -->
+```csharp
+// A read held to the version it reads: it writes nothing a newer version could be lost under.
+[Operation("teams.roster", "member", Summary = "A team's roster, as of the version read.")]
+public sealed record TeamRoster(Guid Team, string Tenant, uint Version) : IOperation<string>, IScopedOperation, IReadVersionedOperation<TeamId>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    TeamId IReadVersionedOperation<TeamId>.ReadRootId => new(Team);
+
+    uint IReadVersionedOperation<TeamId>.ReadVersion => Version;
+}
+```
+<!-- end-snippet -->
+
+Right: the write derived from it, declared a write ([Aggregates](aggregates.md#a-write-held-to-a-root-it-only-read)).
+
+<!-- snippet: read-versioned-operation -->
+```csharp
+// A note of a team's roster, derived from the team as it was read: held to that version, so an older, slower one never
+// lands over a newer one.
+[Operation("teams.publish_roster", "member", Summary = "Writes a note of a team's roster, as of the version read.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts, Errors = ["team.missing"])]
+public sealed record PublishRoster(Guid Team, string Tenant, uint Version, Guid Note) : IOperation<Unit>, IScopedOperation, IReadVersionedOperation<TeamId>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    TeamId IReadVersionedOperation<TeamId>.ReadRootId => new(Team);
+
+    uint IReadVersionedOperation<TeamId>.ReadVersion => Version;
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE115: What a job keeps is in the contract language
 
 A process's input is stored with its job, and a step's result with its step; every later run (a retry, a snooze, a

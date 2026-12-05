@@ -8,6 +8,12 @@
   producer sets `JobOptions.Timeout`: an alpha.6.7 worker ignores it and holds the job to the node's `JobTimeout`.
 
 ### Levee
+- **A write held to a root it only read** ([decision](docs/decisions/a-write-held-to-a-root-it-only-reads.md)):
+  `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`), for a write derived from a root it doesn't change (a
+  summary, a recompute). The root loaded at another version refuses the call `store.stale` before its handler goes on;
+  as it commits, after its last save and before its audit, the root is locked `for share` and its `xmin` compared again:
+  moved, gone or not the operation's scope's, the call is `store.stale` and nothing it wrote commits. LEVEE114 holds it
+  to declaring a write; start refuses an id that keys no root, or several. No schema change.
 - **A job's timeout** ([decision](docs/decisions/a-jobs-timeout.md)): `JobOptions.Timeout`, an `init` property, how long
   one run of an operation's job or a process may take before its token is signalled, in place of the node's
   `JobTimeout`; finite, a millisecond up to `JobOptions.MaxTimeout`, refused otherwise as it's asked. Not part of what

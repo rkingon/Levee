@@ -276,6 +276,11 @@ there to write it with.
 
 - `RunAsync(TInput input, Levee.ProcessContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
+**`Levee.IReadVersionedOperation<TId>`**: A write derived from a root it only read (a summary, a recompute), held to the version it read that root at: the root (`IReadVersionedOperation.ReadRootId`) loaded at any other version refuses the call `LeveeErrors.Stale` before its handler acts on it, and as the call commits, after its last save, the root is locked for share and its version compared again: moved, gone, or not the operation's scope's, the call is refused `LeveeErrors.Stale` and nothing it wrote commits. So an older, slower recompute never lands over a newer one. A write of that root in the same call moves its version, so it's refused too: an edit is an `IVersionedOperation`, which one operation may be as well. `TId` keys one root, as an `IVersionedOperation`'s does; implemented explicitly, on an operation that writes (LEVEE114).
+
+- `ReadRootId { get; } -> TId`: The id of the one root the write was derived from.
+- `ReadVersion { get; } -> uint`: The root's version as it was read: its `Version`.
+
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
 **`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).

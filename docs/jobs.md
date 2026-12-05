@@ -104,7 +104,9 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
 - **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
   backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
-  (LEVEE105).
+  (LEVEE105). A recompute held to the version of a root it read (`IReadVersionedOperation<TId>`), whose root moved since,
+  is `store.stale`, not transient: it's cancelled, or ends with its discard, and the job the newer write enqueued is the
+  one that lands ([Aggregates](aggregates.md#a-write-held-to-a-root-it-only-read)).
 - **A vendor's send carries a key from the input,** so every delivery sends the same one and the vendor answers it once
   ([Vendor calls](providers.md#every-action-is-sent-again)):
 

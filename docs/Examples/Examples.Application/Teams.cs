@@ -31,6 +31,23 @@ internal sealed class RenameTeamHandler(ITeams teams, IFlush flush) : IOperation
 }
 // end-snippet
 
+// begin-snippet: read-versioned-handler
+internal sealed class PublishRosterHandler(ITeams teams, INotes notes) : IOperationHandler<PublishRoster, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PublishRoster operation, OperationContext context, CancellationToken ct)
+    {
+        // Loaded at another version than the one named, the call is refused here; moved after, it's refused as it commits.
+        if (await teams.FindAsync(new TeamId(operation.Team), ct) is not { } team)
+        {
+            return Error.NotFound("team.missing", "There's no such team.");
+        }
+        var roster = $"{team.Name}: {team.Members.Count} members, {team.Members.Count(m => m.Lead)} leading";
+        await notes.AddAsync(Note.Create(operation.Note, operation.Tenant, roster, context.Now), ct);
+        return Unit.Value;
+    }
+}
+// end-snippet
+
 public interface IBills : IRepository<Bill>
 {
     Task<Bill> FindAsync(Guid id, CancellationToken ct);

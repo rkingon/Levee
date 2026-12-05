@@ -81,7 +81,21 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public void Name(IVersionedOperation operation) => _named = operation;
 
-    public void Expect() => store.Expected.Add((_named ?? throw new InvalidOperationException("Held before it was named.")).ExpectedVersion);
+    private IOperation? _read;
+
+    public void NameRead(IOperation operation) => _read = operation;
+
+    public void Expect()
+    {
+        if (_named is null && _read is null)
+        {
+            throw new InvalidOperationException("Held before it was named.");
+        }
+        if (_named is not null)
+        {
+            store.Expected.Add(_named.ExpectedVersion);
+        }
+    }
 
     private readonly List<(string Key, byte[] Hash, string? Result)> _claims = [];
 
