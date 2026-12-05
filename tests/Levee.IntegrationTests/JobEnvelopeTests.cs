@@ -119,6 +119,34 @@ public sealed class JobEnvelopeShapeTests
     }
 
     [Theory]
+    [MemberData(nameof(Envelopes))]
+    public void An_enqueuers_kind_is_skipped_by_a_worker_from_before_it_and_absent_from_a_job_queued_before(string name, Type alpha3)
+    {
+        _ = alpha3;
+        var envelope = Envelope(name);
+        object kept = envelope switch
+        {
+            OperationJob job => job with { Kind = SubjectKind.System, Timeout = TimeSpan.FromMinutes(10) },
+            SealedOperationJob job => job with { Kind = SubjectKind.System, Timeout = TimeSpan.FromMinutes(10) },
+            ProcessJob job => job with { Kind = SubjectKind.System, Timeout = TimeSpan.FromMinutes(10) },
+            _ => ((SealedProcessJob)envelope) with { Kind = SubjectKind.System, Timeout = TimeSpan.FromMinutes(10) },
+        };
+        var written = JsonSerializer.SerializeToNode(kept, kept.GetType(), Args)!.AsObject();
+        var before = name.Contains("Operation", StringComparison.Ordinal) ? typeof(Alpha610OperationJob) : typeof(Alpha610ProcessJob);
+
+        // An alpha.6.10 worker skips the member it doesn't know, and runs the job as it would have: recorded as its own principal says.
+        var asAlpha610 = JsonSerializer.Deserialize(written.ToJsonString(), before, Args)!;
+        var withoutKind = written.DeepClone().AsObject();
+        Assert.True(withoutKind.Remove("kind"));
+        Assert.True(JsonNode.DeepEquals(withoutKind, JsonSerializer.SerializeToNode(asAlpha610, before, Args)));
+
+        // A job alpha.6.10 queued reads with none, and is written back as it was.
+        var queuedBefore = JsonSerializer.Deserialize(withoutKind.ToJsonString(), envelope.GetType(), Args)!;
+        Assert.Null(envelope.GetType().GetProperty("Kind")!.GetValue(queuedBefore));
+        Assert.True(JsonNode.DeepEquals(withoutKind, JsonSerializer.SerializeToNode(queuedBefore, envelope.GetType(), Args)));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("not a traceparent")]
@@ -311,3 +339,20 @@ internal sealed record Alpha67OperationJob(string Operation, JsonElement Input, 
 [JobKind("levee_process")]
 internal sealed record Alpha67ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false,
     string? TraceParent = null, CredentialKind? Credential = null) : IJobArgs;
+
+/// <summary>An operation's job as alpha.6.10 wrote it: a timeout, no enqueuer's kind.</summary>
+[JobKind("levee_operation")]
+internal sealed record Alpha610OperationJob(string Operation, JsonElement Input, string Subject, bool System, string? Scope = null, string? TraceParent = null,
+    CredentialKind? Credential = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DateTimeOffset? Deadline = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    JobEnding? Ending = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    TimeSpan? Timeout = null) : IJobArgs;
+
+/// <summary>A process as alpha.6.10 wrote it.</summary>
+[JobKind("levee_process")]
+internal sealed record Alpha610ProcessJob(string Process, JsonElement Input, string Subject, bool System, string? Scope = null, bool Unscoped = false,
+    string? TraceParent = null, CredentialKind? Credential = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    TimeSpan? Timeout = null) : IJobArgs;
