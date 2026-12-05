@@ -93,17 +93,17 @@ A vendor's deliveries, from a consumer's inbound texts: kept before they're ackn
 
 ## 0.0.1-alpha.6.8
 
-A value derived from an aggregate, from a consumer's financial plans: computed from a root's inputs, kept append-only,
-never published from inputs that have since moved; and jobs that run long.
+From a consumer's financial plans: a value computed from a root's inputs, sometimes slowly, kept append-only. Levee adds
+the three pieces every such app ends up writing; the value, its fingerprint and when it's stale stay the app's.
 
-- **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an operation's job and a process, so a long process isn't
-  held to the one global `JobTimeout`; `ProcessContext.HeartbeatAsync` for a step that computes without sending.
-- **A value derived from an aggregate:** a root declares which of its members a derived value reads; Postgres keeps
-  their stamp in Levee's table, whoever writes them; a derived row is published only through Levee's function, held to
-  the stamp, the root's scope and the active basis (the app's engine and policy), once per target; a write that moves
-  the stamp owes the value's recompute before it commits; a recompute whose inputs have moved since ends superseded,
-  neither retried nor discarded; a read answers the last good value and whether it's current; a basis activated after
-  its rollout refreshes every stale root, a page at a time.
+- **A write held to a root it only read:** an operation names the root it read and the version it read it at, and its
+  commit is refused `store.stale` if the root has moved since, so a slow, older recompute never lands over a newer one.
+- **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an
+  operation's job and a process, so a long process isn't held to the one global `JobTimeout`;
+  `ProcessContext.HeartbeatAsync` for a step that computes without sending.
+- **A backfill a page at a time:** a process walks every root a page at a time, each page one operation that enqueues a
+  job per root on a queue of its own, whose workers set the rate.
+- **The pattern, documented:** a guide to a value derived from an aggregate, built from the three.
 - **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
 
 ## 0.0.1-alpha.7
