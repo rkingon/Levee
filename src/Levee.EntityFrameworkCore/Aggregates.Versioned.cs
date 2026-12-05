@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
@@ -89,7 +90,7 @@ internal sealed partial class Aggregates
         unit.ReadSeenAt ??= version;
     }
 
-    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    [DoesNotReturn]
     private static void StaleRead(Unit unit, uint version)
     {
         var stale = new StaleRootException(
@@ -170,7 +171,7 @@ internal sealed partial class Aggregates
         }
     }
 
-    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    [DoesNotReturn]
     private static void Stale(Unit unit, Identity named, uint version)
     {
         var stale = new StaleRootException(

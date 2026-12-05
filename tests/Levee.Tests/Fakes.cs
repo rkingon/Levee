@@ -79,9 +79,9 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     private IVersionedOperation? _named;
 
-    public void Name(IVersionedOperation operation) => _named = operation;
-
     private IOperation? _read;
+
+    public void Name(IVersionedOperation operation) => _named = operation;
 
     public void NameRead(IOperation operation) => _read = operation;
 
