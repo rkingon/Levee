@@ -1,0 +1,486 @@
+using System.Net;
+using System.Security.Cryptography;
+using Levee.AspNetCore;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Oxbow;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A source connecting from the app's own root, as the app's role: the root read by Levee, its delivery bound where the row's
+/// isolation puts it, verified with the keys sealed on it, opened as it's accepted and never as it's processed.
+/// </summary>
+public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly SystemPrincipal Setup = new("setup");
+
+    private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-roots-keys");
+
+    public void Dispose() => _keys.Delete(recursive: true);
+
+    private sealed record Database(string Owner, string App, string Jobs);
+
+    private sealed record Host(WebApplication App, CountingRing Ring, HttpClient Http, Dispatcher Dispatcher) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            Http.Dispose();
+            await App.DisposeAsync();
+        }
+    }
+
+    private async Task<Database> DatabaseAsync()
+    {
+        var name = $"inbound_roots_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerAsync(owner, $"""
+            {OxbowSql.Sql}
+            {LeveeSchema.ProcessJobTable()}
+            {InboundRootsDb.Sql}
+            {PostgresFixture.Grants}
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('acme', 'org-a'), ('rocket', 'org-a'), ('comet', 'org-b');
+            """);
+        return new(owner, app, new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
+    }
+
+    private static async Task<object?> OwnerAsync(string owner, string sql, bool across = false)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        if (across)
+        {
+            // Row-level security binds the owner too.
+            await using var platform = new NpgsqlCommand("select set_config('levee.platform', 'on', true)", connection, transaction);
+            await platform.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        var value = await command.ExecuteScalarAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        return value;
+    }
+
+    private static Task<object?> AcrossAsync(Database db, string sql) => OwnerAsync(db.Owner, sql, across: true);
+
+    private WebApplication Build(Database db, bool works = true, string queue = "default", Action<IServiceCollection>? sources = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddDbContext<InboundRootsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<InboundRootsDb>();
+        // The probes' context maps none of the roots the shared catalog's versioned operations edit, and none is sent here.
+        builder.Services.RemoveAll<Microsoft.Extensions.Options.IValidateOptions<VersionedOperations>>();
+        builder.Services.AddDataProtection().PersistKeysToFileSystem(_keys).SetApplicationName("levee-inbound-roots-tests");
+        // Registered last, so it's the ring Levee and Oxbow are handed.
+        builder.Services.AddSingleton(_ => new CountingRing(DataProtectionProvider.Create(_keys, ring => ring.SetApplicationName("levee-inbound-roots-tests"))));
+        builder.Services.AddSingleton<IDataProtectionProvider>(sp => sp.GetRequiredService<CountingRing>());
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o =>
+            {
+                if (works)
+                {
+                    o.Queues[queue] = new QueueOptions { MaxWorkers = 4 };
+                }
+            })
+            .AddLeveeJobs().AddArgsEncryption(_ => { });
+        builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
+        builder.Services.AddSingleton<IAccessPolicy, HookLineAccess>();
+        builder.Services.AddScoped<IHookLines, EfHookLines>();
+        if (sources is not null)
+        {
+            sources(builder.Services);
+        }
+        else
+        {
+            builder.Services.AddLeveeInbound<ProjectHooks, HookBody>("projects", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<ProjectLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Enabled);
+            });
+            builder.Services.AddLeveeInbound<OrgHooks, HookBody>("orgs", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
+            });
+            builder.Services.AddLeveeInbound<CmsHooks, HookBody>("cms", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<PlatformAccount, HookKey>([a => a.KeyA, a => a.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "cms");
+            });
+            builder.Services.AddLeveeInbound<SchedulerHooks, HookBody>("scheduler", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<PlatformAccount, HookKey>([a => a.KeyA, a => a.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+            });
+            builder.Services.AddLeveeInbound<ModeHooks, HookBody>("modes", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<ModeLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+            });
+        }
+        var app = builder.Build();
+        if (sources is null)
+        {
+            app.MapLeveeWebhook<ProjectHooks>("/webhooks/projects/{connection}");
+            app.MapLeveeWebhook<OrgHooks>("/webhooks/orgs/{connection}");
+            app.MapLeveeWebhook<CmsHooks>("/webhooks/cms/{connection}");
+            app.MapLeveeWebhook<SchedulerHooks>("/webhooks/scheduler/{connection}");
+            app.MapLeveeWebhook<ModeHooks>("/webhooks/modes/{connection}");
+        }
+        return app;
+    }
+
+    private async Task<Host> StartAsync(Database db, bool works = true, string queue = "default")
+    {
+        var app = Build(db, works, queue);
+        await app.StartAsync(Ct);
+        return new(app, app.Services.GetRequiredService<CountingRing>(), app.GetTestClient(), app.Services.GetRequiredService<Dispatcher>());
+    }
+
+    /// <summary>A key as the vendor issues it, and its bytes, which sign.</summary>
+    private static (string Text, byte[] Bytes) Key(bool standard = true)
+    {
+        var bytes = RandomNumberGenerator.GetBytes(24);
+        return ((standard ? "whsec_" : "") + Convert.ToBase64String(bytes), bytes);
+    }
+
+    private static async Task ChangeAsync(Host host, ChangeHookLine change) =>
+        Assert.True((await host.Dispatcher.SendAsync(change, Setup, Ct)).IsSuccess);
+
+    private static async Task<HttpStatusCode> PostAsync(Host host, string source, Guid line, byte[] key, string eventId, HookBody body) =>
+        (await host.Http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/{source}/{line:D}", key,
+            System.Text.Json.JsonSerializer.Serialize(body, System.Text.Json.JsonSerializerOptions.Web), eventId), Ct)).StatusCode;
+
+    private static async Task<string> SettledAsync(Database db, string eventId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var state = (string)(await OwnerAsync(db.Owner,
+                $"select coalesce(max(case when state <> 'pending' then state || coalesce('|' || code, '') end), '') from levee_inbound where event_key = '{eventId}'"))!;
+            if (state != "" || DateTime.UtcNow > deadline)
+            {
+                return state;
+            }
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    /// <summary>What's kept of an event: its deliveries and their processing jobs, none when it was refused at the door.</summary>
+    private static async Task<long> KeptAsync(Database db, string eventId) =>
+        (long)(await OwnerAsync(db.Owner, $"""
+            select (select count(*) from levee_inbound where event_key = '{eventId}')
+              + (select count(*) from oxbow_job j join levee_inbound i on (j.args->>'receipt')::uuid = i.id where i.event_key = '{eventId}')
+            """))!;
+
+    private static async Task<string> HooksAsync(Database db, string table = "hooks") =>
+        (string)(await AcrossAsync(db, $"select coalesce(string_agg({(table == "hooks" ? "scope || ':' || " : "")}source || ':' || event_id, ',' order by event_id), '') from {table}"))!;
+
+    [Fact]
+    public async Task A_projects_delivery_is_verified_with_its_sealed_key_and_processed_as_its_connection_in_its_scope()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        // Stored as the vendor's project was named; the model reads it back lowercased, the database's text binds it.
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "Acme", text));
+        await AcrossAsync(db, "insert into projects values ('Acme', 'org-a')");
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, bytes, "p1", new HookBody("Acme", null, "hello")));
+        Assert.Equal("processed", await SettledAsync(db, "p1"));
+
+        Assert.Equal("Acme:projects:p1", await HooksAsync(db));
+        Assert.Equal($"connection/projects/public.project_lines/{line:D}",
+            (string)(await OwnerAsync(db.Owner, "select subject from levee_inbound where event_key = 'p1'"))!);
+        Assert.Equal($"public.project_lines/{line:D}@scope:Acme", (string)(await OwnerAsync(db.Owner, "select namespace from levee_inbound where event_key = 'p1'"))!);
+        // A vendor's account is no one's: its writes are recorded as the platform acting, with the key it was verified by.
+        Assert.Equal("system|api_key", (string)(await OwnerAsync(db.Owner,
+            "select subject_kind || '|' || credential from levee_audit where operation = 'probe.hook_record' and scope = 'Acme'"))!);
+        Assert.Equal(0, await OwnerAsync(db.Owner, $"select count(*)::int from project_lines where position('{text}'::bytea in key_a) > 0"));
+    }
+
+    [Fact]
+    public async Task A_job_a_connections_delivery_enqueues_is_recorded_as_no_ones_with_no_authority_of_the_systems()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, bytes, "j1", new HookBody("acme", null, "later")));
+        Assert.Equal("processed", await SettledAsync(db, "j1"));
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await HooksAsync(db) == "" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.Equal("acme:projects:j1", await HooksAsync(db));
+        // The job's own write: recorded as the connection's kind, run as a job of no system's.
+        Assert.Equal("system", (string)(await OwnerAsync(db.Owner,
+            "select subject_kind from levee_audit where operation = 'probe.hook_record' and scope = 'acme'"))!);
+        Assert.Equal($"false|{(int)SubjectKind.System}", (string)(await OwnerAsync(db.Owner,
+            "select (args->>'system') || '|' || (args->>'kind') from oxbow_job where kind = 'levee_operation' and args->>'operation' = 'probe.hook_record'"))!);
+    }
+
+    [Fact]
+    public async Task An_organizations_delivery_is_processed_under_its_parent_and_written_into_its_project()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key(standard: false);
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("org", line, "connect", "org-a", text, Account: "profile-a"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "o1", new HookBody("rocket", "profile-a", "hi")));
+        Assert.Equal("processed", await SettledAsync(db, "o1"));
+        // A project under another organization: refused where the database pins the parent.
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "o2", new HookBody("comet", "profile-a", "elsewhere")));
+
+        Assert.StartsWith("refused|", await SettledAsync(db, "o2"), StringComparison.Ordinal);
+        Assert.Equal("rocket:orgs:o1", await HooksAsync(db));
+    }
+
+    [Fact]
+    public async Task One_vendor_accounts_key_on_two_lines_verifies_only_the_profile_its_route_names()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key(standard: false);
+        var (a, b) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("org", a, "connect", "org-a", text, Account: "profile-a"));
+        await ChangeAsync(host, new ChangeHookLine("org", b, "connect", "org-b", text, Account: "profile-b"));
+
+        // A's signed delivery, replayed to B's route.
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "orgs", b, bytes, "x1", new HookBody("comet", "profile-a", "A's")));
+
+        Assert.Equal(0, await KeptAsync(db, "x1"));
+    }
+
+    [Fact]
+    public async Task The_platforms_account_runs_as_the_system_named_for_its_source_and_another_source_on_it_is_its_own_caller()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var account = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("platform", account, "connect", "cms", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "cms", account, bytes, "c1", new HookBody(null, null, "published")));
+        Assert.Equal("processed", await SettledAsync(db, "c1"));
+        // The same row, through the scheduler's source: the system too, but a caller the policy doesn't grant the CMS's work.
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "scheduler", account, bytes, "s1", new HookBody(null, null, "tick")));
+
+        Assert.Equal("refused|access.denied", await SettledAsync(db, "s1"));
+        Assert.Equal("cms:c1", await HooksAsync(db, "platform_hooks"));
+    }
+
+    [Fact]
+    public async Task A_source_whose_where_leaves_the_row_out_answers_401()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var account = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("platform", account, "connect", "scheduler", text));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "cms", account, bytes, "w1", new HookBody(null, null, "not the cms's")));
+        Assert.Equal(0, await KeptAsync(db, "w1"));
+    }
+
+    [Fact]
+    public async Task During_a_rotation_both_keys_verify_and_once_it_ends_only_the_new_one_does()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (old, oldBytes) = Key();
+        var (next, nextBytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", old));
+        await ChangeAsync(host, new ChangeHookLine("project", line, "rotate", Secret: next));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, oldBytes, "r1", new HookBody("acme", null, "old")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, nextBytes, "r2", new HookBody("acme", null, "new")));
+        await ChangeAsync(host, new ChangeHookLine("project", line, "end-overlap"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "projects", line, oldBytes, "r3", new HookBody("acme", null, "old again")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, nextBytes, "r4", new HookBody("acme", null, "new again")));
+        // And the next rotation writes the slot the overlap emptied.
+        var (third, thirdBytes) = Key();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "rotate", Secret: third));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, nextBytes, "r5", new HookBody("acme", null, "new still")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, thirdBytes, "r6", new HookBody("acme", null, "third")));
+        Assert.Equal(0, await KeptAsync(db, "r3"));
+    }
+
+    [Fact]
+    public async Task A_key_the_ring_cant_reach_answers_503_keeps_nothing_and_processing_opens_no_key()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+
+        var before = host.Ring.Opens;
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, bytes, "k1", new HookBody("acme", null, "first")));
+        Assert.Equal("processed", await SettledAsync(db, "k1"));
+        var opened = host.Ring.Opens - before;
+        host.Ring.Unreachable = true;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await PostAsync(host, "projects", line, bytes, "k2", new HookBody("acme", null, "while it's down")));
+        Assert.Equal(0, await KeptAsync(db, "k2"));
+        // Accepted once: one open. Processed: none, so a delivery accepted before an outage still processes in it.
+        Assert.Equal(1, opened);
+    }
+
+    [Fact]
+    public async Task A_key_that_wont_open_under_its_own_row_answers_401_and_keeps_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var (other, otherBytes) = Key();
+        var (line, elsewhere) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("project", elsewhere, "connect", "acme", other));
+        await AcrossAsync(db, $"update project_lines set key_a = (select key_a from project_lines where id = '{elsewhere}') where id = '{line}'");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "projects", line, otherBytes, "u1", new HookBody("acme", null, "copied")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "projects", line, bytes, "u2", new HookBody("acme", null, "its own")));
+        Assert.Equal(0, await KeptAsync(db, "u1") + await KeptAsync(db, "u2"));
+    }
+
+    [Theory]
+    [InlineData("no key")]
+    [InlineData("disabled")]
+    [InlineData("deleted")]
+    [InlineData("not a key")]
+    public async Task A_line_with_no_key_turned_off_gone_or_misnamed_answers_401_and_keeps_nothing(string what)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+        switch (what)
+        {
+            case "no key":
+                await ChangeAsync(host, new ChangeHookLine("project", line, "disconnect"));
+                break;
+            case "disabled":
+                await ChangeAsync(host, new ChangeHookLine("project", line, "disable"));
+                break;
+            case "deleted":
+                await AcrossAsync(db, $"delete from project_lines where id = '{line}'");
+                break;
+        }
+        var route = what == "not a key" ? line.ToString("N") : line.ToString("D");
+
+        var answered = (await host.Http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/projects/{route}", bytes,
+            System.Text.Json.JsonSerializer.Serialize(new HookBody("acme", null, what), System.Text.Json.JsonSerializerOptions.Web), "n1"), Ct)).StatusCode;
+
+        Assert.Equal(HttpStatusCode.Unauthorized, answered);
+        Assert.Equal(0, await KeptAsync(db, "n1"));
+    }
+
+    [Fact]
+    public async Task A_line_moved_to_another_organization_isnt_processed_as_its_new_owner_and_its_unchanged_key_is_the_new_owners()
+    {
+        var db = await DatabaseAsync();
+        var (text, bytes) = Key(standard: false);
+        var line = Guid.CreateVersion7();
+        await using (var accepting = await StartAsync(db, works: false, queue: "held"))
+        {
+            await ChangeAsync(accepting, new ChangeHookLine("org", line, "connect", "org-a", text, Account: "profile-a"));
+            Assert.Equal(HttpStatusCode.OK, await PostAsync(accepting, "orgs", line, bytes, "m1", new HookBody("rocket", "profile-a", "A's")));
+        }
+        await AcrossAsync(db, $"update org_lines set org_id = 'org-b' where id = '{line}'");
+
+        await using var host = await StartAsync(db, queue: "held");
+
+        Assert.Equal($"refused|{LeveeErrors.InboundBindingChanged}", await SettledAsync(db, "m1"));
+        // Moving a line moves its vendor account, and whoever holds its key: a delivery signed with it now is the new owner's.
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "m2", new HookBody("comet", "profile-a", "B's")));
+        Assert.Equal("processed", await SettledAsync(db, "m2"));
+        // Until the new owner rotates both slots away from it.
+        var (fresh, _) = Key(standard: false);
+        await ChangeAsync(host, new ChangeHookLine("org", line, "rotate", Secret: fresh));
+        await ChangeAsync(host, new ChangeHookLine("org", line, "end-overlap"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "orgs", line, bytes, "m3", new HookBody("comet", "profile-a", "old key")));
+        Assert.Equal("comet:orgs:m2", await HooksAsync(db));
+    }
+
+    [Fact]
+    public async Task A_partitions_line_is_bound_in_its_partition_never_a_subscope_and_a_malformed_owner_is_no_connection()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var (line, malformed) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("mode", line, "connect", "t1", text));
+        await ChangeAsync(host, new ChangeHookLine("mode", malformed, "connect", "t1:live", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d1", new HookBody("t1", null, "the partition")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d2", new HookBody("t1:live", null, "a subscope")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "modes", malformed, bytes, "d3", new HookBody("t1:live", null, "malformed")));
+
+        Assert.Equal("processed", await SettledAsync(db, "d1"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "d2"));
+        Assert.Equal("t1:modes:d1", await HooksAsync(db));
+    }
+
+    [Fact]
+    public async Task A_source_whose_root_isnt_mapped_or_whose_table_isnt_isolated_as_Levees_doesnt_start()
+    {
+        var db = await DatabaseAsync();
+        await using var app = Build(db, sources: services =>
+        {
+            services.AddLeveeInbound<RogueHooks, HookBody>("rogue", o => o.ConnectFrom<RogueLine, HookKey>([l => l.KeyA], k => k.Secret));
+            services.AddLeveeInbound<UnmappedHooks, HookBody>("unmapped", o => o.ConnectFrom<UnmappedLine, HookKey>([l => l.KeyA], k => k.Secret));
+        });
+
+        var problems = new List<string>();
+        foreach (var check in app.Services.GetServices<IStartCheck>())
+        {
+            problems.AddRange(await check.ProblemsAsync(app.Services, Ct));
+        }
+
+        Assert.Contains(problems, p => p.StartsWith("The inbound source rogue connects from RogueLine, but its table \"rogue_lines\" isn't isolated", StringComparison.Ordinal)
+            && p.Contains("its policies (levee_scope, rogue_reads) aren't one of Levee's isolations", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("The inbound source unmapped connects from UnmappedLine, which InboundRootsDb doesn't map.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Sources_whose_roots_are_mapped_and_isolated_as_Levees_start()
+    {
+        var db = await DatabaseAsync();
+        await using var app = Build(db);
+
+        var problems = new List<string>();
+        foreach (var check in app.Services.GetServices<IStartCheck>())
+        {
+            problems.AddRange(await check.ProblemsAsync(app.Services, Ct));
+        }
+
+        Assert.Empty(problems);
+    }
+}

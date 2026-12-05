@@ -119,6 +119,29 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Credit(Principal principal, CredentialKind? credential) => Credited.AddOrUpdate(principal, new StrongBox<CredentialKind?>(credential));
 
+    // Who each job's or process's run is recorded as: its enqueuer's kind, kept with it where the run's own principal would say
+    // another (a connection's job, which runs with no authority of the system's but is no person's either).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StrongBox<SubjectKind>> Recorded = [];
+
+    /// <summary>Records what <paramref name="principal"/> runs is recorded as <paramref name="kind"/>, where its enqueuer's kept one; nothing for null.</summary>
+    internal static void RecordAs(Principal principal, SubjectKind? kind)
+    {
+        if (kind is { } recorded)
+        {
+            Recorded.AddOrUpdate(principal, new StrongBox<SubjectKind>(recorded));
+        }
+    }
+
+    /// <summary>Who <paramref name="principal"/> is recorded as: as its run was recorded, or as it says.</summary>
+    internal static SubjectKind KindOf(Principal principal) => Recorded.TryGetValue(principal, out var recorded) ? recorded.Value : principal.Kind;
+
+    /// <summary>
+    /// The kind a job enqueued by <paramref name="caller"/> keeps, where the job's own principal (the system's, or a user's, as
+    /// <paramref name="system"/> says) would be recorded otherwise; null where it would be recorded the same.
+    /// </summary>
+    internal static SubjectKind? KeptKind(Principal caller, bool system) =>
+        KindOf(caller) is var kind && kind != (system ? SubjectKind.System : SubjectKind.User) ? kind : null;
+
     /// <summary>How <paramref name="principal"/> was established: as its run was credited, or as it says.</summary>
     internal static CredentialKind? CredentialOf(Principal? principal) =>
         principal is null ? null : Credited.TryGetValue(principal, out var credited) ? credited.Value : principal.Credential;
@@ -584,7 +607,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
                 {
                     Result = observed.Result,
-                    SubjectKind = principal.Kind,
+                    SubjectKind = KindOf(principal),
                     Entry = observed.Entry,
                     Credential = observed.Credential,
                     Http = observed.Http,

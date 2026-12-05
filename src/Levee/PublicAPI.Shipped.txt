@@ -1037,3 +1037,38 @@ static Levee.Sealed.Of<TCredential>(TCredential! credential) -> Levee.Sealed<TCr
 Levee.LeveeCredentialAttribute
 Levee.LeveeCredentialAttribute.LeveeCredentialAttribute(System.Type! type) -> void
 Levee.LeveeCredentialAttribute.Type.get -> System.Type!
+Levee.InboundKeyText
+Levee.InboundKeyText.Base64 = 1 -> Levee.InboundKeyText
+Levee.InboundKeyText.StandardWebhooks = 2 -> Levee.InboundKeyText
+Levee.InboundKeyText.Utf8 = 0 -> Levee.InboundKeyText
+Levee.InboundMaterial.Account.get -> string?
+Levee.InboundMaterial.Account.init -> void
+Levee.InboundOptions.ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void
+Levee.ConnectionInScope
+Levee.ConnectionInScope.Connection.get -> System.Guid
+Levee.ConnectionInScope.Equals(Levee.ConnectionInScope? other) -> bool
+Levee.ConnectionInScope.Scope.get -> string!
+Levee.ConnectionInScope.Source.get -> string!
+Levee.ConnectionUnderParent
+Levee.ConnectionUnderParent.Connection.get -> System.Guid
+Levee.ConnectionUnderParent.Equals(Levee.ConnectionUnderParent? other) -> bool
+Levee.ConnectionUnderParent.Parent.get -> string!
+Levee.ConnectionUnderParent.Source.get -> string!
+override Levee.ConnectionInScope.<Clone>$() -> Levee.ConnectionInScope!
+override Levee.ConnectionInScope.Credential.get -> Levee.CredentialKind?
+override Levee.ConnectionInScope.Equals(object? obj) -> bool
+override Levee.ConnectionInScope.GetHashCode() -> int
+override Levee.ConnectionInScope.Kind.get -> Levee.SubjectKind
+override Levee.ConnectionInScope.ToString() -> string!
+override Levee.ConnectionUnderParent.<Clone>$() -> Levee.ConnectionUnderParent!
+override Levee.ConnectionUnderParent.Credential.get -> Levee.CredentialKind?
+override Levee.ConnectionUnderParent.Equals(object? obj) -> bool
+override Levee.ConnectionUnderParent.GetHashCode() -> int
+override Levee.ConnectionUnderParent.Kind.get -> Levee.SubjectKind
+override Levee.ConnectionUnderParent.ToString() -> string!
+override sealed Levee.ConnectionInScope.Equals(Levee.Principal? other) -> bool
+override sealed Levee.ConnectionUnderParent.Equals(Levee.Principal? other) -> bool
+static Levee.ConnectionInScope.operator !=(Levee.ConnectionInScope? left, Levee.ConnectionInScope? right) -> bool
+static Levee.ConnectionInScope.operator ==(Levee.ConnectionInScope? left, Levee.ConnectionInScope? right) -> bool
+static Levee.ConnectionUnderParent.operator !=(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool
+static Levee.ConnectionUnderParent.operator ==(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool

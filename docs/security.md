@@ -61,7 +61,8 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
-            ("webhook", TextConnection) => null, // the database holds an organization's webhook to its own projects
+            ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
+            ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
             // in that household's tenant, and nothing else a member may do.
@@ -76,7 +77,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member) or ("platform-admin", Operator) or ("webhook", TextConnection) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            ("member", Member) or ("platform-admin", Operator) or ("webhook", ConnectionUnderParent) or ("acme-events", ConnectionInScope) or ("system", SystemPrincipal) or ("anyone", _) => true,
             _ => false,
         });
 }
@@ -275,18 +276,19 @@ one as unknown would protect nothing, and would make the listing a second policy
 
 ## Work handed from a parent to one of its partitions
 
-An organization's webhook is authenticated for the organization (its vendor connection), and its work belongs in one of
-the organization's projects, which routing of the app's own chooses. The principal is held to the parent, never named by
-the input:
+An organization's webhook is authenticated for the organization (its texting line, whose key its delivery verifies), and
+its work belongs in one of the organization's projects, which routing of the app's own chooses. The principal is held to
+the parent, never named by the input: the inbox makes it from the line's own row, a `ConnectionUnderParent` whose parent
+is the organization the row names ([From a connection](inbound.md#from-a-connection)):
 
-<!-- snippet: parent-principal -->
+<!-- snippet: inbound-registration -->
 ```csharp
-// An organization's vendor connection, as its webhook's signature proves it: the organization is where the Host keeps the
-// connection, never what the request says.
-public sealed record TextConnection(string Subject, string Organization) : Principal(Subject), IParentScopedPrincipal
-{
-    string IParentScopedPrincipal.ParentKey => Organization;
-}
+// An organization's texts, read from its line: Levee binds each under the organization the line's row names, verifies it
+// with the line's sealed keys and the profile it is, and processes it as the line. A line moved to another organization is
+// another namespace, so what was accepted as the first's isn't processed as the second's.
+public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
+        [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
 ```
 <!-- end-snippet -->
 
@@ -358,68 +360,67 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 ```
 <!-- end-snippet -->
 
-The Host's route, once the webhook's caller is verified from its raw body and made the principal:
+The source's hook, as the line, through the inbox: the route decided once and read back on every attempt, each write a
+step answered what it committed:
 
-<!-- snippet: parent-webhook-route -->
+<!-- snippet: inbound-source -->
 ```csharp
-internal static class TextWebhook
+// The vendor's texts: verified over the raw body with the connection's secrets, named by the event id the signed body carries,
+// then routed and written as the organization's connection.
+public sealed class TextsInbound : IInboundSource<VendorText>
 {
-    // An organization's connections, and the secret each was given: kept where the app composes, never read from the request.
-    internal interface ITextConnections
-    {
-        ValueTask<(string Organization, byte[] Secret)?> FindAsync(string connection, CancellationToken ct);
-    }
+    // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
+    public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");
 
-    // The connection whose signature verified, over the raw bytes the route reads after it; null answers 401.
-    public static async ValueTask<TextConnection?> CallerAsync(HttpContext http, string connection) =>
-        await http.RequestServices.GetRequiredService<ITextConnections>().FindAsync(connection, http.RequestAborted) is ({ } organization, { } secret)
-        && await WebhookCallers.SignedAsync(http, secret)
-            ? new TextConnection($"connection/{connection}", organization)
-            : null;
-
-    public static IEndpointRouteBuilder MapTextsWebhook(this IEndpointRouteBuilder endpoints)
+    // The vendor signs "{timestamp}.{body}", hex HMAC-SHA256; any of the line's keys verifies it while one rotates out. One key
+    // signs every profile of the vendor's account, so the profile the signed body names must be the line's own.
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
     {
-        endpoints.MapPost("/webhooks/{connection}/texts", async Task<IResult> (string connection, HttpContext http, Dispatcher dispatcher) =>
+        var sent = envelope.Header("Webhook-Timestamp");
+        if (!InboundSignatures.Fresh(sent, now, TimeSpan.FromMinutes(5)))
         {
-            TextConnection? caller;
-            try
-            {
-                caller = await CallerAsync(http, connection);
-            }
-            catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
-            {
-                return Results.Problem(e.Message, statusCode: e.StatusCode);
-            }
-            if (caller is null)
-            {
-                return LeveeProblems.Result(Error.Unauthenticated("The webhook's signature didn't verify."), http);
-            }
-            var body = await http.Request.LeveeRawBodyAsync(64 * 1024, http.RequestAborted);
-            return JsonSerializer.Deserialize<InboundText>(body.Span, JsonSerializerOptions.Web) is { } text
-                ? await DeliverAsync(dispatcher, caller, connection, text, http.RequestAborted)
-                : LeveeProblems.Result(Error.Validation(LeveeErrors.InvalidInput, "Send the inbound text."), http);
-        });
-        return endpoints;
-    }
-
-    // Sent where the routing read says, then once more where the conversation began if it began elsewhere since: the claims
-    // of the write that was refused rolled back with it. Acknowledged only once a write committed or answered a duplicate,
-    // so the vendor redelivers anything else, and a redelivery is a duplicate wherever it's routed.
-    public static async Task<IResult> DeliverAsync(Dispatcher dispatcher, TextConnection caller, string connection, InboundText text, CancellationToken ct)
-    {
-        var routed = await dispatcher.SendAsync(new RouteText(text.Line, text.Phone, text.Keyword), caller, ct);
-        if (!routed.IsSuccess || routed.Value.Project is not { } project)
-        {
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return false;
         }
-        var received = await dispatcher.SendAsync(Receive(project), caller, ct);
+        var verified = false;
+        foreach (var key in material.Keys)
+        {
+            var expected = Convert.ToHexStringLower(InboundSignatures.HmacSha256(key, Encoding.ASCII.GetBytes($"{sent}."), envelope.Body));
+            verified |= InboundSignatures.Equal(expected, envelope.Header("Webhook-Signature"));
+        }
+        return verified && Member(envelope, "profile") is { } profile && profile == material.Account;
+    }
+
+    // The route is decided once, and read back on every attempt after: a text with no project yet is tried again later.
+    // Each write is a step, answered what it committed if the delivery runs again.
+    public async Task<Result<Unit>> DeliverAsync(VendorText text, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var route = await send.DecideAsync("route", new RouteText(text.Line, text.Phone, text.Keyword), r => r.Project is not null, ct);
+        if (!route.IsSuccess)
+        {
+            return route.Error;
+        }
+        var received = await send.WriteAsync("receive", Receive(route.Value.Project!), ct);
+        // Begun in another project since the route was decided: the write's claims rolled back, and it goes where the conversation is.
         if (received.Error is { Code: "routing.elsewhere", Fields: { } held } && held["project"] is [var elsewhere])
         {
-            received = await dispatcher.SendAsync(Receive(elsewhere), caller, ct);
+            received = await send.WriteAsync("receive-elsewhere", Receive(elsewhere), ct);
         }
-        return received.IsSuccess ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        return received.IsSuccess ? Unit.Value : received.Error;
 
-        ReceiveText Receive(string to) => new(to, connection, text.EventId, text.Line, text.Phone, text.Body);
+        ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+    }
+
+    private static string? Member(InboundEnvelope envelope, string name)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }
 ```

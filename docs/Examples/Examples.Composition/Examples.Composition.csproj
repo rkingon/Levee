@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
+    <ProjectReference Include="../Examples.Projection/Examples.Projection.csproj" />
   </ItemGroup>
 </Project>

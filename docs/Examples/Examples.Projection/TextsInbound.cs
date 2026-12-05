@@ -6,7 +6,7 @@ using Levee;
 namespace Examples.Projection;
 
 /// <summary>An inbound text, as the vendor posts it to its webhook.</summary>
-public sealed record VendorText(string EventId, string Line, string Phone, string Keyword, string Body);
+public sealed record VendorText(string EventId, string Profile, string Line, string Phone, string Keyword, string Body);
 
 // begin-snippet: inbound-source
 // The vendor's texts: verified over the raw body with the connection's secrets, named by the event id the signed body carries,
@@ -14,20 +14,10 @@ public sealed record VendorText(string EventId, string Line, string Phone, strin
 public sealed class TextsInbound : IInboundSource<VendorText>
 {
     // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
-    public string? EventId(InboundEnvelope envelope)
-    {
-        try
-        {
-            using var body = JsonDocument.Parse(envelope.Body);
-            return body.RootElement.TryGetProperty("eventId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");
 
-    // The vendor signs "{timestamp}.{body}", hex HMAC-SHA256; any of the connection's secrets verifies it while one rotates out.
+    // The vendor signs "{timestamp}.{body}", hex HMAC-SHA256; any of the line's keys verifies it while one rotates out. One key
+    // signs every profile of the vendor's account, so the profile the signed body names must be the line's own.
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
     {
         var sent = envelope.Header("Webhook-Timestamp");
@@ -41,7 +31,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
             var expected = Convert.ToHexStringLower(InboundSignatures.HmacSha256(key, Encoding.ASCII.GetBytes($"{sent}."), envelope.Body));
             verified |= InboundSignatures.Equal(expected, envelope.Header("Webhook-Signature"));
         }
-        return verified;
+        return verified && Member(envelope, "profile") is { } profile && profile == material.Account;
     }
 
     // The route is decided once, and read back on every attempt after: a text with no project yet is tried again later.
@@ -62,6 +52,19 @@ public sealed class TextsInbound : IInboundSource<VendorText>
         return received.IsSuccess ? Unit.Value : received.Error;
 
         ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+    }
+
+    private static string? Member(InboundEnvelope envelope, string name)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }
 // end-snippet

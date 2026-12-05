@@ -1,0 +1,42 @@
+using Examples.Domain;
+using Examples.Projection;
+using Levee;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Composition;
+
+public static class InboundComposition
+{
+    // begin-snippet: inbound-registration
+    // An organization's texts, read from its line: Levee binds each under the organization the line's row names, verifies it
+    // with the line's sealed keys and the profile it is, and processes it as the line. A line moved to another organization is
+    // another namespace, so what was accepted as the first's isn't processed as the second's.
+    public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
+            [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
+    // end-snippet
+
+    // begin-snippet: inbound-scope-registration
+    // Acme's events for a tenant's account, read from its connection: bound in the tenant's scope, its keys a secret Acme
+    // issues as Standard Webhooks do (whsec_), apart from the account's key.
+    public static IServiceCollection AddAcmeEventsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o => o.ConnectFrom<TenantConnection, AcmeWebhookKey>(
+            [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: c => c.Enabled));
+    // end-snippet
+
+    // begin-snippet: inbound-cms-registration
+    // The platform's CMS account, its row of the accounts every scope shares: its deliveries run as the system, bound to the
+    // platform. The CMS signs with its secret as written, so the key is its UTF-8.
+    public static IServiceCollection AddCmsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<CmsInbound, CmsDocument>("cms", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+            [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, where: a => a.Vendor == "cms" && a.Enabled));
+    // end-snippet
+
+    // begin-snippet: inbound-platform-registration
+    // The platform's scheduler account, one row of the accounts every scope shares: its ticks run as the system, bound to the
+    // platform, and send only Platform or Unscoped operations. The CMS's account is another row, selected by its own `where`.
+    public static IServiceCollection AddSchedulerInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+            [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "scheduler" && a.Enabled));
+    // end-snippet
+}

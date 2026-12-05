@@ -350,6 +350,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct) with { };
             Dispatcher.Credit(principal, caller.Credential);
+            Dispatcher.RecordAs(principal, caller.Kind);
             return (principal, false);
         }
         catch (Exception e) when (Passing(e) && !ct.IsCancellationRequested)

@@ -94,6 +94,22 @@ there to write it with.
 - `Dedup = 0 -> Levee.ClaimKind`: An event's: the parent's, kept when the partition that claimed it moves, so a redelivery after a move is still a duplicate.
 - `Route = 1 -> Levee.ClaimKind`: A route's: the partition's, dropped as the partition moves to another parent, since the route is no longer that parent's to give.
 
+**`Levee.ConnectionInScope`**: Who a delivery runs as when the connection it came for (`InboundOptions.ConnectFrom`) is one scope's root: its deliveries run in that scope. Made by Levee alone, as the delivery is verified with the root's own keys, its subject the source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its `ConnectionInScope.Source`.
+
+- `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
+- `override Credential { get; } -> Levee.CredentialKind?`
+- `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
+- `Scope { get; } -> string!`
+- `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
+
+**`Levee.ConnectionUnderParent`**: Who a delivery runs as when the connection it came for is a parent's own root (an organization's): its deliveries run in partitions under that parent. Made by Levee alone, as `ConnectionInScope` is.
+
+- `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
+- `override Credential { get; } -> Levee.CredentialKind?`
+- `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
+- `Parent { get; } -> string!`
+- `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
+
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
 
 - `CredentialAttribute() -> void`
@@ -371,14 +387,22 @@ there to write it with.
 - `Method { get; } -> string!`
 - `Url { get; } -> System.Uri!`: The address it was sent to, as the vendor named it (some sign it).
 
+**`Levee.InboundKeyText`**: How a webhook key's text, as the vendor issued it, is the key's bytes.
+
+- `Base64 = 1 -> Levee.InboundKeyText`: Base64: a key the vendor issues encoded (an Ed25519 public key).
+- `StandardWebhooks = 2 -> Levee.InboundKeyText`: A Standard Webhooks secret: `whsec_`, then base64, as `InboundSignatures.StandardWebhooks` takes it.
+- `Utf8 = 0 -> Levee.InboundKeyText`: The text's UTF-8 bytes: an HMAC secret the vendor signs with as it's written.
+
 **`Levee.InboundMaterial`**: What a connection's deliveries are verified with: its signing secrets, more than one while one is rotated out.
 
+- `Account { get; init; } -> string?`: The vendor's account the connection is, where one key signs several accounts' deliveries (one vendor account's key across every organization's profile): `IInboundSource.Verify` compares it with the account the signed envelope names. Null where the connection's keys are its own.
 - `InboundMaterial(params System.Collections.Generic.IReadOnlyList<byte[]!>! keys) -> void`
 - `Keys { get; } -> System.Collections.Generic.IReadOnlyList<byte[]!>!`
 
 **`Levee.InboundOptions`**: A source's settings, where the app composes.
 
 - `Connect { get; set; } -> System.Func<System.IServiceProvider!, string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.InboundConnection?>>?`: The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again).
+- `ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
 - `IdentifyByBody { get; set; } -> bool`: Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two.
 - `InboundOptions() -> void`
 - `MaxAttempts { get; set; } -> int`: How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.

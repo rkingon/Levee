@@ -47,7 +47,8 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", Member m) when request.Scope.Key == m.Tenant => null, // a member, in their own tenant only
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
-            ("webhook", TextConnection) => null, // the database holds an organization's webhook to its own projects
+            ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
+            ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
             // in that household's tenant, and nothing else a member may do.
@@ -62,7 +63,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member) or ("platform-admin", Operator) or ("webhook", TextConnection) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            ("member", Member) or ("platform-admin", Operator) or ("webhook", ConnectionUnderParent) or ("acme-events", ConnectionInScope) or ("system", SystemPrincipal) or ("anyone", _) => true,
             _ => false,
         });
 }

@@ -31,6 +31,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IJobEnds, PostgresJobEnds<TContext>>();
         services.AddScoped<IInbox, PostgresInbox<TContext>>();
         services.AddScoped<IInboundDeliveries, PostgresInboundDeliveries<TContext>>();
+        services.AddScoped<IInboundRoots, PostgresInboundRoots<TContext>>();
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
         services.AddHybridCache();
         services.TryAddSingleton<IReadCache, HybridReadCache>();

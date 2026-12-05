@@ -6,10 +6,14 @@ namespace Examples.Domain;
 [Credential]
 public sealed partial record AcmeLedgerClient(string ClientId, [property: Secret] string Secret);
 
+/// <summary>The secret Acme signs the account's webhooks with, issued and rotated apart from the account's key.</summary>
+[Credential]
+public sealed partial record AcmeWebhookKey([property: Secret] string Secret);
+
 // begin-snippet: connection-root
 // A tenant's own Acme account: its key sealed on this row, opened only by the adapter that sends it, named on every send as
 // this connection. Moved to another tenant, it'd keep its key, so a connection is never moved: the other tenant connects its own.
-public sealed class TenantConnection : IAggregateRoot
+public sealed partial class TenantConnection : IAggregateRoot
 {
     private TenantConnection(Guid id, string tenant, Sealed<AcmeAccount> account)
     {
@@ -39,5 +43,44 @@ public sealed class TenantConnection : IAggregateRoot
     public void UseLedgerClient(AcmeLedgerClient client) => LedgerClient = Sealed.Of(client);
 
     public void Disable() => Enabled = false;
+}
+// end-snippet
+
+// begin-snippet: connection-webhook-keys
+// Acme's events for the account, signed with a secret Acme rotates apart from the key: two slots, so the old secret verifies
+// until Acme stops signing with it. A rotation writes the slot that isn't the newest, so nothing sealed changes column.
+public sealed partial class TenantConnection
+{
+    public Sealed<AcmeWebhookKey>? WebhookKeyA { get; private set; }
+
+    public Sealed<AcmeWebhookKey>? WebhookKeyB { get; private set; }
+
+    public bool NewestWebhookKeyIsB { get; private set; }
+
+    public void RotateWebhookKey(AcmeWebhookKey next)
+    {
+        NewestWebhookKeyIsB = WebhookKeyA is not null && !NewestWebhookKeyIsB;
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyB = Sealed.Of(next);
+        }
+        else
+        {
+            WebhookKeyA = Sealed.Of(next);
+        }
+    }
+
+    // The app's own job, once Acme stops signing with the old secret: only the newest verifies from here.
+    public void EndWebhookKeyOverlap()
+    {
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyA = null;
+        }
+        else
+        {
+            WebhookKeyB = null;
+        }
+    }
 }
 // end-snippet

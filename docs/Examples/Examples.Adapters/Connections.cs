@@ -13,6 +13,10 @@ internal static class ConnectionModel
 {
     public const string ConnectionsTable = "tenant_connections";
 
+    public const string TextLinesTable = "text_lines";
+
+    public const string PlatformAccountsTable = "platform_accounts";
+
     // begin-snippet: connection-mapping
     // A sealed credential is a column of its own, its ciphertext (AddLeveeConventions maps it); the row keyed by an id the app
     // picks, which the ciphertext is bound to.
@@ -24,6 +28,24 @@ internal static class ConnectionModel
             e.Property(c => c.Id).ValueGeneratedNever();
         });
     // end-snippet
+
+    // Keyed as a tenant's connection is: by the id the app picks, which every sealed key on the row is bound to.
+    public static void MapWebhookAccounts(this ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TextLine>(e =>
+        {
+            e.ToTable(TextLinesTable);
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<PlatformAccount>(e =>
+        {
+            e.ToTable(PlatformAccountsTable);
+            e.HasKey(a => a.Id);
+            e.Property(a => a.Id).ValueGeneratedNever();
+            e.HasIndex(a => a.Vendor).IsUnique();
+        });
+    }
 }
 
 internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections

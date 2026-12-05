@@ -335,6 +335,30 @@ since) is checked by its first operation, which fails with the same message.
 The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
+### Root column unmapped
+
+```text wrap
+The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
+```
+
+### Root unisolated
+
+```text wrap
+The inbound source … connects from …, but its table … isn't isolated as Levee's own policies isolate a table: …. A delivery is bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") for a scope's connection, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.
+```
+
+### Root unmapped
+
+```text wrap
+The inbound source … connects from …, which … doesn't map. Fix: map … in …, its own table, keyed by the Guid its sealed webhook keys are bound to.
+```
+
+### Root unstored at start
+
+```text wrap
+The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.
+```
+
 ### Unsealed at start
 
 ```text wrap

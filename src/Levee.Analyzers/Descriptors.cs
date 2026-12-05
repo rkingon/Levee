@@ -609,6 +609,12 @@ internal static class Descriptors
         "LEVEE125", "A sealed credential is a record of secrets",
         "{0} is sealed as a credential (Sealed<{0}>), but {1}. Fix: {2}");
 
+    public static readonly DiagnosticDescriptor ConnectOpensByHand = Rule(
+        "LEVEE126", "A webhook key the connection keeps is opened by Levee",
+        "{0}'s Connect reaches the key ring itself ({1}): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. "
+        + "Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, "
+        + "o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -619,6 +625,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125",
+        "LEVEE124", "LEVEE125", "LEVEE126",
     ];
 }

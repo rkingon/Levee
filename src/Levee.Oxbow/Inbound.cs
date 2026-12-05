@@ -84,13 +84,14 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         }
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         // Read again, as it's processed: one gone, reassigned or moved since it was accepted isn't processed as whoever holds it now.
-        var connection = await source.Options.Connect!(services.ServiceProvider, receipt.Connection, ct);
+        // Its keys aren't opened: it was verified as it was accepted.
+        var connection = await source.ConnectAsync(services.ServiceProvider, dispatcher, receipt.Connection, accepting: false, ct);
         if (connection is null || !receipt.Binds(connection.Caller, connection.Binding))
         {
             await Settle("refused", LeveeErrors.InboundBindingChanged);
             return;
         }
-        InboundAcceptor.Fits(source, connection);
+        InboundAcceptor.Fits(source, connection.Caller, connection.Binding);
         // This attempt's own copy: a Connect that hands every delivery the same principal would otherwise share its holds.
         var caller = connection.Caller with { };
         var run = ProcessRun.OfDelivery(receipt.Id, (sent, token) => sent.GetRequiredService<IInbox>().HoldAsync(receipt.Id, job, attempted, token), seal);

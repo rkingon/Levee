@@ -33,3 +33,11 @@ public sealed record FindTenantBalance(Guid Connection, string Tenant, string Ac
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
+
+// begin-snippet: connection-event-contract
+// An event Acme sent for the tenant's account, kept as a note: run in its caller's scope, the tenant's connection the delivery
+// came for, never a scope the vendor's payload names.
+[Operation("acme.event", "acme-events", Summary = "Keeps an event Acme sent for the tenant's account.", Internal = true, CallerScoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
+// end-snippet

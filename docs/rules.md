@@ -1866,8 +1866,8 @@ that caller's work to its parent's partitions, refusing any other `scope.parent`
 never runs it across every scope ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)).
 
 ```csharp
-// Right: an organization's webhook, granted as its own case
-("webhook", TextConnection) => null,
+// Right: an organization's line, its deliveries' caller, granted as its own case
+("webhook", ConnectionUnderParent { Source: "texts" }) => null,
 ``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
@@ -2469,5 +2469,47 @@ Right: a credential record, its key a secret the build leaves out of how it prin
 // What a tenant's Acme account is, as Acme issued it: text alone, its key a secret the build leaves out of how it prints.
 [Credential]
 public sealed partial record AcmeAccount(string Account, [property: Secret] string Key);
+```
+<!-- end-snippet -->
+
+## LEVEE126: A webhook key the connection keeps is opened by Levee
+
+A vendor's webhook key that a connection holds (an organization's SMS line, the platform's CMS account) is a
+`[Credential]` of its own on the connection's root, sealed like its API key, and the source connects from the root
+(`o.ConnectFrom<TRoot, TKey>(...)`, [From a connection](inbound.md#from-a-connection)): Levee reads the row, binds the
+delivery where the row's isolation puts it and opens the key there, in a transaction of its own, so no code of the app's
+holds it. A `Connect` that reaches Data Protection itself (its provider, a protector, an unprotect) is how a key the app
+keeps protected in a column of its own is opened by hand: a second way to the secret, beside the sealed one, with none of
+its holds (the row it's bound to, where it's opened, a 503 when the key ring can't be reached).
+
+The rule holds the shape, not the value: Data Protection reached inside the delegate assigned to `Connect` (a lambda, or
+a local function or method of the same file it names or calls) fires, whatever it opens. A helper in another file, or a
+port that opens the key, isn't seen; a key the app's settings hold stays `Connect`'s, read from its `[Settings]` record,
+already plain where the configuration read it.
+
+Wrong: a webhook key kept protected by the app, opened in `Connect`.
+
+<!-- snippet: levee126-wrong -->
+```csharp
+// The webhook key, kept protected in a column of the app's own and opened here by hand: a second way to it, beside the seal.
+public static IServiceCollection AddHooksInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<HooksInbound, VendorHook>("hooks", o => o.Connect = async (services, connection, ct) =>
+        await services.GetRequiredService<IHookLines>().FindAsync(connection, ct) is ({ } organization, { } protectedKey)
+            ? new InboundConnection(new HookLine($"hook/{connection}", organization), InboundBinding.UnderParent($"{connection}@{organization}", organization),
+                new InboundMaterial(Convert.FromBase64String(services.GetRequiredService<IDataProtectionProvider>().CreateProtector("hooks").Unprotect(protectedKey))))
+            : null);
+```
+<!-- end-snippet -->
+
+Right: the key on the connection's root, sealed, and the source connecting from it.
+
+<!-- snippet: inbound-registration -->
+```csharp
+// An organization's texts, read from its line: Levee binds each under the organization the line's row names, verifies it
+// with the line's sealed keys and the profile it is, and processes it as the line. A line moved to another organization is
+// another namespace, so what was accepted as the first's isn't processed as the second's.
+public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
+        [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
 ```
 <!-- end-snippet -->

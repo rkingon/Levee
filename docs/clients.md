@@ -236,7 +236,6 @@ internal static class WebhookCallers
 ```csharp
 app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
 app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
-app.MapTextsWebhook();                               // an organization's connection, its text routed to a project
 ```
 <!-- end-snippet -->
 

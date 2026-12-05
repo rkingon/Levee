@@ -29,7 +29,7 @@ The connection, an aggregate of the app's: its credential a `Sealed<TCredential>
 ```csharp
 // A tenant's own Acme account: its key sealed on this row, opened only by the adapter that sends it, named on every send as
 // this connection. Moved to another tenant, it'd keep its key, so a connection is never moved: the other tenant connects its own.
-public sealed class TenantConnection : IAggregateRoot
+public sealed partial class TenantConnection : IAggregateRoot
 {
     private TenantConnection(Guid id, string tenant, Sealed<AcmeAccount> account)
     {
@@ -244,9 +244,15 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 
 A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way.
 
+A webhook key the connection keeps is opened by Levee alone, as a vendor's delivery is accepted, never as it's processed:
+in a read-only transaction of its own, under its own row's slot, its bytes handed only to the source's `Verify`
+([From a connection](inbound.md#from-a-connection)). Its `Connect` opens nothing by hand
+([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)).
+
 What reaches the wire is held there as every per-call credential is, and the provider's own `DelegatingHandler`s, which
 the app registers on the provider, run with the request as it will be sent: they're trusted with what's on it, as for any
-credential. The guarantee is that the adapter's action and the app's other code never hold the plaintext.
+credential. The guarantee is that the adapter's action and the app's other code never hold the plaintext; a vendor's webhook key is
+held only by the source's `Verify`, which is trusted with it the same way.
 
 A credential that doesn't open (its key gone from the ring, its ciphertext changed or copied from another row) answers
 `internal`, never transient, nothing recorded or sent, logged as its connection; one that opens without a member the send
@@ -303,8 +309,6 @@ it naming no connection. Where the ring lives and what protects its keys, and ho
   aggregate, its credential Levee's value.
 - [A secret referenced in a vault](decisions/a-secret-referenced-in-a-vault.md): open; the platform's own key is a setting
   its configuration reads from the vault.
-- [Inbound deliveries from a connection](decisions/inbound-from-a-connection.md): open; `Connect` reads the connection and
-  makes its binding.
 - [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md):
   open.
 - [An organization's own connection](decisions/a-scope-at-the-parent-level.md): open, with every write at a parent's level.

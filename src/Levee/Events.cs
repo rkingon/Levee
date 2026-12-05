@@ -779,7 +779,7 @@ internal static class ObservedFacts
             Operation = operation.Name,
             Scope = scope?.Key,
             Subject = principal?.Subject,
-            SubjectKind = principal is null ? null : EventFacts.Name(principal.Kind),
+            SubjectKind = principal is null ? null : EventFacts.Name(Dispatcher.KindOf(principal)),
             Credential = EventFacts.Name(credential),
             Entry = EventFacts.Name(entry),
             TraceId = traceId,

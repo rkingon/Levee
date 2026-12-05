@@ -682,3 +682,9 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```text wrap
 … is sealed as a credential (Sealed<…>), but …. Fix: …
 ```
+
+## LEVEE126: A webhook key the connection keeps is opened by Levee
+
+```text wrap
+…'s Connect reaches the key ring itself (…): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect
+```
