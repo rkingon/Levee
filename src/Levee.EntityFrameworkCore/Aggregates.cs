@@ -399,6 +399,9 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
     /// <summary>Every child row the unit of work's saves have written so far, each under its root.</summary>
     public static IReadOnlyList<AuditedPart> PartsWritten(DbContext db) => UnitOf(db).PartsWritten;
 
+    /// <summary>What the unit of work open on <paramref name="db"/> seals and opens with, and where; null outside one.</summary>
+    public static SealedUnit? SealingOf(DbContext db) => Units.TryGetValue(db, out var unit) ? unit.Sealing : null;
+
     private static Unit UnitOf(DbContext db) =>
         Units.TryGetValue(db, out var unit) ? unit : throw new InvalidOperationException("Changes are saved only inside an operation's unit of work.");
 

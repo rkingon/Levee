@@ -182,6 +182,58 @@ internal static class SealedPayload
     }
 }
 
+/// <summary>How a sealed credential's ciphertext opened: its members, or why it didn't, apart.</summary>
+internal enum SealedOutcome
+{
+    Opened,
+
+    /// <summary>The ring couldn't reach its key now (its store, the KMS protecting it): another try may open it.</summary>
+    Unreachable,
+
+    /// <summary>It doesn't authenticate, its key is gone, or what opened isn't a credential's payload: no try will open it.</summary>
+    Unreadable,
+}
+
+/// <summary>
+/// The one judgement of a sealed credential's open, shared by every package that opens one: a key the ring can't reach now
+/// apart from ciphertext that will never open, since the first is retried and the second isn't.
+/// </summary>
+internal static class SealedOpen
+{
+    public static (SealedOutcome Outcome, IReadOnlyDictionary<string, string?>? Payload, Exception? Failure) Open(Func<byte[], byte[]> unprotect, byte[] ciphertext)
+    {
+        try
+        {
+            return (SealedOutcome.Opened, SealedPayload.Read(unprotect(ciphertext)), null);
+        }
+        catch (System.Security.Cryptography.CryptographicException e) when (Unreachable(e))
+        {
+            return (SealedOutcome.Unreachable, null, e);
+        }
+        // A payload that authenticated but holds a member that isn't text reads as InvalidOperationException.
+        catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or FormatException or JsonException or InvalidOperationException)
+        {
+            return (SealedOutcome.Unreadable, null, e);
+        }
+    }
+
+    /// <summary>
+    /// Whether the ring couldn't reach a key (its store, the KMS protecting it), which Data Protection wraps with the cause
+    /// inside, apart from a payload that doesn't authenticate or a key the ring no longer has, which is cryptographic all through.
+    /// </summary>
+    public static bool Unreachable(Exception e)
+    {
+        for (var inner = e.InnerException; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is not System.Security.Cryptography.CryptographicException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 /// <summary>
 /// The slots each unit of work sealed a credential into: none of them is sent before that unit ends, since it may still
 /// roll back, however the credential is had again (a query after a flush).

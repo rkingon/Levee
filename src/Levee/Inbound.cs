@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -71,6 +73,13 @@ public sealed class InboundMaterial
 
     public IReadOnlyList<byte[]> Keys { get; }
 
+    /// <summary>
+    /// The vendor's account the connection is, where one key signs several accounts' deliveries (one vendor account's key
+    /// across every organization's profile): <see cref="IInboundSource{TRecord}.Verify"/> compares it with the account the
+    /// signed envelope names. Null where the connection's keys are its own.
+    /// </summary>
+    public string? Account { get; init; }
+
     public override string ToString() => $"[{Keys.Count} key{(Keys.Count == 1 ? "" : "s")}]";
 }
 
@@ -143,6 +152,32 @@ public sealed class InboundOptions
     /// </summary>
     public Func<IServiceProvider, string, CancellationToken, ValueTask<InboundConnection?>>? Connect { get; set; }
 
+    /// <summary>
+    /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, its key the route's <c>{connection}</c>,
+    /// and its webhook key a <see cref="Sealed{TCredential}"/> on it: Levee reads the root in a read-only transaction of its
+    /// own, binds its deliveries where the root's table isolates the row (its scope, its parent, or the platform), makes
+    /// their caller (<see cref="ConnectionPrincipal"/>, or the system for a root shared across scopes), and opens the keys
+    /// there, as a delivery is accepted, into the <see cref="InboundMaterial"/> the source verifies with. No code of the
+    /// app's opens them.
+    /// </summary>
+    /// <param name="keys">The root's sealed webhook keys, each a property (<c>r =&gt; r.WebhookKeyA</c>): two while a rotation overlaps, any unset left out.</param>
+    /// <param name="secret">The member of <typeparamref name="TKey"/> that's the key, one of its <c>[Secret]</c> parameters (<c>k =&gt; k.Secret</c>).</param>
+    /// <param name="text">How that member's text is the key's bytes, as the vendor issued it.</param>
+    /// <param name="where">Which roots take deliveries (<c>r =&gt; r.Enabled</c>): one it leaves out is no connection (401).</param>
+    /// <param name="account">The root's vendor account, where one key signs several accounts' deliveries: <see cref="InboundMaterial.Account"/>.</param>
+    public void ConnectFrom<TRoot, TKey>(Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
+        InboundKeyText text = InboundKeyText.Utf8, Expression<Func<TRoot, bool>>? where = null, Expression<Func<TRoot, string?>>? account = null)
+        where TRoot : class, IAggregateRoot
+        where TKey : class
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(secret);
+        Root = new InboundRoot(typeof(TRoot), typeof(TKey), [.. keys], secret, text, where, account);
+    }
+
+    /// <summary>The root <see cref="ConnectFrom"/> names, as given: held to its shape where the source is registered.</summary>
+    internal InboundRoot? Root { get; private set; }
+
     /// <summary>How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.</summary>
     public int MaxAttempts { get; set; } = 10;
 
@@ -168,8 +203,167 @@ public sealed class InboundOptions
     public System.Text.Json.Serialization.JsonKnownNamingPolicy Naming { get; set; } = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase;
 }
 
+/// <summary>How a webhook key's text, as the vendor issued it, is the key's bytes.</summary>
+public enum InboundKeyText
+{
+    /// <summary>The text's UTF-8 bytes: an HMAC secret the vendor signs with as it's written.</summary>
+    Utf8,
+
+    /// <summary>Base64: a key the vendor issues encoded (an Ed25519 public key).</summary>
+    Base64,
+
+    /// <summary>A Standard Webhooks secret: <c>whsec_</c>, then base64, as <see cref="InboundSignatures.StandardWebhooks"/> takes it.</summary>
+    StandardWebhooks,
+}
+
+/// <summary>
+/// Who a delivery from a connection Levee reads (<see cref="InboundOptions.ConnectFrom"/>) runs as: made by Levee alone, as the
+/// delivery is verified with the root's own keys, its subject the source and the root's row. The app's access policy grants it
+/// as any principal, by its <see cref="Source"/>.
+/// </summary>
+[Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
+    Shape = "A [Credential] record of the webhook key's own ([property: Secret] string Secret), sealed on the connection's aggregate root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, the app's own job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} is the root's key, its table isolated by EnableScopeIsolation, EnableScopeParentIsolation or ShareAcrossScopes, and the access policy grants ConnectionInScope or ConnectionUnderParent by its Source, or the system. Never a lookup of the key in Connect.",
+    Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root, read, bound and opened by Levee",
+    Doc = "docs/inbound.md#From a connection")]
+public abstract record ConnectionPrincipal : Principal
+{
+    private protected ConnectionPrincipal(string source, string row, Guid connection)
+        : base(SubjectOf(source, row, connection))
+    {
+        Source = source;
+        Connection = connection;
+    }
+
+    /// <summary>The inbound source the delivery came to, as it's registered.</summary>
+    public string Source { get; }
+
+    /// <summary>The root's key: the connection the route named.</summary>
+    public Guid Connection { get; }
+
+    public override CredentialKind? Credential => CredentialKind.ApiKey;
+
+    /// <summary>Each part escaped, so no source or table extends another's prefix: <c>connection/&lt;source&gt;/&lt;schema&gt;.&lt;table&gt;/&lt;key&gt;</c>.</summary>
+    internal static string SubjectOf(string source, string row, Guid connection) => $"connection/{Uri.EscapeDataString(source)}/{row}/{connection:D}";
+}
+
+/// <summary>A connection whose root is one scope's (its table isolated by scope): its deliveries run in that scope.</summary>
+public sealed record ConnectionInScope : ConnectionPrincipal, IScopedPrincipal
+{
+    internal ConnectionInScope(string source, string row, Guid connection, string scope)
+        : base(source, row, connection) => Scope = scope;
+
+    public string Scope { get; }
+
+    string IScopedPrincipal.ScopeKey => Scope;
+}
+
+/// <summary>A connection whose root is a parent's own (an organization's): its deliveries run in partitions under that parent.</summary>
+public sealed record ConnectionUnderParent : ConnectionPrincipal, IParentScopedPrincipal
+{
+    internal ConnectionUnderParent(string source, string row, Guid connection, string parent)
+        : base(source, row, connection) => Parent = parent;
+
+    public string Parent { get; }
+
+    string IParentScopedPrincipal.ParentKey => Parent;
+}
+
+/// <summary>A root a source connects from, as <see cref="InboundOptions.ConnectFrom"/> named it.</summary>
+internal sealed class InboundRoot(Type type, Type key, IReadOnlyList<LambdaExpression> keySelections, LambdaExpression secretSelection, InboundKeyText text,
+    LambdaExpression? where, LambdaExpression? accountSelection)
+{
+    public Type Type { get; } = type;
+
+    public Type Key { get; } = key;
+
+    public IReadOnlyList<LambdaExpression> KeySelections { get; } = keySelections;
+
+    public LambdaExpression SecretSelection { get; } = secretSelection;
+
+    public InboundKeyText Text { get; } = text;
+
+    public LambdaExpression? Where { get; } = where;
+
+    public LambdaExpression? AccountSelection { get; } = accountSelection;
+
+    /// <summary>The key slots' properties, in order; set where the source is registered.</summary>
+    public IReadOnlyList<string> Slots { get; private set; } = [];
+
+    public string Secret { get; private set; } = "";
+
+    public string? Account { get; private set; }
+
+    /// <summary>Each selection a member, never computed: held as the source is registered, so the app doesn't compose.</summary>
+    public void Hold(string source)
+    {
+        if (KeySelections.Count == 0)
+        {
+            throw new ArgumentException(InboundChecks.RootKeyNotASlot.Format(source, "nothing", Key.Name, Type.Name));
+        }
+        Slots = [.. KeySelections.Select(k => Property(k) is { } slot && slot.PropertyType == typeof(Sealed<>).MakeGenericType(Key)
+            ? slot.Name
+            : throw new ArgumentException(InboundChecks.RootKeyNotASlot.Format(source, k, Key.Name, Type.Name)))];
+        if (Slots.Distinct(StringComparer.Ordinal).Count() != Slots.Count)
+        {
+            throw new ArgumentException(InboundChecks.RootKeyNotASlot.Format(source, "one slot twice", Key.Name, Type.Name));
+        }
+        var secret = Property(SecretSelection);
+        if (secret is null || !SealedPayload.Members(Key).Any(m => m.Name == secret.Name))
+        {
+            throw new ArgumentException(InboundChecks.RootSecretNotAMember.Format(source, SecretSelection, Key.Name));
+        }
+        if (!secret.IsDefined(typeof(SecretAttribute), inherit: false))
+        {
+            throw new ArgumentException(InboundChecks.RootSecretNotSecret.Format(source, Key.Name, secret.Name));
+        }
+        Secret = secret.Name;
+        if (AccountSelection is not null)
+        {
+            Account = Property(AccountSelection)?.Name ?? throw new ArgumentException(InboundChecks.RootAccountNotAProperty.Format(source, AccountSelection, Type.Name));
+        }
+    }
+
+    /// <summary>The key's bytes from its text as the vendor issued it; null when it isn't that text.</summary>
+    public static byte[]? Bytes(string? text, InboundKeyText kind)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        if (kind == InboundKeyText.Utf8)
+        {
+            return Encoding.UTF8.GetBytes(text);
+        }
+        var encoded = kind == InboundKeyText.StandardWebhooks && text.StartsWith("whsec_", StringComparison.Ordinal) ? text["whsec_".Length..] : text;
+        var bytes = new byte[encoded.Length];
+        return Convert.TryFromBase64String(encoded, bytes, out var written) ? bytes[..written] : null;
+    }
+
+    private static PropertyInfo? Property(LambdaExpression selection) =>
+        selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on } && on == selection.Parameters[0] ? property : null;
+}
+
+/// <summary>
+/// A connection as Levee reads it: who its deliveries run as, where, and, as one is accepted, what verifies it. Owned when the
+/// material's keys are Levee's own, opened for this delivery alone, so they're cleared once it's verified.
+/// </summary>
+internal sealed record Connected(Principal Caller, InboundBinding Binding, InboundMaterial? Material, bool Owned);
+
+/// <summary>
+/// The app's store, reading a root a source connects from (Postgres's): inside a read-only unit of Levee's own, as the
+/// platform, so the row is found whatever its table's isolation, and the binding then taken from that isolation.
+/// </summary>
+internal interface IInboundRoots
+{
+    /// <summary>
+    /// The connection the root keyed <paramref name="key"/> is; null when there's none (no row, one <c>where</c> leaves out,
+    /// no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>.
+    /// </summary>
+    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, CancellationToken ct);
+}
+
 [Brief("A vendor's deliveries kept before they're answered, then processed as the connection, each write once",
-    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => { o.Connect = (services, connection, ct) => ...; }) in Composition: Connect reads the connection where the app keeps it and makes its InboundConnection (the principal, InboundBinding.InScope or UnderParent with a namespace that changes when the connection is reassigned, or InboundBinding.Platform with a SystemPrincipal for a vendor account the platform itself holds, and its InboundMaterial), once per delivery accepted and again as it's processed.",
+    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection is the app's aggregate root, its webhook key a [Credential] record of its own sealed on it (two slots while a rotation overlaps), the route's {connection} its key; Levee reads the root, binds each delivery where the row's table isolation puts it (its scope, its parent, or the platform), makes its caller (ConnectionInScope, ConnectionUnderParent, or the system), and opens the keys as a delivery is accepted. A key the app's settings hold is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
     Doc = "docs/inbound.md")]
 public static class LeveeInboundServiceCollectionExtensions
@@ -187,10 +381,15 @@ public static class LeveeInboundServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         var options = new InboundOptions();
         configure(options);
-        if (options.Connect is null)
+        if (options.Connect is null && options.Root is null)
         {
             throw new ArgumentException(InboundChecks.NoConnect.Format(name), nameof(configure));
         }
+        if (options.Connect is not null && options.Root is not null)
+        {
+            throw new ArgumentException(InboundChecks.ConnectTwice.Format(name), nameof(configure));
+        }
+        options.Root?.Hold(name);
         if (options.MaxAttempts < 1 || options.MaxBytes < 1 || options.Retain <= TimeSpan.Zero || options.ReplayFor <= TimeSpan.Zero
             || string.IsNullOrWhiteSpace(options.Queue))
         {

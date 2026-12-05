@@ -23,6 +23,29 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
 
     public string? EventId(IServiceProvider services, InboundEnvelope envelope) => eventId(services, envelope);
 
+    private static readonly SystemPrincipal Reader = new("levee.inbound");
+
+    /// <summary>
+    /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the root Levee reads, in a
+    /// read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when <paramref name="accepting"/>.
+    /// Null when there's none; a throw when it can't be read now.
+    /// </summary>
+    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, bool accepting, CancellationToken ct)
+    {
+        if (Options.Root is not { } root)
+        {
+            return await Options.Connect!(services, connection, ct) is { } found ? new Connected(found.Caller, found.Binding, found.Material, Owned: false) : null;
+        }
+        // Its key, as the seal and the namespace are bound to it: any other spelling of the route is no connection.
+        if (!Guid.TryParseExact(connection, "D", out var key))
+        {
+            return null;
+        }
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", (unit, token) =>
+            (unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(Name, root.Type.Name)))
+                .ReadAsync(Name, root, key, accepting, token), ct);
+    }
+
     /// <summary>The hook, its record read from <paramref name="body"/>; null when the body doesn't read as the record.</summary>
     public Task<Result<Unit>>? Deliver(IServiceProvider services, ReadOnlyMemory<byte> body, InboundDelivery delivery, InboundSender send, CancellationToken ct) =>
         deliver(services, body, delivery, send, ct);
@@ -154,22 +177,38 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
     {
         var queue = root.GetService<IInboundQueue>() is { Seal: { } seal } held ? (held.Table, seal) : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         await using var services = OwnedScope.Of(scopes, log, source.Name);
-        InboundConnection? found;
+        Connected? found;
         try
         {
-            found = await source.Options.Connect!(services.ServiceProvider, connection, ct);
+            found = await source.ConnectAsync(services.ServiceProvider, dispatcher, connection, accepting: true, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             LogConnectFailed(log, e, source.Name);
             return InboundAnswer.Unavailable;
         }
-        if (found is null)
+        if (found is not { Material: { } material })
         {
             return InboundAnswer.Unknown;
         }
-        Fits(source, found);
-        if (!source.Verify(services.ServiceProvider, envelope, found.Material, time.GetUtcNow()))
+        Fits(source, found.Caller, found.Binding);
+        bool verified;
+        try
+        {
+            verified = source.Verify(services.ServiceProvider, envelope, material, time.GetUtcNow());
+        }
+        finally
+        {
+            // Opened for this delivery alone: nothing the source kept of them outlives its verifying.
+            if (found.Owned)
+            {
+                foreach (var opened in material.Keys)
+                {
+                    CryptographicOperations.ZeroMemory(opened);
+                }
+            }
+        }
+        if (!verified)
         {
             return InboundAnswer.Unverified;
         }
@@ -177,9 +216,10 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         var (kind, key) = id is not null && !source.Options.IdentifyByBody
             ? ("vendor", id)
             : ("body_hash", Convert.ToHexStringLower(SHA256.HashData(envelope.Body.Span)));
-        var payload = queue.seal.Seal(Convert.ToBase64String(envelope.Body.Span));
         try
         {
+            // Inside the try: a ring that can't seal now is the inbox unavailable, answered 503 like a store that's down.
+            var payload = queue.seal.Seal(Convert.ToBase64String(envelope.Body.Span));
             var (_, duplicate) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
             {
                 var inbox = unit.GetRequiredService<IInbox>();
@@ -197,15 +237,15 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
     }
 
     /// <summary>A binding its principal can't run under: the app's bug, thrown before anything is kept.</summary>
-    internal static void Fits(InboundSource source, InboundConnection connection)
+    internal static void Fits(InboundSource source, Principal caller, InboundBinding binding)
     {
-        if (connection.Binding.Parent is { } parent && (connection.Caller is not IParentScopedPrincipal held || held.ParentKey != parent))
+        if (binding.Parent is { } parent && (caller is not IParentScopedPrincipal held || held.ParentKey != parent))
         {
-            throw new InvalidOperationException(InboundChecks.ParentUnheld.Format(source.Name, connection.Caller.GetType().Name, parent));
+            throw new InvalidOperationException(InboundChecks.ParentUnheld.Format(source.Name, caller.GetType().Name, parent));
         }
-        if (connection.Binding.AtPlatform && connection.Caller is not SystemPrincipal)
+        if (binding.AtPlatform && caller is not SystemPrincipal)
         {
-            throw new InvalidOperationException(InboundChecks.PlatformNotSystem.Format(source.Name, connection.Caller.GetType().Name));
+            throw new InvalidOperationException(InboundChecks.PlatformNotSystem.Format(source.Name, caller.GetType().Name));
         }
     }
 
@@ -224,10 +264,20 @@ internal sealed class InboundAtStart : IStartCheck
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var names = services.GetServices<InboundSource>().Select(s => s.Name).ToList();
-        IReadOnlyList<string> problems = names.Count == 0 || services.GetService<IInboundQueue>() is { Seal: not null }
-            ? []
-            : [InboundChecks.UnsealedAtStart.Format(string.Join(", ", names))];
-        return Task.FromResult(problems);
+        var problems = new List<string>();
+        if (names.Count > 0 && services.GetService<IInboundQueue>() is not { Seal: not null })
+        {
+            problems.Add(InboundChecks.UnsealedAtStart.Format(string.Join(", ", names)));
+        }
+        if (services.GetServices<InboundSource>().Where(s => s.Options.Root is not null).Select(s => $"{s.Name} ({s.Options.Root!.Type.Name})").ToList() is { Count: > 0 } rooted)
+        {
+            using var scope = services.CreateScope();
+            if (scope.ServiceProvider.GetService<IInboundRoots>() is null)
+            {
+                problems.Add(InboundChecks.RootUnstoredAtStart.Format(string.Join(", ", rooted)));
+            }
+        }
+        return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 }
 
@@ -237,7 +287,41 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck NoConnect = new(Area,
         "The inbound source {0} has no Connect: nothing reads the connection a delivery names. "
-        + "Fix: o.Connect = (services, connection, ct) => ..., reading the connection where the app keeps it and making its InboundConnection.");
+        + "Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; "
+        + "or o.Connect = (services, connection, ct) => ..., for one the app's settings hold.");
+
+    public static readonly RunTimeCheck ConnectTwice = new(Area,
+        "The inbound source {0} sets both Connect and ConnectFrom: a delivery would be read as two connections. "
+        + "Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed; Connect alone, for one the app's settings hold.");
+
+    public static readonly RunTimeCheck RootKeyNotASlot = new(Area,
+        "The inbound source {0}'s ConnectFrom names {1} as a webhook key, which isn't one of {3}'s own Sealed<{2}> properties, each once: Levee opens "
+        + "the keys from the row's own columns, never a value computed from them. Fix: name each property itself, [r => r.<YourKeySlot>, r => r.<YourOtherKeySlot>].");
+
+    public static readonly RunTimeCheck RootSecretNotAMember = new(Area,
+        "The inbound source {0}'s ConnectFrom reads its key as {1}, which isn't one of {2}'s members: the key is read from the opened record by "
+        + "name, never computed. Fix: name the member itself, k => k.<YourSecret>, one of {2}'s positional parameters.");
+
+    public static readonly RunTimeCheck RootSecretNotSecret = new(Area,
+        "The inbound source {0}'s ConnectFrom reads its key from {1}.{2}, which isn't [Secret]: what verifies a vendor's deliveries is never "
+        + "printed, answered or audited. Fix: mark it, [property: Secret] string {2}, in {1}, the webhook key's own [Credential] record.");
+
+    public static readonly RunTimeCheck RootAccountNotAProperty = new(Area,
+        "The inbound source {0}'s ConnectFrom reads the vendor's account as {1}, which isn't one of {2}'s own properties: it's read from the "
+        + "row's column, as the database holds it. Fix: name the property itself, account: r => r.<YourVendorAccount>.");
+
+    public static readonly RunTimeCheck RootUnstored = new(Area,
+        "The inbound source {0} connects from {1}, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host "
+        + "that accepts or processes its deliveries, its context mapping {1}.");
+
+    public static readonly RunTimeCheck KeyUnreachable = new(Area,
+        "The inbound source {0}'s connection {1} couldn't open its webhook key: the key ring couldn't reach its key (its store, or what protects it, "
+        + "didn't answer). The vendor is answered 503, so it tries again. Fix: keep the ring's key store and its protection (the KMS key, Key Vault) "
+        + "reachable from every node that accepts deliveries.");
+
+    public static readonly StartupCheck RootUnstoredAtStart = new(Area,
+        "The inbound sources {0} connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be "
+        + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
 
     public static readonly RunTimeCheck OutOfBounds = new(Area,
         "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, and Queue named. "

@@ -48,6 +48,9 @@ internal sealed class IsolationChecked
     /// which the search path finds, what a credential's encryption context names.
     /// </summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemas { get; } = new();
+
+    /// <summary>How each connection root's table is isolated, proven once per model and target: a policy changes only with a migration.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, IsolationTarget), RootIsolation> Roots { get; } = new();
 }
 
 /// <summary>
@@ -518,6 +521,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     problems.Add(refused.Message);
                 }
                 problems.AddRange(await ReadHeldUnwritableAsync(ct));
+                problems.AddRange(await InboundRootsUnheldAsync(ct));
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
@@ -541,6 +545,38 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 : PostgresChecks.Unreachable.Format(typeof(TContext).Name, unreachable.Message)];
         }
         static NpgsqlException? Npgsql(Exception? e) => e switch { null => null, NpgsqlException n => n, _ => Npgsql(e.InnerException) };
+    }
+
+    /// <summary>
+    /// Each source connecting from a root, held at start to what its deliveries are read by: the root mapped, every column it
+    /// names a column, and its table isolated as one of Levee's own installers isolates one, so a binding is never guessed.
+    /// </summary>
+    private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var source in (inbound ?? []).Where(s => s.Options.Root is not null).OrderBy(s => s.Name, StringComparer.Ordinal))
+        {
+            var root = source.Options.Root!;
+            if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
+            {
+                problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
+                continue;
+            }
+            foreach (var column in root.Slots.Append(root.Account).OfType<string>())
+            {
+                if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
+                {
+                    problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
+                }
+            }
+            var relation = AuditedAggregate.RelationOf(type);
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            if (isolation is null)
+            {
+                problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+            }
+        }
+        return problems;
     }
 
     /// <summary>
@@ -584,7 +620,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         // A read held to a parent takes no lock on the mapping its hold checked, so it reads the snapshot its first statement
         // took, before the hold: a move and a write under the new parent committed since are none of what it sees. A write
         // holds the mapping's row until it commits instead.
-        var snapshot = scope.ReadOnly && (scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal));
+        var snapshot = scope.ReadOnly && (scope.Snapshot || scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal));
         var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
         witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
@@ -612,7 +648,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
-            Aggregates.Begin(db, new SealedUnit(protection, target.Database, await SealedSchemasAsync(target, ct), work));
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, await SealedSchemasAsync(target, ct), work, target));
             return work;
         }
         catch

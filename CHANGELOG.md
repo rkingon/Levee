@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.0.1-alpha.6.11 (2026-12-05)
+
+Inbound from a connection: a vendor's webhook key is a sealed credential on the connection's own aggregate, and Levee reads
+the root, binds its deliveries where the row's isolation puts it, and opens its keys itself
+([decision](docs/decisions/inbound-from-a-connection.md), [guide](docs/inbound.md#from-a-connection)).
+
+**Upgrading:**
+
+- **No schema of Levee's changes.** A webhook key moves into a `[Credential]` record on the connection's root, in two
+  slots, by the app's own migration and backfill ([as a plaintext credential does](docs/connections.md#coming-from-a-plaintext-column)).
+- **Switching a source from `Connect` to `ConnectFrom`** changes its deliveries' namespace and caller: those still
+  pending are refused `inbound.binding_changed`, and the window a redelivery is a duplicate in starts again. Let them
+  settle first. Each vendor's webhook URL names the root's key.
+- **The access policy grants the new callers:** a `ConnectionInScope` or `ConnectionUnderParent` by its `Source`, or the
+  system for a root every scope shares, as it granted the principal the app's `Connect` made.
+- **LEVEE126** refuses a `Connect` that reaches Data Protection itself.
+
+### Levee
+- **`InboundOptions.ConnectFrom<TRoot, TKey>(keys, secret, text, where, account)`:** the connection is the app's aggregate
+  root, its key the route's `{connection}`, its webhook keys `Sealed<TKey>` properties of it (two while a rotation
+  overlaps), each a selection, its key member `[Secret]`. Levee reads the root in a read-only transaction of its own as the
+  platform, one snapshot: the app's `where`, then the owner, the account and the keys' ciphertext straight from the row.
+  The binding is proven from the table's policies (forced row-level security, exactly one of Levee's installers' sets of
+  policies, their predicates and dependencies on Levee's own functions): `InScope` (a partition's never one of its
+  subscopes), `UnderParent`, or `Platform`. The keys open only as a delivery is accepted, each under its own row's slot,
+  into the `InboundMaterial` the source verifies with, cleared once it returns; a key the ring can't reach answers 503, one
+  that won't open is left out (401 when none is left). Processing reads the root again, opening nothing. `InboundKeyText`
+  (`Utf8`, `Base64`, `StandardWebhooks`) reads the key's text as the vendor issued it.
+- **`InboundMaterial.Account`:** the root's vendor account, where one key signs several accounts' deliveries, for `Verify`
+  to compare with the account the signed envelope names.
+- **`ConnectionPrincipal`, `ConnectionInScope` (an `IScopedPrincipal`), `ConnectionUnderParent` (an
+  `IParentScopedPrincipal`):** a connection's deliveries' caller, made by Levee alone, its subject
+  `connection/<source>/<schema>.<table>/<key>`, each part escaped; a root every scope shares runs as a `SystemPrincipal`
+  named the same way.
+- **Start:** a source connecting from a root its context doesn't map, a column it names unmapped, or a table not isolated
+  as Levee's installers isolate one; or with no store of Levee's composed.
+- **The acceptor:** a delivery's payload sealed inside the store's `try`, so a ring that can't seal answers 503.
+- **One judgement of a sealed credential's open** (unreachable apart from unreadable, a payload holding a member that isn't
+  text unreadable too), shared by a provider's sends and a webhook's keys.
+- **LEVEE126, a webhook key the connection keeps is opened by Levee:** Data Protection reached inside the delegate assigned
+  to `Connect`.
+
+### Docs
+- **[From a connection](docs/inbound.md#from-a-connection):** the key's record and its two slots, the registration, how
+  Levee reads the root, what a vendor is answered, the three levels (a tenant's Acme events, an organization's texting
+  line, the platform's accounts), a moved root and a key from settings. The example app's texts and scheduler connect from
+  their roots; its hand-written texts route is gone, and [Security](docs/security.md#work-handed-from-a-parent-to-one-of-its-partitions)
+  shows the inbox's.
+
 ## 0.0.1-alpha.6.10 (2026-12-05)
 
 A tenant's vendor connection: the connection stays the app's aggregate, and its credential is Levee's value on it, sealed

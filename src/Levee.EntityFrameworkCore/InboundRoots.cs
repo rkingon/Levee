@@ -1,0 +1,333 @@
+using System.Data.Common;
+using System.Linq.Expressions;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace Levee.EntityFrameworkCore;
+
+/// <summary>Where a connection root's table holds its rows, as Levee's own policies on it say.</summary>
+internal enum RootLevel
+{
+    Scope,
+
+    /// <summary>By the scope's partition (<c>EnableScopePartitionIsolation</c>): bound in the partition, never a subscope of it.</summary>
+    Partition,
+    Parent,
+    Platform,
+}
+
+/// <summary>A root's table's isolation, proven from its policies: the level, and the column that names the owner (none for the platform's).</summary>
+internal sealed record RootIsolation(RootLevel Level, string? Column);
+
+/// <summary>
+/// A connection root read by Levee, in the read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one
+/// snapshot throughout: whether the app's <c>where</c> takes it, then its owner, its account and its keys' ciphertext straight
+/// from its row, by its key. The binding is the owner its table's isolation names; the keys open only under that row's own
+/// slots, and only their bytes leave.
+/// </summary>
+internal sealed partial class PostgresInboundRoots<TContext>(TContext db, IsolationChecked isolated, ILogger<PostgresInboundRoots<TContext>> log) : IInboundRoots
+    where TContext : DbContext
+{
+    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, CancellationToken ct)
+    {
+        var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Type.Name} is read for a delivery only in Levee's own unit of work.");
+        var type = db.Model.FindEntityType(root.Type) ?? throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
+        var schema = sealing.Schemas.TryGetValue(type, out var resolved)
+            ? resolved
+            : throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
+        var table = type.GetTableName()!;
+        var relation = $"{Quote(schema)}.{Quote(table)}";
+        if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        {
+            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.RootUnisolated.Format(source, root.Type.Name, relation, problem));
+            isolated.Roots.TryAdd((type, sealing.Target), isolation);
+        }
+        var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
+        if (root.Where is { } where && !await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, where, ct))
+        {
+            return null;
+        }
+        var slots = root.Slots.Select(s => Column(type, type.FindProperty(s)
+            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, s)))).ToList();
+        var account = root.Account is { } named
+            ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
+            : null;
+        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, slots, ct);
+        if (row is null || row.Value.Keys.All(k => k is null))
+        {
+            return null;
+        }
+        var owner = row.Value.Owner;
+        // A partition's key reads as everything before its first ':', so one holding ':' would bind a subscope the row's policy never admits.
+        if (isolation.Level != RootLevel.Platform && (string.IsNullOrWhiteSpace(owner) || (isolation.Level == RootLevel.Partition && owner.Contains(WorkScope.PartitionSeparator))))
+        {
+            LogOwnerUnusable(log, source, $"{relation}/{key:D}", isolation.Column!);
+            return null;
+        }
+        var rowName = $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
+        var (caller, binding) = isolation.Level switch
+        {
+            RootLevel.Platform => ((Principal)new SystemPrincipal(ConnectionPrincipal.SubjectOf(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
+            RootLevel.Parent => (new ConnectionUnderParent(source, rowName, key, owner!), InboundBinding.UnderParent($"{rowName}/{key:D}@parent:{owner}", owner!)),
+            _ => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InScope($"{rowName}/{key:D}@scope:{owner}", owner!)),
+        };
+        if (!accepting)
+        {
+            return new Connected(caller, binding, null, Owned: false);
+        }
+        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys);
+        return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
+    }
+
+    /// <summary>
+    /// Each key set, opened under its own row's slot: one the ring can't reach now fails the whole read (it may be the one that
+    /// signed, so the vendor is answered 503 and tries again); one that won't open, or holds no key, is left out.
+    /// </summary>
+    private List<byte[]> Open(string source, InboundRoot root, SealedUnit sealing, string schema, string table, Guid key, List<string> slots, byte[]?[] ciphertexts)
+    {
+        var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.NoKeyRingForSealedCredentials.Format(typeof(TContext).Name));
+        var keys = new List<byte[]>();
+        Exception? unreachable = null;
+        for (var i = 0; i < slots.Count; i++)
+        {
+            if (ciphertexts[i] is not { } ciphertext)
+            {
+                continue;
+            }
+            var slot = new SealedSlot(sealing.Database, schema, table, slots[i], key);
+            var (outcome, payload, failure) = SealedOpen.Open(protection.CreateProtector(slot.Purposes).Unprotect, ciphertext);
+            switch (outcome)
+            {
+                case SealedOutcome.Unreachable:
+                    unreachable ??= failure;
+                    break;
+                case SealedOutcome.Unreadable:
+                    LogUnreadable(log, source, slot.Connection, slots[i]);
+                    break;
+                default:
+                    if (InboundRoot.Bytes(payload!.GetValueOrDefault(root.Secret), root.Text) is { Length: > 0 } bytes)
+                    {
+                        keys.Add(bytes);
+                    }
+                    else
+                    {
+                        LogNoKey(log, source, slot.Connection, slots[i]);
+                    }
+                    break;
+            }
+        }
+        if (unreachable is not null)
+        {
+            foreach (var opened in keys)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(opened);
+            }
+            throw new InvalidOperationException(InboundChecks.KeyUnreachable.Format(source, $"{schema}.{table}/{key:D}"), unreachable);
+        }
+        return keys;
+    }
+
+    /// <summary>The row's owner and account as the database holds them (as text, whatever the model makes of them), and its keys' ciphertext.</summary>
+    private async Task<(string? Owner, string? Account, byte[]?[] Keys)?> RowAsync(string relation, string keyColumn, Guid key, string? owner, string? account,
+        List<string> slots, CancellationToken ct)
+    {
+        var columns = new List<string> { owner is null ? "null::text" : $"{Quote(owner)}::text", account is null ? "null::text" : $"{Quote(account)}::text" };
+        columns.AddRange(slots.Select(Quote));
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select {string.Join(", ", columns)} from {relation} where {Quote(keyColumn)} = @levee_key";
+        command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+        var keys = new byte[]?[slots.Count];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            keys[i] = await reader.IsDBNullAsync(i + 2, ct) ? null : reader.GetFieldValue<byte[]>(i + 2);
+        }
+        return (await Text(reader, 0, ct), await Text(reader, 1, ct), keys);
+
+        static async Task<string?> Text(DbDataReader reader, int at, CancellationToken ct) => await reader.IsDBNullAsync(at, ct) ? null : reader.GetString(at);
+    }
+
+    private static string Column(IEntityType type, IProperty property) =>
+        property.GetColumnName(StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema())) ?? property.Name;
+
+    internal static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that doesn't open (its ciphertext changed or copied from another row, or its key gone from the ring); it's left out")]
+    private static partial void LogUnreadable(ILogger logger, string source, string connection, string slot);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that holds no key as its text is registered to read; it's left out")]
+    private static partial void LogNoKey(ILogger logger, string source, string connection, string slot);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} names no owner its table's isolation admits in {Column}; it's no connection")]
+    private static partial void LogOwnerUnusable(ILogger logger, string source, string connection, string column);
+}
+
+/// <summary>Whether the app's <c>where</c> takes the row: its root's own query, over the row its key names.</summary>
+internal abstract class RootQuery
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, RootQuery> Made = new();
+
+    public static RootQuery Of(Type root) => Made.GetOrAdd(root, r => (RootQuery)Activator.CreateInstance(typeof(RootQuery<>).MakeGenericType(r))!);
+
+    public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct);
+}
+
+internal sealed class RootQuery<TRoot> : RootQuery
+    where TRoot : class
+{
+    // Names the model holds, quoted; the key is a parameter.
+    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + PostgresInboundRoots<DbContext>.Quote(keyColumn) + " = @levee_key";
+
+    public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct) =>
+        db.Set<TRoot>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter<Guid>("levee_key", key))
+            .Where((Expression<Func<TRoot, bool>>)where)
+            .AnyAsync(ct);
+}
+
+/// <summary>
+/// Proves how a root's table is isolated from its policies, as Levee's installers write them: forced row-level security, exactly
+/// one of their sets of policies, each for the command, roles and permissiveness they're made with, its predicates the text
+/// Postgres prints for them, and its dependencies exactly Levee's own functions and the owner's column. Anything else is no
+/// isolation Levee can bind a delivery to.
+/// </summary>
+internal static class InboundRootIsolation
+{
+    private sealed record Policy(string Name, string Command, bool Permissive, bool Public, string? Using, string? Check, string[] Columns, string[] Printed,
+        long[] Functions);
+
+    public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct)
+    {
+        var levee = db.LeveeSchemaName();
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = """
+            select c.relrowsecurity and c.relforcerowsecurity, pg_catalog.quote_ident(@levee),
+              coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_platform()')::oid::int8, 0),
+              coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_scope()')::oid::int8, 0),
+              coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_parent()')::oid::int8, 0)
+            from pg_catalog.pg_class c where c.oid = pg_catalog.to_regclass(@relation);
+            select p.polname::text, p.polcmd::text, p.polpermissive, p.polroles = '{0}'::oid[],
+              pg_catalog.pg_get_expr(p.polqual, p.polrelid), pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid),
+              -- Each dependency is recorded once per predicate: USING's and WITH CHECK's.
+              array(select distinct a.attname::text from pg_catalog.pg_depend d
+                    join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
+                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
+                      and d.refobjsubid > 0 order by 1),
+              array(select distinct pg_catalog.quote_ident(a.attname) from pg_catalog.pg_depend d
+                    join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
+                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
+                      and d.refobjsubid > 0 order by 1),
+              array(select distinct d.refobjid::int8 from pg_catalog.pg_depend d
+                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
+            from pg_catalog.pg_policy p where p.polrelid = pg_catalog.to_regclass(@relation) order by 1;
+            """;
+        command.Parameters.Add(new NpgsqlParameter<string>("levee", levee));
+        command.Parameters.Add(new NpgsqlParameter<string>("relation", relation));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return (null, "it isn't found where the transaction resolves names");
+        }
+        if (!reader.GetBoolean(0))
+        {
+            return (null, "its row-level security isn't on and forced");
+        }
+        // As Postgres prints an identifier in an expression: quoted only where it must be.
+        var quoted = reader.GetString(1);
+        var (platform, scope, parent) = (reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4));
+        await reader.NextResultAsync(ct);
+        var policies = new List<Policy>();
+        while (await reader.ReadAsync(ct))
+        {
+            policies.Add(new(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3),
+                await reader.IsDBNullAsync(4, ct) ? null : Unqualified(reader.GetString(4), quoted),
+                await reader.IsDBNullAsync(5, ct) ? null : Unqualified(reader.GetString(5), quoted),
+                reader.GetFieldValue<string[]>(6), reader.GetFieldValue<string[]>(7), reader.GetFieldValue<long[]>(8)));
+        }
+        await reader.DisposeAsync();
+        return await JudgeAsync(db, relation, policies, platform, scope, parent, ct);
+    }
+
+    private static async Task<(RootIsolation?, string)> JudgeAsync(DbContext db, string relation, List<Policy> policies, long platform, long scope, long parent,
+        CancellationToken ct)
+    {
+        var names = string.Join(", ", policies.Select(p => p.Name));
+        const string Writes = "levee_platform()";
+        bool Is(Policy p, string command, string? @using, string? check, string[] columns, params long[] functions) =>
+            p.Command == command && p.Permissive && p.Public && p.Using == @using && p.Check == check
+            && p.Columns.SequenceEqual(columns, StringComparer.Ordinal) && p.Functions.Order().SequenceEqual(functions.Order());
+        switch (policies)
+        {
+            case [{ Name: "levee_scope", Columns: [var column], Printed: [var printed] } only]:
+            {
+                var cast = await CastAsync(db, relation, column, ct);
+                var whole = $"(levee_platform() OR ({printed} = {Cast("NULLIF(levee_scope(), ''::text)", cast)}))";
+                var partition = $"(levee_platform() OR ({printed} = {Cast("NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)", cast)}))";
+                return Is(only, "*", whole, whole, [column], platform, scope) ? (new(RootLevel.Scope, column), "")
+                    : Is(only, "*", partition, partition, [column], platform, scope) ? (new(RootLevel.Partition, column), "")
+                    : (null, "its levee_scope policy isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes");
+            }
+            case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed] } read, { Name: "levee_parent_write" } write]:
+            {
+                var cast = await CastAsync(db, relation, column, ct);
+                var reads = $"(levee_platform() OR ({printed} = {Cast("NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)", cast)}))";
+                return Is(read, "r", reads, null, [column], platform, parent) && Is(write, "*", Writes, Writes, [], platform)
+                    ? (new(RootLevel.Parent, column), "")
+                    : (null, "its levee_parent_read and levee_parent_write policies aren't the ones EnableScopeParentIsolation writes");
+            }
+            case [{ Name: "levee_shared_read" } read, { Name: "levee_shared_write" } write]:
+                return Is(read, "r", "true", null, []) && Is(write, "*", Writes, Writes, [], platform)
+                    ? (new(RootLevel.Platform, null), "")
+                    : (null, "its levee_shared_read and levee_shared_write policies aren't the ones ShareAcrossScopes writes");
+            default:
+                return (null, policies.Count == 0 ? "it has no policy" : $"its policies ({names}) aren't one of Levee's isolations");
+        }
+    }
+
+    /// <summary>The cast Levee's installer writes to the column's type, which Postgres prints for any type but text.</summary>
+    private static async Task<string?> CastAsync(DbContext db, string relation, string column, CancellationToken ct)
+    {
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = """
+            select pg_catalog.format_type(a.atttypid, a.atttypmod) from pg_catalog.pg_attribute a
+            where a.attrelid = pg_catalog.to_regclass(@relation) and a.attname = @column
+            """;
+        command.Parameters.Add(new NpgsqlParameter<string>("relation", relation));
+        command.Parameters.Add(new NpgsqlParameter<string>("column", column));
+        var type = (string?)await command.ExecuteScalarAsync(ct);
+        return type == "text" ? null : type;
+    }
+
+    private static string Cast(string scope, string? type) => type is null ? scope : $"({scope})::{type}";
+
+    /// <summary>The predicate with Levee's schema left off its functions, as Postgres prints them when it's on the search path; the dependencies say which functions they are.</summary>
+    private static string Unqualified(string predicate, string levee) => predicate.Replace($"{levee}.levee_", "levee_", StringComparison.Ordinal);
+}
+
+internal static class InboundRootChecks
+{
+    private const string Area = "Inbound";
+
+    public static readonly StartupCheck RootUnmapped = new(Area,
+        "The inbound source {0} connects from {1}, which {2} doesn't map. Fix: map {1} in {2}, its own table, keyed by the Guid its sealed webhook keys are bound to.");
+
+    public static readonly StartupCheck RootColumnUnmapped = new(Area,
+        "The inbound source {0} reads {1}.{2}, which isn't a column the model maps: Levee reads it from the row. Fix: map {2} as a column of {1}'s table.");
+
+    public static readonly StartupCheck RootUnisolated = new(Area,
+        "The inbound source {0} connects from {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A delivery is "
+        + "bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, "
+        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourOwnerColumn>\") for a scope's connection, EnableScopeParentIsolation for a "
+        + "parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.");
+}

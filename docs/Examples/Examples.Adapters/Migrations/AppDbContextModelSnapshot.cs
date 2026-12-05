@@ -196,6 +196,41 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("operators", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.PlatformAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NewestWebhookKeyIsB")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Vendor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<byte[]>("WebhookKeyA")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("WebhookKeyB")
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Vendor")
+                        .IsUnique();
+
+                    b.ToTable("platform_accounts", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.RestoreAttempt", b =>
                 {
                     b.Property<Guid>("Id")
@@ -300,6 +335,9 @@ namespace Examples.Adapters.Migrations
                     b.Property<byte[]>("LedgerClient")
                         .HasColumnType("bytea");
 
+                    b.Property<bool>("NewestWebhookKeyIsB")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Tenant")
                         .IsRequired()
                         .HasColumnType("text");
@@ -310,9 +348,51 @@ namespace Examples.Adapters.Migrations
                         .HasColumnType("xid")
                         .HasColumnName("xmin");
 
+                    b.Property<byte[]>("WebhookKeyA")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("WebhookKeyB")
+                        .HasColumnType("bytea");
+
                     b.HasKey("Id");
 
                     b.ToTable("tenant_connections", (string)null);
+                });
+
+            modelBuilder.Entity("Examples.Domain.TextLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NewestWebhookKeyIsB")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Organization")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Profile")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<byte[]>("WebhookKeyA")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("WebhookKeyB")
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("text_lines", (string)null);
                 });
 
             modelBuilder.Entity("Levee.EntityFrameworkCore.LeveeAuditRecord", b =>

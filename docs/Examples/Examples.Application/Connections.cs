@@ -69,3 +69,13 @@ internal sealed class FindTenantBalanceHandler(ITenantConnections connections, I
             ? await prices.BalanceAsync(operation.Account, client, ct)
             : Error.NotFound("acme.unknown_connection", "The tenant has no Acme ledger client connected.");
 }
+
+internal sealed class KeepAcmeEventHandler(INotes notes) : IOperationHandler<KeepAcmeEvent, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(KeepAcmeEvent operation, OperationContext context, CancellationToken ct)
+    {
+        var text = operation.Message.Length > Note.MaxLength ? operation.Message[..Note.MaxLength] : operation.Message;
+        await notes.AddAsync(Note.Create(operation.Note, context.Scope.Key!, text, context.Now), ct);
+        return Unit.Value;
+    }
+}

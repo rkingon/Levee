@@ -143,16 +143,28 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 
 ## Inbound
 
+### Connect twice
+
+```text wrap
+The inbound source … sets both Connect and ConnectFrom: a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed; Connect alone, for one the app's settings hold.
+```
+
 ### Decision unreadable
 
 ```text wrap
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Key unreachable
+
+```text wrap
+The inbound source …'s connection … couldn't open its webhook key: the key ring couldn't reach its key (its store, or what protects it, didn't answer). The vendor is answered 503, so it tries again. Fix: keep the ring's key store and its protection (the KMS key, Key Vault) reachable from every node that accepts deliveries.
+```
+
 ### No connect
 
 ```text wrap
-The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.Connect = (services, connection, ct) => ..., reading the connection where the app keeps it and making its InboundConnection.
+The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; or o.Connect = (services, connection, ct) => ..., for one the app's settings hold.
 ```
 
 ### No connection
@@ -201,6 +213,36 @@ The inbound source …'s connection is bound to the platform, but its caller, a 
 
 ```text wrap
 … replays a vendor's delivery, but declares only reads: a replay queues the delivery's processing again. Fix: declare the operation a write (Effects = Effects.Write, Idempotency = Idempotency.Idempotent), and replay from its handler.
+```
+
+### Root account not a property
+
+```text wrap
+The inbound source …'s ConnectFrom reads the vendor's account as …, which isn't one of …'s own properties: it's read from the row's column, as the database holds it. Fix: name the property itself, account: r => r.<YourVendorAccount>.
+```
+
+### Root key not a slot
+
+```text wrap
+The inbound source …'s ConnectFrom names … as a webhook key, which isn't one of …'s own Sealed<…> properties, each once: Levee opens the keys from the row's own columns, never a value computed from them. Fix: name each property itself, [r => r.<YourKeySlot>, r => r.<YourOtherKeySlot>].
+```
+
+### Root secret not a member
+
+```text wrap
+The inbound source …'s ConnectFrom reads its key as …, which isn't one of …'s members: the key is read from the opened record by name, never computed. Fix: name the member itself, k => k.<YourSecret>, one of …'s positional parameters.
+```
+
+### Root secret not secret
+
+```text wrap
+The inbound source …'s ConnectFrom reads its key from ….…, which isn't [Secret]: what verifies a vendor's deliveries is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the webhook key's own [Credential] record.
+```
+
+### Root unstored
+
+```text wrap
+The inbound source … connects from …, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes its deliveries, its context mapping ….
 ```
 
 ### Sent as another

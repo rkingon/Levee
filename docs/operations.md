@@ -56,7 +56,9 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
         o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
     .AddDrains(builder.Configuration, builder.Environment)  // product events, to the app's drains
-    .AddTextsInbox()                                        // a vendor's texts, kept before they're answered
+    .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
+builder.Services.AddTextsInbox()                            // an organization's texts, read from its line
+    .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection
     .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 

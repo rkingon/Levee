@@ -132,6 +132,16 @@ credential becomes Levee's value on it.
 - **A secret referenced in a vault:** open, [its decision](decisions/a-secret-referenced-in-a-vault.md).
 - **Inbound deliveries from a connection:** open, [its decision](decisions/inbound-from-a-connection.md).
 
+## 0.0.1-alpha.6.11
+
+From a consumer whose CMS webhook (the platform's account) and SMS vendors' (an organization's, a project's) each looked up
+the connection's secret by hand: inbound from the connection the app keeps sealed.
+
+- **Inbound deliveries from a connection:** built, [its decision](decisions/inbound-from-a-connection.md).
+  `o.ConnectFrom<TRoot, TKey>(...)`: the root read by Levee, its delivery bound where the row's isolation puts it, its
+  caller made by Levee, its webhook keys opened only as a delivery is accepted; LEVEE126.
+- **A secret referenced in a vault:** still open, [its decision](decisions/a-secret-referenced-in-a-vault.md).
+
 ## 0.0.1-alpha.7
 
 ### Web

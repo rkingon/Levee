@@ -1,0 +1,404 @@
+using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>A vendor's webhook key, as it issued it: its own record, rotated apart from any other credential of the connection.</summary>
+[Credential]
+public sealed partial record HookKey([property: Secret] string Secret);
+
+/// <summary>
+/// A connection's webhook keys, two slots of one record: a rotation writes the one that isn't the newest, so both verify until
+/// the overlap ends and the older is cleared. No sealed value ever changes column.
+/// </summary>
+public abstract class HookLine : IAggregateRoot
+{
+    public Sealed<HookKey>? KeyA { get; private set; }
+
+    public Sealed<HookKey>? KeyB { get; private set; }
+
+    public bool NewestB { get; private set; }
+
+    public bool Enabled { get; private set; } = true;
+
+    public uint Version { get; private set; }
+
+    public void Rotate(HookKey next)
+    {
+        if (KeyA is null && KeyB is null || NewestB)
+        {
+            KeyA = Sealed.Of(next);
+            NewestB = false;
+        }
+        else
+        {
+            KeyB = Sealed.Of(next);
+            NewestB = true;
+        }
+    }
+
+    public void EndOverlap()
+    {
+        if (NewestB)
+        {
+            KeyA = null;
+        }
+        else
+        {
+            KeyB = null;
+        }
+    }
+
+    public void Disable() => Enabled = false;
+
+    public void Disconnect() => (KeyA, KeyB) = (null, null);
+}
+
+/// <summary>A project's line: its table isolated by scope, its project read back lowercased by the model, as the store's own text binds it.</summary>
+public sealed class ProjectLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public static ProjectLine Of(Guid id, string project) => new() { Id = id, Project = project };
+}
+
+/// <summary>An organization's line: its table a parent's, keyed by a typed id, its owner a column named otherwise, one vendor account's profile.</summary>
+public sealed class OrgLine : HookLine
+{
+    public OrgLineId Id { get; private set; }
+
+    public string Organization { get; private set; } = "";
+
+    public string Profile { get; private set; } = "";
+
+    public static OrgLine Of(Guid id, string organization, string profile) => new() { Id = new(id), Organization = organization, Profile = profile };
+}
+
+public readonly record struct OrgLineId(Guid Value);
+
+/// <summary>A vendor account the platform holds, one table for every vendor's.</summary>
+public sealed class PlatformAccount : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Vendor { get; private set; } = "";
+
+    public static PlatformAccount Of(Guid id, string vendor) => new() { Id = id, Vendor = vendor };
+}
+
+/// <summary>A tenant's line, shared by its modes: its table isolated by the scope's partition.</summary>
+public sealed class ModeLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public static ModeLine Of(Guid id, string tenant) => new() { Id = id, Tenant = tenant };
+}
+
+/// <summary>A line on a table with a policy of its own beside Levee's: no isolation a delivery can be bound to.</summary>
+public sealed class RogueLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+}
+
+/// <summary>A root its context doesn't map.</summary>
+public sealed class UnmappedLine : HookLine
+{
+    public Guid Id { get; private set; }
+}
+
+internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) : DbContext(options)
+{
+    public static string Sql { get; } = $"""
+        create table projects (id text primary key, organization text not null);
+        {LeveeSchema.ParentIsolation("projects", "organization")}
+        {LeveeSchema.ScopeParents("projects", "id", "organization")}
+        create table project_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Isolation("project_lines", "project")}
+        create table org_lines (id uuid primary key, org_id text not null, profile text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.ParentIsolation("org_lines", "org_id")}
+        create table platform_accounts (id uuid primary key, vendor text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Shared("platform_accounts")}
+        create table mode_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.PartitionIsolation("mode_lines", "tenant")}
+        create table rogue_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Isolation("rogue_lines", "tenant")}
+        create policy rogue_reads on rogue_lines for select using (true);
+        create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
+        {LeveeSchema.PartitionIsolation("hooks", "scope")}
+        create table platform_hooks (id uuid primary key, source text not null, event_id text not null, body text not null);
+        {LeveeSchema.Shared("platform_hooks")}
+        """;
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<ProjectLine>(e =>
+        {
+            Line(e, "project_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Project).HasColumnName("project").HasConversion(p => p, p => p.ToLowerInvariant());
+        });
+        modelBuilder.Entity<OrgLine>(e =>
+        {
+            Line(e, "org_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").HasConversion(id => id.Value, v => new OrgLineId(v)).ValueGeneratedNever();
+            e.Property(l => l.Organization).HasColumnName("org_id");
+            e.Property(l => l.Profile).HasColumnName("profile");
+        });
+        modelBuilder.Entity<PlatformAccount>(e =>
+        {
+            Line(e, "platform_accounts");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Vendor).HasColumnName("vendor");
+        });
+        modelBuilder.Entity<ModeLine>(e =>
+        {
+            Line(e, "mode_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+        });
+        modelBuilder.Entity<RogueLine>(e =>
+        {
+            Line(e, "rogue_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+        });
+    }
+
+    private static void Line<TLine>(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<TLine> e, string table)
+        where TLine : HookLine
+    {
+        e.ToTable(table);
+        e.Property(l => l.KeyA).HasColumnName("key_a");
+        e.Property(l => l.KeyB).HasColumnName("key_b");
+        e.Property(l => l.NewestB).HasColumnName("newest_b");
+        e.Property(l => l.Enabled).HasColumnName("enabled");
+    }
+}
+
+/// <summary>The lines and what their deliveries write, through the operation's own context.</summary>
+[Port]
+public interface IHookLines
+{
+    void Add(HookLine line);
+
+    Task<HookLine?> FindAsync(string kind, Guid id, CancellationToken ct);
+
+    Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct);
+
+    Task WritePlatformAsync(Guid id, string source, string eventId, string body, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
+{
+    public void Add(HookLine line) => db.Add((object)line);
+
+    public async Task<HookLine?> FindAsync(string kind, Guid id, CancellationToken ct) => kind switch
+    {
+        "project" => await db.Set<ProjectLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "org" => await db.Set<OrgLine>().SingleOrDefaultAsync(l => l.Id == new OrgLineId(id), ct),
+        "platform" => await db.Set<PlatformAccount>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "mode" => await db.Set<ModeLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        _ => null,
+    };
+
+    public Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"insert into hooks (id, scope, source, event_id, body) values ({id}, {scope}, {source}, {eventId}, {body})", ct);
+
+    public Task WritePlatformAsync(Guid id, string source, string eventId, string body, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"insert into platform_hooks (id, source, event_id, body) values ({id}, {source}, {eventId}, {body})", ct);
+}
+
+/// <summary>A line connected, its key rotated, its overlap ended, turned off or disconnected: the platform's setup, in any owner's rows.</summary>
+[Operation("probe.hook_line", "root.setup", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ChangeHookLine(string Kind, Guid Id, string Change, string? Owner = null, [property: Secret] string? Secret = null, string? Account = null)
+    : IOperation<Unit>;
+
+internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandler<ChangeHookLine, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ChangeHookLine operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation.Change == "connect")
+        {
+            HookLine line = operation.Kind switch
+            {
+                "project" => ProjectLine.Of(operation.Id, operation.Owner!),
+                "org" => OrgLine.Of(operation.Id, operation.Owner!, operation.Account!),
+                "platform" => PlatformAccount.Of(operation.Id, operation.Owner!),
+                _ => ModeLine.Of(operation.Id, operation.Owner!),
+            };
+            if (operation.Secret is { } first)
+            {
+                line.Rotate(new HookKey(first));
+            }
+            lines.Add(line);
+            return Unit.Value;
+        }
+        var found = await lines.FindAsync(operation.Kind, operation.Id, ct);
+        switch (operation.Change)
+        {
+            case "rotate":
+                found!.Rotate(new HookKey(operation.Secret!));
+                break;
+            case "end-overlap":
+                found!.EndOverlap();
+                break;
+            case "disable":
+                found!.Disable();
+                break;
+            default:
+                found!.Disconnect();
+                break;
+        }
+        return Unit.Value;
+    }
+}
+
+/// <summary>A delivery's write in a scope: a project's, a partition's subscope, wherever the hook says.</summary>
+[Operation("probe.hook_record", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordHook(string Scope, string Source, string EventId, string Body) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class RecordHookHandler(IHookLines lines) : IOperationHandler<RecordHook, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordHook operation, OperationContext context, CancellationToken ct)
+    {
+        await lines.WriteAsync(context.NewId(), operation.Scope, operation.Source, operation.EventId, operation.Body, ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>A platform account's delivery's write, in no tenant's scope.</summary>
+[Operation("probe.hook_platform", "root.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordPlatformHook(string Source, string EventId, string Body) : IOperation<Unit>;
+
+internal sealed class RecordPlatformHookHandler(IHookLines lines) : IOperationHandler<RecordPlatformHook, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordPlatformHook operation, OperationContext context, CancellationToken ct)
+    {
+        await lines.WritePlatformAsync(context.NewId(), operation.Source, operation.EventId, operation.Body, ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>
+/// Each connection's caller granted by its kind and source: the platform's setup, a scope's or a parent's connection, and only
+/// the CMS's platform account among the system's, by its subject's source.
+/// </summary>
+[Refuses("access.denied")]
+internal sealed class HookLineAccess : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult((request.Operation.Access, request.Principal) switch
+        {
+            ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" }) => null,
+            ("root.hook", ConnectionUnderParent { Source: "orgs" }) => null,
+            ("root.platform", SystemPrincipal s) when s.Subject.StartsWith("connection/cms/", StringComparison.Ordinal) => null,
+            _ => Error.Forbidden("access.denied", "No."),
+        });
+}
+
+/// <summary>What a vendor posts: the project it's for, the account that signed it, and its text.</summary>
+public sealed record HookBody(string? Project, string? Account, string Text);
+
+/// <summary>Standard Webhooks, each delivery written where its body names, as its source.</summary>
+internal abstract class HookSource(string name) : IInboundSource<HookBody>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public virtual bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public virtual async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordHook(record.Project!, name, delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+internal sealed class ProjectHooks() : HookSource("projects");
+
+internal sealed class ModeHooks() : HookSource("modes");
+
+/// <summary>One vendor account's key signs every organization's profile: the profile the signed body names is the line's, or it isn't verified.</summary>
+internal sealed class OrgHooks() : HookSource("orgs")
+{
+    public override bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
+        base.Verify(envelope, material, now)
+        && JsonSerializer.Deserialize<HookBody>(envelope.Body.Span, JsonSerializerOptions.Web)?.Account is { } signed && signed == material.Account;
+}
+
+internal sealed class CmsHooks() : HookSource("cms")
+{
+    public override async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordPlatformHook("cms", delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+/// <summary>Another source on the same platform account: its caller is the system too, named apart, which the policy doesn't grant.</summary>
+internal sealed class SchedulerHooks() : HookSource("scheduler")
+{
+    public override async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordPlatformHook("scheduler", delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+internal sealed class RogueHooks() : HookSource("rogue");
+
+internal sealed class UnmappedHooks() : HookSource("unmapped");
+
+/// <summary>
+/// The key ring, counting every open of a sealed credential, and, once a test says, failing them as a KMS that doesn't answer
+/// does: every other purpose (the inbox's seal, its jobs') still opens.
+/// </summary>
+internal sealed class CountingRing(IDataProtectionProvider ring) : IDataProtectionProvider
+{
+    private int _opens;
+
+    public bool Unreachable { get; set; }
+
+    public int Opens => Volatile.Read(ref _opens);
+
+    public IDataProtector CreateProtector(string purpose) => new Protector(this, ring.CreateProtector(purpose), purpose == "Levee.Sealed.v1");
+
+    private sealed class Protector(CountingRing ring, IDataProtector inner, bool sealedCredential) : IDataProtector
+    {
+        public IDataProtector CreateProtector(string purpose) => new Protector(ring, inner.CreateProtector(purpose), sealedCredential);
+
+        public byte[] Protect(byte[] plaintext) => inner.Protect(plaintext);
+
+        public byte[] Unprotect(byte[] protectedData)
+        {
+            if (!sealedCredential)
+            {
+                return inner.Unprotect(protectedData);
+            }
+            Interlocked.Increment(ref ring._opens);
+            return ring.Unreachable
+                ? throw new System.Security.Cryptography.CryptographicException("An error occurred during a cryptographic operation.", new IOException("The KMS didn't answer."))
+                : inner.Unprotect(protectedData);
+        }
+    }
+}

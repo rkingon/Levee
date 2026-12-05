@@ -18,20 +18,10 @@ The source, in a Projection: which event a delivery is, how it's verified, and w
 public sealed class TextsInbound : IInboundSource<VendorText>
 {
     // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
-    public string? EventId(InboundEnvelope envelope)
-    {
-        try
-        {
-            using var body = JsonDocument.Parse(envelope.Body);
-            return body.RootElement.TryGetProperty("eventId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");
 
-    // The vendor signs "{timestamp}.{body}", hex HMAC-SHA256; any of the connection's secrets verifies it while one rotates out.
+    // The vendor signs "{timestamp}.{body}", hex HMAC-SHA256; any of the line's keys verifies it while one rotates out. One key
+    // signs every profile of the vendor's account, so the profile the signed body names must be the line's own.
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
     {
         var sent = envelope.Header("Webhook-Timestamp");
@@ -45,7 +35,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
             var expected = Convert.ToHexStringLower(InboundSignatures.HmacSha256(key, Encoding.ASCII.GetBytes($"{sent}."), envelope.Body));
             verified |= InboundSignatures.Equal(expected, envelope.Header("Webhook-Signature"));
         }
-        return verified;
+        return verified && Member(envelope, "profile") is { } profile && profile == material.Account;
     }
 
     // The route is decided once, and read back on every attempt after: a text with no project yet is tried again later.
@@ -67,28 +57,34 @@ public sealed class TextsInbound : IInboundSource<VendorText>
 
         ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
     }
+
+    private static string? Member(InboundEnvelope envelope, string name)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }
 ```
 <!-- end-snippet -->
 
-Its registration where the app composes, reading the connection a delivery names: who it runs as, where, and what
-verifies it, from one lookup.
+Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
+sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)).
 
 <!-- snippet: inbound-registration -->
 ```csharp
-// The vendor's texts, kept before they're answered, then processed as the organization's connection. Connect reads the
-// connection once as a delivery is accepted, and again as it's processed: one moved to another organization since is
-// another namespace, so its deliveries aren't processed there.
-public static IOxbowBuilder AddTextsInbox(this IOxbowBuilder oxbow)
-{
-    oxbow.AddArgsEncryption(_ => { }); // seals what a delivery keeps, over the key ring every node shares
-    oxbow.Services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.Connect = async (services, connection, ct) =>
-        await services.GetRequiredService<TextWebhook.ITextConnections>().FindAsync(connection, ct) is ({ } organization, { } secret)
-            ? new InboundConnection(new TextConnection($"connection/{connection}", organization),
-                InboundBinding.UnderParent($"{connection}@{organization}", organization), new InboundMaterial(secret))
-            : null);
-    return oxbow;
-}
+// An organization's texts, read from its line: Levee binds each under the organization the line's row names, verifies it
+// with the line's sealed keys and the profile it is, and processes it as the line. A line moved to another organization is
+// another namespace, so what was accepted as the first's isn't processed as the second's.
+public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
+        [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
 ```
 <!-- end-snippet -->
 
@@ -99,6 +95,282 @@ Its route, in the Host:
 app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
 ```
 <!-- end-snippet -->
+
+## From a connection
+
+A vendor's webhook key is a credential like its API key, so it's kept the same way: a `[Credential]` record of its own on
+the connection's root, sealed as the unit of work saves it ([A tenant's vendor connection](connections.md)), and rotated
+apart from the API key, since vendors rotate signing secrets on their own. The source connects from the root
+(`o.ConnectFrom<TRoot, TKey>(keys, secret, ...)`), and the app writes nothing that opens it.
+
+The root holds two slots of the key's record while a rotation overlaps: a rotation writes the slot that isn't the newest,
+so the old key verifies until the vendor stops signing with it, and the app's own job clears it after the vendor's window.
+No sealed value changes column, and Levee keeps no expiry of its own.
+
+<!-- snippet: connection-webhook-keys -->
+```csharp
+// Acme's events for the account, signed with a secret Acme rotates apart from the key: two slots, so the old secret verifies
+// until Acme stops signing with it. A rotation writes the slot that isn't the newest, so nothing sealed changes column.
+public sealed partial class TenantConnection
+{
+    public Sealed<AcmeWebhookKey>? WebhookKeyA { get; private set; }
+
+    public Sealed<AcmeWebhookKey>? WebhookKeyB { get; private set; }
+
+    public bool NewestWebhookKeyIsB { get; private set; }
+
+    public void RotateWebhookKey(AcmeWebhookKey next)
+    {
+        NewestWebhookKeyIsB = WebhookKeyA is not null && !NewestWebhookKeyIsB;
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyB = Sealed.Of(next);
+        }
+        else
+        {
+            WebhookKeyA = Sealed.Of(next);
+        }
+    }
+
+    // The app's own job, once Acme stops signing with the old secret: only the newest verifies from here.
+    public void EndWebhookKeyOverlap()
+    {
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyA = null;
+        }
+        else
+        {
+            WebhookKeyB = null;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The registration names the slots and the member that's the key, each a selection, never computed; `where` is which roots
+take deliveries (one it leaves out answers 401); `text` is how the member's text is the key's bytes (`Utf8`, the default,
+for an HMAC secret; `Base64` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_` secret):
+
+<!-- snippet: inbound-scope-registration -->
+```csharp
+// Acme's events for a tenant's account, read from its connection: bound in the tenant's scope, its keys a secret Acme
+// issues as Standard Webhooks do (whsec_), apart from the account's key.
+public static IServiceCollection AddAcmeEventsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o => o.ConnectFrom<TenantConnection, AcmeWebhookKey>(
+        [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: c => c.Enabled));
+```
+<!-- end-snippet -->
+
+The route's `{connection}` is the root's key, the id its sealed keys are bound to, so the vendor's webhook URL names it
+(`/webhooks/acme/3f6c…`); any other spelling of the route is no connection.
+
+### How Levee reads the root
+
+As a delivery is accepted, and again as it's processed, Levee reads the root in a read-only transaction of its own, as the
+platform, one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
+own isolation" before it's found. In that transaction it:
+
+- **finds the row** by its key, and asks the app's `where` of it;
+- **proves the table's isolation** from its policies, once per database: row-level security forced, and exactly the
+  policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
+  Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
+  `EnableScopePartitionIsolation` the same, in the partition, never one of its subscopes; `EnableScopeParentIsolation`
+  `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated any other way doesn't start;
+- **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
+  the model makes of it;
+- **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row), or, for a
+  root every scope shares, a `SystemPrincipal` named the same way. The app's access policy grants it by its source;
+- **opens the keys**, as a delivery is accepted and never as it's processed, each under its own row's slot, and hands only
+  their bytes to the source's `Verify`, which is trusted with them as a provider's own handlers are with what's on the
+  wire; Levee clears its buffers once `Verify` returns.
+
+The namespace is the row and its owner (`public.tenant_connections/3f6c…@scope:acme`): the same through a rotation, another
+once the root's owner changes.
+
+### What a vendor is answered
+
+- **401:** no row, one `where` leaves out, no key set, or no key that opens under its own row (its ciphertext changed, or
+  copied from another row), each logged as its connection; or a signature none of the keys verifies.
+- **503:** the key ring can't reach a key now (its store, or the KMS protecting it, doesn't answer), so the vendor tries
+  again: one key that can't be reached may be the one that signed, so it's 503 even when the other opens.
+
+As it's processed, a root gone, left out by `where`, with no key set, or bound otherwise than when its delivery was
+accepted is refused `inbound.binding_changed`; nothing is opened, so a delivery accepted before an outage of the key's KMS
+still processes in it.
+
+### Three levels
+
+**A scope's** (a tenant's or a project's connection): the source's hook sends operations its caller's scope runs
+(`CallerScoped`), never a scope the vendor's payload names.
+
+<!-- snippet: connection-event-contract -->
+```csharp
+// An event Acme sent for the tenant's account, kept as a note: run in its caller's scope, the tenant's connection the delivery
+// came for, never a scope the vendor's payload names.
+[Operation("acme.event", "acme-events", Summary = "Keeps an event Acme sent for the tenant's account.", Internal = true, CallerScoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+**An organization's** (its texting line, a profile of the platform's vendor account): bound under the organization, its
+texts written into its projects. Where one vendor key signs every profile, the root's own account is selected
+(`account: l => l.Profile`), and `Verify` compares it with the profile the signed body names
+(`InboundMaterial.Account`), so one line's delivery replayed to another's route doesn't verify.
+
+<!-- snippet: text-line -->
+```csharp
+// An organization's texting line: a messaging profile of the platform's vendor account, its webhook key sealed on this row
+// and its texts routed into the organization's projects. The organization's own row, so only the platform writes it.
+public sealed class TextLine : IAggregateRoot
+{
+    private TextLine(Guid id, string organization, string profile)
+    {
+        Id = id;
+        Organization = organization;
+        Profile = profile;
+        Enabled = true;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Organization { get; private set; }
+
+    /// <summary>The vendor's profile the line is: the vendor signs every profile with its account's key, so a delivery names the profile it's for.</summary>
+    public string Profile { get; private set; }
+
+    public Sealed<TextsWebhookKey>? WebhookKeyA { get; private set; }
+
+    public Sealed<TextsWebhookKey>? WebhookKeyB { get; private set; }
+
+    public bool NewestWebhookKeyIsB { get; private set; }
+
+    public bool Enabled { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static TextLine Connect(Guid id, string organization, string profile, TextsWebhookKey key)
+    {
+        var line = new TextLine(id, organization, profile);
+        line.RotateWebhookKey(key);
+        return line;
+    }
+
+    public void RotateWebhookKey(TextsWebhookKey next)
+    {
+        NewestWebhookKeyIsB = WebhookKeyA is not null && !NewestWebhookKeyIsB;
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyB = Sealed.Of(next);
+        }
+        else
+        {
+            WebhookKeyA = Sealed.Of(next);
+        }
+    }
+
+    public void EndWebhookKeyOverlap()
+    {
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyA = null;
+        }
+        else
+        {
+            WebhookKeyB = null;
+        }
+    }
+
+    public void Disable() => Enabled = false;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: webhook-accounts-migration -->
+```csharp
+// An organization's lines are its own rows, read by its projects and written by the platform; the platform's accounts
+// are every scope's, written by the platform alone. Each table's isolation is where its deliveries are bound.
+migrationBuilder.EnableScopeParentIsolation(ConnectionModel.TextLinesTable, "Organization");
+migrationBuilder.ShareAcrossScopes(ConnectionModel.PlatformAccountsTable);
+```
+<!-- end-snippet -->
+
+**The platform's** (its CMS, its scheduler): each vendor's account a row of a table every scope shares, each source
+selecting its own by `where`.
+
+<!-- snippet: platform-account -->
+```csharp
+// A vendor account the platform itself holds (its CMS, its scheduler): no tenant's, so its table is shared across scopes and
+// only the platform writes it. Each vendor's is a row, its webhook key sealed on it.
+public sealed class PlatformAccount : IAggregateRoot
+{
+    private PlatformAccount(Guid id, string vendor)
+    {
+        Id = id;
+        Vendor = vendor;
+        Enabled = true;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Vendor { get; private set; }
+
+    public Sealed<PlatformWebhookKey>? WebhookKeyA { get; private set; }
+
+    public Sealed<PlatformWebhookKey>? WebhookKeyB { get; private set; }
+
+    public bool NewestWebhookKeyIsB { get; private set; }
+
+    public bool Enabled { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static PlatformAccount Connect(Guid id, string vendor, PlatformWebhookKey key)
+    {
+        var account = new PlatformAccount(id, vendor);
+        account.RotateWebhookKey(key);
+        return account;
+    }
+
+    public void RotateWebhookKey(PlatformWebhookKey next)
+    {
+        NewestWebhookKeyIsB = WebhookKeyA is not null && !NewestWebhookKeyIsB;
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyB = Sealed.Of(next);
+        }
+        else
+        {
+            WebhookKeyA = Sealed.Of(next);
+        }
+    }
+
+    public void EndWebhookKeyOverlap()
+    {
+        if (NewestWebhookKeyIsB)
+        {
+            WebhookKeyA = null;
+        }
+        else
+        {
+            WebhookKeyB = null;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+### Moved, and from settings
+
+Moving a root moves its vendor account and whoever holds its keys: a delivery signed with them after the move is the new
+owner's, and one accepted as the old owner's isn't processed as the new one's. Between owners that don't trust each other,
+the new owner rotates to a key of its own and ends the overlap before the root is enabled, or connects a new root. An event
+processed under the old owner, posted again after the move, is another delivery under the new owner's namespace.
+
+A key the app's settings hold, not a connection's, stays `o.Connect`'s: read from its `[Settings]` record, made into
+its `InboundConnection` where the app composes. Switching a source from `Connect` to `ConnectFrom` changes its
+deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first.
 
 ## Answered once it's kept
 
@@ -146,8 +418,8 @@ caller; [open](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md)
 ## A vendor account the platform holds
 
 A vendor account no tenant or organization holds (the platform's own CMS, its scheduler, its own payments account) binds
-its deliveries to the platform: `InboundBinding.Platform(namespace)`, its caller a `SystemPrincipal` made where the app
-composes. Its deliveries run as the system at no tenant's level, so the hook sends only operations that are `Platform`
+its deliveries to the platform: a root every scope shares (`ShareAcrossScopes`) is bound `InboundBinding.Platform`, its
+caller a `SystemPrincipal` Levee names for the source and the row ([From a connection](#from-a-connection)). Its deliveries run as the system at no tenant's level, so the hook sends only operations that are `Platform`
 (across every scope) or `Unscoped` (only what every scope shares): one in a tenant's scope is refused `scope.violation`,
 whatever the policy lets the system do, and one at a parent's level `scope.caller`, since the system is held to no parent.
 
@@ -176,18 +448,11 @@ public sealed class SchedulerInbound : IInboundSource<SchedulerTick>
 
 <!-- snippet: inbound-platform-registration -->
 ```csharp
-// The platform's scheduler account: no tenant or organization holds it, so its ticks run as the system, bound to the
-// platform, and send only Platform or Unscoped operations.
-private static readonly SystemPrincipal Scheduler = new("scheduler");
-
-public static IOxbowBuilder AddSchedulerInbox(this IOxbowBuilder oxbow)
-{
-    oxbow.Services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.Connect = async (services, connection, ct) =>
-        connection == "platform" && await services.GetRequiredService<IPlatformAccounts>().SecretAsync("scheduler", ct) is { } secret
-            ? new InboundConnection(Scheduler, InboundBinding.Platform("scheduler"), new InboundMaterial(secret))
-            : null);
-    return oxbow;
-}
+// The platform's scheduler account, one row of the accounts every scope shares: its ticks run as the system, bound to the
+// platform, and send only Platform or Unscoped operations. The CMS's account is another row, its source another `where`.
+public static IServiceCollection AddSchedulerInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+        [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "scheduler" && a.Enabled));
 ```
 <!-- end-snippet -->
 
@@ -294,9 +559,13 @@ webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-i
   system, for the platform's), so a superseded worker's
   write rolls back. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
-- **Startup:** a source with no `Connect`, options out of bounds, or a source registered twice stop the app as it composes;
-  a Host with a source and no args protector, or over an inbox from before 0.0.1-alpha.6.9, doesn't start
-  ([startup checks](reference/startup-checks.md)).
+- **The build:** a `Connect` that reaches Data Protection itself, opening a key the app keeps protected by hand
+  ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)).
+- **Startup:** a source with no `Connect` or `ConnectFrom`, or both, a `ConnectFrom` whose keys, key member or account
+  aren't selections of the root's own members (or whose key member isn't `[Secret]`), options out of bounds, or a source
+  registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
+  0.0.1-alpha.6.9, or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
+  Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)).
 - **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
   and a send from a delivery's handler as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
@@ -304,8 +573,8 @@ webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-i
 ## Your choice
 
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
-Webhooks and the primitives), where the app keeps its connections and their secrets (`Connect`), what each is bound to (a scope, a parent, or the
-platform), what a delivery does
+Webhooks and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
+deliveries), or a key from settings (`Connect`), what a delivery does
 (`DeliverAsync`), and each source's `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.
 
