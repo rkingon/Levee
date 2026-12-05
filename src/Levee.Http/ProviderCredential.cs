@@ -239,7 +239,7 @@ public sealed class ProviderCredential
 
     /// <summary>A member the send puts on the wire: there, and more than whitespace, before anything is formatted, recorded or exchanged.</summary>
     internal static string Required(IReadOnlyDictionary<string, string?> payload, string member, SealedSlot slot, string provider, string action) =>
-        SealedPayload.Value(payload, member) is { } value && !string.IsNullOrWhiteSpace(value)
+        payload.GetValueOrDefault(member) is { } value && !string.IsNullOrWhiteSpace(value)
             ? value
             : throw new RepeatedBugException(SealedChecks.SealedPartMissing.Format(provider, action, slot.Connection, member));
 

@@ -33,7 +33,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         _ring.Delete(recursive: true);
     }
 
-    private IHost Build(bool keyRing = true, string application = "levee-sealed-tests")
+    private IHost Build(bool keyRing = true, string application = "levee-sealed-tests", string tokenUrl = "https://auth.ledger.test/oauth2/token")
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
@@ -51,7 +51,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         }
         builder.Services.AddLeveeProvider<MeteredApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
-        builder.Services.AddSingleton(new TenantLedgerSettings(new Uri("https://auth.ledger.test/oauth2/token")));
+        builder.Services.AddSingleton(new TenantLedgerSettings(new Uri(tokenUrl)));
         builder.Services.AddLeveeProvider<TenantLedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .AddLeveeConnectionClientCredentials<TenantLedgerSettings, LedgerClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret, o => o.Connections = 2);
         // The ledger and its token endpoint; the meter's own handler, set on its client, is configured after the defaults.
@@ -340,5 +340,18 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         Refused("credential doesn't open");
         Assert.Single(_ledger.Exchanges);
         Assert.Single(_ledger.Calls);
+    }
+
+    [Fact]
+    public async Task A_connections_token_endpoint_in_the_clear_is_refused_at_start()
+    {
+        using var host = Build(tokenUrl: "http://auth.ledger.test/oauth2/token");
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var check = host.Services.GetServices<IStartCheck>().Single(c => c.GetType().Name == "ClientCredentialsAtStart");
+
+        var problems = await check.ProblemsAsync(scope.ServiceProvider, Ct);
+
+        Assert.Contains("tenant_ledger", Assert.Single(problems), StringComparison.Ordinal);
     }
 }

@@ -101,7 +101,7 @@ internal interface ISealed
 /// </summary>
 internal sealed record SealedSlot(string Database, string Table, string Column, Guid Key)
 {
-    private const string Purpose = "Levee.Sealed.v1";
+    public const string Purpose = "Levee.Sealed.v1";
 
     public string[] Purposes => [Purpose, Database, Table, Column, Key.ToString("D")];
 
@@ -158,8 +158,12 @@ internal static class SealedPayload
         return values;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, IReadOnlyList<(string Name, PropertyInfo Property)>> Positional = new();
+
     /// <summary>The record's positional members, by their parameters' names: what's sealed, and all that's sealed.</summary>
-    public static IReadOnlyList<(string Name, PropertyInfo Property)> Members(Type credential)
+    public static IReadOnlyList<(string Name, PropertyInfo Property)> Members(Type credential) => Positional.GetOrAdd(credential, Find);
+
+    private static IReadOnlyList<(string Name, PropertyInfo Property)> Find(Type credential)
     {
         var positional = credential.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .Where(c => c.GetParameters() is { Length: > 0 } ps && ps.All(p => credential.GetProperty(p.Name!, BindingFlags.Public | BindingFlags.Instance)?.PropertyType == typeof(string)))
@@ -169,9 +173,6 @@ internal static class SealedPayload
                 $"{credential.Name} has no positional member to seal. Fix: [Credential] public sealed partial record {credential.Name}(string <YourAccount>, [property: Secret] string <YourKey>);");
         return [.. positional.GetParameters().Select(p => (p.Name!, credential.GetProperty(p.Name!, BindingFlags.Public | BindingFlags.Instance)!))];
     }
-
-    /// <summary>The value of <paramref name="member"/>, as sealed; null when it's absent.</summary>
-    public static string? Value(IReadOnlyDictionary<string, string?> payload, string member) => payload.GetValueOrDefault(member);
 }
 
 /// <summary>

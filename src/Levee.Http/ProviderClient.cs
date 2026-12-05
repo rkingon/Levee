@@ -127,11 +127,9 @@ public sealed class ProviderClient<TClient>
                 connections.Credential.Name));
         }
         var (slot, payload) = client.Opened(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
-        var (id, secret) = (ProviderCredential.Required(payload, connections.ClientId, slot, _provider.Name, action.Name),
-            ProviderCredential.Required(payload, connections.Secret, slot, _provider.Name, action.Name));
-        var endpoint = connections.TokenEndpoint;
         return await TokenedAsync(request.Connected(slot.Connection), action, read, connections.For(slot, client.Source.Ciphertext!),
-            () => new ClientCredentials(endpoint, id, secret), ct, connections.Resource);
+            () => new ClientCredentials(connections.TokenEndpoint, ProviderCredential.Required(payload, connections.ClientId, slot, _provider.Name, action.Name),
+                ProviderCredential.Required(payload, connections.Secret, slot, _provider.Name, action.Name)), ct, connections.Resource);
     }
 
     /// <summary>

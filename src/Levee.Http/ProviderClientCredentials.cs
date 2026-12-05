@@ -295,11 +295,15 @@ internal sealed class ClientCredentialsAtStart : IStartCheck
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var problems = new List<string>();
-        foreach (var registered in services.GetServices<ClientCredentialsRegistration>())
+        var registrations = services.GetServices<ClientCredentialsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: false))
+            .Concat(services.GetServices<ConnectionClientsRegistration>().Select(r => (r.ClientName, r.Provider, Connected: true)));
+        foreach (var registered in registrations)
         {
             try
             {
-                _ = services.GetRequiredKeyedService<ProviderClientCredentials>(registered.ClientName);
+                _ = registered.Connected
+                    ? services.GetRequiredKeyedService<ConnectionClients>(registered.ClientName)
+                    : (object)services.GetRequiredKeyedService<ProviderClientCredentials>(registered.ClientName);
             }
             catch (ClientCredentialsRefused refused)
             {

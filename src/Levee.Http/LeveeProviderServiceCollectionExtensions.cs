@@ -160,6 +160,7 @@ public static class LeveeProviderServiceCollectionExtensions
         builder.Services.AddSingleton(endpoint);
         builder.Services.AddSingleton(new ConnectionClientsRegistration(provider.ClientName, provider.Name));
         builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ConnectionClients(provider, options, endpoint, Endpoint(s), typeof(TCredential), id, key, s));
+        StartChecks.Add(builder.Services, ClientCredentialsAtStart.Instance);
         builder.Services.AddHttpClient(endpoint.ClientName)
             .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Endpoint(services)))
             .RemoveAllLoggers();

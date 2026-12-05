@@ -234,7 +234,7 @@ internal sealed class SealedAtStart<TContext> : IStartCheck
         }
         try
         {
-            var protector = protection.CreateProtector("Levee.Sealed.v1", "levee:start");
+            var protector = protection.CreateProtector(SealedSlot.Purpose, "levee:start");
             if (!protector.Unprotect(protector.Protect(Probe)).AsSpan().SequenceEqual(Probe))
             {
                 return Task.FromResult<IReadOnlyList<string>>([SealedChecks.KeyRingThatDoesntSeal.Format(typeof(TContext).Name, "what it sealed opened as something else")]);
