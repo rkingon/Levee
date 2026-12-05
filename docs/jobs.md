@@ -689,6 +689,9 @@ public static void WorkForecasts(this OxbowOptions o)
 - **Cost:** one transaction per page, a read and an insert per root; a run that resumes reads each finished page's record
   again, one query a page, before it goes on.
 
+[A value derived from an aggregate](derived.md) puts the backfill together with a job's timeout and a write held to the
+root it read.
+
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A process

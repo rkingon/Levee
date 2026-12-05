@@ -420,6 +420,8 @@ by the commit alone.
   ([Jobs](jobs.md#an-operation-as-a-job)).
 
 Why it's the root's version and not one the app declares is [its decision](decisions/a-write-held-to-a-root-it-only-reads.md).
+[A value derived from an aggregate](derived.md) has the whole pattern: the fingerprint, what a stale refusal means there,
+and the backfill.
 
 ## A rule across rows, without a row lock
 

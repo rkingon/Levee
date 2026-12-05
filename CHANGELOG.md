@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+A consumer's derived values: the three pieces every value computed from an aggregate needs, and a guide to building one
+on them ([guide](docs/derived.md)); the value, its fingerprint and when it's stale stay the app's.
+
 **Upgrading:**
 
 - **Workers first:** upgrade every process that works a queue, and every one that may lead Oxbow's maintenance, before a
@@ -18,17 +21,20 @@
   one run of an operation's job or a process may take before its token is signalled, in place of the node's
   `JobTimeout`; finite, a millisecond up to `JobOptions.MaxTimeout`, refused otherwise as it's asked. Not part of what
   `Unique` compares. Oxbow's rescuer reads it too, so a dead run that never heartbeat is rescued once both it and
-  `RescueStuckJobsAfter` pass.
-- **`ProcessContext.HeartbeatAsync`**: tells the queue a step that computes without sending is alive, so the rescuer
-  doesn't take it; it doesn't extend the timeout.
+  `RescueStuckJobsAfter` pass. `ProcessContext.HeartbeatAsync` tells the queue a step that computes without sending is
+  alive, so the rescuer doesn't take it; it doesn't extend the timeout.
 - **A backfill a page at a time** ([decision](docs/decisions/a-backfill-a-page-at-a-time.md)):
   `ProcessContext.EachPageAsync(name, start, page, ct)` walks every root, each page a step (`{name}:1`, `{name}:2`, ...)
   sending an operation of the app's that reads the roots past the cursor and enqueues one job per root, answering an
   `IPageQueued<TCursor>` (`Queued`, `Next`, `Done`); it answers the total queued, or a page's failure. A run that ends
   between pages resumes at its next page and queues none twice. A page that isn't done and doesn't move its cursor is
-  thrown. The rate is the queue's: `MaxWorkers` per node, Oxbow's `RateLimit` across them.
+  thrown. The rate is the queue's: `MaxWorkers` per node, Oxbow's `RateLimit` across them. No schema change.
 
 ### Docs
+- **A value derived from an aggregate** ([guide](docs/derived.md)): the root that counts its own inputs, the quick value
+  appended with the write and the slow one a process with a timeout, published held to the version it read; what a
+  stale refusal means, the latest read by fingerprint rather than insertion order, and a new engine backfilled a page at
+  a time. Levee keeping the value itself is [declined](docs/decisions/a-derived-value-kept-by-levee.md).
 - **The queue's metrics:** [Telemetry](docs/telemetry.md#the-queues-metrics) lists Oxbow's instruments, their tags and
   what each says, beside Levee's.
 

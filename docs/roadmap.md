@@ -105,7 +105,9 @@ the three pieces every such app ends up writing; the value, its fingerprint and 
 - **A backfill a page at a time:** built, [its decision](decisions/a-backfill-a-page-at-a-time.md).
   `ProcessContext.EachPageAsync` walks every root a page at a time, each page one operation that enqueues a job per root
   on a queue of its own, whose workers set the rate.
-- **The pattern, documented:** a guide to a value derived from an aggregate, built from the three.
+- **The pattern, documented:** built, [the guide](derived.md), and [Levee keeping the value itself declined](decisions/a-derived-value-kept-by-levee.md).
+  A value derived from an aggregate, built from the three: the fingerprint, the staleness rule and the recompute stay
+  the app's.
 - **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
 
 ## 0.0.1-alpha.7
