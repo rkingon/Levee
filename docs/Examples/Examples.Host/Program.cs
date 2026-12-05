@@ -61,6 +61,7 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
     .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
 builder.Services.AddTextsInbox()                            // an organization's texts, read from its line
     .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection
+    .AddCmsInbox()                                          // the platform's CMS account, as the system
     .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
@@ -80,5 +81,6 @@ app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
 app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
 // end-snippet
 app.MapLeveeWebhook<AcmeEventsInbound>("/webhooks/acme/{connection}");
+app.MapLeveeWebhook<CmsInbound>("/webhooks/cms/{connection}");
 app.MapLeveeWebhook<SchedulerInbound>("/webhooks/scheduler/{connection}"); // each route names its account's id
 app.Run();

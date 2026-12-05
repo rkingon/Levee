@@ -24,9 +24,17 @@ public static class InboundComposition
             [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: c => c.Enabled));
     // end-snippet
 
+    // begin-snippet: inbound-cms-registration
+    // The platform's CMS account, its row of the accounts every scope shares: its deliveries run as the system, bound to the
+    // platform. The CMS signs with its secret as written, so the key is its UTF-8.
+    public static IServiceCollection AddCmsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<CmsInbound, CmsDocument>("cms", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+            [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, where: a => a.Vendor == "cms" && a.Enabled));
+    // end-snippet
+
     // begin-snippet: inbound-platform-registration
     // The platform's scheduler account, one row of the accounts every scope shares: its ticks run as the system, bound to the
-    // platform, and send only Platform or Unscoped operations. The CMS's account is another row, its source another `where`.
+    // platform, and send only Platform or Unscoped operations. The CMS's account is another row, selected by its own `where`.
     public static IServiceCollection AddSchedulerInbox(this IServiceCollection services) =>
         services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
             [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "scheduler" && a.Enabled));

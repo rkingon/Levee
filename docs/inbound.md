@@ -297,7 +297,8 @@ migrationBuilder.ShareAcrossScopes(ConnectionModel.PlatformAccountsTable);
 <!-- end-snippet -->
 
 **The platform's** (its CMS, its scheduler): each vendor's account a row of a table every scope shares, each source
-selecting its own by `where`.
+selecting its own by `where`. The CMS's deliveries run as the system, at no tenant's level, so what they send is a
+`Platform` operation:
 
 <!-- snippet: platform-account -->
 ```csharp
@@ -358,6 +359,61 @@ public sealed class PlatformAccount : IAggregateRoot
         }
     }
 }
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-cms-registration -->
+```csharp
+// The platform's CMS account, its row of the accounts every scope shares: its deliveries run as the system, bound to the
+// platform. The CMS signs with its secret as written, so the key is its UTF-8.
+public static IServiceCollection AddCmsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<CmsInbound, CmsDocument>("cms", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+        [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, where: a => a.Vendor == "cms" && a.Enabled));
+```
+<!-- end-snippet -->
+
+<!-- snippet: cms-source -->
+```csharp
+// The platform's CMS: it signs "{t}.{body}" with its secret, base64 HMAC-SHA256, in "Cms-Signature: t=<seconds>,v1=<signature>",
+// and names each delivery in "Cms-Event-Id". A published document is recorded as the system, at no tenant's level.
+public sealed class CmsInbound : IInboundSource<CmsDocument>
+{
+    public string? EventId(InboundEnvelope envelope) => envelope.Header("Cms-Event-Id");
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
+    {
+        var parts = (envelope.Header("Cms-Signature") ?? "").Split(',').Select(p => p.Split('=', 2)).Where(p => p.Length == 2)
+            .ToDictionary(p => p[0], p => p[1], StringComparer.Ordinal);
+        if (!parts.TryGetValue("t", out var sent) || !parts.TryGetValue("v1", out var signature) || !InboundSignatures.Fresh(sent, now, TimeSpan.FromMinutes(5)))
+        {
+            return false;
+        }
+        var verified = false;
+        foreach (var key in material.Keys)
+        {
+            verified |= InboundSignatures.Equal(Convert.ToBase64String(InboundSignatures.HmacSha256(key, Encoding.ASCII.GetBytes($"{sent}."), envelope.Body)), signature);
+        }
+        return verified;
+    }
+
+    public async Task<Result<Unit>> DeliverAsync(CmsDocument document, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var recorded = await send.WriteAsync("record", new RecordContentPublished(document.Id, document.Type), ct);
+        return recorded.IsSuccess ? Unit.Value : recorded.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: cms-contract -->
+```csharp
+// A document the platform's CMS published: a fact of no tenant's, so a Platform operation, recorded as the product event it is.
+[Operation("content.published", "system", Summary = "Records a document the platform's CMS published.", Internal = true, Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordContentPublished(string Document, string Type) : IOperation<Unit>;
+
+[ProductEvent("Content Published")]
+public sealed record ContentPublished(string Document, string Type);
 ```
 <!-- end-snippet -->
 
@@ -449,7 +505,7 @@ public sealed class SchedulerInbound : IInboundSource<SchedulerTick>
 <!-- snippet: inbound-platform-registration -->
 ```csharp
 // The platform's scheduler account, one row of the accounts every scope shares: its ticks run as the system, bound to the
-// platform, and send only Platform or Unscoped operations. The CMS's account is another row, its source another `where`.
+// platform, and send only Platform or Unscoped operations. The CMS's account is another row, selected by its own `where`.
 public static IServiceCollection AddSchedulerInbox(this IServiceCollection services) =>
     services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
         [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "scheduler" && a.Enabled));
