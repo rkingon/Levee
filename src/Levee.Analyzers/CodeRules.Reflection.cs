@@ -35,7 +35,7 @@ public sealed partial class CodeRules
     /// <summary>What the generator writes on an assembly, which the composition and <c>dotnet levee catalog</c> read as its word.</summary>
     private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
         Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
-        "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeSettingsAttribute");
+        "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeSettingsAttribute", "Levee.LeveeCredentialAttribute");
 
     /// <summary>
     /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or

@@ -261,6 +261,20 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task A_sealed_records_fix_pastes_into_a_credential_that_seals_clean()
+    {
+        const string Domain = "namespace App.Domain;\n{0};\npublic sealed class Holder\n{{\n    public Sealed<AcmeKey>? Key {{ get; private set; }}\n}}";
+        var refused = await Compile("Domain", string.Format(CultureInfo.InvariantCulture, Domain, "public sealed record AcmeKey(string Account, string Key)"));
+
+        var credential = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE125")),
+            @"Fix: (?<code>\[Credential\] public sealed partial record AcmeKey\(string <YourAccount>, \[property: Secret\] string <YourKey>\))",
+            ("<YourAccount>", "Account"), ("<YourKey>", "Key"));
+        var output = await Compile("Domain", string.Format(CultureInfo.InvariantCulture, Domain, credential));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public async Task A_missing_terms_fix_pastes_into_the_vocabulary_and_builds_clean()
     {
         const string Contracts = "[assembly: Vocabulary(typeof(App.Contracts.Words), Required = true)]\nnamespace App.Contracts;\n"

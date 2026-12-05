@@ -672,3 +672,13 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```text wrap
 … runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: …
 ```
+
+## LEVEE125: A sealed credential is a record of secrets
+
+```text wrap
+… is marked [Credential], but …. Fix: …
+```
+
+```text wrap
+… is sealed as a credential (Sealed<…>), but …. Fix: …
+```

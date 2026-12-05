@@ -5,3 +5,6 @@ Levee.Sealed
 Levee.Sealed<TCredential>
 override Levee.Sealed<TCredential>.ToString() -> string!
 static Levee.Sealed.Of<TCredential>(TCredential! credential) -> Levee.Sealed<TCredential!>!
+Levee.LeveeCredentialAttribute
+Levee.LeveeCredentialAttribute.LeveeCredentialAttribute(System.Type! type) -> void
+Levee.LeveeCredentialAttribute.Type.get -> System.Type!
