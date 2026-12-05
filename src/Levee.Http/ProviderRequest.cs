@@ -132,6 +132,9 @@ public sealed class ProviderRequest
         }
     }
 
+    /// <summary>The credential the action chose, as made: one an entity keeps sealed is opened as it's sent.</summary>
+    internal ProviderCredential? Credential => _credential;
+
     /// <summary>The app's exchange for the call's credential, where it's had per send.</summary>
     internal ProviderCredentialExchange? Exchange => _exchange;
 

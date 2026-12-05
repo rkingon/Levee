@@ -6,15 +6,17 @@ public static class LeveeConventionsExtensions
 {
     /// <summary>
     /// Levee's conventions for the app's context, from its <c>ConfigureConventions</c>: every aggregate root's version is
-    /// Postgres's <c>xmin</c>, a concurrency token, so two operations changing one aggregate at once can't both commit; and
-    /// every child row a root holds loads with it. A root that declares <c>uint Version { get; private set; }</c> reads its
-    /// version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a
-    /// migration's) is the same.
+    /// Postgres's <c>xmin</c>, a concurrency token, so two operations changing one aggregate at once can't both commit; every
+    /// child row a root holds loads with it; and every <see cref="Sealed{TCredential}"/> is a <c>bytea</c> of ciphertext. A
+    /// root that declares <c>uint Version { get; private set; }</c> reads its version there; otherwise it's a shadow
+    /// property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
     /// </summary>
     public static ModelConfigurationBuilder AddLeveeConventions(this ModelConfigurationBuilder configurationBuilder)
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
         configurationBuilder.Conventions.Add(_ => new AggregateVersionConvention());
+        configurationBuilder.Properties(typeof(Sealed<>)).HaveColumnType("bytea");
+        configurationBuilder.Conventions.Add(_ => new SealedConvention());
         return configurationBuilder;
     }
 }

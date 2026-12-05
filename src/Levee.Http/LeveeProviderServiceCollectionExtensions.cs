@@ -51,7 +51,7 @@ public static class LeveeProviderServiceCollectionExtensions
             http.Timeout = Timeout.InfiniteTimeSpan;
             var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>(), tokens);
+                s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();

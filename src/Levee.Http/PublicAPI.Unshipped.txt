@@ -1,1 +1,6 @@
 #nullable enable
+static Levee.Http.ProviderCredential.Bearer<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! token) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Header<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Headers<TCredential>(Levee.Sealed<TCredential!>! credential, params (string! Name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! Value)[]! parts) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Query<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Path<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!

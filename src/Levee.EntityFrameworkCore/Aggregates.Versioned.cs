@@ -201,6 +201,7 @@ internal sealed partial class Aggregates
         {
             return entity;
         }
+        SealedColumns.Bind(materializationData, entity, unit.Sealing);
         if (Is(unit.Named))
         {
             Saw(unit, materializationData.GetPropertyValue<uint>(VersionOf(unit.Named!.Type)));

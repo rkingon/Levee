@@ -29,10 +29,12 @@ public sealed class ProviderClient<TClient>
     private readonly TimeProvider _time;
     private readonly IBilledSendLedger? _ledger;
     private readonly ProviderClientCredentials? _tokens;
+    private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _protection;
 
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
-        ProviderClientCredentials? tokens = null)
+        ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null)
     {
+        _protection = protection;
         _http = http;
         _provider = provider;
         _log = log;
@@ -78,6 +80,10 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        if (request.Credential is { Source: not null } held)
+        {
+            request = request.Had(Opened(held, action));
+        }
         if (request.Exchange is { } exchange && _tokens is null)
         {
             return await ExchangedAsync(request, exchange, action, read, ct);
@@ -151,6 +157,21 @@ public sealed class ProviderClient<TClient>
             return first.Result;
         }
         return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
+    }
+
+    /// <summary>
+    /// A credential an entity keeps sealed, opened for this send before anything is recorded or sent: in the operation that
+    /// loaded it, to the provider's https origin alone.
+    /// </summary>
+    private ProviderCredential Opened(ProviderCredential held, ProviderAction action)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        if (_http.BaseAddress is not { Scheme: "https" })
+        {
+            throw new InvalidOperationException(SealedChecks.SealedSentInTheClear.Format(_provider.Name, action.Name, held.Connection,
+                _http.BaseAddress is { } address ? ClientCredentials.Shown(address) : "no base address"));
+        }
+        return held.Open(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
     }
 
     private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)

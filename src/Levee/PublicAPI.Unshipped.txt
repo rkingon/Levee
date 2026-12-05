@@ -1,1 +1,7 @@
 #nullable enable
+Levee.CredentialAttribute
+Levee.CredentialAttribute.CredentialAttribute() -> void
+Levee.Sealed
+Levee.Sealed<TCredential>
+override Levee.Sealed<TCredential>.ToString() -> string!
+static Levee.Sealed.Of<TCredential>(TCredential! credential) -> Levee.Sealed<TCredential!>!

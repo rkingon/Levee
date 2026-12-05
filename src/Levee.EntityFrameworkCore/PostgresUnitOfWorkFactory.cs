@@ -23,7 +23,7 @@ internal static class UnregisteredOxbow
 /// Where a transaction resolves names: the isolation check holds for that target alone. The server is named by its address and
 /// its start, since two clusters may share every name in it. Each part is its own, as quoted identifiers may hold any separator.
 /// </summary>
-internal sealed record IsolationTarget(string? Address, string? Port, string Started, string Database, string Role, string SearchPath);
+internal sealed record IsolationTarget(string? Address, string? Port, string Started, string Database, string Role, string SearchPath, string Schema);
 
 /// <summary>
 /// The targets a Host's isolation check passed, once per model and target: a table's policy comes with its migration, which runs
@@ -53,7 +53,7 @@ internal sealed class ParentElsewhereException() : Exception("The caller is held
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
-    IEnumerable<InboundSource>? inbound = null) : IUnitOfWorkFactory
+    IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -452,7 +452,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
-          current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
+          current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath",
+          coalesce(current_schema()::text, '') as "Schema"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true)) as scoped
@@ -585,8 +586,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            Aggregates.Begin(db);
-            return new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, target.Schema, work));
+            return work;
         }
         catch
         {

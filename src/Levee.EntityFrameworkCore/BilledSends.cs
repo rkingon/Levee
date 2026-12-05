@@ -116,7 +116,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     {
         await using var set = new NpgsqlCommand("""
             select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,
-              current_setting('search_path')
+              current_setting('search_path'), coalesce(current_schema()::text, '')
             from (select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)) as scoped
             """, connection, tx)
         {
@@ -125,7 +125,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
         await using var read = await set.ExecuteReaderAsync(ct);
         await read.ReadAsync(ct);
         string? Text(int column) => read.IsDBNull(column) ? null : read.GetString(column);
-        var here = new IsolationTarget(Text(0), Text(1), Text(2)!, Text(3)!, Text(4)!, Text(5)!);
+        var here = new IsolationTarget(Text(0), Text(1), Text(2)!, Text(3)!, Text(4)!, Text(5)!, Text(6)!);
         var theirs = (IsolationTarget)operations;
         // The server's start as an instant (its epoch), never as text, which follows the session's TimeZone and DateStyle.
         var differs = new (string Field, string? Here, string? Theirs)[]
