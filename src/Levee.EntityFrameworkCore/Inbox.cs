@@ -117,9 +117,10 @@ internal static class InboxChecksAtStart
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
                 then 'missing'
-              when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.conname = '{{LeveeSchema.InboundBindingCheck}}')
+              when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and c.conname = '{{LeveeSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundBindingCheckDefinition}}')
                 or exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.contype = 'c'
-                  and c.conname <> '{{LeveeSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
+                  and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
                 then 'stale'
               when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'

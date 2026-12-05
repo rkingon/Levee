@@ -260,7 +260,7 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck PlatformNotSystem = new(Area,
         "The inbound source {0}'s connection is bound to the platform, but its caller, a {1}, isn't the system: a vendor account the platform holds acts for no tenant or member. "
-        + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"cms\")), where the app composes.");
+        + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"<vendor account>\")), where the app composes.");
 
     public static readonly RunTimeCheck ReadWrites = new(Area,
         "{0} was sent as a delivery's read, but it writes: a write sent so would run again on every attempt. Fix: send it with WriteAsync(step, ...), as a named step.");

@@ -18,8 +18,8 @@ the system ([decision](docs/decisions/a-vendor-account-the-platform-holds.md), [
 ### Levee
 - **A vendor account the platform holds:** `InboundBinding.Platform(namespace)`, for a `Connect` whose caller is a
   `SystemPrincipal`. Its deliveries are processed at no tenant's level: the hook's sends, and the jobs and streams their
-  handlers enqueue and open, are held to `Platform` or `Unscoped` operations, refused `scope.violation` in a tenant's
-  scope or at a parent's level whatever the policy grants; `levee_inbound_hold` holds each write to no scope, no parent,
+  handlers enqueue and open, are held to `Platform` or `Unscoped` operations: refused `scope.violation` in a tenant's
+  scope whatever the policy grants, and `scope.caller` at a parent's level, since the system is held to no parent; `levee_inbound_hold` holds each write to no scope, no parent,
   and the system. A platform-bound connection whose caller isn't the system throws as it's accepted
   (`Inbound.PlatformNotSystem`); one whose caller stopped being the system by the time it's processed is refused
   `inbound.binding_changed` before its hook runs. Listed and replayed by the platform alone.

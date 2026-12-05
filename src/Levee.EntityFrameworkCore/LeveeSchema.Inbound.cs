@@ -17,6 +17,9 @@ public static partial class LeveeSchema
     /// <summary>The inbox's check of what a delivery is bound to: a scope, a parent, or neither (the platform's), never both.</summary>
     internal const string InboundBindingCheck = "levee_inbound_binding";
 
+    /// <summary>That check's definition, as Postgres prints it.</summary>
+    internal const string InboundBindingCheckDefinition = "CHECK (((bound_scope IS NULL) OR (bound_parent IS NULL)))";
+
     /// <summary>That check as it was before 0.0.1-alpha.6.9 (a scope or a parent, never neither), as Postgres prints it.</summary>
     internal const string LegacyInboundBindingCheck = "CHECK (((bound_scope IS NULL) <> (bound_parent IS NULL)))";
 
@@ -54,12 +57,12 @@ public static partial class LeveeSchema
               constraint {{InboundBindingCheck}} check (bound_scope is null or bound_parent is null)
             );
             -- Before 0.0.1-alpha.6.9 a delivery was bound to a scope or a parent, never neither: that check, found by its exact
-            -- definition rather than a name Postgres chose, gives way to one that admits a delivery bound to the platform.
+            -- definition whatever it's named (the new one's name included), gives way to one that admits the platform's.
             do $levee$
             declare r record;
             begin
               for r in select c.conname from pg_constraint c
-                  where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.contype = 'c' and c.conname <> '{{InboundBindingCheck}}'
+                  where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.contype = 'c'
                     and pg_get_constraintdef(c.oid) = '{{LegacyInboundBindingCheck}}' loop
                 execute format('alter table {{schema}}.{{InboundTable}} drop constraint %I', r.conname);
               end loop;

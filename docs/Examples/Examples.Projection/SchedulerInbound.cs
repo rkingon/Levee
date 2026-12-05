@@ -14,7 +14,7 @@ public sealed class SchedulerInbound : IInboundSource<SchedulerTick>
 
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
 
-    // StartNightlyDigests is Platform: what a delivery bound to the platform may send. A tenant's operation is refused.
+    // A tick names no tenant: starting every tenant's digest is the platform's to do, so it's a Platform operation.
     public async Task<Result<Unit>> DeliverAsync(SchedulerTick tick, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
         if (tick.Job != "nightly-digests")

@@ -84,7 +84,7 @@ The inbound source …'s connection is bound under the parent …, but its calle
 ### Platform not system
 
 ```text wrap
-The inbound source …'s connection is bound to the platform, but its caller, a …, isn't the system: a vendor account the platform holds acts for no tenant or member. Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal("cms")), where the app composes.
+The inbound source …'s connection is bound to the platform, but its caller, a …, isn't the system: a vendor account the platform holds acts for no tenant or member. Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal("<vendor account>")), where the app composes.
 ```
 
 ### Read writes

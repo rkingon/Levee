@@ -137,9 +137,9 @@ public sealed class InboundUpgradeTests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
         await AsOwner(SampleDbContext.Sql);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
-        // The old check under a name of the installation's own, one of the app's beside it, and a delivery kept before.
+        // The old check under the new one's own name, one of the app's beside it, and a delivery kept before.
         await AsOwner("""
-            alter table levee_inbound rename constraint levee_inbound_check to inbox_legacy_xor;
+            alter table levee_inbound rename constraint levee_inbound_check to levee_inbound_binding;
             alter table levee_inbound add constraint inbox_unrelated check (bound_scope <> bound_parent);
             insert into levee_inbound (id, source, namespace, key_kind, event_key, connection, subject, bound_scope, state, max_attempts)
               values (gen_random_uuid(), 'old', 'ns', 'vendor', 'k-old', 'c1', 'connection/c1', 't1', 'processed', 3);

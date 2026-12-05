@@ -334,7 +334,8 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
 
         Assert.Equal(("0", "0", "0"), (await Seen(new Settings(Scope: "t1")), await Seen(new Settings()), await Seen(new Settings(Parent: "org1"))));
         Assert.Equal("1", await Seen(new Settings(Platform: true)));
-        Assert.Equal(("not_found", "not_found"), (await Replay(new Settings(Scope: "t1")), await Replay(new Settings())));
+        Assert.Equal(("not_found", "not_found", "not_found"),
+            (await Replay(new Settings(Scope: "t1")), await Replay(new Settings()), await Replay(new Settings(Parent: "org1"))));
         Assert.Equal("replayed", await Replay(new Settings(Platform: true)));
     }
 }

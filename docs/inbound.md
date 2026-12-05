@@ -148,8 +148,8 @@ caller; [open](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md)
 A vendor account no tenant or organization holds (the platform's own CMS, its scheduler, its own payments account) binds
 its deliveries to the platform: `InboundBinding.Platform(namespace)`, its caller a `SystemPrincipal` made where the app
 composes. Its deliveries run as the system at no tenant's level, so the hook sends only operations that are `Platform`
-(across every scope) or `Unscoped` (only what every scope shares); one in a tenant's scope, or at a parent's level, is
-refused `scope.violation`, whatever the policy lets the system do.
+(across every scope) or `Unscoped` (only what every scope shares): one in a tenant's scope is refused `scope.violation`,
+whatever the policy lets the system do, and one at a parent's level `scope.caller`, since the system is held to no parent.
 
 <!-- snippet: inbound-platform-source -->
 ```csharp
@@ -160,7 +160,7 @@ public sealed class SchedulerInbound : IInboundSource<SchedulerTick>
 
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
 
-    // StartNightlyDigests is Platform: what a delivery bound to the platform may send. A tenant's operation is refused.
+    // A tick names no tenant: starting every tenant's digest is the platform's to do, so it's a Platform operation.
     public async Task<Result<Unit>> DeliverAsync(SchedulerTick tick, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
         if (tick.Job != "nightly-digests")

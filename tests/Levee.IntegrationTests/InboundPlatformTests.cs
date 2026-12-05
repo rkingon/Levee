@@ -58,6 +58,9 @@ internal sealed class CatalogSource : IInboundSource<CatalogChange>
             case "tenant-decide":
                 var decided = await send.DecideAsync("route", new ReadProbeProjectTexts("rocket"), null, ct);
                 return decided.IsSuccess ? Unit.Value : decided.Error;
+            case "parent-read":
+                var routed = await send.ReadAsync(new RouteProbeText("c1", "rocket"), ct);
+                return routed.IsSuccess ? Unit.Value : routed.Error;
             default:
                 return Unit.Value;
         }
@@ -278,6 +281,19 @@ public sealed class InboundPlatformTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, eventId));
         Assert.Equal("0", await OwnerAsync(db.Owner, "select count(*)::text from texts"));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_reaches_no_parents_level_since_the_system_is_held_to_none()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "x", "parent-read")), Ct);
+
+        Assert.Equal($"refused|{LeveeErrors.CallerUnscoped}", await SettledAsync(db, eventId));
     }
 
     [Fact]
