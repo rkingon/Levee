@@ -292,21 +292,33 @@ public sealed class ProviderCredential
         }
         var protection = opener.Protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(opener.Provider, opener.Action, slot.Connection));
         var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.Purposes).Unprotect(bytes), source.Ciphertext!);
-        var judged = outcome switch
+        Result<T> judged;
+        try
         {
-            SealedOutcome.Opened => read(slot, payload!),
-            // Not a bug: its call may succeed once the key's store or its protection answers again.
-            SealedOutcome.Unreachable => Unavailable(opener, slot, failure),
-            _ => Unreadable(opener, slot, "it doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row)", failure),
-        };
-        opener.Told?.Tell(new CredentialOpening(source.Root!, slot.Schema, slot.Table, slot.Key, slot.Column,
-            judged.IsSuccess ? CredentialOpened.Opened : judged.Error.Code == LeveeErrors.ProviderCredentialUnavailable ? CredentialOpened.Unavailable : CredentialOpened.Unreadable,
-            opener.Told.Time.GetUtcNow())
+            judged = outcome switch
+            {
+                SealedOutcome.Opened => read(slot, payload!),
+                // Not a bug: its call may succeed once the key's store or its protection answers again.
+                SealedOutcome.Unreachable => Unavailable(opener, slot, failure),
+                _ => Unreadable(opener, slot, "it doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row)", failure),
+            };
+        }
+        catch
+        {
+            // Opened, then refused as a bug (a part that names its own connection): still an opening, and nothing sent.
+            Tell(opener, source, slot, running, CredentialOpened.Unreadable);
+            throw;
+        }
+        Tell(opener, source, slot, running, judged.IsSuccess ? CredentialOpened.Opened
+            : judged.Error.Code == LeveeErrors.ProviderCredentialUnavailable ? CredentialOpened.Unavailable : CredentialOpened.Unreadable);
+        return judged;
+    }
+
+    private static void Tell(Opener opener, ISealed source, SealedSlot slot, OperationContext running, CredentialOpened outcome) =>
+        opener.Told?.Tell(new CredentialOpening(source.Root!, slot.Schema, slot.Table, slot.Key, slot.Column, outcome, opener.Told.Time.GetUtcNow())
         {
             Operation = running.Descriptor, Scope = running.Scope, Caller = running.Principal, Provider = opener.Provider, Action = opener.Action,
         });
-        return judged;
-    }
 
     /// <summary>A member the send puts on the wire: there, and more than whitespace, before anything is formatted, recorded or exchanged.</summary>
     internal static Result<string> Required(IReadOnlyDictionary<string, string?> payload, string member, SealedSlot slot, Opener opener) =>

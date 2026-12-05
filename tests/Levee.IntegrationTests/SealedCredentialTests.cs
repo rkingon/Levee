@@ -427,6 +427,6 @@ public sealed partial class SealedCredentialTests(PostgresFixture postgres) : IC
         Assert.Equal(LeveeErrors.ProviderCredentialUnavailable, made.Error?.Code);
         Assert.Empty(_wire.Accounts);
         Assert.Equal(0, await SendsAsync(tenant));
-        Assert.Equal([CredentialOpened.Unavailable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+        Assert.Equal([CredentialOpened.Unavailable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome).Order());
     }
 }

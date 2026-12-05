@@ -30,7 +30,7 @@ public sealed partial class SealedCredentialTests
         Assert.Equal((LeveeErrors.ProviderCredentialUnavailable, ErrorKind.Unavailable, true), (down.Error?.Code, down.Error?.Kind, down.Error?.Transient));
         Assert.Empty(_wire.Sent);
         Assert.Equal(0, await SendsAsync(tenant));
-        Assert.Equal([CredentialOpened.Unreadable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+        Assert.Equal([CredentialOpened.Unreadable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome).Order());
     }
 
     [Fact]
@@ -51,7 +51,7 @@ public sealed partial class SealedCredentialTests
         Assert.Equal(LeveeErrors.ProviderCredentialUnavailable, down.Error?.Code);
         Assert.Empty(_ledger.Sent);
         Assert.Equal(0, await SendsAsync(tenant));
-        Assert.Equal([CredentialOpened.Unreadable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+        Assert.Equal([CredentialOpened.Unreadable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome).Order());
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed partial class SealedCredentialTests
         Assert.Single(_ledger.Exchanges);
         Assert.Single(_ledger.Calls);
         Assert.Equal(1, await SendsAsync(tenant));
-        Assert.Equal([CredentialOpened.Opened, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+        Assert.Equal([CredentialOpened.Opened, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome).Order());
     }
 
     [Fact]
@@ -113,6 +113,23 @@ public sealed partial class SealedCredentialTests
         Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, read.Error?.Code);
         Assert.Empty(_wire.Sent);
         Assert.Equal(0, await SendsAsync(tenant));
+        await Task.Delay(200, Ct);
+        Assert.Equal(CredentialOpened.Unreadable, Assert.Single(await _heard.AtLeastAsync(1)).Outcome);
+    }
+
+    [Fact]
+    public async Task A_credential_opened_then_refused_as_a_bug_is_still_told_and_nothing_is_sent()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = Guid.CreateVersion7();
+        await dispatcher.SendAsync(new ConnectMeter(id, tenant, "acct-34", $"public.{MeterConnectionsDb.Table}/{id:D}"), ada, Ct);
+
+        var read = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", id, Member: "Header"), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Refused("A credential's connection is named by the credential itself");
+        Assert.Empty(_wire.Sent);
         await Task.Delay(200, Ct);
         Assert.Equal(CredentialOpened.Unreadable, Assert.Single(await _heard.AtLeastAsync(1)).Outcome);
     }

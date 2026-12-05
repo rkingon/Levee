@@ -353,7 +353,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(0, await KeptAsync(db, "k2"));
         // Accepted once: one open. Processed: none, so a delivery accepted before an outage still processes in it.
         Assert.Equal(1, opened);
-        Assert.Equal([CredentialOpened.Opened, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+        Assert.Equal([CredentialOpened.Opened, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome).Order());
     }
 
     [Fact]

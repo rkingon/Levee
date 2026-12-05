@@ -16,6 +16,8 @@ public static class LeveeServiceCollectionExtensions
         RequestSpans.Listen();
         var options = new LeveeOptions();
         configure?.Invoke(options);
+        // Checked here: a detached teller has no caller to throw to.
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CredentialOpeningTimeout, TimeSpan.Zero, nameof(LeveeOptions.CredentialOpeningTimeout));
         services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals));
         // The generated catalog, whatever was registered before: a catalog built by hand claims flags no rule checked.
         services.RemoveAll<OperationCatalog>();
