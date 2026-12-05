@@ -95,17 +95,18 @@ internal interface ISealed
 }
 
 /// <summary>
-/// Where a sealed credential is kept: its database, its table as the store resolves it, its column and its row's key. The
+/// Where a sealed credential is kept: its database, the schema its table resolves to, its table, its column and its row's key. The
 /// encryption context it's sealed under, so ciphertext copied anywhere else doesn't open; and, as <see cref="Connection"/>,
 /// the connection a send made with it names.
 /// </summary>
-internal sealed record SealedSlot(string Database, string Table, string Column, Guid Key)
+internal sealed record SealedSlot(string Database, string Schema, string Table, string Column, Guid Key)
 {
     public const string Purpose = "Levee.Sealed.v1";
 
-    public string[] Purposes => [Purpose, Database, Table, Column, Key.ToString("D")];
+    // Each its own purpose, never joined: a schema and a table with a dot in either would otherwise name another's.
+    public string[] Purposes => [Purpose, Database, Schema, Table, Column, Key.ToString("D")];
 
-    public string Connection => $"{Table}/{Key:D}";
+    public string Connection => $"{Schema}.{Table}/{Key:D}";
 }
 
 /// <summary>
@@ -165,6 +166,12 @@ internal static class SealedPayload
 
     private static IReadOnlyList<(string Name, PropertyInfo Property)> Find(Type credential)
     {
+        // The build refuses one it can see; a helper generic over what it seals hands this one it can't.
+        if (!credential.IsDefined(typeof(CredentialAttribute), inherit: false)
+            || !credential.Assembly.GetCustomAttributes<LeveeCredentialAttribute>().Any(a => a.Type == credential))
+        {
+            throw new InvalidOperationException(SealedChecks.SealedOfAnUnprintedRecord.Format(credential.Name));
+        }
         var positional = credential.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .Where(c => c.GetParameters() is { Length: > 0 } ps && ps.All(p => credential.GetProperty(p.Name!, BindingFlags.Public | BindingFlags.Instance)?.PropertyType == typeof(string)))
             .OrderByDescending(c => c.GetParameters().Length)

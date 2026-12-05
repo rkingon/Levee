@@ -162,6 +162,11 @@ internal static class ProviderChecks
         "{0} {1} was sent with a connection's client sealed as a {2}, but {0}'s registration reads its id and secret from a {3}. "
         + "Fix: keep the connection's client as the {3} its registration names.");
 
+    public static readonly RunTimeCheck ConnectionClientFromAnExchange = new("Vendor calls",
+        "{0} {1}'s exchange answered a connection's own client (ProviderCredential.ClientCredentials), which an exchange can't have a token "
+        + "for. Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)) itself, its provider registered "
+        + "with AddLeveeConnectionClientCredentials.");
+
     public static readonly RunTimeCheck ConnectionClientMissing = new("Vendor calls",
         "{0} {1} was sent with no connection, but {0}'s calls are each authenticated by a connection's own client. "
         + "Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)), the connection the call is for.");

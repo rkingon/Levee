@@ -231,10 +231,31 @@ public sealed class ProviderCredential
         {
             return (slot, SealedPayload.Read(protector.Unprotect(source.Ciphertext!)));
         }
+        catch (System.Security.Cryptography.CryptographicException e) when (Unreachable(e))
+        {
+            // Not a bug: its call may succeed once the key's store or its protection answers again.
+            throw new InvalidOperationException(SealedChecks.SealedKeyUnreachable.Format(provider, action, slot.Connection), e);
+        }
         catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or FormatException or System.Text.Json.JsonException)
         {
             throw new RepeatedBugException(SealedChecks.SealedUnreadable.Format(provider, action, slot.Connection));
         }
+    }
+
+    /// <summary>
+    /// Whether the ring couldn't reach a key (its store, the KMS protecting it), which Data Protection wraps with the cause
+    /// inside, apart from a payload that doesn't authenticate or a key the ring no longer has, which is cryptographic all through.
+    /// </summary>
+    private static bool Unreachable(Exception e)
+    {
+        for (var inner = e.InnerException; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is not System.Security.Cryptography.CryptographicException)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>A member the send puts on the wire: there, and more than whitespace, before anything is formatted, recorded or exchanged.</summary>

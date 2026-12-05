@@ -8,7 +8,7 @@ from: apps
 
 Built: the connection is the app's own aggregate, and its credential a value Levee seals on it. A `[Credential]` record of
 text, its secrets marked (LEVEE125), held as `Sealed<TCredential>`: sealed as the unit of work saves it, under the app's Data
-Protection key ring, bound to its database, table, column and row; bound again as its entity loads to the operation that
+Protection key ring, bound to its database, schema, table, column and row; bound again as its entity loads to the operation that
 loaded it; opened only at the send, by the adapter's `ProviderCredential.Bearer(sealed, c => c.Key)` (`.Header`, `.Headers`,
 `.Query`, `.Path`), which reads each member from the opened record by name, and names the row on the billed send's record. A
 tenant's own OAuth client is `ProviderCredential.ClientCredentials(sealed)`, its provider registered with

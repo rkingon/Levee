@@ -57,6 +57,18 @@ A … not yet sealed reached the database: the unit of work seals it as it saves
 ….… was set to a sealed … read from no row (a query that selected the column alone), which can't be told from ciphertext copied from anywhere. Fix: set it from the credential itself, Sealed.Of(credential), or leave the value the entity loaded with.
 ```
 
+### Sealed key unreachable
+
+```text wrap
+… … was refused for now: …'s credential couldn't be opened because the key ring couldn't reach its key (its store, or what protects it, didn't answer). Nothing was sent, and the call may be tried again. Fix: keep the ring's key store and its protection (the KMS key, Key Vault) reachable from every node; a job is retried on its own.
+```
+
+### Sealed of an unprinted record
+
+```text wrap
+A … was sealed, but it isn't a [Credential] record whose printing Levee's generator wrote, so its secrets may print. Fix: [Credential] public sealed partial record …(string <YourAccount>, [property: Secret] string <YourKey>), in a project with its role.
+```
+
 ### Sealed outside a unit
 
 ```text wrap
@@ -87,10 +99,10 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 … … was sent with a … read from no row (a query that selected the column alone), so what it is can't be told. Fix: load the entity that keeps it (await connections.FindAsync(id, ct)) and send its credential.
 ```
 
-### Sealed sent in the clear
+### Sealed sent off its origin
 
 ```text wrap
-… … was sent with …'s sealed credential to …, not https. Fix: register the provider's base address as https, where it's registered.
+… … was sent with …'s sealed credential to …, not the https address … was registered with. Fix: register the provider's base address as https where it's registered (AddLeveeProvider), and configure its named client nowhere else.
 ```
 
 ### Sealed sent outside its operation
@@ -109,6 +121,12 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 
 ```text wrap
 … … was sent with …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
+### Sealed table unresolved
+
+```text wrap
+… keeps sealed credentials, but its table … isn't found where the transaction resolves names. Fix: create it in the migration that maps …, in a schema the app's role's search path reaches, or map it with its schema (ToTable("<your_table>", "<your_schema>")).
 ```
 
 ### Sealed unreadable
@@ -633,6 +651,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+```
+
+### Connection client from an exchange
+
+```text wrap
+… …'s exchange answered a connection's own client (ProviderCredential.ClientCredentials), which an exchange can't have a token for. Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)) itself, its provider registered with AddLeveeConnectionClientCredentials.
 ```
 
 ### Connection client missing

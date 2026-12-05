@@ -12,10 +12,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// What a unit of work seals a credential with, and where: the app's key ring, and the database and schema its transaction
-/// resolves names in, which the slot's encryption context names.
+/// What a unit of work seals a credential with, and where: the app's key ring, its transaction's database, and the schema each
+/// table that keeps one resolves to there, which the slot's encryption context names.
 /// </summary>
-internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, string Schema, object Work);
+internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, IReadOnlyDictionary<IEntityType, string> Schemas, object Work);
 
 /// <summary>
 /// The <see cref="Sealed{TCredential}"/> columns of a model: each a <c>bytea</c> of ciphertext, sealed as the unit of work saves
@@ -170,9 +170,8 @@ internal static class SealedColumns
     {
         var keyProperty = type.FindPrimaryKey()!.Properties[0];
         var stored = keyProperty.GetTypeMapping().Converter is { } converter ? converter.ConvertToProvider(key) : key;
-        var schema = type.GetSchema() ?? sealing.Schema;
         var table = type.GetTableName()!;
-        return new SealedSlot(sealing.Database, $"{schema}.{table}", column.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) ?? column.Name,
+        return new SealedSlot(sealing.Database, sealing.Schemas[type], table, column.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) ?? column.Name,
             stored is Guid id ? id : throw new RepeatedBugException(SealedChecks.SealedOnAKeyThatIsntOneUuid.Format(type.ClrType.Name, column.Name)));
     }
 

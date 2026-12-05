@@ -52,7 +52,7 @@ public static class LeveeProviderServiceCollectionExtensions
             var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-                s.GetKeyedService<ConnectionClients>(provider.ClientName));
+                s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();

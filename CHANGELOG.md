@@ -13,13 +13,12 @@ where it's kept and opened only as an adapter sends it ([decision](docs/decision
 - **The key ring now keeps data, not only jobs:** a Host whose model keeps a sealed credential doesn't start without a Data
   Protection key ring that seals and opens. Persist it, share it across every node under one application name, and keep
   every key it made: a credential whose key is gone doesn't open.
-- **The unit of work reads its schema:** each transaction's opening round trip also reads `current_schema()`.
 
 ### Levee
 - **A credential an entity keeps, sealed:** `Sealed<TCredential>`, set with `Sealed.Of(credential)` on a `[Credential]`
   record. `AddLeveeConventions()` maps it to a `bytea` of its ciphertext; the unit of work seals it as it saves, under the
-  app's `IDataProtectionProvider`, bound to its database, schema-qualified table, column and row key (one UUID the app
-  assigns), and binds it again as its entity loads, tracked or not, to the unit of work that loaded it. A value set from
+  app's `IDataProtectionProvider`, bound to its database, the schema its table resolves to, its table, column and row key
+  (one UUID the app assigns), each a part of its own, and binds it again as its entity loads, tracked or not, to the unit of work that loaded it. A value set from
   another row or column, or from a column read alone, is refused as it saves; one not yet sealed never reaches the
   database. The audit keeps `[secret]` for its column. Start refuses one in a complex value, on an entity of no table of its
   own or keyed otherwise than by one UUID the app assigns, and a model with one and no key ring, or a ring that doesn't open
@@ -27,14 +26,15 @@ where it's kept and opened only as an adapter sends it ([decision](docs/decision
 - **LEVEE125, a sealed credential is a record of secrets:** a `[Credential]` type is a sealed partial record of text, no
   member but its parameters, at least one `[Secret]`, no printing of its own, never also `[Settings]`; the build writes how
   it prints, its secrets as `[secret]`, and publishes it (`[assembly: LeveeCredential(typeof(...))]`) so a `Sealed<T>` of a
-  record from another assembly is held to having been printed so.
+  record from another assembly is held to having been printed so; a helper generic over what it seals is judged where it's
+  called, and `Sealed.Of` itself refuses a record Levee didn't print.
 
 ### Levee.Http
 - **A sealed credential sent as its row:** `ProviderCredential.Bearer(sealed, c => c.Token)`, `.Header(sealed, name, c => c.Key)`,
   `.Headers(sealed, (name, c => ...), ...)`, `.Query(sealed, name, c => c.Key)`, `.Path(sealed, c => c.Key)`, each member named
   by a selection of one of the record's parameters, read from the opened record by name. Opened at the send, before its
   record, any exchange or the wire: only from a row, only in the operation that loaded it, never in the one that sealed it,
-  only to https. The billed send's record and span name `<schema>.<table>/<key>`. A credential that doesn't open, or opens
+  only to the https origin its provider was registered with, and the same for one an app's exchange hands back. The billed send's record and span name `<schema>.<table>/<key>`. A key the ring can't reach now (its store, its KMS) answers `internal` and transient, so a job tries again; a credential that doesn't open, or opens
   without a member the send needs, answers `internal`, never transient, nothing recorded or sent.
 - **A tenant's own OAuth client:** `AddLeveeConnectionClientCredentials<TSettings, TCredential>(s => s.TokenUrl, c => c.ClientId,
   c => c.Secret)`, sent as `ProviderCredential.ClientCredentials(sealed)`: Levee's client-credentials exchange per connection,

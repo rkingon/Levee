@@ -136,7 +136,7 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | The jobs role | Working Oxbow's queue: claiming, running and finishing jobs, a process's steps | A login of its own, no superuser, owning nothing, granted Oxbow's tables alone; start refuses one that reaches an app's table, or the runtime role in its place. A job's operation runs through the pipeline as the runtime role ([Jobs](jobs.md#the-jobs-role)) |
 | The audit | Who ran which write operation, when, with what input, and the aggregates its saves wrote | Appended only through `levee_audit_write`, at the database's time; never changed or removed by the runtime role |
 | The owner | Everything | Runs migrations and grants from a Tool; never the app's connection |
-| The app's Data Protection key ring | Opening every sealed credential, and every sealed job's input | The app's to keep: persisted, shared by every node under one application name, its keys protected at rest (a KMS key, Key Vault); a sealed credential is bound to its database, table, column and row, so the ring opens it there alone ([A tenant's vendor connection](connections.md#the-key-ring)) |
+| The app's Data Protection key ring | Opening every sealed credential, and every sealed job's input | The app's to keep: persisted, shared by every node under one application name, its keys protected at rest (a KMS key, Key Vault); a sealed credential is bound to its database, schema, table, column and row, so the ring opens it there alone ([A tenant's vendor connection](connections.md#the-key-ring)) |
 
 A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy decides again when it runs; an
 `IJobPrincipals` turns that back into the app's own principal, as it is now ([Jobs](jobs.md)).

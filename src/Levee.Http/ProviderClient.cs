@@ -31,13 +31,15 @@ public sealed class ProviderClient<TClient>
     private readonly ProviderClientCredentials? _tokens;
     private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _protection;
     private readonly ConnectionClients? _connections;
+    private readonly Func<Uri?>? _registered;
 
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
-        ConnectionClients? connections = null)
+        ConnectionClients? connections = null, Func<Uri?>? registered = null)
     {
         _protection = protection;
         _connections = connections;
+        _registered = registered;
         _http = http;
         _provider = provider;
         _log = log;
@@ -209,9 +211,11 @@ public sealed class ProviderClient<TClient>
     private ProviderCredential Opened(ProviderCredential held, ProviderAction action)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        if (_http.BaseAddress is not { Scheme: "https" })
+        // Held to the address the provider was registered with, as a client-credentials token is: a later configuration of
+        // its named client can't move where the opened credential goes.
+        if (_registered?.Invoke() is not { Scheme: "https" } registered || !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered))
         {
-            throw new InvalidOperationException(SealedChecks.SealedSentInTheClear.Format(_provider.Name, action.Name, held.Connection,
+            throw new InvalidOperationException(SealedChecks.SealedSentOffItsOrigin.Format(_provider.Name, action.Name, held.Connection,
                 _http.BaseAddress is { } address ? ClientCredentials.Shown(address) : "no base address"));
         }
         return held.Open(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
@@ -225,7 +229,14 @@ public sealed class ProviderClient<TClient>
             ProviderCall.Unhad(_log, _provider.Name, action.Name, had.Error.Code, AmbientOperation.Current?.Descriptor.Name);
             return had.Error;
         }
-        return had.Value ?? throw new InvalidOperationException(ProviderChecks.ExchangeHadNone.Format(_provider.Name, action.Name));
+        var credential = had.Value ?? throw new InvalidOperationException(ProviderChecks.ExchangeHadNone.Format(_provider.Name, action.Name));
+        // What an exchange hands back is sent as one made by the action is: a connection's own client has a registration of
+        // its own, and a sealed credential is opened as any is.
+        if (credential.Place == CredentialPlace.Client)
+        {
+            throw new InvalidOperationException(ProviderChecks.ConnectionClientFromAnExchange.Format(_provider.Name, action.Name));
+        }
+        return credential.Source is null ? credential : Opened(credential, action);
     }
 
     /// <param name="rehad">Whether a refusal of its credential is had again and sent once more: the first send of an exchange's.</param>

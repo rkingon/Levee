@@ -225,8 +225,9 @@ Levee exchanges each connection's client for a token at that endpoint, as it doe
 [the provider's own client](providers.md#oauth-20-client-credentials): one exchange at a time however many sends wait,
 the token had again a skew before it expires, and when the vendor answers 401, had again and sent once more, the second
 send recorded as a retry of the first. The token is kept per connection and per credential, so a rotated secret is
-another client, never served the old one's token; the client's secret isn't kept with it, and is read from the sealed
-record only as an exchange starts. `ClientCredentialsOptions.Connections` bounds how many connections' tokens a process
+another client, never served the old one's token. Every send opens the connection's credential first, a token held fresh
+included, so one that no longer opens is never sent; the client's id and secret go to an exchange only as one starts, and
+aren't kept with the token. `ClientCredentialsOptions.Connections` bounds how many connections' tokens a process
 keeps. A provider authenticates by its own client or by each connection's, never both.
 
 ## Where it's opened
@@ -238,7 +239,10 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 - **in the operation that loaded it:** one kept past its operation, carried into another or sent from a check is refused;
 - **once it's committed:** one sealed by this unit of work, however it's had again (a query after a flush), is refused
   in that unit; the first send is a job the operation enqueues;
-- **to https:** the provider's base address, as its registration made it.
+- **to its provider's origin:** the https base address the provider was registered with; a later configuration of its
+  named client that moves it is refused.
+
+A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way.
 
 What reaches the wire is held there as every per-call credential is, and the provider's own `DelegatingHandler`s, which
 the app registers on the provider, run with the request as it will be sent: they're trusted with what's on it, as for any
@@ -246,7 +250,8 @@ credential. The guarantee is that the adapter's action and the app's other code 
 
 A credential that doesn't open (its key gone from the ring, its ciphertext changed or copied from another row) answers
 `internal`, never transient, nothing recorded or sent, logged as its connection; one that opens without a member the send
-puts on the wire is refused the same way. `provider.credential_refused` stays the vendor's answer to a credential it
+puts on the wire is refused the same way. A key the ring can't reach now (its store, or the KMS protecting it, not
+answering) answers `internal` and transient, nothing recorded or sent, so a job tries it again. `provider.credential_refused` stays the vendor's answer to a credential it
 doesn't know.
 
 ## The key ring
@@ -257,7 +262,8 @@ under one application name, persisted, its keys protected at rest however the ap
 certificate). Levee reads no vault itself. A Host whose model keeps a sealed credential doesn't start without a ring that
 seals and opens.
 
-Each sealed value is bound to its database, its table and schema, its column and its row's key. So copied anywhere else,
+Each sealed value is bound to its database, the schema its table resolves to there (the table itself, whatever the search
+path), its table, its column and its row's key, each apart. So copied anywhere else,
 it doesn't open; a database renamed or restored under another name, or a table or column renamed, needs its credentials
 taken in again. Two stores that may hold the same rows (a copy, a template cloned per tenant) each use a ring or an
 application name of their own. A row's tenant isn't in what it's bound to: a connection moved to another tenant would keep

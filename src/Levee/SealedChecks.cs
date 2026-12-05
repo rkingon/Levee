@@ -32,6 +32,10 @@ internal static class SealedChecks
         "{0} keeps sealed credentials, but the Data Protection key ring doesn't open what it seals: {1}. Fix: make the ring readable and writable "
         + "by every node (its key store reachable, its keys' protection, a KMS key or a certificate, available here).");
 
+    public static readonly RunTimeCheck SealedTableUnresolved = new(Area,
+        "{0} keeps sealed credentials, but its table {1} isn't found where the transaction resolves names. Fix: create it in the migration that "
+        + "maps {0}, in a schema the app's role's search path reaches, or map it with its schema (ToTable(\"<your_table>\", \"<your_schema>\")).");
+
     public static readonly RunTimeCheck SealedCredentialStoredUnsealed = new(Area,
         "A {0} not yet sealed reached the database: the unit of work seals it as it saves the entity holding it. Fix: set it on an entity "
         + "(connection.Rotate(credential), with Sealed.Of(credential) inside it) and let the unit of work save it; never write it with SQL or a "
@@ -83,10 +87,20 @@ internal static class SealedChecks
         + "Nothing was sent. Fix: keep every key the ring has made, shared by every node under one application name; a row whose credential "
         + "doesn't open is taken in again (the tenant enters it once more), never copied.");
 
+    public static readonly RunTimeCheck SealedKeyUnreachable = new(Area,
+        "{0} {1} was refused for now: {2}'s credential couldn't be opened because the key ring couldn't reach its key (its store, or what "
+        + "protects it, didn't answer). Nothing was sent, and the call may be tried again. Fix: keep the ring's key store and its protection "
+        + "(the KMS key, Key Vault) reachable from every node; a job is retried on its own.");
+
     public static readonly RunTimeCheck SealedPartMissing = new(Area,
         "{0} {1} was refused: {2}'s credential has no {3}, which the send puts on the wire. Nothing was sent. Fix: hold the credential's required "
         + "members to a value where it's taken in (the operation's validation), or send a member every credential has.");
 
-    public static readonly RunTimeCheck SealedSentInTheClear = new(Area,
-        "{0} {1} was sent with {2}'s sealed credential to {3}, not https. Fix: register the provider's base address as https, where it's registered.");
+    public static readonly RunTimeCheck SealedSentOffItsOrigin = new(Area,
+        "{0} {1} was sent with {2}'s sealed credential to {3}, not the https address {0} was registered with. Fix: register the provider's base "
+        + "address as https where it's registered (AddLeveeProvider), and configure its named client nowhere else.");
+
+    public static readonly RunTimeCheck SealedOfAnUnprintedRecord = new(Area,
+        "A {0} was sealed, but it isn't a [Credential] record whose printing Levee's generator wrote, so its secrets may print. Fix: "
+        + "[Credential] public sealed partial record {0}(string <YourAccount>, [property: Secret] string <YourKey>), in a project with its role.");
 }

@@ -177,6 +177,10 @@ internal sealed class MeteredApi(ProviderClient<MeteredApi> meter)
     [ProviderAction("reading", Acts.Reads, Billed = true)]
     public Task<Result<MeterReading>> ReadAsync(string point, ProviderCredential credential, CancellationToken ct) =>
         meter.SendAsync<MeterReading>(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(credential), ct);
+
+    [ProviderAction("reading.exchanged", Acts.Reads, Billed = true)]
+    public Task<Result<MeterReading>> ReadExchangedAsync(string point, ProviderCredentialExchange exchange, CancellationToken ct) =>
+        meter.SendAsync<MeterReading>(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(exchange), ct);
 }
 
 internal static class MeteredCredential
@@ -202,6 +206,23 @@ public enum MeterLoad
 public sealed record ReadMeterWith(string Tenant, string Point, Guid Connection, MeterLoad Load = MeterLoad.Tracked, string Member = "") : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>The meter read through an exchange of the app's that hands back the connection's sealed credential.</summary>
+[Operation("probe.meter_read_exchanged_sealed", "member")]
+public sealed record ReadMeterExchangedSealed(string Tenant, string Point, Guid Connection) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadMeterExchangedSealedHandler(IConnections db, MeteredApi meter) : IOperationHandler<ReadMeterExchangedSealed, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterExchangedSealed operation, OperationContext context, CancellationToken ct)
+    {
+        var key = (await db.Meters.SingleAsync(c => c.Id == operation.Connection, ct)).Key;
+        return (await meter.ReadExchangedAsync(operation.Point, (_, _) => Task.FromResult(Result<ProviderCredential>.Success(MeteredCredential.Of(key))), ct))
+            .Map(r => r.Value);
+    }
 }
 
 [Operation("probe.meter_connect_and_read", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

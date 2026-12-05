@@ -72,6 +72,20 @@ public sealed class CredentialTests
         Assert.Empty(output.Errors);
     }
 
+    [Theory]
+    [InlineData("var key = Seals.Of(new AcmeKey(\"a\", \"k\"));")]
+    [InlineData("var keys = Seals.Many<AcmeKey>([]);")]
+    public async Task A_helper_given_a_record_that_isnt_a_credential_is_refused_where_its_called(string call)
+    {
+        var output = await Compile("Domain", "namespace App.Domain;\npublic sealed record AcmeKey(string Account, string Key);\npublic static class Seals\n{\n"
+            + "    public static Sealed<T> Of<T>(T credential) where T : class => Sealed.Of(credential);\n"
+            + "    public static System.Collections.Generic.List<Sealed<T>> Many<T>(T[] credentials) where T : class => [];\n}\n"
+            + "public static class Use\n{\n    public static void Run()\n    {\n        " + call + "\n    }\n}");
+
+        var error = Assert.Single(output.Errors, d => d.Id == "LEVEE125");
+        Assert.Contains("App.Domain.AcmeKey", Message(error), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_credential_declared_in_Kernel_is_sealed_clean_in_Domain()
     {

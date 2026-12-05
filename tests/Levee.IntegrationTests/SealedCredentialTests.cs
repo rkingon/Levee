@@ -33,7 +33,8 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         _ring.Delete(recursive: true);
     }
 
-    private IHost Build(bool keyRing = true, string application = "levee-sealed-tests", string tokenUrl = "https://auth.ledger.test/oauth2/token")
+    private IHost Build(bool keyRing = true, string application = "levee-sealed-tests", string tokenUrl = "https://auth.ledger.test/oauth2/token",
+        string? meterMovedTo = null, bool ringUnreachable = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
@@ -48,9 +49,18 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         if (keyRing)
         {
             builder.Services.AddDataProtection().SetApplicationName(application).PersistKeysToFileSystem(_ring);
+            if (ringUnreachable)
+            {
+                // Registered last, so it's the ring Levee is handed; its Unprotect fails whatever it wraps.
+                builder.Services.AddSingleton<IDataProtectionProvider>(new UnreachableRing(new EphemeralDataProtectionProvider()));
+            }
         }
         builder.Services.AddLeveeProvider<MeteredApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
+        if (meterMovedTo is not null)
+        {
+            builder.Services.AddHttpClient($"Levee.Http:{typeof(MeteredApi).FullName}").ConfigureHttpClient(http => http.BaseAddress = new Uri(meterMovedTo));
+        }
         builder.Services.AddSingleton(new TenantLedgerSettings(new Uri(tokenUrl)));
         builder.Services.AddLeveeProvider<TenantLedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .AddLeveeConnectionClientCredentials<TenantLedgerSettings, LedgerClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret, o => o.Connections = 2);
@@ -353,5 +363,80 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         var problems = await check.ProblemsAsync(scope.ServiceProvider, Ct);
 
         Assert.Contains("tenant_ledger", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_credential_isnt_opened_for_an_address_the_provider_wasnt_registered_with()
+    {
+        await TableAsync();
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = new Member($"ada@{tenant}", tenant);
+        var id = Guid.CreateVersion7();
+        using (var host = Build())
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ConnectMeter(id, tenant, "acct-12", "key-12"), ada, Ct);
+        }
+        using var moved = Build(meterMovedTo: "https://elsewhere.test/");
+
+        var read = await moved.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Refused("not the https address metered was registered with");
+        Assert.Empty(_wire.Accounts);
+        Assert.Equal(0, await SendsAsync(tenant));
+    }
+
+    [Fact]
+    public async Task A_sealed_credential_an_exchange_hands_back_is_opened_as_any_is()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = Guid.CreateVersion7();
+        _wire.Answers("p-1", 4m);
+        await dispatcher.SendAsync(new ConnectMeter(id, tenant, "acct-13", "key-13"), ada, Ct);
+
+        var read = await dispatcher.SendAsync(new ReadMeterExchangedSealed(tenant, "p-1", id), ada, Ct);
+
+        Assert.Equal(4m, read.Value);
+        Assert.Equal(("acct-13", "key-13"), Assert.Single(_wire.Accounts));
+        Assert.Equal($"public.{MeterConnectionsDb.Table}/{id:D}", await postgres.TextAsync("select connection from levee_billed_send where scope = $1", tenant));
+    }
+
+    [Fact]
+    public async Task A_key_the_ring_cant_reach_now_refuses_the_send_as_one_to_try_again_and_nothing_is_sent()
+    {
+        await TableAsync();
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = new Member($"ada@{tenant}", tenant);
+        var id = Guid.CreateVersion7();
+        using (var host = Build())
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ConnectMeter(id, tenant, "acct-14", "key-14"), ada, Ct);
+        }
+        using var down = Build(ringUnreachable: true);
+
+        var read = await down.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Assert.True(read.Error!.Transient);
+        Refused("couldn't reach its key");
+        Assert.Empty(_wire.Accounts);
+        Assert.Equal(0, await SendsAsync(tenant));
+    }
+
+    /// <summary>A ring whose key's store doesn't answer: Data Protection wraps the cause, as it does a KMS's failure.</summary>
+    private sealed class UnreachableRing(IDataProtectionProvider ring) : IDataProtectionProvider
+    {
+        public IDataProtector CreateProtector(string purpose) => new Protector(ring.CreateProtector(purpose));
+
+        private sealed class Protector(IDataProtector inner) : IDataProtector
+        {
+            public IDataProtector CreateProtector(string purpose) => new Protector(inner.CreateProtector(purpose));
+
+            public byte[] Protect(byte[] plaintext) => inner.Protect(plaintext);
+
+            public byte[] Unprotect(byte[] protectedData) =>
+                throw new System.Security.Cryptography.CryptographicException("An error occurred during a cryptographic operation.", new IOException("The key store didn't answer."));
+        }
     }
 }
