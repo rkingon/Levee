@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.0.1-alpha.6.9 (2026-12-05)
+
+A vendor account the platform itself holds (its CMS, its scheduler), its webhook kept and processed through the inbox as
+the system ([decision](docs/decisions/a-vendor-account-the-platform-holds.md), [guide](docs/inbound.md#a-vendor-account-the-platform-holds)).
+
+**Upgrading:**
+
+- **The schema first:** as the owner, `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the grants.
+  A Host with an inbound source over an inbox from alpha.6.7 or alpha.6.8 doesn't start until it has run: the inbox's
+  check that a delivery is bound to a scope or a parent gives way to one that admits the platform's, found by its
+  definition whatever it's named, and a write's hold learns the platform's binding.
+- **Then the workers:** upgrade every process that works a platform-bound source's queue before its vendor posts to it.
+  An alpha.6.8 worker doesn't know the source, or binds it otherwise, and spends the delivery's attempts or refuses it
+  `inbound.binding_changed`.
+
+### Levee
+- **A vendor account the platform holds:** `InboundBinding.Platform(namespace)`, for a `Connect` whose caller is a
+  `SystemPrincipal`. Its deliveries are processed at no tenant's level: the hook's sends, and the jobs and streams their
+  handlers enqueue and open, are held to `Platform` or `Unscoped` operations: refused `scope.violation` in a tenant's
+  scope whatever the policy grants, and `scope.caller` at a parent's level, since the system is held to no parent; `levee_inbound_hold` holds each write to no scope, no parent,
+  and the system. A platform-bound connection whose caller isn't the system throws as it's accepted
+  (`Inbound.PlatformNotSystem`); one whose caller stopped being the system by the time it's processed is refused
+  `inbound.binding_changed` before its hook runs. Listed and replayed by the platform alone.
+- **A stream a delivery's handler opens as another caller is refused**, as a send already was: it would read outside the
+  delivery's binding.
+- **Start:** a Host with an inbound source refuses an inbox from before this release, naming `LeveeSchema.Upgrade`.
+
 ## 0.0.1-alpha.6.8 (2026-12-04)
 
 A consumer's derived values: the three pieces every value computed from an aggregate needs, and a guide to building one

@@ -954,6 +954,7 @@ override Levee.InboundDelivery.GetHashCode() -> int
 override Levee.InboundDelivery.ToString() -> string!
 override Levee.InboundMaterial.ToString() -> string!
 static Levee.InboundBinding.InScope(string! namespace, string! scope) -> Levee.InboundBinding!
+static Levee.InboundBinding.Platform(string! namespace) -> Levee.InboundBinding!
 static Levee.InboundBinding.UnderParent(string! namespace, string! parent) -> Levee.InboundBinding!
 static Levee.InboundBinding.operator !=(Levee.InboundBinding? left, Levee.InboundBinding? right) -> bool
 static Levee.InboundBinding.operator ==(Levee.InboundBinding? left, Levee.InboundBinding? right) -> bool

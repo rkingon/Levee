@@ -1,0 +1,350 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using Levee.AspNetCore;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Oxbow;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>A change to the platform's own catalog, as its CMS posts it: which entry, and what a test asks of its processing.</summary>
+public sealed record CatalogChange(string Id, string Name, string Do);
+
+/// <summary>The platform's CMS: a vendor account no tenant holds, its deliveries processed as the system.</summary>
+internal sealed class CatalogSource : IInboundSource<CatalogChange>
+{
+    /// <summary>How many times each event's hook ran.</summary>
+    public static readonly ConcurrentDictionary<string, int> Ran = new();
+
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(CatalogChange change, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        Ran.AddOrUpdate(delivery.EventId, 1, (_, n) => n + 1);
+        switch (change.Do)
+        {
+            case "publish":
+                var published = await send.WriteAsync("publish", new PublishProbePlan(Guid.Parse(change.Id), change.Name), ct);
+                if (!published.IsSuccess)
+                {
+                    return published.Error;
+                }
+                var counted = await send.ReadAsync(new CountProbePlans(change.Name), ct);
+                return counted.IsSuccess ? Unit.Value : counted.Error;
+            case "touch-then-die":
+                var touched = await send.WriteAsync("touch", new TouchProbeCatalog(Guid.Parse(change.Id)), ct);
+                if (!touched.IsSuccess)
+                {
+                    return touched.Error;
+                }
+                return delivery.Attempt == 1 ? throw new InvalidOperationException("The worker died after the step committed.") : Unit.Value;
+            case "tenant-write":
+                return Ended(await send.WriteAsync("tenant", new WriteProbeProjectNote("rocket", change.Name), ct));
+            case "tenant-read":
+                var read = await send.ReadAsync(new ReadProbeProjectTexts("rocket"), ct);
+                return read.IsSuccess ? Unit.Value : read.Error;
+            case "tenant-decide":
+                var decided = await send.DecideAsync("route", new ReadProbeProjectTexts("rocket"), null, ct);
+                return decided.IsSuccess ? Unit.Value : decided.Error;
+            case "parent-read":
+                var routed = await send.ReadAsync(new RouteProbeText("c1", "rocket"), ct);
+                return routed.IsSuccess ? Unit.Value : routed.Error;
+            default:
+                return Unit.Value;
+        }
+    }
+
+    private static Result<Unit> Ended(Result<Unit> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
+}
+
+/// <summary>Someone who isn't the system, under the platform connection's own name.</summary>
+public sealed record CatalogEditor(string Subject) : Principal(Subject);
+
+/// <summary>The system may do anything here, so what holds a platform's delivery is its binding, not the policy.</summary>
+[Refuses("access.denied")]
+internal sealed class SystemAnywhere : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult(request.Principal is SystemPrincipal ? null : Error.Forbidden("access.denied", "No."));
+}
+
+/// <summary>The platform's catalog: a table every scope shares, which only the platform writes.</summary>
+[Port]
+public interface IProbeCatalog
+{
+    Task PublishAsync(Guid id, string name, CancellationToken ct);
+
+    Task<long> CountAsync(string name, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class EfProbeCatalog(ParentWorkDb db) : IProbeCatalog
+{
+    public Task PublishAsync(Guid id, string name, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"insert into plans (id, name) values ({id}, {name}) on conflict do nothing", ct);
+
+    public Task<long> CountAsync(string name, CancellationToken ct) =>
+        db.Database.SqlQuery<long>($"select count(*) as \"Value\" from plans where name = {name}").SingleAsync(ct);
+}
+
+/// <summary>A catalog entry published across every scope.</summary>
+[Operation("probe.catalog_publish", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true, Internal = true)]
+public sealed record PublishProbePlan(Guid Id, string Name) : IOperation<Unit>;
+
+internal sealed class PublishProbePlanHandler(IProbeCatalog catalog) : IOperationHandler<PublishProbePlan, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PublishProbePlan operation, OperationContext context, CancellationToken ct)
+    {
+        await catalog.PublishAsync(operation.Id, operation.Name, ct);
+        return Unit.Value;
+    }
+}
+
+public sealed record ProbePlanCount(long Count);
+
+/// <summary>The catalog read in no one's scope: what every scope shares.</summary>
+[Operation("probe.catalog_count", "system", Unscoped = true)]
+public sealed record CountProbePlans(string Name) : IOperation<ProbePlanCount>;
+
+internal sealed class CountProbePlansHandler(IProbeCatalog catalog) : IOperationHandler<CountProbePlans, ProbePlanCount>
+{
+    public async Task<Result<ProbePlanCount>> HandleAsync(CountProbePlans operation, OperationContext context, CancellationToken ct) =>
+        new ProbePlanCount(await catalog.CountAsync(operation.Name, ct));
+}
+
+public sealed record ProbeTouched(int Run);
+
+/// <summary>A write in no one's scope, counting how often its handler ran.</summary>
+[Operation("probe.catalog_touch", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Unscoped = true, Internal = true)]
+public sealed record TouchProbeCatalog(Guid Id) : IOperation<ProbeTouched>;
+
+internal sealed class TouchProbeCatalogHandler : IOperationHandler<TouchProbeCatalog, ProbeTouched>
+{
+    public static readonly ConcurrentDictionary<Guid, int> Runs = new();
+
+    public Task<Result<ProbeTouched>> HandleAsync(TouchProbeCatalog operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<ProbeTouched>>(new ProbeTouched(Runs.AddOrUpdate(operation.Id, 1, (_, n) => n + 1)));
+}
+
+/// <summary>
+/// A vendor account the platform holds, through the inbox, as the app's own role: processed as the system at no tenant's
+/// level, its writes held there whatever the policy lets the system do, and refused once its caller isn't the system.
+/// </summary>
+public sealed class InboundPlatformTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly byte[] Key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(24);
+
+    private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-platform-keys");
+
+    // Who the platform's connection runs as, as the app keeps it: a test changes it between acceptance and processing.
+    private Func<string, Principal> _caller = name => new SystemPrincipal(name);
+
+    public void Dispose() => _keys.Delete(recursive: true);
+
+    private sealed record Database(string Owner, string App, string Jobs);
+
+    private async Task<Database> DatabaseAsync()
+    {
+        var name = $"inbound_platform_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerAsync(owner, $"""
+            {OxbowSql.Sql}
+            {LeveeSchema.ProcessJobTable()}
+            create table projects (id text primary key, organization_id text not null);
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            create table plans (id uuid primary key, name text not null);
+            {LeveeSchema.Shared("plans")}
+            create table texts (id uuid primary key, project text not null, event_id text, body text not null);
+            {LeveeSchema.PartitionIsolation("texts", "project")}
+            {PostgresFixture.Grants}
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('rocket', 'acme');
+            """);
+        return new(owner, app, new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
+    }
+
+    private static async Task<string> OwnerAsync(string owner, string sql)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        // Row-level security binds the owner too.
+        await using (var platform = new NpgsqlCommand("select set_config('levee.platform', 'on', true)", connection, transaction))
+        {
+            await platform.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        var value = (await command.ExecuteScalarAsync(Ct))?.ToString() ?? "";
+        await transaction.CommitAsync(Ct);
+        return value;
+    }
+
+    private async Task<WebApplication> StartAsync(Database db, bool works = true)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddDbContext<ParentWorkDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<ParentWorkDb>();
+        // The probes' context maps none of the roots the shared catalog's versioned operations edit, and none is sent here.
+        builder.Services.RemoveAll<Microsoft.Extensions.Options.IValidateOptions<VersionedOperations>>();
+        builder.Services.AddDataProtection().PersistKeysToFileSystem(_keys).SetApplicationName("levee-inbound-platform-tests");
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o =>
+            {
+                if (works)
+                {
+                    o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
+                }
+            })
+            .AddLeveeJobs().AddArgsEncryption(_ => { });
+        builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
+        builder.Services.AddSingleton<IParentWorkHooks>(new ParentWorkHooks());
+        builder.Services.AddSingleton<IAccessPolicy, SystemAnywhere>();
+        builder.Services.AddLeveeInbound<CatalogSource, CatalogChange>("catalog", o => o.Connect = (_, connection, _) =>
+            ValueTask.FromResult<InboundConnection?>(connection == "cms"
+                ? new InboundConnection(_caller("cms"), InboundBinding.Platform("cms"), new InboundMaterial(Key))
+                : null));
+        var app = builder.Build();
+        app.MapLeveeWebhook<CatalogSource>("/webhooks/catalog/{connection}");
+        await app.StartAsync(Ct);
+        return app;
+    }
+
+    private static HttpRequestMessage Signed(string eventId, CatalogChange change) =>
+        Levee.Testing.LeveeStandardWebhook.Delivery("/webhooks/catalog/cms", Key,
+            System.Text.Json.JsonSerializer.Serialize(change, System.Text.Json.JsonSerializerOptions.Web), eventId);
+
+    private static async Task<string> SettledAsync(Database db, string eventId)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var state = await OwnerAsync(db.Owner,
+                $"select coalesce(max(case when state <> 'pending' then state || coalesce('|' || code, '') end), '') from levee_inbound where event_key = '{eventId}'");
+            if (state != "" || DateTime.UtcNow > deadline)
+            {
+                return state;
+            }
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    private static string Event() => $"evt_{Guid.NewGuid():N}";
+
+    [Fact]
+    public async Task A_platforms_delivery_publishes_across_every_scope_and_reads_what_every_scope_shares_as_the_system()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var id = Guid.CreateVersion7();
+        var eventId = Event();
+
+        Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Signed(eventId, new CatalogChange(id.ToString(), "gold", "publish")), Ct)).StatusCode);
+
+        Assert.Equal("processed", await SettledAsync(db, eventId));
+        Assert.Equal("1", await OwnerAsync(db.Owner, $"select count(*)::text from plans where id = '{id}'"));
+        Assert.Equal("cms", await OwnerAsync(db.Owner, "select subject from levee_audit where operation = 'probe.catalog_publish'"));
+        Assert.Equal("", await OwnerAsync(db.Owner, "select coalesce(max(bound_scope), '') || coalesce(max(bound_parent), '') from levee_inbound"));
+    }
+
+    [Theory]
+    [InlineData("tenant-write")]
+    [InlineData("tenant-read")]
+    [InlineData("tenant-decide")]
+    public async Task A_platforms_delivery_reaches_no_tenants_scope_whatever_the_policy_lets_the_system_do(string attempt)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "into rocket", attempt)), Ct);
+
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, eventId));
+        Assert.Equal("0", await OwnerAsync(db.Owner, "select count(*)::text from texts"));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_reaches_no_parents_level_since_the_system_is_held_to_none()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "x", "parent-read")), Ct);
+
+        Assert.Equal($"refused|{LeveeErrors.CallerUnscoped}", await SettledAsync(db, eventId));
+    }
+
+    [Fact]
+    public async Task A_step_in_no_ones_scope_that_committed_before_the_worker_died_is_answered_what_it_committed()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var id = Guid.CreateVersion7();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(id.ToString(), "touched", "touch-then-die")), Ct);
+
+        Assert.Equal("processed", await SettledAsync(db, eventId));
+        Assert.Equal(2, CatalogSource.Ran[eventId]);
+        Assert.Equal(1, TouchProbeCatalogHandler.Runs[id]);
+        Assert.Equal("1", await OwnerAsync(db.Owner, $"select count(*)::text from levee_audit where operation = 'probe.catalog_touch' and input ->> 'id' = '{id}'"));
+    }
+
+    [Fact]
+    public async Task A_platform_connection_whose_caller_isnt_the_system_keeps_nothing()
+    {
+        var db = await DatabaseAsync();
+        _caller = name => new CatalogEditor(name);
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "x", "publish")), Ct));
+
+        Assert.Contains("is bound to the platform, but its caller, a CatalogEditor, isn't the system", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal("0", await OwnerAsync(db.Owner, $"select count(*)::text from levee_inbound where event_key = '{eventId}'"));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_whose_connection_runs_as_someone_else_by_the_same_name_by_the_time_its_processed_isnt_processed()
+    {
+        var db = await DatabaseAsync();
+        var eventId = Event();
+        await using (var accepting = await StartAsync(db, works: false))
+        {
+            using var http = accepting.GetTestClient();
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "x", "publish")), Ct)).StatusCode);
+            await accepting.StopAsync(Ct);
+        }
+        _caller = name => new CatalogEditor(name);
+
+        await using var processing = await StartAsync(db);
+
+        Assert.Equal($"refused|{LeveeErrors.InboundBindingChanged}", await SettledAsync(db, eventId));
+        Assert.False(CatalogSource.Ran.ContainsKey(eventId));
+    }
+}

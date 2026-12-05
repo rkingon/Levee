@@ -50,6 +50,7 @@ internal sealed class NoteSource : IInboundSource<InboundNote>
             // Text names where: another tenant to enqueue a note into, or the id of a note a recorder writes as the system.
             "enqueue-elsewhere" => Ended(await send.WriteAsync("enqueue", new EnqueueNoteElsewhere(note.Tenant, note.Text, Guid.Parse(note.Id)), ct)),
             "nested-as-system" => Ended(await send.WriteAsync("nested", new WriteNoteAsRecorder(note.Tenant, Guid.Parse(note.Text)), ct)),
+            "watch-as-system" => Ended(await send.WriteAsync("watch", new WatchNotesAsRecorder(note.Tenant), ct)),
             _ => Unit.Value,
         };
     }
@@ -88,6 +89,24 @@ internal sealed class WriteNoteAsRecorderHandler(Dispatcher dispatcher) : IOpera
     {
         var sent = await dispatcher.SendAsync(new CreateNote(operation.Note, operation.Tenant, "as the recorder"), Recorder, ct);
         return sent.IsSuccess ? Unit.Value : sent.Error;
+    }
+}
+
+/// <summary>Opens a tenant's stream as a recorder of its own, the system: a caller other than the delivery's, as a send would be.</summary>
+[Operation("probe.inbound_watch_as_system", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record WatchNotesAsRecorder(string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class WatchNotesAsRecorderHandler(Dispatcher dispatcher) : IOperationHandler<WatchNotesAsRecorder, Unit>
+{
+    private static readonly SystemPrincipal Recorder = new("recorder");
+
+    public async Task<Result<Unit>> HandleAsync(WatchNotesAsRecorder operation, OperationContext context, CancellationToken ct)
+    {
+        var opened = await dispatcher.SubscribeAsync(new WatchNotes(operation.Tenant), Recorder, ct);
+        return opened.IsSuccess ? Unit.Value : opened.Error;
     }
 }
 
@@ -488,6 +507,18 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
 
         Assert.StartsWith("failed|", await SettledAsync("evt_nested"), StringComparison.Ordinal);
         Assert.Equal(0, await NotesAsync(recorded));
+    }
+
+    [Fact]
+    public async Task A_delivery_that_opens_a_stream_as_another_caller_is_refused_before_it_opens()
+    {
+        await using var app = await StartAsync(maxAttempts: 1);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, fail: "watch-as-system"), "evt_watch"), Ct);
+
+        Assert.StartsWith("failed|", await SettledAsync("evt_watch"), StringComparison.Ordinal);
     }
 
     [Fact]

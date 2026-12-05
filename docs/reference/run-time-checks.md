@@ -81,6 +81,12 @@ A vendor's deliveries were … outside an operation's handler (an access policy,
 The inbound source …'s connection is bound under the parent …, but its caller, a …, isn't held to that parent: its writes would run where nothing holds them. Fix: make the connection's caller an IParentScopedPrincipal whose ParentKey is the binding's parent.
 ```
 
+### Platform not system
+
+```text wrap
+The inbound source …'s connection is bound to the platform, but its caller, a …, isn't the system: a vendor account the platform holds acts for no tenant or member. Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal("<vendor account>")), where the app composes.
+```
+
 ### Read writes
 
 ```text wrap

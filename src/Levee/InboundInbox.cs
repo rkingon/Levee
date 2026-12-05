@@ -79,8 +79,10 @@ internal interface IInboundQueue
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
     string? Scope, string? Parent, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt)
 {
+    // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as.
     public bool Binds(Principal caller, InboundBinding binding) =>
-        caller.Subject == Subject && binding.Namespace == Namespace && binding.Scope == Scope && binding.Parent == Parent;
+        caller.Subject == Subject && binding.Namespace == Namespace && binding.Scope == Scope && binding.Parent == Parent
+        && (!binding.AtPlatform || caller is SystemPrincipal);
 }
 
 /// <summary>
@@ -201,6 +203,10 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         {
             throw new InvalidOperationException(InboundChecks.ParentUnheld.Format(source.Name, connection.Caller.GetType().Name, parent));
         }
+        if (connection.Binding.AtPlatform && connection.Caller is not SystemPrincipal)
+        {
+            throw new InvalidOperationException(InboundChecks.PlatformNotSystem.Format(source.Name, connection.Caller.GetType().Name));
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection couldn't be read; the vendor is answered 503")]
@@ -252,6 +258,10 @@ internal static class InboundChecks
         "The inbound source {0}'s connection is bound under the parent {2}, but its caller, a {1}, isn't held to that parent: its writes would run where nothing holds them. "
         + "Fix: make the connection's caller an IParentScopedPrincipal whose ParentKey is the binding's parent.");
 
+    public static readonly RunTimeCheck PlatformNotSystem = new(Area,
+        "The inbound source {0}'s connection is bound to the platform, but its caller, a {1}, isn't the system: a vendor account the platform holds acts for no tenant or member. "
+        + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"<vendor account>\")), where the app composes.");
+
     public static readonly RunTimeCheck ReadWrites = new(Area,
         "{0} was sent as a delivery's read, but it writes: a write sent so would run again on every attempt. Fix: send it with WriteAsync(step, ...), as a named step.");
 
@@ -284,8 +294,9 @@ public sealed partial class Dispatcher
     private static readonly ConditionalWeakTable<Principal, InboundBinding> Bound = [];
 
     /// <summary>
-    /// Holds every operation <paramref name="principal"/> sends, reads included, to <paramref name="binding"/>: its scope, or a
-    /// partition of its parent (the unit of work pins which), before its handler reads anything.
+    /// Holds every operation <paramref name="principal"/> sends, reads included, to <paramref name="binding"/>: its scope, a
+    /// partition of its parent (the unit of work pins which), or, bound to the platform, no tenant's scope (a <c>Platform</c>
+    /// or <c>Unscoped</c> operation), before its handler reads anything.
     /// </summary>
     internal static void BindToDelivery(Principal principal, InboundBinding binding) => Bound.AddOrUpdate(principal, binding);
 
@@ -309,10 +320,12 @@ public sealed partial class Dispatcher
             return scoped;
         }
         var scope = scoped.Value;
-        var fits = binding.Scope is { } key
-            ? scope.Key == key && !scope.Unscoped && scope.Parent is null
-            : principal is IParentScopedPrincipal held && held.ParentKey == binding.Parent
-              && !scope.Unscoped && (scope.Parent == binding.Parent || (scope.Parent is null && scope.Key is not null));
+        var fits = binding.AtPlatform
+            ? scope.Platform || scope.Unscoped
+            : binding.Scope is { } key
+                ? scope.Key == key && !scope.Unscoped && scope.Parent is null
+                : principal is IParentScopedPrincipal held && held.ParentKey == binding.Parent
+                  && !scope.Unscoped && (scope.Parent == binding.Parent || (scope.Parent is null && scope.Key is not null));
         return fits
             ? scoped
             : Error.Forbidden(LeveeErrors.ScopeViolation,
