@@ -102,8 +102,9 @@ the three pieces every such app ends up writing; the value, its fingerprint and 
 - **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an
   operation's job and a process, so a long process isn't held to the one global `JobTimeout`;
   `ProcessContext.HeartbeatAsync` for a step that computes without sending.
-- **A backfill a page at a time:** a process walks every root a page at a time, each page one operation that enqueues a
-  job per root on a queue of its own, whose workers set the rate.
+- **A backfill a page at a time:** built, [its decision](decisions/a-backfill-a-page-at-a-time.md).
+  `ProcessContext.EachPageAsync` walks every root a page at a time, each page one operation that enqueues a job per root
+  on a queue of its own, whose workers set the rate.
 - **The pattern, documented:** a guide to a value derived from an aggregate, built from the three.
 - **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
 

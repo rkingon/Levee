@@ -79,6 +79,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
+- [Recompute or migrate every row, without flooding the queue](#recompute-or-migrate-every-row-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page an operation answering an `IPageQueued<TCursor>`
 - [Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)](#rows-that-belong-to-something-above-the-tenant-an-organizations-members-and-vendor-connections-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
@@ -339,6 +340,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Product analytics: what every caller did, without instrumenting each screen
 
 - `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation; an internal read (Internal = true, sent by the platform itself: a credential checked, a lookup on every request) is none unless it's marked [ProductEvent]. ([Product events](../events.md))
+
+### Recompute or migrate every row, without flooding the queue
+
+- `IPageQueued<TCursor>`: A process that walks the rows a page at a time: context.EachPageAsync("&lt;your-walk>", &lt;start>, after => new &lt;YourPage>(after), ct), each page an operation of the app's that reads the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: "&lt;your-queue>", Unique: true)) in its own transaction, answering a record implementing IPageQueued&lt;TCursor> (Queued, Next, Done). The queue's MaxWorkers sets the rate on each node, Oxbow's QueueOptions.RateLimit across them. Never one operation that reads every row, nor jobs enqueued from a loop outside a step. ([Jobs & processes: A backfill, a page at a time](../jobs.md#a-backfill-a-page-at-a-time))
 
 ### Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)
 

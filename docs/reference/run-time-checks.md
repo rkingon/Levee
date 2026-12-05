@@ -161,6 +161,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 … can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
 ```
 
+### Page stuck
+
+```text wrap
+Page … of … answered not done, with the cursor it was sent (…) as its next: the walk would read the same page forever. Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.
+```
+
 ### Process deadline
 
 ```text wrap

@@ -21,6 +21,12 @@
   `RescueStuckJobsAfter` pass.
 - **`ProcessContext.HeartbeatAsync`**: tells the queue a step that computes without sending is alive, so the rescuer
   doesn't take it; it doesn't extend the timeout.
+- **A backfill a page at a time** ([decision](docs/decisions/a-backfill-a-page-at-a-time.md)):
+  `ProcessContext.EachPageAsync(name, start, page, ct)` walks every root, each page a step (`{name}:1`, `{name}:2`, ...)
+  sending an operation of the app's that reads the roots past the cursor and enqueues one job per root, answering an
+  `IPageQueued<TCursor>` (`Queued`, `Next`, `Done`); it answers the total queued, or a page's failure. A run that ends
+  between pages resumes at its next page and queues none twice. A page that isn't done and doesn't move its cursor is
+  thrown. The rate is the queue's: `MaxWorkers` per node, Oxbow's `RateLimit` across them.
 
 ### Docs
 - **The queue's metrics:** [Telemetry](docs/telemetry.md#the-queues-metrics) lists Oxbow's instruments, their tags and

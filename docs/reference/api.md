@@ -263,6 +263,12 @@ there to write it with.
 
 **`Levee.IOperation<TResult>`**: A capability of the platform. Declared with `OperationAttribute`; handled by exactly one handler.
 
+**`Levee.IPageQueued<TCursor>`**: What a page of a walk answers (`ProcessContext.EachPageAsync`): how many jobs it queued, the cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements it with its own members (`record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>`).
+
+- `Done { get; } -> bool`: Whether this was the last page: one that read fewer roots than it asked for.
+- `Next { get; } -> TCursor`: The cursor past the page's last root, which the next page reads from.
+- `Queued { get; } -> int`: How many jobs the page enqueued: a duplicate `Unique` skipped isn't one.
+
 **`Levee.IParentScopedPrincipal`**: A principal held to a parent by its credentials (a webhook authenticated for an organization's vendor connection): it may run an operation in a partition under that parent, which the database holds as the unit of work opens, refusing any other partition with `LeveeErrors.ParentElsewhere` before anything is read; and a read at the parent's level (`ScopeLevel.Parent`). It never runs across every scope, enqueues a job, starts a process or opens a subscription.
 
 - `ParentKey { get; } -> string!`: The parent, as the database's parent column reads as text (an organization's id).
@@ -713,6 +719,7 @@ there to write it with.
 **`Levee.ProcessContext`**: Who a process runs as and where, and its one way into the app.
 
 - `Attempt { get; } -> int`: Which attempt this is, from 1: a failed run is retried with the next. A snooze isn't an attempt, so a process that snoozes knows where it is from its own state, not from this.
+- `EachPageAsync<TCursor, TPage>(string! name, TCursor start, System.Func<TCursor, Levee.IOperation<TPage>!>! page, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<int>>!`
 - `HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's rescued only after Oxbow's `RescueStuckJobsAfter` passes without one. A step heartbeats as it starts, and never again on its own. It doesn't extend the run's timeout (`JobOptions.Timeout`). Throttled: call it as often as is convenient.
 - `Principal { get; } -> Levee.Principal!`: The caller that started it, restored.
 - `Scope { get; } -> string?`: The scope it was started in; null for the platform's.

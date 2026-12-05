@@ -144,10 +144,9 @@ internal static partial class Brief
         text.Append(CultureInfo.InvariantCulture, $"""
             # Levee {Cli.Version}: an agent's brief
 
-            Read this before designing anything. Every need an app meets is indexed first, with the shape Levee has for it;
-            then how every app holds together (its roles, an operation's path, every failure); then each need's entry, with
-            that shape in full and the section that documents it; then every rule the build holds, with its fix. This is the
-            brief of the version the app pins, so it changes when the tool does.
+            Read this before designing anything. It indexes every need an app meets, with Levee's shape for it; then how every
+            app holds together (its roles, an operation's path, every failure); then each need's entry, its shape in full and
+            the section that documents it; then every rule the build holds, with its fix. It's the brief of the app's version.
 
             Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it from this
             version, and a page's link (`jobs.md#steps`) the same way; `dotnet levee docs` lists every page and section.
