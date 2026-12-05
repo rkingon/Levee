@@ -103,6 +103,7 @@ there to write it with.
 - `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
 - `ConnectionPrincipal(Levee.ConnectionPrincipal! original) -> void`
 - `override Credential { get; } -> Levee.CredentialKind?`
+- `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
 - `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
 
 **`Levee.ConnectionUnderParent`**: A connection whose root is a parent's own (an organization's): its deliveries run in partitions under that parent.

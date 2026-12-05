@@ -40,7 +40,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             ? resolved
             : throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
         var table = type.GetTableName()!;
-        var relation = $"{Quote(schema)}.{Quote(table)}";
+        var relation = $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}";
         if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
         {
             var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
@@ -136,11 +136,11 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     private async Task<(string? Owner, string? Account, byte[]?[] Keys)?> RowAsync(string relation, string keyColumn, Guid key, string? owner, string? account,
         List<string> slots, CancellationToken ct)
     {
-        var columns = new List<string> { owner is null ? "null::text" : $"{Quote(owner)}::text", account is null ? "null::text" : $"{Quote(account)}::text" };
-        columns.AddRange(slots.Select(Quote));
+        var columns = new List<string> { owner is null ? "null::text" : $"{Identifiers.Quote(owner)}::text", account is null ? "null::text" : $"{Identifiers.Quote(account)}::text" };
+        columns.AddRange(slots.Select(Identifiers.Quote));
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"select {string.Join(", ", columns)} from {relation} where {Quote(keyColumn)} = @levee_key";
+        command.CommandText = $"select {string.Join(", ", columns)} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key";
         command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -160,8 +160,6 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     private static string Column(IEntityType type, IProperty property) =>
         property.GetColumnName(StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema())) ?? property.Name;
 
-    internal static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that doesn't open (its ciphertext changed or copied from another row, or its key gone from the ring); it's left out")]
     private static partial void LogUnreadable(ILogger logger, string source, string connection, string slot);
 
@@ -170,6 +168,12 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} names no owner its table's isolation admits in {Column}; it's no connection")]
     private static partial void LogOwnerUnusable(ILogger logger, string source, string connection, string column);
+}
+
+/// <summary>A name the model holds, quoted as Postgres reads it whatever it is.</summary>
+internal static class Identifiers
+{
+    public static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 }
 
 /// <summary>Whether the app's <c>where</c> takes the row: its root's own query, over the row its key names.</summary>
@@ -186,7 +190,7 @@ internal sealed class RootQuery<TRoot> : RootQuery
     where TRoot : class
 {
     // Names the model holds, quoted; the key is a parameter.
-    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + PostgresInboundRoots<DbContext>.Quote(keyColumn) + " = @levee_key";
+    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + Identifiers.Quote(keyColumn) + " = @levee_key";
 
     public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct) =>
         db.Set<TRoot>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter<Guid>("levee_key", key))

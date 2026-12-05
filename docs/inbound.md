@@ -180,7 +180,9 @@ own isolation" before it's found. In that transaction it:
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
   the model makes of it;
 - **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row), or, for a
-  root every scope shares, a `SystemPrincipal` named the same way. The app's access policy grants it by its source;
+  root every scope shares, a `SystemPrincipal` named the same way. The app's access policy grants it by its source. Each
+  is no one's account, so its writes are recorded as the platform acting (`SubjectKind.System`, credential `api_key`), and
+  a [drain](events.md) counts none of them as a customer's;
 - **opens the keys**, as a delivery is accepted and never as it's processed, each under its own row's slot, and hands only
   their bytes to the source's `Verify`, which is trusted with them as a provider's own handlers are with what's on the
   wire; Levee clears its buffers once `Verify` returns.

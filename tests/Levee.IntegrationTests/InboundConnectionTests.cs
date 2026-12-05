@@ -210,6 +210,9 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal($"connection/projects/public.project_lines/{line:D}",
             (string)(await OwnerAsync(db.Owner, "select subject from levee_inbound where event_key = 'p1'"))!);
         Assert.Equal($"public.project_lines/{line:D}@scope:Acme", (string)(await OwnerAsync(db.Owner, "select namespace from levee_inbound where event_key = 'p1'"))!);
+        // A vendor's account is no one's: its writes are recorded as the platform acting, with the key it was verified by.
+        Assert.Equal("system|api_key", (string)(await OwnerAsync(db.Owner,
+            "select subject_kind || '|' || credential from levee_audit where operation = 'probe.hook_record' and scope = 'Acme'"))!);
         Assert.Equal(0, await OwnerAsync(db.Owner, $"select count(*)::int from project_lines where position('{text}'::bytea in key_a) > 0"));
     }
 

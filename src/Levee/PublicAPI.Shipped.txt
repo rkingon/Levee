@@ -1079,3 +1079,4 @@ static Levee.ConnectionPrincipal.operator ==(Levee.ConnectionPrincipal? left, Le
 static Levee.ConnectionUnderParent.operator !=(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool
 static Levee.ConnectionUnderParent.operator ==(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool
 virtual Levee.ConnectionPrincipal.Equals(Levee.ConnectionPrincipal? other) -> bool
+override Levee.ConnectionPrincipal.Kind.get -> Levee.SubjectKind

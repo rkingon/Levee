@@ -32,7 +32,7 @@ the root, binds its deliveries where the row's isolation puts it, and opens its 
   to compare with the account the signed envelope names.
 - **`ConnectionPrincipal`, `ConnectionInScope` (an `IScopedPrincipal`), `ConnectionUnderParent` (an
   `IParentScopedPrincipal`):** a connection's deliveries' caller, made by Levee alone, its subject
-  `connection/<source>/<schema>.<table>/<key>`, each part escaped; a root every scope shares runs as a `SystemPrincipal`
+  `connection/<source>/<schema>.<table>/<key>`, each part escaped, recorded as `SubjectKind.System` (no person's); a root every scope shares runs as a `SystemPrincipal`
   named the same way.
 - **Start:** a source connecting from a root its context doesn't map, a column it names unmapped, or a table not isolated
   as Levee's installers isolate one; or with no store of Levee's composed.

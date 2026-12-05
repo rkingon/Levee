@@ -89,6 +89,7 @@ public sealed class InboundConnectionTests
         Assert.Equal("acme", ((IParentScopedPrincipal)parent).ParentKey);
         Assert.Equal("t1", ((IScopedPrincipal)scoped).ScopeKey);
         Assert.IsNotAssignableFrom<IParentScopedPrincipal>(scoped);
+        Assert.Equal((SubjectKind.System, SubjectKind.System), (parent.Kind, scoped.Kind));
     }
 
     public sealed record Hook(string Id);

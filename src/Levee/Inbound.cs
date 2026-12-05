@@ -240,6 +240,9 @@ public abstract record ConnectionPrincipal : Principal
     /// <summary>The root's key: the connection the route named.</summary>
     public Guid Connection { get; }
 
+    /// <summary>No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.</summary>
+    public override SubjectKind Kind => SubjectKind.System;
+
     public override CredentialKind? Credential => CredentialKind.ApiKey;
 
     /// <summary>Each part escaped, so no source or table extends another's prefix: <c>connection/&lt;source&gt;/&lt;schema&gt;.&lt;table&gt;/&lt;key&gt;</c>.</summary>
