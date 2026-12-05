@@ -110,6 +110,15 @@ the three pieces every such app ends up writing; the value, its fingerprint and 
   the app's.
 - **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
 
+## 0.0.1-alpha.6.9
+
+From a consumer whose CMS is the platform's own account: a webhook no tenant holds, kept and processed through the inbox.
+
+- **A vendor account the platform holds:** built, [its decision](decisions/a-vendor-account-the-platform-holds.md).
+  `InboundBinding.Platform(namespace)`, as a `SystemPrincipal`: its deliveries send only `Platform` or `Unscoped`
+  operations, held there by the dispatcher and, for each write, by the database.
+- **A delivery's caller through its hook and its streams:** open, [its decision](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
+
 ## 0.0.1-alpha.7
 
 ### Web

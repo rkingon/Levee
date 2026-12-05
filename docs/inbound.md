@@ -127,10 +127,13 @@ or bound otherwise than when the delivery was accepted (another namespace, anoth
 refused `inbound.binding_changed`, never processed as whoever holds it now. A connection reassigned to another owner gets
 a new namespace, so an event id its last owner's vendor account used is another delivery under the new one.
 
-Every operation the hook sends is held to the binding the delivery was accepted under, before its handler reads anything:
-its scope, or a partition of its parent, which the unit of work pins; so is every job its handlers enqueue and every
-stream they open, whatever the policy would let the caller reach. A payload naming another tenant is refused
-`scope.violation`.
+Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
+before its handler reads anything: its scope, a partition of its parent, which the unit of work pins, or, bound to the
+platform, no tenant's scope; so is every job its handlers enqueue and every stream they open, whatever the policy would
+let the caller reach, and a handler that sends or opens a stream as anyone but the delivery's caller is refused. A payload
+naming another tenant is refused `scope.violation`. Not yet held: a send the hook itself makes as another principal (a
+Composition service that dispatches as its own), and each item of a stream as it's read, which runs as the stream's
+caller; [open](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
   so a run that dies after it committed is answered what it committed on the next attempt, its handler not run again. Its
@@ -139,6 +142,62 @@ stream they open, whatever the policy would let the caller reach. A payload nami
   it decides and read back on every attempt after, so a rerun takes the same route. One that doesn't decide yet answers
   `inbound.undecided`, recording nothing, and the delivery is tried again later.
 - **`ReadAsync(read)`**: a read sent now, whose answer may differ on every attempt.
+
+## A vendor account the platform holds
+
+A vendor account no tenant or organization holds (the platform's own CMS, its scheduler, its own payments account) binds
+its deliveries to the platform: `InboundBinding.Platform(namespace)`, its caller a `SystemPrincipal` made where the app
+composes. Its deliveries run as the system at no tenant's level, so the hook sends only operations that are `Platform`
+(across every scope) or `Unscoped` (only what every scope shares); one in a tenant's scope, or at a parent's level, is
+refused `scope.violation`, whatever the policy lets the system do.
+
+<!-- snippet: inbound-platform-source -->
+```csharp
+// The platform's own scheduler account, a Standard Webhooks vendor: its tick starts the nightly digests, as the system.
+public sealed class SchedulerInbound : IInboundSource<SchedulerTick>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    // StartNightlyDigests is Platform: what a delivery bound to the platform may send. A tenant's operation is refused.
+    public async Task<Result<Unit>> DeliverAsync(SchedulerTick tick, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        if (tick.Job != "nightly-digests")
+        {
+            return Unit.Value;
+        }
+        var started = await send.WriteAsync("start", new StartNightlyDigests(tick.Day), ct);
+        return started.IsSuccess ? Unit.Value : started.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-platform-registration -->
+```csharp
+// The platform's scheduler account: no tenant or organization holds it, so its ticks run as the system, bound to the
+// platform, and send only Platform or Unscoped operations.
+private static readonly SystemPrincipal Scheduler = new("scheduler");
+
+public static IOxbowBuilder AddSchedulerInbox(this IOxbowBuilder oxbow)
+{
+    oxbow.Services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.Connect = async (services, connection, ct) =>
+        connection == "platform" && await services.GetRequiredService<IPlatformAccounts>().SecretAsync("scheduler", ct) is { } secret
+            ? new InboundConnection(Scheduler, InboundBinding.Platform("scheduler"), new InboundMaterial(secret))
+            : null);
+    return oxbow;
+}
+```
+<!-- end-snippet -->
+
+The binding holds the level an operation runs at, not which rows its handler reaches: a `Platform` operation reads and
+writes any tenant's rows, as every platform operation may, and only a platform transaction writes a table every scope
+shares (`LeveeSchema.Shared`), which an `Unscoped` one only reads. The jobs its handlers enqueue are held to that level as
+they're enqueued; each runs after as any platform or unscoped job does. A connection bound to the platform whose caller
+isn't the system is the app's bug, thrown as it's accepted; one whose caller is no longer the system by the time its
+delivery is processed is refused `inbound.binding_changed`. Its deliveries are the platform's to list and replay: no
+tenant's operation sees them.
 
 ## How a delivery ends
 
@@ -231,19 +290,22 @@ webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-i
 
 - **The database:** the inbox is Levee's table, reached only through its functions. A job that processes a delivery is
   made by the inbox's accept alone, as its owner, so no caller queues processing of a delivery it didn't accept. A
-  delivery's write is held to its job's attempt and to the subject and scope it was accepted under, so a superseded worker's
+  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (no tenant's, as the
+  system, for the platform's), so a superseded worker's
   write rolls back. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
 - **Startup:** a source with no `Connect`, options out of bounds, or a source registered twice stop the app as it composes;
-  a Host with a source and no args protector doesn't start ([startup checks](reference/startup-checks.md)).
+  a Host with a source and no args protector, or over an inbox from before 0.0.1-alpha.6.9, doesn't start
+  ([startup checks](reference/startup-checks.md)).
 - **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
-  bound under a parent its principal isn't held to, deliveries read or replayed outside a handler, a replay from a read,
+  bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
   and a send from a delivery's handler as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
-Webhooks and the primitives), where the app keeps its connections and their secrets (`Connect`), what a delivery does
+Webhooks and the primitives), where the app keeps its connections and their secrets (`Connect`), what each is bound to (a scope, a parent, or the
+platform), what a delivery does
 (`DeliverAsync`), and each source's `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.
 

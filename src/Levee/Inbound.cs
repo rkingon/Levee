@@ -94,11 +94,14 @@ public sealed record InboundBinding
     /// </summary>
     public string Namespace { get; }
 
-    /// <summary>The scope its writes run in; null when they run in partitions of <see cref="Parent"/>.</summary>
+    /// <summary>The scope its writes run in; null when they run in partitions of <see cref="Parent"/>, or at the platform's level.</summary>
     public string? Scope { get; }
 
     /// <summary>The parent its writes run under (an organization's connection, its texts routed to a project); null otherwise.</summary>
     public string? Parent { get; }
+
+    /// <summary>Bound to no tenant: <see cref="Platform"/>'s.</summary>
+    internal bool AtPlatform => Scope is null && Parent is null;
 
     /// <summary>Processed in <paramref name="scope"/>, as the caller its principal is.</summary>
     public static InboundBinding InScope(string @namespace, string scope)
@@ -113,6 +116,13 @@ public sealed record InboundBinding
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         return new(@namespace, null, parent);
     }
+
+    /// <summary>
+    /// A vendor account the platform itself holds (its CMS, its own payments account): processed as the system
+    /// (<see cref="SystemPrincipal"/>), in no tenant's scope and at no parent's level, so it sends only operations that are
+    /// <c>Platform</c> or <c>Unscoped</c>.
+    /// </summary>
+    public static InboundBinding Platform(string @namespace) => new(@namespace, null, null);
 }
 
 /// <summary>
@@ -159,7 +169,7 @@ public sealed class InboundOptions
 }
 
 [Brief("A vendor's deliveries kept before they're answered, then processed as the connection, each write once",
-    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => { o.Connect = (services, connection, ct) => ...; }) in Composition: Connect reads the connection where the app keeps it and makes its InboundConnection (the principal, InboundBinding.InScope or UnderParent with a namespace that changes when the connection is reassigned, and its InboundMaterial), once per delivery accepted and again as it's processed.",
+    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => { o.Connect = (services, connection, ct) => ...; }) in Composition: Connect reads the connection where the app keeps it and makes its InboundConnection (the principal, InboundBinding.InScope or UnderParent with a namespace that changes when the connection is reassigned, or InboundBinding.Platform with a SystemPrincipal for a vendor account the platform itself holds, and its InboundMaterial), once per delivery accepted and again as it's processed.",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
     Doc = "docs/inbound.md")]
 public static class LeveeInboundServiceCollectionExtensions

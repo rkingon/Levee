@@ -58,7 +58,8 @@ builder.Services.AddLeveeOxbow(                            // Oxbow in the opera
         o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
     .AddDrains(builder.Configuration, builder.Environment)  // product events, to the app's drains
-    .AddTextsInbox();                                       // a vendor's texts, kept before they're answered
+    .AddTextsInbox()                                        // a vendor's texts, kept before they're answered
+    .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
 builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
 
 var app = builder.Build();
@@ -77,4 +78,5 @@ app.MapTextsWebhook();                               // an organization's connec
 // begin-snippet: inbound-map
 app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
 // end-snippet
+app.MapLeveeWebhook<SchedulerInbound>("/webhooks/scheduler/{connection}"); // the platform's account posts to /webhooks/scheduler/platform
 app.Run();

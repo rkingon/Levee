@@ -266,7 +266,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A vendor's deliveries kept before they're answered, then processed as the connection, each write once
 
-- `LeveeInboundServiceCollectionExtensions`: AddLeveeInbound&lt;TSource, TRecord>(name, o => { o.Connect = (services, connection, ct) => ...; }) in Composition: Connect reads the connection where the app keeps it and makes its InboundConnection (the principal, InboundBinding.InScope or UnderParent with a namespace that changes when the connection is reassigned, and its InboundMaterial), once per delivery accepted and again as it's processed. ([A vendor's deliveries](../inbound.md))
+- `LeveeInboundServiceCollectionExtensions`: AddLeveeInbound&lt;TSource, TRecord>(name, o => { o.Connect = (services, connection, ct) => ...; }) in Composition: Connect reads the connection where the app keeps it and makes its InboundConnection (the principal, InboundBinding.InScope or UnderParent with a namespace that changes when the connection is reassigned, or InboundBinding.Platform with a SystemPrincipal for a vendor account the platform itself holds, and its InboundMaterial), once per delivery accepted and again as it's processed. ([A vendor's deliveries](../inbound.md))
 
 ### A vendor's deliveries that didn't process, looked at and processed again
 

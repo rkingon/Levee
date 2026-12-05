@@ -75,9 +75,9 @@ public static partial class LeveeSchema
     /// send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
-    /// end with the job a billed send was made in, and in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged. Part of <see cref="Create"/>, and run alone by the owner to bring an earlier
-    /// installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
+    /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
+    /// acknowledged, and in 0.0.1-alpha.6.9 a delivery bound to the platform. Part of <see cref="Create"/>, and run alone by
+    /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
     public static string Upgrade(string schema = "public")

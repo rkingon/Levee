@@ -117,6 +117,10 @@ internal static class InboxChecksAtStart
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
                 then 'missing'
+              when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.conname = '{{LeveeSchema.InboundBindingCheck}}')
+                or exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.contype = 'c'
+                  and c.conname <> '{{LeveeSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
+                then 'stale'
               when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
@@ -125,6 +129,7 @@ internal static class InboxChecksAtStart
         return found switch
         {
             "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
+            "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,
         };

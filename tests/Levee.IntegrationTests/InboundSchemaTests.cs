@@ -13,7 +13,8 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
 
     private const string Jobs = "public.oxbow_job";
 
-    private sealed record Settings(bool Own = true, bool Platform = false, string? Scope = null, string? Subject = null, string? Parent = null);
+    private sealed record Settings(bool Own = true, bool Platform = false, string? Scope = null, string? Subject = null, string? Parent = null,
+        string? System = null);
 
     private async Task<T> AsAppAsync<T>(Settings settings, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> run)
     {
@@ -27,6 +28,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
                      ("levee.scope", settings.Scope),
                      ("levee.subject", settings.Subject),
                      ("levee.parent", settings.Parent is null ? null : LeveeSchema.PinnedParent + settings.Parent),
+                     ("levee.system", settings.System),
                  })
         {
             if (value is not null)
@@ -288,5 +290,51 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal("-|0", await Kept());
         await Sweep("0", "0");
         Assert.Equal("gone|0", await Kept());
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_writes_as_the_system_at_no_tenants_level_and_nowhere_else()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+
+        Task Hold(Settings settings) => AsAppAsync(settings with { Own = false, Subject = "cms" }, (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", id, Jobs, job, attempted));
+
+        await Hold(new Settings(Platform: true, System: "on"));
+        await Hold(new Settings(System: "on")); // unscoped: no tenant's scope, the platform's flag off
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t1", System: "on")))).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Parent: "org1", System: "on")))).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Platform: true, System: "off")))).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Platform: true)))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_delivery_is_bound_to_a_scope_a_parent_or_the_platform_never_a_scope_and_a_parent()
+    {
+        var refused = await RefusedAsync(() => AcceptAsync(Guid.CreateVersion7(), $"ns{Guid.NewGuid():N}", "evt_1", scope: "t1", parent: "org1"));
+
+        Assert.Equal("23514", refused.SqlState);
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_is_seen_and_replayed_by_the_platform_alone()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'failed', 'inbound.attempts_spent', null)::text", Jobs, job, attempted));
+
+        Task<string?> Seen(Settings settings) => AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t,
+            "select count(*)::text from public.levee_inbound_list('acme', '-infinity'::timestamptz, 1000000) r where r ->> 'id' = $1", id.ToString()));
+        Task<string?> Replay(Settings settings) => AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_replay($1, $2::regclass, '{}'::jsonb)", id, Jobs));
+
+        Assert.Equal(("0", "0", "0"), (await Seen(new Settings(Scope: "t1")), await Seen(new Settings()), await Seen(new Settings(Parent: "org1"))));
+        Assert.Equal("1", await Seen(new Settings(Platform: true)));
+        Assert.Equal(("not_found", "not_found"), (await Replay(new Settings(Scope: "t1")), await Replay(new Settings())));
+        Assert.Equal("replayed", await Replay(new Settings(Platform: true)));
     }
 }

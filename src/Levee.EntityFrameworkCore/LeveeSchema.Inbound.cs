@@ -14,9 +14,15 @@ public static partial class LeveeSchema
     /// <summary>The job kind a delivery's processing runs as, inserted by <c>levee_inbound_accept</c> alone.</summary>
     internal const string InboundJobKind = "levee_inbound";
 
+    /// <summary>The inbox's check of what a delivery is bound to: a scope, a parent, or neither (the platform's), never both.</summary>
+    internal const string InboundBindingCheck = "levee_inbound_binding";
+
+    /// <summary>That check as it was before 0.0.1-alpha.6.9 (a scope or a parent, never neither), as Postgres prints it.</summary>
+    internal const string LegacyInboundBindingCheck = "CHECK (((bound_scope IS NULL) <> (bound_parent IS NULL)))";
+
     /// <summary>
-    /// A vendor's deliveries (0.0.1-alpha.6.7), kept before they're acknowledged and processed after. The runtime role reaches
-    /// them only through these functions: its bookkeeping in a transaction Levee marked its own (<c>levee.inbound</c>, set by
+    /// A vendor's deliveries (0.0.1-alpha.6.7), kept before they're acknowledged and processed after, and bound to the platform
+    /// too (0.0.1-alpha.6.9). The runtime role reaches them only through these functions: its bookkeeping in a transaction Levee marked its own (<c>levee.inbound</c>, set by
     /// Levee's code alone and refused to the app's by LEVEE004), and a delivery's writes held to the job that processes it and
     /// the binding it was accepted under. Only <c>levee_inbound_accept</c> makes the job, as the owner, so no caller queues
     /// processing of a delivery it didn't accept.
@@ -45,8 +51,22 @@ public static partial class LeveeSchema
               last_received_at timestamptz not null default clock_timestamp(),
               settled_at timestamptz,
               unique (source, namespace, key_kind, event_key),
-              check ((bound_scope is null) <> (bound_parent is null))
+              constraint {{InboundBindingCheck}} check (bound_scope is null or bound_parent is null)
             );
+            -- Before 0.0.1-alpha.6.9 a delivery was bound to a scope or a parent, never neither: that check, found by its exact
+            -- definition rather than a name Postgres chose, gives way to one that admits a delivery bound to the platform.
+            do $levee$
+            declare r record;
+            begin
+              for r in select c.conname from pg_constraint c
+                  where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.contype = 'c' and c.conname <> '{{InboundBindingCheck}}'
+                    and pg_get_constraintdef(c.oid) = '{{LegacyInboundBindingCheck}}' loop
+                execute format('alter table {{schema}}.{{InboundTable}} drop constraint %I', r.conname);
+              end loop;
+              if not exists (select 1 from pg_constraint c where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.conname = '{{InboundBindingCheck}}') then
+                alter table {{schema}}.{{InboundTable}} add constraint {{InboundBindingCheck}} check (bound_scope is null or bound_parent is null);
+              end if;
+            end $levee$;
             create index if not exists {{InboundTable}}_job on {{schema}}.{{InboundTable}} (job_table, job_id) where job_id is not null;
             create index if not exists {{InboundTable}}_pending on {{schema}}.{{InboundTable}} (source) where state = 'pending';
             create table if not exists {{schema}}.{{InboundDecisionTable}} (
@@ -120,7 +140,8 @@ public static partial class LeveeSchema
                 end if;
               end $$;
             -- A write the delivery's processing sends, held in its own transaction to the job's attempt and to the binding the
-            -- delivery was accepted under: its subject, and its scope, or a partition of its parent.
+            -- delivery was accepted under: its subject, and its scope, a partition of its parent, or, bound to the platform, no
+            -- tenant's scope and no parent's level, as the system.
             create or replace function {{schema}}.levee_inbound_hold(p_receipt uuid, p_jobs regclass, p_job bigint, p_attempted timestamptz)
               returns void language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -133,7 +154,10 @@ public static partial class LeveeSchema
                 perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
                 if r.subject is distinct from current_setting('levee.subject', true)
                    or (r.bound_scope is not null and r.bound_scope is distinct from {{schema}}.levee_scope())
-                   or (r.bound_parent is not null and r.bound_parent is distinct from {{schema}}.levee_parent()) then
+                   or (r.bound_parent is not null and r.bound_parent is distinct from {{schema}}.levee_parent())
+                   or (r.bound_scope is null and r.bound_parent is null
+                       and ({{schema}}.levee_scope() <> '' or {{schema}}.levee_parent() is not null
+                            or current_setting('levee.system', true) is distinct from 'on')) then
                   raise exception 'Delivery %''s write runs outside the binding it was accepted under', p_receipt using errcode = '42501';
                 end if;
               end $$;

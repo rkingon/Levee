@@ -253,6 +253,7 @@ public sealed partial class Dispatcher
         try
         {
             HoldToSender(descriptor, observed);
+            HoldToDelivery(descriptor, observed, principal);
             denied = !scoped.IsSuccess ? scoped.Error
                 : HeldToParent(descriptor, principal, "is opened") ?? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
             if (denied is null && scoped.IsSuccess)
