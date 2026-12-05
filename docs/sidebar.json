@@ -18,6 +18,7 @@
         "postgres",
         "caching",
         "jobs",
+        "derived",
         "providers",
         "inbound",
         "subscriptions",

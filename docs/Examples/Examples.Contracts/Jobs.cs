@@ -52,3 +52,10 @@ public sealed record RecordDigest(string Tenant, DateOnly Day, int Notes) : IOpe
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
+
+[Operation("digests.review_year", "member", Summary = "Mails a tenant a review of its year's notes.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record ReviewYear(string Tenant, int Year) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

@@ -32,6 +32,11 @@ internal static class JobChecks
         + "one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, "
         + "new JobOptions {{ Deadline = <yourDeadline> }}, ct)), or check the time in a step.");
 
+    public static readonly RunTimeCheck Timeout = new(Area,
+        "{0} is given a timeout of {1}, and a run's timeout is finite and positive: a millisecond up to JobOptions.MaxTimeout. Fix: give it how "
+        + "long one run may take (new JobOptions {{ Timeout = TimeSpan.FromMinutes(<minutes>) }}); a run that computes for longer heartbeats "
+        + "(ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.");
+
     public static readonly RunTimeCheck StartedFromRead = new(Area,
         "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
 

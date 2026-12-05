@@ -28,4 +28,8 @@ internal static class ProcessChecks
         + "this process isn't sealed, so the key would hold the secret's digest. Fix: seal it: AddLeveeJobs(sealSecrets: true) with "
         + "Oxbow's AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), whose key "
         + "hashes the write; or send the secret in a write of its own, outside the process.");
+
+    public static readonly RunTimeCheck PageStuck = new(Area,
+        "Page {1} of {0} answered not done, with the cursor it was sent as its next: the walk would read the same page forever. "
+        + "Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.");
 }

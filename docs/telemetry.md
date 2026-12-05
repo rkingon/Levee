@@ -146,6 +146,24 @@ request's span does.
 A process's run is a span of its own, named by its input's type (`levee.process` its full name) and linked to the
 operation that started it; every step it sends is a child of the run.
 
+### The queue's metrics
+
+Oxbow's meter, `"Oxbow"`, which the exporter above subscribes to, measures the queue itself:
+
+| Instrument | Type | Tags | What it says |
+|---|---|---|---|
+| `oxbow.jobs.inserted` | counter, `{job}` | none | Jobs inserted; a unique job's duplicate isn't one. |
+| `oxbow.jobs.attempts` | counter, `{attempt}` | `queue`, `kind`, `outcome` | Attempts by how each ended: `completed`, `snoozed`, `interrupted`, `cancelled`, `discarded` or `errored`. |
+| `oxbow.job.duration` | histogram, `s` | `queue`, `kind`, `outcome` | How long an attempt ran. |
+| `oxbow.job.queue_wait` | histogram, `s` | `queue`, `kind` | From when a job was due to when an attempt started: how far behind a queue is. |
+| `oxbow.queue.depth` | gauge, `{job}` | `queue`, `state` | Jobs by queue and state, published by the elected leader every ten seconds. |
+
+Every operation's job is one Oxbow kind (`levee_operation`, `levee_operation_sealed`) and every process another
+(`levee_process`, `levee_process_sealed`), so `kind` says which of those an attempt was, never which operation:
+an operation's own outcome is Levee's metric, `levee.operation.duration`, whose calls a job sends are counted with every
+other. A queue's backlog is `oxbow.queue.depth` in `available` and `retryable`; a run cancelled at its timeout is a
+`discarded` attempt on its last attempt, an `errored` one otherwise.
+
 ## Why the handler never ran
 
 The sample holds one note per tenant on its plan: an admission, `NotesQuota`, that reads the tenant's notes in the

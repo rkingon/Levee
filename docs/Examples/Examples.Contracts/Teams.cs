@@ -15,3 +15,18 @@ public sealed record RenameTeam(Guid Id, string Tenant, string Name, uint Versio
 
     TeamId IVersionedOperation<TeamId>.RootId => new(Id);
 }
+
+// begin-snippet: read-versioned-operation
+// A note of a team's roster, derived from the team as it was read: held to that version, so an older, slower one never
+// lands over a newer one.
+[Operation("teams.publish_roster", "member", Summary = "Writes a note of a team's roster, as of the version read.", Effects = Effects.Write,
+    Idempotency = Idempotency.Conflicts, Errors = ["team.missing"])]
+public sealed record PublishRoster(Guid Team, string Tenant, uint Version, Guid Note) : IOperation<Unit>, IScopedOperation, IReadVersionedOperation<TeamId>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    TeamId IReadVersionedOperation<TeamId>.ReadRootId => new(Team);
+
+    uint IReadVersionedOperation<TeamId>.ReadVersion => Version;
+}
+// end-snippet

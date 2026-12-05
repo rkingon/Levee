@@ -37,6 +37,10 @@ public interface IJobs
     Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job isn't run, and Levee.Http hands nothing that changes the vendor to the transport (job.deadline_passed), checked before the billed record and before every attempt. Never a time check of the handler's own before the send, which a backoff or a slow record outlasts.",
     Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
     Doc = "docs/jobs.md#A job's deadline")]
+[Brief("A job or a process that runs longer than a minute (a search, a report, a backfill's page)",
+    Shape = "new JobOptions(...) { Timeout = TimeSpan.FromMinutes(<n>) } on IJobs.StartAsync or IJobs.EnqueueAsync, and context.HeartbeatAsync(ct) inside a step that computes for minutes without sending. Never Oxbow's JobTimeout raised for every job of the node.",
+    Index = "`new JobOptions(...) { Timeout = ... }`, and `ProcessContext.HeartbeatAsync` in a long step",
+    Doc = "docs/jobs.md#A job's timeout")]
 public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false)
 {
     /// <summary>
@@ -45,6 +49,21 @@ public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = nu
     /// <c>Unique</c> compares: an equal job still to run keeps its own.
     /// </summary>
     public DateTimeOffset? Deadline { get; init; }
+
+    /// <summary>
+    /// How long one run of the job may take before its cancellation token is signalled, in place of Oxbow's
+    /// <c>JobTimeout</c> (a minute by default) for every job of the node: a process that computes for minutes takes its own.
+    /// Finite, from a millisecond to <see cref="MaxTimeout"/>. A run that ignores the token and returns still completes; one
+    /// that ends on it spends an attempt. A dead run that never heartbeat is rescued once both this and Oxbow's
+    /// <c>RescueStuckJobsAfter</c> have passed. Not part of what <c>Unique</c> compares.
+    /// </summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>The longest <see cref="Timeout"/>: what a timer takes, a little under fifty days.</summary>
+    public static readonly TimeSpan MaxTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    /// <summary>Whether <paramref name="timeout"/> is one <see cref="Timeout"/> takes: a millisecond up to <see cref="MaxTimeout"/>.</summary>
+    internal static bool Takes(TimeSpan timeout) => timeout >= TimeSpan.FromMilliseconds(1) && timeout <= MaxTimeout;
 }
 
 /// <summary>The job inserted, or with <c>Duplicate</c> the equal one already queued.</summary>

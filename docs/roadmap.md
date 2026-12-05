@@ -91,6 +91,25 @@ A vendor's deliveries, from a consumer's inbound texts: kept before they're ackn
 - **A vendor polled into the same inbox:** open, [its decision](decisions/a-vendor-polled-into-the-inbox.md), next.
 - **A vendor's held connection:** open, [its decision](decisions/a-vendors-held-connection.md).
 
+## 0.0.1-alpha.6.8
+
+From a consumer's financial plans: a value computed from a root's inputs, sometimes slowly, kept append-only. Levee adds
+the three pieces every such app ends up writing; the value, its fingerprint and when it's stale stay the app's.
+
+- **A write held to a root it only read:** built, [its decision](decisions/a-write-held-to-a-root-it-only-reads.md).
+  `IReadVersionedOperation<TId>` names the root it read and the version it read it at, and its commit is refused
+  `store.stale` if the root has moved since, so a slow, older recompute never lands over a newer one.
+- **A job's timeout:** built, [its decision](decisions/a-jobs-timeout.md). `JobOptions.Timeout`, per enqueue, for an
+  operation's job and a process, so a long process isn't held to the one global `JobTimeout`;
+  `ProcessContext.HeartbeatAsync` for a step that computes without sending.
+- **A backfill a page at a time:** built, [its decision](decisions/a-backfill-a-page-at-a-time.md).
+  `ProcessContext.EachPageAsync` walks every root a page at a time, each page one operation that enqueues a job per root
+  on a queue of its own, whose workers set the rate.
+- **The pattern, documented:** built, [the guide](derived.md), and [Levee keeping the value itself declined](decisions/a-derived-value-kept-by-levee.md).
+  A value derived from an aggregate, built from the three: the fingerprint, the staleness rule and the recompute stay
+  the app's.
+- **Oxbow's metrics, documented:** built. The queue's instruments beside Levee's, in [Telemetry](telemetry.md#the-queues-metrics).
+
 ## 0.0.1-alpha.7
 
 ### Web

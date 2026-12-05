@@ -63,6 +63,7 @@ public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, ICon
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
+            o.WorkForecasts();
         })
         .AddLeveeJobs();
 ```
@@ -104,7 +105,9 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
 - **Failures:** a transient one ([Failures](failures.md#every-kind-of-failure) says which) is retried with Oxbow's
   backoff, or after the failure's own `RetryAfter` (a vendor's rate limit); anything else cancels the job. Its writes in the platform rolled back, and what it
   did outside is harmless to repeat: an operation that acts outside the platform (`Effects.External`) is `Idempotent`
-  (LEVEE105).
+  (LEVEE105). A recompute held to the version of a root it read (`IReadVersionedOperation<TId>`), whose root moved since,
+  is `store.stale`, not transient: it's cancelled, or ends with its discard, and the job the newer write enqueued is the
+  one that lands ([Aggregates](aggregates.md#a-write-held-to-a-root-it-only-read)).
 - **A vendor's send carries a key from the input,** so every delivery sends the same one and the vendor answers it once
   ([Vendor calls](providers.md#every-action-is-sent-again)):
 
@@ -140,7 +143,8 @@ internal sealed class NotifyFollowersHandler(INoteViews views, IMailer mailer) :
 A batch is one job per item, never a worker claiming rows (`for update skip locked`): each item is its own operation and
 transaction, changing one aggregate, retried on its own, and the job's handler checks what's persisted before it acts,
 since `Unique` only skips a job still to run. [Aggregates](aggregates.md#a-rule-across-rows-without-a-row-lock) has the
-shape, with the test that holds it.
+shape, with the test that holds it. A batch over every row of a large table is enqueued a page at a time
+([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
 
 ## A job's deadline
 
@@ -172,6 +176,97 @@ internal sealed class ScheduleReminderHandler(IJobs jobs) : IOperationHandler<Sc
 a process's steps each commit on their own, so `IJobs.StartAsync` with a deadline is refused. It isn't part of what
 `Unique` compares: an equal job still to run keeps its own. A worker from before 0.0.1-alpha.6.6 ignores a deadline,
 so every process that works a queue is upgraded before any producer sets one.
+
+## A job's timeout
+
+Oxbow signals a run's cancellation token at its `JobTimeout`, a minute unless the node says otherwise, for every job the
+node works. Work that takes longer (a search, a report, a year's summary) takes its own, `JobOptions.Timeout`, on
+`IJobs.StartAsync` or `IJobs.EnqueueAsync`, rather than every job of the node being given an hour:
+
+<!-- snippet: job-timeout -->
+```csharp
+internal sealed class ReviewYearHandler(IJobs jobs) : IOperationHandler<ReviewYear, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ReviewYear operation, OperationContext context, CancellationToken ct)
+    {
+        // A year of notes takes minutes to summarize: the run is held to its own half hour, not the node's minute.
+        await jobs.StartAsync(new YearDue(operation.Tenant, operation.Year), new JobOptions(MaxAttempts: 3, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+A step that computes for minutes without sending tells the queue it's alive (`context.HeartbeatAsync(ct)`), so the
+rescuer doesn't take a run that's still working:
+
+<!-- snippet: job-heartbeat -->
+```csharp
+internal sealed class ReviewTheYear : IProcess<YearDue>
+{
+    public async Task RunAsync(YearDue due, ProcessContext context, CancellationToken ct)
+    {
+        var notes = await context.StepAsync("read the notes", t => context.SendAsync(new ListNotes(due.Tenant), t), ct);
+        if (!notes.IsSuccess)
+        {
+            Fail(notes.Error, context);
+        }
+        // Minutes of work that sends nothing: it tells the queue it's alive as it goes, so a live run isn't rescued.
+        var review = await context.StepAsync("summarize the year", async t =>
+        {
+            var text = new StringBuilder();
+            foreach (var (note, i) in notes.Value.Select((n, i) => (n, i)))
+            {
+                if (i % 1000 == 0)
+                {
+                    await context.HeartbeatAsync(t);
+                }
+                text.AppendLine(note.Text);
+            }
+            return Result<string>.Success(text.ToString());
+        }, ct);
+        if (!review.IsSuccess)
+        {
+            Fail(review.Error, context);
+        }
+        var year = due.Year.ToString(CultureInfo.InvariantCulture);
+        var mailed = await context.StepAsync("mail the review",
+            t => context.SendAsync(new MailDigest(due.Tenant, $"Your {year}", review.Value, SendId: $"review:{due.Tenant}:{year}"), t), ct);
+        if (!mailed.IsSuccess)
+        {
+            Fail(mailed.Error, context);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Finite:** a millisecond up to `JobOptions.MaxTimeout` (a little under fifty days, what a timer takes); anything else
+  is refused as it's asked. A job with none is held to the node's `JobTimeout`, which may be infinite. A stored one
+  outside that range (a row written by hand or by another writer) is read as none, and logged once per job.
+- **Cancellation, not a kill:** the token is signalled; a run that ignores it and returns still completes. One that ends
+  on it has failed its attempt, retried until its attempts run out.
+- **The rescuer** takes a run it finds still running from a node that may have died: one that never heartbeat once both
+  its timeout and Oxbow's `RescueStuckJobsAfter` (an hour by default) have passed; one that heartbeat once
+  `RescueStuckJobsAfter` passes with no heartbeat, whatever its timeout. A step heartbeats as it starts and never again
+  on its own; a heartbeat never extends the timeout. A rescued run's writes are refused from then on, as
+  [a superseded run's](#steps) are.
+- **Sealed jobs:** the rescuer reads the timeout from the job's sealed input, so a node that may lead maintenance needs
+  the key ring every node shares; one without it holds the job to the node's `JobTimeout`.
+- **Not part of what `Unique` compares:** an equal job still to run keeps its own.
+
+A worker from before 0.0.1-alpha.6.8 ignores a timeout and holds the job to the node's: upgrade every process that works
+a queue, and every one that may lead maintenance, before a producer sets one.
 
 ## A job that ends unfinished
 
@@ -462,6 +557,145 @@ internal sealed class StartNightlyDigestsHandler(ITenants tenants, IJobs jobs) :
 run after some of its processes finished, a run started by hand) starts it again. The guard each process checks first,
 its digest recorded for that tenant and day, stops it there.
 
+It lists tenants, which an operation reads at once. A run over every row of a large table (every note, every
+household) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
+
+## A backfill, a page at a time
+
+Recomputing or migrating every row (a new engine's forecast for every household, a value filled in) is one job per row,
+on a queue of its own, enqueued a page at a time by a process. One operation that reads every row holds one transaction
+open over all of them and queues them all at once; a loop outside a step queues them again on every rerun.
+`context.EachPageAsync` walks the rows a page at a time, each page a step sending an operation of the app's, and answers
+how many jobs the pages queued:
+
+<!-- snippet: backfill-process -->
+```csharp
+internal sealed record ForecastBackfillDue(int Engine, int Policy);
+
+internal sealed class ForecastBackfill : IProcess<ForecastBackfillDue>
+{
+    public async Task RunAsync(ForecastBackfillDue due, ProcessContext context, CancellationToken ct)
+    {
+        // Each page a step: a run that ends between pages resumes at the next, and a page's jobs are queued once.
+        var queued = await context.EachPageAsync("stale households", Guid.Empty, after => new QueueStaleForecasts(after, due.Engine, due.Policy), ct);
+        if (!queued.IsSuccess)
+        {
+            if (queued.Error.Kind == ErrorKind.Unavailable)
+            {
+                context.Snooze(queued.Error.RetryAfter ?? TimeSpan.FromMinutes(5));
+            }
+            throw new InvalidOperationException($"{queued.Error.Code}: {queued.Error.Message}");
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The page is a write of the app's. It reads the roots past the cursor in a stable order (keyset: by id, never an offset),
+enqueues one job per root in its own transaction, and answers how many it queued, the cursor past its last root, and
+whether it was the last page, as a record of its own implementing `IPageQueued<TCursor>`:
+
+<!-- snippet: backfill-page-operation -->
+```csharp
+// One page of the walk: what it read past the cursor, queued. Its answer is the app's record, recorded as the step's result.
+[Operation("households.queue_stale_forecasts", "system", Summary = "Queues the recompute of a page of households whose forecast isn't current.",
+    Internal = true, Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record QueueStaleForecasts(Guid After, int Engine, int Policy) : IOperation<ForecastsQueued>;
+
+public sealed record ForecastsQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: backfill-page -->
+```csharp
+internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs jobs) : IOperationHandler<QueueStaleForecasts, ForecastsQueued>
+{
+    private const int Page = 500;
+
+    public async Task<Result<ForecastsQueued>> HandleAsync(QueueStaleForecasts operation, OperationContext context, CancellationToken ct)
+    {
+        // Keyset: past the cursor, by id, so a page reads only its own rows and one transaction holds no more than a page.
+        var stale = await forecasts.StaleAsync(operation.After, operation.Engine, operation.Policy, Page, ct);
+        var queued = 0;
+        foreach (var household in stale)
+        {
+            // One job per household, the same recompute its own writes start, on the backfill's queue, whose workers set the
+            // pace. Unique skips one still queued or running.
+            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, operation.Engine, operation.Policy),
+                new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
+            queued += started.Duplicate ? 0 : 1;
+        }
+        return new ForecastsQueued(queued, stale.Count == 0 ? operation.After : stale[^1].Id.Value, Done: stale.Count < Page);
+    }
+}
+```
+<!-- end-snippet -->
+
+A platform operation starts the walk, as the nightly run's does, so its pages read every tenant's rows; each job a page
+queues acts in its root's tenant, through operations scoped to it. A tenant's own process walks the same way, its pages
+reading only the tenant's rows (`A_tenants_own_backfill_reads_and_queues_only_its_own_roots`):
+
+<!-- snippet: backfill-start -->
+```csharp
+internal sealed class StartForecastBackfillHandler(IJobs jobs) : IOperationHandler<StartForecastBackfill, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(StartForecastBackfill operation, OperationContext context, CancellationToken ct)
+    {
+        // One walk per engine and policy: started again while it's queued or running, it's skipped. Each run resumes at its
+        // next page, so its timeout is a run's, not the whole walk's; it needs at least one page.
+        await jobs.StartAsync(new ForecastBackfillDue(ForecastEngine.Version, ForecastEngine.Policy),
+            new JobOptions(MaxAttempts: 10, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Each page is a step,** named for the walk and its number (`stale households:1`, `stale households:2`, ...), so a run
+  that ends between pages (a crash, a rescue, a timeout, a snooze) resumes at its next page: those done are answered from
+  their records, and one whose write committed before its step was recorded is answered what it committed, so no page's
+  jobs are queued twice (`A_run_that_dies_after_a_page_committed_resumes_at_the_next_and_queues_none_twice`). Renaming
+  the walk walks again from the start, and no other step of the process is named as its pages are.
+- **A page's input is the same on every run.** Its write is kept under its input, so a run that resumes sends the page
+  it sent before only if the factory makes the same input from the cursor: a value of the clock's or the deploy's (a time,
+  `ForecastEngine.Version`) goes in the process's input, read from there (`due.Engine`), never taken in the factory.
+- **A page that fails** is answered as its failure, and no later page is sent: the process snoozes on one that may pass and
+  fails on anything else, as on any step's failure. A page that isn't done and doesn't move its cursor is a bug, thrown before the
+  same page is read again.
+- **Done is the page's to say.** A job a page queues is `Unique`, so a walk started again while its jobs wait queues
+  nothing new; once they've run, `Unique` says nothing, so a page reads only the rows still to do (here, households with
+  no forecast of this engine and policy), and a walk run again after its jobs ran queues nothing
+  (`A_backfill_run_again_queues_nothing_new_while_its_jobs_wait_or_once_theyve_run`).
+- **The rate is the queue's.** The walk queues as fast as it reads; the jobs run as fast as their queue lets them:
+  `QueueOptions.MaxWorkers` is how many a node works at once (`A_queue_with_one_worker_runs_one_recompute_at_a_time`), and
+  Oxbow's `QueueOptions.RateLimit`, the same on every node, how many start per period across them all. A queue of its own
+  keeps the backlog off the queue the app's own writes enqueue on:
+
+<!-- snippet: backfill-queues -->
+```csharp
+// A household's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up
+// the household whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more
+// than two a second across them all, whatever the walk queued.
+public static void WorkForecasts(this OxbowOptions o)
+{
+    o.Queues["forecasts"] = new QueueOptions { MaxWorkers = 4 };
+    o.Queues["backfill"] = new QueueOptions { MaxWorkers = 2, RateLimit = new RateLimit(120, TimeSpan.FromMinutes(1)) };
+}
+```
+<!-- end-snippet -->
+
+- **The timeout is a run's.** `JobOptions.Timeout` bounds one run of the walk, not the walk: a run that times out spends
+  an attempt, and the next resumes at its next page. Give it long enough for the walk, and never less than one page, or no
+  run gets past it; and the attempts (`MaxAttempts`) for the runs it may take.
+- **Nothing waits on the backlog.** A page doesn't wait for the queue to drain before the next: the app's role sees only
+  the jobs its own transaction enqueued, so no page can read the queue's depth, and a page bounds each transaction; the
+  queue's workers and its rate bound the work ([its decision](decisions/a-backfill-a-page-at-a-time.md)).
+- **Cost:** one transaction per page, a read and an insert per root; a run that resumes reads each finished page's record
+  again, one query a page, before it goes on.
+
+[A value derived from an aggregate](derived.md) puts the backfill together with a job's timeout and a write held to the
+root it read.
+
 ## Which process works which queue
 
 Every process registers every worker through the shared composition; each chooses only which queues it works. A process
@@ -537,7 +771,8 @@ internal sealed class Charge : IProcess<ChargeDue>
   check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
-  a process sending what may not run again; a process started with a deadline; a discard that sends a write.
+  a process sending what may not run again; a process started with a deadline; a discard that sends a write; a backfill's
+  page that isn't done and doesn't move its cursor.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and
   scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
   under its attempt's lock, taken in its own transaction; so does a job's success, and a job's end is recorded once, through
@@ -545,7 +780,7 @@ internal sealed class Charge : IProcess<ChargeDue>
 
 ## Your choice
 
-Which queues each process works and how many workers each has, a job's `RunAt`, `MaxAttempts`, `Unique` and `Deadline`,
+Which queues each process works, how many workers each has and its rate, a backfill's page size, a job's `RunAt`, `MaxAttempts`, `Unique`, `Deadline` and `Timeout`,
 whether a job's operation declares a discard and what it writes, and whether jobs seal their inputs. `IJobPrincipals` turns the subject a job stores back into the app's own principal.
 
 ## Not here

@@ -177,14 +177,15 @@ internal sealed record LeveeJobsOptions(bool SealSecrets);
 /// part of the unique key: the same work enqueued from two requests is one job, keyed as one queued without a trace is.
 /// </summary>
 /// <remarks>
-/// Its deadline and its end are what it's held to, not what it is: neither is part of the unique key, so an equal job still to
-/// run keeps its own. A job enqueued before either was kept has neither.
+/// Its deadline, its end and its timeout are what it's held to, not what it is: none is part of the unique key, so an equal job
+/// still to run keeps its own. A job enqueued before one was kept has none.
 /// </remarks>
 [JobKind("levee_operation")]
 internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
     [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null, CredentialKind? Credential = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Deadline = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null) : IJobArgs
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeSpan? Timeout = null) : IJobArgs
 {
     public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
 }
@@ -194,7 +195,8 @@ internal sealed record OperationJob([property: UniqueKey] string Operation, [pro
 internal sealed record SealedOperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input,
     [property: UniqueKey] string Subject, [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, string? TraceParent = null,
     CredentialKind? Credential = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? Deadline = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeSpan? Timeout = null)
     : IJobArgs
 {
     public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending);
@@ -220,13 +222,13 @@ internal sealed record JobEnding(string Discard, int Attempts, string? Target, b
 [JobKind("levee_process")]
 internal sealed record ProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
     [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null,
-    CredentialKind? Credential = null)
+    CredentialKind? Credential = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeSpan? Timeout = null)
     : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
 internal sealed record SealedProcessJob([property: UniqueKey] string Process, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
     [property: UniqueKey] bool System, [property: UniqueKey] string? Scope = null, [property: UniqueKey] bool Unscoped = false, string? TraceParent = null,
-    CredentialKind? Credential = null)
+    CredentialKind? Credential = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeSpan? Timeout = null)
     : IJobArgs;
 
 /// <summary>The trace a job carries from whoever enqueued it to the span that runs it.</summary>
@@ -252,6 +254,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobChecks.ProcessDeadline.Format(typeof(TInput).Name));
         }
+        CheckTimeout(typeof(TInput).Name, options);
         if (services.GetService(typeof(IServiceProviderIsService)) is IServiceProviderIsService known && !known.IsService(typeof(IProcess<TInput>)))
         {
             throw new InvalidOperationException(JobChecks.NoProcess.Format(typeof(TInput).Name));
@@ -296,8 +299,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
         var trace = EnqueuedBy.Current();
         var result = secret is null && !jobs.SealSecrets
-            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal)), insert, ct)
-            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal)), insert, ct);
+            ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal), options?.Timeout),
+                insert, ct)
+            : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal),
+                options?.Timeout), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -311,6 +316,14 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             : throw new InvalidOperationException(JobChecks.NotFromHandler.Format(what, current.Context is { } context
                 ? $"{context.Descriptor.Name}'s handler isn't what's running (an access policy or an admission decides, and doesn't act; a task left running after it ended acts for no call)"
                 : "there's no operation in this scope"));
+
+    private static void CheckTimeout(string what, JobOptions? options)
+    {
+        if (options?.Timeout is { } timeout && !JobOptions.Takes(timeout))
+        {
+            throw new InvalidOperationException(JobChecks.Timeout.Format(what, timeout));
+        }
+    }
 
     /// <summary>A finished job doesn't block an equal new one: only one still to run does.</summary>
     private static readonly IReadOnlyList<JobState> LiveStates =
@@ -326,6 +339,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(descriptor.Streams ? JobChecks.Streams.Format(descriptor.Name) : JobChecks.NotRepeatable.Format(descriptor.Name));
         }
+        CheckTimeout(descriptor.Name, options);
         // Taken once, as a typed send's input is: what's judged, authorized and stored is the same input.
         var snapshot = ContractWire.Snapshot(descriptor, operation);
         if (!snapshot.IsSuccess)
@@ -366,10 +380,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         };
         var trace = EnqueuedBy.Current();
         var result = secret is null
-            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending),
-                insert, ct)
+            ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending,
+                options?.Timeout), insert, ct)
             : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline,
-                ending), insert, ct);
+                ending, options?.Timeout), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -404,6 +418,8 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
         Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
+
+    public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time,
@@ -412,6 +428,42 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
         Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
+
+    public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
+}
+
+/// <summary>
+/// A run's timeout as its envelope stores it, as each worker hands it to Oxbow: one <see cref="JobOptions.Timeout"/> wouldn't
+/// take (a row written by hand or by another writer, an infinite one) is none, so the run is held to the node's
+/// <c>JobTimeout</c>. Oxbow asks at each attempt and as its rescuer passes, so each job is warned of once.
+/// </summary>
+internal static partial class StoredTimeout
+{
+    private const int Remembered = 1024;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> Warned = new();
+
+    public static TimeSpan? Read(long job, TimeSpan? stored, ILogger log)
+    {
+        if (stored is not { } timeout || JobOptions.Takes(timeout))
+        {
+            return stored;
+        }
+        // Bounded: forgetting them all at once only warns of a job again.
+        if (Warned.Count >= Remembered)
+        {
+            Warned.Clear();
+        }
+        if (Warned.TryAdd(job, 0))
+        {
+            LogIgnored(log, job, timeout);
+        }
+        return null;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} stores a timeout of {Timeout}, which JobOptions.Timeout doesn't take (a millisecond up to "
+        + "JobOptions.MaxTimeout): it's held to the node's JobTimeout instead")]
+    private static partial void LogIgnored(ILogger logger, long job, TimeSpan timeout);
 }
 
 /// <summary>
@@ -438,9 +490,11 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value, Seal: null),
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent),
             cancellationToken);
+
+    public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, IJobArgsProtector protector,
@@ -452,9 +506,11 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.Row.AttemptedAt!.Value,
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
+
+    public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 /// <summary>
@@ -466,6 +522,7 @@ internal sealed record Attempt(
     string Hold,
     long Job,
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
+    Func<CancellationToken, Task> Heartbeat,
     DateTimeOffset AttemptedAt,
     ResultSeal? Seal);
 
@@ -605,7 +662,7 @@ internal static class Run
                 }
                 var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal);
                 Dispatcher.HoldToAttempt(principal, run);
-                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run);
+                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat);
                 var value = input.Deserialize(type, LeveeJson.Options)
                     ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                 try

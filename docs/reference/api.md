@@ -263,6 +263,12 @@ there to write it with.
 
 **`Levee.IOperation<TResult>`**: A capability of the platform. Declared with `OperationAttribute`; handled by exactly one handler.
 
+**`Levee.IPageQueued<TCursor>`**: What a page of a walk answers (`ProcessContext.EachPageAsync`): how many jobs it queued, the cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements it with its own members (`record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>`).
+
+- `Done { get; } -> bool`: Whether this was the last page: one that read fewer roots than it asked for.
+- `Next { get; } -> TCursor`: The cursor past the page's last root, which the next page reads from.
+- `Queued { get; } -> int`: How many jobs the page enqueued: a duplicate `Unique` skipped isn't one.
+
 **`Levee.IParentScopedPrincipal`**: A principal held to a parent by its credentials (a webhook authenticated for an organization's vendor connection): it may run an operation in a partition under that parent, which the database holds as the unit of work opens, refusing any other partition with `LeveeErrors.ParentElsewhere` before anything is read; and a read at the parent's level (`ScopeLevel.Parent`). It never runs across every scope, enqueues a job, starts a process or opens a subscription.
 
 - `ParentKey { get; } -> string!`: The parent, as the database's parent column reads as text (an organization's id).
@@ -275,6 +281,11 @@ there to write it with.
 **`Levee.IProcess<TInput>`**: A process: long-running work an operation starts (an agent's turn that runs for minutes, a backfill between pauses), run as a job, outside any transaction. It reaches the app only by sending operations, as the caller that started it and in the scope it was started in, so each one commits on its own and nothing is held open while it waits. A run that's retried or snoozed starts again from the top, and resumes where it was through its steps (`ProcessContext.StepAsync`): each one done is answered from its record, not done again. Implemented in Application, its I/O through ports; started with `IJobs.StartAsync`.
 
 - `RunAsync(TInput input, Levee.ProcessContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+
+**`Levee.IReadVersionedOperation<TId>`**: A write derived from a root it only read (a summary, a recompute), held to the version it read that root at: the root (`IReadVersionedOperation.ReadRootId`) loaded at any other version refuses the call `LeveeErrors.Stale` before its handler acts on it, and as the call commits, after its last save, the root is locked for share and its version compared again: moved, gone, or not the operation's scope's, the call is refused `LeveeErrors.Stale` and nothing it wrote commits. So an older, slower recompute never lands over a newer one. A write of that root in the same call moves its version, so it's refused too: an edit is an `IVersionedOperation`, which one operation may be as well. `TId` keys one root, as an `IVersionedOperation`'s does; implemented explicitly, on an operation that writes (LEVEE114).
+
+- `ReadRootId { get; } -> TId`: The id of the one root the write was derived from.
+- `ReadVersion { get; } -> uint`: The root's version as it was read: its `Version`.
 
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
@@ -424,8 +435,10 @@ there to write it with.
 - `Deadline { get; init; } -> System.DateTimeOffset?`: The latest time Levee hands a send of the job's to a vendor: past it the job isn't run, and an action that changes the vendor isn't sent (`job.deadline_passed`). An operation's job only; a process takes none. Not part of what `Unique` compares: an equal job still to run keeps its own.
 - `JobOptions(System.DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false) -> void`
 - `MaxAttempts { get; init; } -> int?`
+- `static readonly MaxTimeout -> System.TimeSpan`: The longest `JobOptions.Timeout`: what a timer takes, a little under fifty days.
 - `Queue { get; init; } -> string?`
 - `RunAt { get; init; } -> System.DateTimeOffset?`
+- `Timeout { get; init; } -> System.TimeSpan?`: How long one run of the job may take before its cancellation token is signalled, in place of Oxbow's `JobTimeout` (a minute by default) for every job of the node: a process that computes for minutes takes its own. Finite, from a millisecond to `JobOptions.MaxTimeout`. A run that ignores the token and returns still completes; one that ends on it spends an attempt. A dead run that never heartbeat is rescued once both this and Oxbow's `RescueStuckJobsAfter` have passed. Not part of what `Unique` compares.
 - `Unique { get; init; } -> bool`
 
 **`Levee.JobPrincipal`**: A job, running for whoever enqueued it: `Principal.Subject` is theirs, so the audit names them, and `JobPrincipal.System` says whether that was the platform itself. The enqueue was authorized as them; the access policy decides again what the job may do now.
@@ -706,6 +719,8 @@ there to write it with.
 **`Levee.ProcessContext`**: Who a process runs as and where, and its one way into the app.
 
 - `Attempt { get; } -> int`: Which attempt this is, from 1: a failed run is retried with the next. A snooze isn't an attempt, so a process that snoozes knows where it is from its own state, not from this.
+- `EachPageAsync<TCursor, TPage>(string! name, TCursor start, System.Func<TCursor, Levee.IOperation<TPage>!>! page, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<int>>!`
+- `HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's rescued only after Oxbow's `RescueStuckJobsAfter` passes without one. A step heartbeats as it starts, and never again on its own. It doesn't extend the run's timeout (`JobOptions.Timeout`). Throttled: call it as often as is convenient.
 - `Principal { get; } -> Levee.Principal!`: The caller that started it, restored.
 - `Scope { get; } -> string?`: The scope it was started in; null for the platform's.
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`

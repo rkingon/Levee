@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 
 namespace Levee;
@@ -33,12 +34,14 @@ public sealed class ProcessContext
     private readonly Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> _step;
     private readonly bool _sealed;
     private readonly ProcessRun? _run;
+    private readonly Func<CancellationToken, Task>? _heartbeat;
 
     // dispatcher: what it sends through, as its principal, which holds it to its scope and its attempt; step: runs a step whose
     // result is recorded under its name, or answers the one recorded (the job's own); sealedResults: whether what it records
     // is sealed at rest, as a sealed process's input is; run: what keys the writes its steps send, null where nothing does.
     internal ProcessContext(Principal principal, string? scope, int attempt, Dispatcher dispatcher,
-        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null)
+        Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null,
+        Func<CancellationToken, Task>? heartbeat = null)
     {
         Principal = principal;
         Scope = scope;
@@ -47,6 +50,7 @@ public sealed class ProcessContext
         _step = step;
         _sealed = sealedResults;
         _run = run;
+        _heartbeat = heartbeat;
     }
 
     /// <summary>The caller that started it, restored.</summary>
@@ -130,9 +134,85 @@ public sealed class ProcessContext
         JsonSerializer.Deserialize<T>(wire, LeveeJson.Answers)
             ?? throw new InvalidOperationException(ProcessChecks.StepNull.Format(step));
 
+    /// <summary>
+    /// Walks every root a page at a time, each page one step (<c>{name}:1</c>, <c>{name}:2</c>, ...) sending the operation
+    /// <paramref name="page"/> makes for the cursor: an operation of the app's that reads the roots past it (keyset, in a
+    /// stable order), enqueues one job per root (<c>Unique</c>, on a queue of its own, whose workers set the rate) in its own
+    /// transaction, and answers how many it queued, the cursor past its last root, and whether it was the last page. A page's
+    /// write runs once, so a run that ends between pages resumes at the next, enqueuing none twice. A page that fails is
+    /// answered as its failure, for the process to snooze or fail on; a page that isn't done and doesn't move its cursor is a
+    /// bug, thrown before it's sent again. A page's write is kept under its input, so <paramref name="page"/> must make the same
+    /// input on every run: a value of the clock's or the deploy's (a version constant) is the process's input, never the factory's.
+    /// </summary>
+    /// <param name="name">What the walk is, unique in the process: each page's step is named by it and its number, so renaming it walks again from <paramref name="start"/>.</param>
+    /// <param name="start">The cursor before the first root.</param>
+    /// <param name="page">The page's operation for a cursor: a write, sent as the process's caller, in its scope.</param>
+    /// <param name="ct">Passed to each page's step.</param>
+    /// <returns>How many jobs every page queued, the pages a rerun resumed past included.</returns>
+    public async Task<Result<int>> EachPageAsync<TCursor, TPage>(string name, TCursor start, Func<TCursor, IOperation<TPage>> page, CancellationToken ct)
+        where TCursor : notnull
+        where TPage : notnull, IPageQueued<TCursor>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(page);
+        var cursor = start;
+        var queued = 0;
+        for (var n = 1; ; n++)
+        {
+            var at = cursor;
+            var answered = await StepAsync($"{name}:{n.ToString(CultureInfo.InvariantCulture)}", t => SendAsync(page(at), t), ct).ConfigureAwait(false);
+            if (!answered.IsSuccess)
+            {
+                return answered.Error;
+            }
+            queued += answered.Value.Queued;
+            if (answered.Value.Done)
+            {
+                return queued;
+            }
+            // The next page would be this one again, recorded under another step: the walk would never end. Compared as the
+            // contract writes them, so a cursor equal only by value (a byte[]) is caught too.
+            if (JsonSerializer.SerializeToUtf8Bytes(answered.Value.Next, LeveeJson.Options).AsSpan()
+                .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(at, LeveeJson.Options)))
+            {
+                throw new InvalidOperationException(ProcessChecks.PageStuck.Format(name, n));
+            }
+            cursor = answered.Value.Next;
+        }
+    }
+
+    /// <summary>
+    /// Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's
+    /// rescued only after Oxbow's <c>RescueStuckJobsAfter</c> passes without one. A step heartbeats as it starts, and never
+    /// again on its own. It doesn't extend the run's timeout (<see cref="JobOptions.Timeout"/>). Throttled: call it as often as
+    /// is convenient.
+    /// </summary>
+    public Task HeartbeatAsync(CancellationToken ct) => _heartbeat?.Invoke(ct) ?? Task.CompletedTask;
+
     /// <summary>Ends this run and runs the process again after <paramref name="delay"/>, from the top.</summary>
     [DoesNotReturn]
     public void Snooze(TimeSpan delay) => throw new ProcessSnoozed(delay, Principal.Subject);
+}
+
+/// <summary>
+/// What a page of a walk answers (<see cref="ProcessContext.EachPageAsync{TCursor, TPage}"/>): how many jobs it queued, the
+/// cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements
+/// it with its own members (<c>record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
+/// </summary>
+[Brief("Recompute or migrate every row, without flooding the queue",
+    Shape = "A process that walks the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an operation of the app's that reads the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in its own transaction, answering a record implementing IPageQueued<TCursor> (Queued, Next, Done). The queue's MaxWorkers sets the rate on each node, Oxbow's QueueOptions.RateLimit across them. Never one operation that reads every row, nor jobs enqueued from a loop outside a step.",
+    Index = "`context.EachPageAsync(...)` in a process, each page an operation answering an `IPageQueued<TCursor>`",
+    Doc = "docs/jobs.md#A backfill, a page at a time")]
+public interface IPageQueued<out TCursor>
+{
+    /// <summary>How many jobs the page enqueued: a duplicate <c>Unique</c> skipped isn't one.</summary>
+    int Queued { get; }
+
+    /// <summary>The cursor past the page's last root, which the next page reads from.</summary>
+    TCursor Next { get; }
+
+    /// <summary>Whether this was the last page: one that read fewer roots than it asked for.</summary>
+    bool Done { get; }
 }
 
 /// <summary>

@@ -30,6 +30,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse](#a-drain-whose-receiver-acts-on-what-its-sent-a-workflow-or-a-second-destination-beside-a-warehouse) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A fact the operation itself doesn't say (a trial converted, a quota crossed)](#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
+- [A job or a process that runs longer than a minute (a search, a report, a backfill's page)](#a-job-or-a-process-that-runs-longer-than-a-minute-a-search-a-report-a-backfills-page) → `new JobOptions(...) { Timeout = ... }`, and `ProcessContext.HeartbeatAsync` in a long step
 - [A job that runs as its enqueuer is now (their roles today, not at enqueue)](#a-job-that-runs-as-its-enqueuer-is-now-their-roles-today-not-at-enqueue) → an `IJobPrincipals` in Composition
 - [A job whose failure must be recorded (a message marked failed once its sends are spent, a hold released when the work never happened)](#a-job-whose-failure-must-be-recorded-a-message-marked-failed-once-its-sends-are-spent-a-hold-released-when-the-work-never-happened) → `IDiscardedAs<TDiscard>` on the job's operation
 - [A job whose vendor send is worthless after a time (a reminder that lands after the appointment)](#a-job-whose-vendor-send-is-worthless-after-a-time-a-reminder-that-lands-after-the-appointment) → `new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`
@@ -64,6 +65,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → an `IInboundSource<TRecord>`, registered with `AddLeveeInbound` and mapped with `MapLeveeWebhook`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
 - [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
+- [A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over](#a-write-derived-from-a-root-it-only-read-a-summary-a-recompute-which-an-older-one-mustnt-land-over) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`)
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools, or a client's list of operations, showing only what its caller may call](#an-agents-tools-or-a-clients-list-of-operations-showing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
@@ -77,6 +79,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
+- [Recompute or migrate every row, without flooding the queue](#recompute-or-migrate-every-row-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page an operation answering an `IPageQueued<TCursor>`
 - [Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)](#rows-that-belong-to-something-above-the-tenant-an-organizations-members-and-vendor-connections-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
@@ -136,6 +139,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `LeveeResults`: &lt;HxForm Post="@SaveNote.For(Tenant)"> around the fields, posting to a fragment marked [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)], whose [Parameter]s are the route's values and the form's fields, @inherits Fragment&lt;TData> sending the operation in LoadAsync: refused, by the platform (ErrorKind.Validation) or by the web (return Refuse("text", "Write something first.")), it renders the form again under @if (Refused is not null), answered 422, each error beside the field it names (Refused.For("text"), aria-invalid="true", aria-describedby), swapped where the form is, focus on the field; any other failure fails the render, the layout's &lt;levee-failure>. A post that sends nothing refuses with Http.Refuse("text", "..."). An endpoint of the app's own answers LeveeResults.Invalid&lt;TForm>(...) the same way. ([Webs: Failures and 422](../web.md#failures-and-422))
 - `dotnet levee generate form`: Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment&lt;TResult>), sending the operation as the page's caller, its input from the page's route, --set and a field per member the reader types (read as its member's type, refused beside it when it doesn't read), each field named by the key the platform names that member by; refused (the web's check, or the platform's validation failure) it answers its form again, 422, what was typed kept, each error beside its field (aria-invalid, aria-describedby, so &lt;levee-focus> moves to the first); done, it raises NewNoteEvents.Sent (an HxEvent&lt;NewNoteSent> an element listens for) and a toast, and answers the form fresh. &lt;NewNoteForm Tenant="@Tenant" /> goes on the page. ([Webs: Failures and 422](../web.md#failures-and-422))
+
+### A job or a process that runs longer than a minute (a search, a report, a backfill's page)
+
+- `JobOptions`: new JobOptions(...) { Timeout = TimeSpan.FromMinutes(&lt;n>) } on IJobs.StartAsync or IJobs.EnqueueAsync, and context.HeartbeatAsync(ct) inside a step that computes for minutes without sending. Never Oxbow's JobTimeout raised for every job of the node. ([Jobs & processes: A job's timeout](../jobs.md#a-jobs-timeout))
 
 ### A job that runs as its enqueuer is now (their roles today, not at enqueue)
 
@@ -278,6 +285,10 @@ this version's tag of https://github.com/rkingon/Levee.
 
 - `Idempotency`: Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's own): sent again, it answers the first result instead of writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed. ([LEVEE105](../rules.md#levee105-operations-with-effects-declare-their-idempotency))
 
+### A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over
+
+- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and the version it read it at (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as the call commits, and nothing it wrote commits. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
+
 ### Agents calling the platform's operations as tools
 
 - `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per operation a client may call, through the dispatcher, as the principal it resolves; tools/list shows a caller what the app's IAccessPolicy.ListsAsync lists to them, and a tool it hides, called anyway, is refused as before. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
@@ -329,6 +340,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### Product analytics: what every caller did, without instrumenting each screen
 
 - `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation; an internal read (Internal = true, sent by the platform itself: a credential checked, a lookup on every request) is none unless it's marked [ProductEvent]. ([Product events](../events.md))
+
+### Recompute or migrate every row, without flooding the queue
+
+- `IPageQueued<TCursor>`: A process that walks the rows a page at a time: context.EachPageAsync("&lt;your-walk>", &lt;start>, after => new &lt;YourPage>(after), ct), each page an operation of the app's that reads the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: "&lt;your-queue>", Unique: true)) in its own transaction, answering a record implementing IPageQueued&lt;TCursor> (Queued, Next, Done). The queue's MaxWorkers sets the rate on each node, Oxbow's QueueOptions.RateLimit across them. Never one operation that reads every row, nor jobs enqueued from a loop outside a step. ([Jobs & processes: A backfill, a page at a time](../jobs.md#a-backfill-a-page-at-a-time))
 
 ### Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)
 

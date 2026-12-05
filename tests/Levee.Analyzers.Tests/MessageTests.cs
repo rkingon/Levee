@@ -49,6 +49,15 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_write_held_to_a_root_it_read_is_told_to_declare_its_write_or_hold_nothing()
+    {
+        var fix = Fix("LEVEE114", "a root it read");
+
+        Assert.Contains("declare Effects = Effects.Write and its Idempotency", fix, StringComparison.Ordinal);
+        Assert.Contains("an operation that only answers what it read implements none", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_read_secret_tells_the_two_marks_apart()
     {
         var fix = Fix("LEVEE116");

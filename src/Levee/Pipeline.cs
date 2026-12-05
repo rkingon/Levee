@@ -508,8 +508,14 @@ internal interface IUnitOfWork : IAsyncDisposable
     void Name(IVersionedOperation operation);
 
     /// <summary>
-    /// Holds the named root to its caller's version from here, as it's loaded and as it's written: read at another since it
-    /// was named, or loaded at one now, fails the unit as stale.
+    /// Names the root an <see cref="IReadVersionedOperation{TId}"/> read, before anything of its call reads, apart from any root
+    /// it edits: held from <see cref="Expect"/> as it loads, and as the unit commits.
+    /// </summary>
+    void NameRead(IOperation operation);
+
+    /// <summary>
+    /// Holds each named root to its version from here, as it's loaded and, the edited one, as it's written: read at another
+    /// since it was named, or loaded at one now, fails the unit as stale.
     /// </summary>
     void Expect();
 

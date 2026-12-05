@@ -31,6 +31,12 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+### Read hold unwritable
+
+```text wrap
+… is held to the … it read, which this scope may read but not write (…'s update policy is narrower than its select policy: shared across scopes, a parent's rows). Its commit takes the root for share, which Postgres holds to the update policy, so the hold would never be taken and every call would fail. Fix: hold the derived write from an operation that may write …, a platform operation (Platform = true on its [Operation]); or derive it from a root of the caller's own scope.
+```
+
 ## Inbound
 
 ### Decision unreadable
@@ -161,6 +167,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 … can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
 ```
 
+### Page stuck
+
+```text wrap
+Page … of … answered not done, with the cursor it was sent as its next: the walk would read the same page forever. Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.
+```
+
 ### Process deadline
 
 ```text wrap
@@ -225,6 +237,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 
 ```text wrap
 … streams, and a job runs an operation that answers once. Fix: enqueue an operation that does the work; the subscription reads what it wrote.
+```
+
+### Timeout
+
+```text wrap
+… is given a timeout of …, and a run's timeout is finite and positive: a millisecond up to JobOptions.MaxTimeout. Fix: give it how long one run may take (new JobOptions { Timeout = TimeSpan.FromMinutes(<minutes>) }); a run that computes for longer heartbeats (ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.
 ```
 
 ## Operations & the pipeline

@@ -52,6 +52,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
+        modelBuilder.MapHouseholds();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
         modelBuilder.Entity<OperatorAccount>(e =>

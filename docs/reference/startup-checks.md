@@ -135,6 +135,12 @@ since) is checked by its first operation, which fails with the same message.
 … refers to … by a key whose delete … …: deleting it would write this aggregate, which no version covers. Fix: OnDelete(DeleteBehavior.Restrict) on that key, HasOne<…>().WithMany().HasForeignKey(...).OnDelete(DeleteBehavior.Restrict), with no navigation; what follows from the delete is an operation on this aggregate of its own.
 ```
 
+### Read hold shared
+
+```text wrap
+… is held to the … it read, but … is …, which only platform operations write, and … isn't one. Its commit takes the root for share, which Postgres holds to the row's update policy, so every call would fail. Fix: hold the derived write from an operation that may write …, a platform operation (Platform = true on its [Operation]); or derive it from a root of the caller's own scope.
+```
+
 ### Root inheritance
 
 ```text wrap

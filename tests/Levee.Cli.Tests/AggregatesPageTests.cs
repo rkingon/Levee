@@ -27,6 +27,7 @@ public sealed class AggregatesPageTests
     private const string Shapes = "ChildRowShapeTests";
     private const string Squads = "SquadTests";
     private const string Rules = "RuleAcrossRowsTests";
+    private const string Reads = "ReadVersionTests";
 
     /// <summary>The concurrency table's rows: Case, Answer, Why, Retry.</summary>
     private static List<string[]> Table()
@@ -166,6 +167,11 @@ public sealed class AggregatesPageTests
         { "A write a trigger drops", Squads, "A_root_write_a_trigger_drops_fails_the_save", [] },
         { "So a save writes each root it changes exactly once", Rows, "A_save_writes_its_teams_row_once_whether_or_not_the_team_changed_too", [] },
         { "A root whose type holds no child collection runs none of this", Squads, "Two_roots_keyed_by_arrays_are_edited_in_one_save", [] },
+        // A write held to a root it only read
+        { "a writer of it waits (`The_team_read_is_held_for_share_so_a_writer_of_it_waits_for_the_commit`)", Reads,
+            "The_team_read_is_held_for_share_so_a_writer_of_it_waits_for_the_commit", [] },
+        { "one is answered `store.contention`, transient, and the other commits", Reads,
+            "Two_writes_each_editing_the_team_the_other_read_answer_one_contention_to_try_again", [] },
         // A rule across rows, without a row lock
         { "both step-downs commit (`Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them`)", Rules,
             "Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them", [] },
@@ -207,7 +213,8 @@ public sealed class AggregatesPageTests
         var headings = Source.Split('\n').Where(l => l.StartsWith("## ", StringComparison.Ordinal)).Select(l => l[3..]).ToList();
 
         Assert.Equal(
-            ["Levee decides", "You write", "What a save does", "Concurrency, case by case", "A rule across rows, without a row lock", "History", "Cost",
+            ["Levee decides", "You write", "What a save does", "Concurrency, case by case", "A write held to a root it only read",
+                "A rule across rows, without a row lock", "History", "Cost",
                 "Coming from elsewhere", "What holds it", "Your choice", "Not here"],
             headings);
         Assert.Contains("```mermaid sequenceDiagram", Page, StringComparison.Ordinal);

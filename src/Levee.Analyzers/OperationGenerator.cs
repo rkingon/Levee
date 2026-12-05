@@ -510,6 +510,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 context?.ReportDiagnostic(Diagnostic.Create(Descriptors.VersionedNamesRoot, location, name));
             }
         }
+        if ((effects & 2) == 0 && type.AllInterfaces.Any(i => Known.Is(i, "IReadVersionedOperation", 1)))
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReadVersionedWrites, location, name));
+        }
         var scoped = type.AllInterfaces.Any(i => Known.Is(i, "IScopedOperation", 0));
         Discarded(type, name, effects, DiscardFit.ScopeKind(platform, callerScoped, unscoped), location, context);
         var scopes = (scoped ? 1 : 0) + (platform ? 1 : 0) + (callerScoped ? 1 : 0) + (unscoped ? 1 : 0) + (parentLevel ? 1 : 0);

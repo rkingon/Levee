@@ -569,6 +569,10 @@ Process input … is run by … processes (…), and a queued job names only its
 … is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: <YourRootId> IVersionedOperation<<YourRootId>>.RootId => <YourIdMember>; where <YourRootId> is the type the root is keyed by (a typed id in Kernel when two roots share a key type)
 ```
 
+```text wrap
+… is held to the version of a root it read (IReadVersionedOperation) but declares no write, so there's nothing to hold: a read answers what it read, and lands over nothing. Fix: an IReadVersionedOperation is the write derived from that read (a summary, a recompute): declare Effects = Effects.Write and its Idempotency; an operation that only answers what it read implements none
+```
+
 ## LEVEE115: What a job keeps is in the contract language
 
 ```text wrap

@@ -59,7 +59,12 @@ public sealed class PipelineFixture : IAsyncLifetime
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
-            host.ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"));
+            host.ConfigureTestServices(services =>
+            {
+                Mail = services.AddLeveeVendorWire("acme_mail");
+                // The worker's queues besides the Host's own, so a forecast's recompute a test starts runs here too.
+                services.Configure<OxbowOptions>(o => o.WorkForecasts());
+            });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.

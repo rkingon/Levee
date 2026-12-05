@@ -58,6 +58,49 @@ public interface IVersionedOperation<TId> : IVersionedOperation
     TId RootId { get; }
 }
 
+/// <summary>
+/// A write derived from a root it only read (a summary, a recompute), held to the version it read that root at: the root
+/// (<see cref="ReadRootId"/>) loaded at any other version refuses the call <see cref="LeveeErrors.Stale"/> before its handler
+/// acts on it, and as the call commits, after its last save, the root is locked for share and its version compared again:
+/// moved, gone, or not the operation's scope's, the call is refused <see cref="LeveeErrors.Stale"/> and nothing it wrote
+/// commits. So an older, slower recompute never lands over a newer one. A write of that root in the same call moves its
+/// version, so it's refused too: an edit is an <see cref="IVersionedOperation{TId}"/>, which one operation may be as well.
+/// <typeparamref name="TId"/> keys one root, as an <see cref="IVersionedOperation{TId}"/>'s does; implemented explicitly, on
+/// an operation that writes (LEVEE114).
+/// </summary>
+[Brief("A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over",
+    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and the version it read it at (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as the call commits, and nothing it wrote commits.",
+    Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`)",
+    Doc = "docs/aggregates.md#A write held to a root it only read")]
+public interface IReadVersionedOperation<TId>
+    where TId : notnull
+{
+    /// <summary>The id of the one root the write was derived from.</summary>
+    TId ReadRootId { get; }
+
+    /// <summary>The root's version as it was read: its <c>Version</c>.</summary>
+    uint ReadVersion { get; }
+}
+
+/// <summary>Whether an operation is an <see cref="IReadVersionedOperation{TId}"/>, and what it read: by reflection, as its id's type is its own.</summary>
+internal static class ReadVersioned
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Type[]> Found = new();
+
+    public static Type[] IdsOf(Type operation) => Found.GetOrAdd(operation, o =>
+        [.. o.GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadVersionedOperation<>)).Select(i => i.GenericTypeArguments[0])]);
+
+    public static bool Is(Type operation) => IdsOf(operation).Length > 0;
+
+    /// <summary>The root's id and the version read, of an operation that names one root.</summary>
+    public static (object Id, uint Version) Read(object operation)
+    {
+        var named = typeof(IReadVersionedOperation<>).MakeGenericType(IdsOf(operation.GetType()).Single());
+        return (named.GetProperty(nameof(IReadVersionedOperation<>.ReadRootId))!.GetValue(operation)!,
+            (uint)named.GetProperty(nameof(IReadVersionedOperation<>.ReadVersion))!.GetValue(operation)!);
+    }
+}
+
 [Flags]
 public enum Effects
 {
