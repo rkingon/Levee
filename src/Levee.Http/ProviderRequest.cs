@@ -19,6 +19,7 @@ public sealed class ProviderRequest
     private string? _key;
     private ProviderCredential? _credential;
     private ProviderCredentialExchange? _exchange;
+    private string? _connection;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -38,6 +39,7 @@ public sealed class ProviderRequest
         _key = key ?? _key,
         _credential = credential ?? _credential,
         _exchange = exchange ?? _exchange,
+        _connection = _connection,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -137,6 +139,15 @@ public sealed class ProviderRequest
 
     /// <summary>The app's exchange for the call's credential, where it's had per send.</summary>
     internal ProviderCredentialExchange? Exchange => _exchange;
+
+    /// <summary>
+    /// The request authenticated by a token its connection's own client had, carrying the connection apart, which its record
+    /// and span name, and no credential of its own.
+    /// </summary>
+    internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
+    {
+        _query = _query, _headers = _headers, _key = _key, _connection = connection,
+    };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
@@ -240,7 +251,7 @@ public sealed class ProviderRequest
                 throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, inPath.Connection));
             }
         }
-        return new(_method, target, baseAddress, _headers, key, body, sent, _credential, bearer, shown);
+        return new(_method, target, baseAddress, _headers, key, body, sent, _credential, bearer, shown, _connection);
     }
 
     /// <summary>

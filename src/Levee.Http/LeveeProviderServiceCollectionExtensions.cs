@@ -51,7 +51,8 @@ public static class LeveeProviderServiceCollectionExtensions
             http.Timeout = Timeout.InfiniteTimeSpan;
             var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
-                s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>());
+                s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                s.GetKeyedService<ConnectionClients>(provider.ClientName));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -102,6 +103,7 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException($"{provider.Name}'s client credentials are registered twice. Fix: call AddLeveeClientCredentials once, where its typed client is registered.");
         }
+        Unconnected(builder.Services, provider);
         var options = new ClientCredentialsOptions();
         configure?.Invoke(options);
         options.Checked(provider.Name);
@@ -117,6 +119,59 @@ public static class LeveeProviderServiceCollectionExtensions
             .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))
             .RemoveAllLoggers();
         return builder;
+    }
+
+    /// <summary>
+    /// The provider's calls authenticated by OAuth 2.0 client credentials (RFC 6749 §4.4) where each connection is a client
+    /// of its own (a tenant's own client at the vendor), kept sealed on the app's connection as a <typeparamref name="TCredential"/>:
+    /// the token endpoint is the deployment's, read from the app's <typeparamref name="TSettings"/> record, and which of the
+    /// credential's members are the client's id and secret is declared here, once,
+    /// <c>AddLeveeConnectionClientCredentials&lt;AcmeSettings, AcmeClient&gt;(s =&gt; s.TokenUrl, c =&gt; c.ClientId, c =&gt; c.Secret)</c>.
+    /// An action sends <c>WithCredential(ProviderCredential.ClientCredentials(connection.Client))</c>; Levee exchanges the
+    /// connection's client for a token, keeps the token per connection (never its secret), has it again as the provider-wide
+    /// client's is, and when the vendor answers 401, once more: two sends, each recorded as the connection where the action is
+    /// billed. Call it on what <c>AddLeveeProvider</c> returns, in place of an authentication handler and of
+    /// <c>AddLeveeClientCredentials</c>.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeConnectionClientCredentials<TSettings, TCredential>(this IHttpClientBuilder builder, Func<TSettings, Uri> tokenEndpoint,
+        System.Linq.Expressions.Expression<Func<TCredential, string?>> clientId, System.Linq.Expressions.Expression<Func<TCredential, string?>> secret,
+        Action<ClientCredentialsOptions>? configure = null)
+        where TSettings : class
+        where TCredential : class
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(tokenEndpoint);
+        var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
+            ?? throw new InvalidOperationException(
+                $"AddLeveeConnectionClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(...).");
+        if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
+        {
+            throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));
+        }
+        Unconnected(builder.Services, provider);
+        var (id, key) = (ProviderCredential.Member(clientId), ProviderCredential.Member(secret));
+        var options = new ClientCredentialsOptions();
+        configure?.Invoke(options);
+        options.Checked(provider.Name);
+        var endpoint = new ProviderRegistration(typeof(ClientCredentialsEndpoint), $"{provider.Name}_client_credentials", $"{provider.ClientName}:client_credentials",
+            provider.Options, ClientCredentialsEndpoint.Wire());
+        NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
+        Uri Endpoint(IServiceProvider services) => tokenEndpoint(services.GetRequiredService<TSettings>());
+        builder.Services.AddSingleton(endpoint);
+        builder.Services.AddSingleton(new ConnectionClientsRegistration(provider.ClientName, provider.Name));
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ConnectionClients(provider, options, endpoint, Endpoint(s), typeof(TCredential), id, key, s));
+        builder.Services.AddHttpClient(endpoint.ClientName)
+            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Endpoint(services)))
+            .RemoveAllLoggers();
+        return builder;
+    }
+
+    private static void Unconnected(IServiceCollection services, ProviderRegistration provider)
+    {
+        if (services.Any(d => d.ImplementationInstance is ConnectionClientsRegistration { ClientName: var named } && named == provider.ClientName))
+        {
+            throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));
+        }
     }
 
     /// <summary>

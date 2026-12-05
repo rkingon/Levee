@@ -16,7 +16,7 @@ namespace Levee.Http;
 /// </summary>
 internal sealed class ProviderClientCredentials
 {
-    private readonly ClientCredentials _client;
+    private readonly ClientCredentials? _client;
     private readonly ClientCredentialsOptions _options;
     private readonly ProviderRegistration _endpoint;
     private readonly Uri _origin;
@@ -29,10 +29,17 @@ internal sealed class ProviderClientCredentials
 
     public ProviderClientCredentials(ProviderRegistration provider, ClientCredentialsOptions options, ProviderRegistration endpoint, ClientCredentials client,
         IServiceProvider services)
+        : this(provider, options, endpoint, client.TokenEndpoint, client, services)
     {
-        if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps)
+    }
+
+    /// <param name="client">The provider's one client; null where each connection is a client of its own, handed to each exchange.</param>
+    public ProviderClientCredentials(ProviderRegistration provider, ClientCredentialsOptions options, ProviderRegistration endpoint, Uri tokenEndpoint,
+        ClientCredentials? client, IServiceProvider services)
+    {
+        if (tokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps)
         {
-            throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(client.TokenEndpoint)));
+            throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(tokenEndpoint)));
         }
         // The token is the vendor's its provider was registered for: an address only a later configuration sets isn't that.
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
@@ -42,7 +49,7 @@ internal sealed class ProviderClientCredentials
         _client = client;
         _options = options;
         _endpoint = endpoint;
-        _origin = OriginOf(client.TokenEndpoint);
+        _origin = OriginOf(tokenEndpoint);
         _http = services.GetRequiredService<IHttpClientFactory>();
         _log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http");
         _time = services.GetRequiredService<TimeProvider>();
@@ -62,7 +69,11 @@ internal sealed class ProviderClientCredentials
     /// vendor answered 401 to: it's let go as it's refused, so no caller takes it while its replacement is had, or after
     /// that fails.
     /// </summary>
-    public async Task<Result<ClientCredentialsToken>> TokenAsync(ClientCredentialsToken? refused, CancellationToken ct)
+    /// <param name="client">
+    /// The connection's client, read only when an exchange starts, so a token held fresh is sent without its secret being had;
+    /// null for the provider's one client.
+    /// </param>
+    public async Task<Result<ClientCredentialsToken>> TokenAsync(ClientCredentialsToken? refused, CancellationToken ct, Func<ClientCredentials>? client = null)
     {
         Task<Result<ClientCredentialsToken>> exchange;
         lock (_lock)
@@ -75,7 +86,7 @@ internal sealed class ProviderClientCredentials
             {
                 return held;
             }
-            exchange = _exchange ??= Exchange();
+            exchange = _exchange ??= Exchange(client?.Invoke() ?? _client!);
         }
         return await exchange.WaitAsync(ct);
     }
@@ -93,14 +104,14 @@ internal sealed class ProviderClientCredentials
     }
 
     /// <summary>The exchange, on no caller's time: held as the token, and let go, once it ends whatever its callers did.</summary>
-    private Task<Result<ClientCredentialsToken>> Exchange()
+    private Task<Result<ClientCredentialsToken>> Exchange(ClientCredentials client)
     {
         var ended = new TaskCompletionSource<Result<ClientCredentialsToken>>(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = AmbientOperation.Detached(async () =>
         {
             try
             {
-                var had = await ExchangeAsync();
+                var had = await ExchangeAsync(client);
                 lock (_lock)
                 {
                     if (had.IsSuccess)
@@ -123,7 +134,7 @@ internal sealed class ProviderClientCredentials
         return ended.Task;
     }
 
-    private async Task<Result<ClientCredentialsToken>> ExchangeAsync()
+    private async Task<Result<ClientCredentialsToken>> ExchangeAsync(ClientCredentials credentials)
     {
         var http = _http.CreateClient(_endpoint.ClientName);
         http.Timeout = Timeout.InfiniteTimeSpan;
@@ -136,15 +147,15 @@ internal sealed class ProviderClientCredentials
         }
         var client = new ProviderClient<ClientCredentialsEndpoint>(http, _endpoint, _log, _time);
         var form = _options.Authentication == TokenEndpointAuthentication.Body
-            ? new ClientCredentialsForm("client_credentials", _client.ClientId, _client.Secret, _options.Scope)
+            ? new ClientCredentialsForm("client_credentials", credentials.ClientId, credentials.Secret, _options.Scope)
             : new ClientCredentialsForm("client_credentials", null, null, _options.Scope);
         // An endpoint at its origin's root is the base address itself.
-        var request = ProviderRequest.PostForm(_client.TokenEndpoint.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".", form);
+        var request = ProviderRequest.PostForm(credentials.TokenEndpoint.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".", form);
         if (_options.Authentication == TokenEndpointAuthentication.Basic)
         {
             // RFC 6749 §2.3.1: each form-encoded before they're joined, so a colon in either is the client's own.
             request = request.WithHeader("Authorization",
-                $"Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{FormEncoded(_client.ClientId)}:{FormEncoded(_client.Secret)}"))}");
+                $"Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes($"{FormEncoded(credentials.ClientId)}:{FormEncoded(credentials.Secret)}"))}");
         }
         return (await new ClientCredentialsEndpoint(client).TokenAsync(request, CancellationToken.None)).Map(Issued);
     }

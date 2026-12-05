@@ -19,6 +19,8 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
 
     private readonly MeterWire _wire = new();
 
+    private readonly LedgerWire _ledger = new();
+
     private readonly DirectoryInfo _ring = Directory.CreateTempSubdirectory("levee-ring-");
 
     private readonly Logs _logs = new();
@@ -26,6 +28,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
     public void Dispose()
     {
         _wire.Dispose();
+        _ledger.Dispose();
         _logs.Dispose();
         _ring.Delete(recursive: true);
     }
@@ -37,6 +40,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddScoped<IConnections, EfConnections>();
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<MeterConnectionsDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
@@ -47,6 +51,11 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         }
         builder.Services.AddLeveeProvider<MeteredApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
+        builder.Services.AddSingleton(new TenantLedgerSettings(new Uri("https://auth.ledger.test/oauth2/token")));
+        builder.Services.AddLeveeProvider<TenantLedgerApi>(http => http.BaseAddress = new Uri("https://api.ledger.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .AddLeveeConnectionClientCredentials<TenantLedgerSettings, LedgerClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret, o => o.Connections = 2);
+        // The ledger and its token endpoint; the meter's own handler, set on its client, is configured after the defaults.
+        builder.Services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => _ledger));
         return builder.Build();
     }
 
@@ -248,5 +257,88 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         {
             Assert.Contains(refused, Assert.Single(problems), StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>The client a token was exchanged for, from the Basic authorization the endpoint was sent.</summary>
+    private static string ClientOf(string? authorization) =>
+        System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(authorization!["Basic ".Length..])).Split(':')[0];
+
+    [Fact]
+    public async Task Each_connection_is_its_own_client_its_token_kept_for_it_and_its_sends_recorded_as_it()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        _ledger.Token = body => Task.FromResult(LedgerWire.Issued($"token-{Guid.NewGuid():N}", 3600));
+        await dispatcher.SendAsync(new ConnectLedger(first, tenant, "client-a", "secret-a"), ada, Ct);
+        await dispatcher.SendAsync(new ConnectLedger(second, tenant, "client-b", "secret-b"), ada, Ct);
+
+        await dispatcher.SendAsync(new ReadLedgerStatement(tenant, first), ada, Ct);
+        await dispatcher.SendAsync(new ReadLedgerStatement(tenant, first), ada, Ct);
+        var read = await dispatcher.SendAsync(new ReadLedgerStatement(tenant, second), ada, Ct);
+
+        Assert.Equal(5m, read.Value);
+        Assert.Equal(["client-a", "client-b"], _ledger.Exchanges.Select(e => ClientOf(e.Authorization)));
+        Assert.Equal(3, _ledger.Calls.Count());
+        Assert.Equal(2, _ledger.Calls.Select(c => c.Authorization).Distinct().Count());
+        Assert.Equal($"public.{MeterConnectionsDb.LedgerTable}/{first:D}|public.{MeterConnectionsDb.LedgerTable}/{first:D}|public.{MeterConnectionsDb.LedgerTable}/{second:D}",
+            await postgres.TextAsync("select string_agg(connection, '|' order by at, id) from levee_billed_send where scope = $1 and provider = 'tenant_ledger'", tenant));
+    }
+
+    [Fact]
+    public async Task A_token_the_vendor_refuses_is_had_again_from_the_connections_client_and_the_resend_linked()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = Guid.CreateVersion7();
+        var issued = 0;
+        _ledger.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{++issued}", 3600));
+        _ledger.Api = request => Task.FromResult(request.Headers.Authorization?.Parameter == "token-1"
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized)
+            : LedgerWire.Json(System.Net.HttpStatusCode.OK, """{"balance":7}"""));
+        await dispatcher.SendAsync(new ConnectLedger(id, tenant, "client-c", "secret-c"), ada, Ct);
+
+        var read = await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
+
+        Assert.Equal(7m, read.Value);
+        Assert.Equal(2, _ledger.Exchanges.Count());
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and retry_of is not null", tenant));
+    }
+
+    [Fact]
+    public async Task A_rotated_client_is_another_client_never_served_the_old_ones_token()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = Guid.CreateVersion7();
+        _ledger.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Guid.NewGuid():N}", 3600));
+        await dispatcher.SendAsync(new ConnectLedger(id, tenant, "client-d", "old-secret"), ada, Ct);
+        await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
+
+        await dispatcher.SendAsync(new ConnectLedger(id, tenant, "client-d", "new-secret"), ada, Ct);
+        await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
+
+        Assert.Equal(["client-d:old-secret", "client-d:new-secret"], _ledger.Exchanges.Select(e =>
+            System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(e.Authorization!["Basic ".Length..]))));
+    }
+
+    [Fact]
+    public async Task A_warm_token_isnt_sent_for_a_connection_whose_credential_no_longer_opens()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var (id, other) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        _ledger.Token = _ => Task.FromResult(LedgerWire.Issued($"token-{Guid.NewGuid():N}", 3600));
+        await dispatcher.SendAsync(new ConnectLedger(id, tenant, "client-e", "secret-e"), ada, Ct);
+        await dispatcher.SendAsync(new ConnectLedger(other, tenant, "client-f", "secret-f"), ada, Ct);
+        await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
+        await postgres.ExecuteAsync($"update {MeterConnectionsDb.LedgerTable} t set client = f.client from {MeterConnectionsDb.LedgerTable} f where f.id = '{other}' and t.id = '{id}'");
+
+        var read = await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
+        Refused("credential doesn't open");
+        Assert.Single(_ledger.Exchanges);
+        Assert.Single(_ledger.Calls);
     }
 }

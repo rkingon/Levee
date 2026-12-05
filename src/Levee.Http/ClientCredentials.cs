@@ -55,8 +55,18 @@ public sealed class ClientCredentialsOptions
     /// </summary>
     public TimeSpan ExpirySkew { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Where each connection is a client of its own (<c>AddLeveeConnectionClientCredentials</c>), how many connections' tokens
+    /// this process keeps: past it, the least recently sent is let go, and had again when it's next sent.
+    /// </summary>
+    public int Connections { get; set; } = 1000;
+
     internal ClientCredentialsOptions Checked(string provider)
     {
+        if (Connections < 1)
+        {
+            throw new InvalidOperationException($"{provider}'s tokens are kept for {Connections} connections, and it's at least one. Fix: leave Connections unset (1000), or set it to how many connections send at once.");
+        }
         if (!Enum.IsDefined(Authentication))
         {
             throw new InvalidOperationException($"{provider}'s token endpoint authentication is {(int)Authentication}, which TokenEndpointAuthentication doesn't name. "

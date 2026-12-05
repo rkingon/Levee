@@ -30,11 +30,14 @@ public sealed class ProviderClient<TClient>
     private readonly IBilledSendLedger? _ledger;
     private readonly ProviderClientCredentials? _tokens;
     private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _protection;
+    private readonly ConnectionClients? _connections;
 
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
-        ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null)
+        ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
+        ConnectionClients? connections = null)
     {
         _protection = protection;
+        _connections = connections;
         _http = http;
         _provider = provider;
         _log = log;
@@ -80,6 +83,14 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        if (request.Credential is { Place: CredentialPlace.Client } client)
+        {
+            return await ConnectedAsync(request, client, action, read, ct);
+        }
+        if (_connections is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.ConnectionClientMissing.Format(_provider.Name, action.Name));
+        }
         if (request.Credential is { Source: not null } held)
         {
             request = request.Had(Opened(held, action));
@@ -93,16 +104,50 @@ public sealed class ProviderClient<TClient>
             return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
         }
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        // The token is for the vendor the provider was registered for: a configuration of its named client after that can't
-        // move where it goes.
-        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, _tokens.Resource))
-        {
-            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(_tokens.Resource),
-                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
-        }
         if (request.Authenticated)
         {
             throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
+        }
+        return await TokenedAsync(request, action, read, _tokens, client: null, ct);
+    }
+
+    /// <summary>
+    /// A send authenticated by the token its connection's own client had: the credential opened in the operation that loaded
+    /// it before any token is looked up, so a token held fresh never stands in for a credential that no longer opens; the
+    /// client's id and secret read from it only as an exchange starts.
+    /// </summary>
+    private async Task<Result<TResponse>> ConnectedAsync<TResponse>(ProviderRequest request, ProviderCredential client, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        var connections = _connections ?? throw new InvalidOperationException(ProviderChecks.ConnectionClientUnregistered.Format(_provider.Name, action.Name));
+        if (client.Source!.Credential != connections.Credential)
+        {
+            throw new InvalidOperationException(ProviderChecks.ConnectionClientOfAnotherKind.Format(_provider.Name, action.Name, client.Source.Credential.Name,
+                connections.Credential.Name));
+        }
+        var (slot, payload) = client.Opened(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
+        var (id, secret) = (ProviderCredential.Required(payload, connections.ClientId, slot, _provider.Name, action.Name),
+            ProviderCredential.Required(payload, connections.Secret, slot, _provider.Name, action.Name));
+        var endpoint = connections.TokenEndpoint;
+        return await TokenedAsync(request.Connected(slot.Connection), action, read, connections.For(slot, client.Source.Ciphertext!),
+            () => new ClientCredentials(endpoint, id, secret), ct, connections.Resource);
+    }
+
+    /// <summary>
+    /// A send authenticated by a client-credentials token: had before anything is recorded or sent, and when the vendor answers
+    /// 401 to it, had again and sent once more, as a retry of the first.
+    /// </summary>
+    private async Task<Result<TResponse>> TokenedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
+        ProviderClientCredentials tokens, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
+    {
+        // The token is for the vendor the provider was registered for: a configuration of its named client after that can't
+        // move where it goes.
+        var held = resource ?? tokens.Resource;
+        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, held))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(held),
+                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
         }
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);
@@ -110,13 +155,13 @@ public sealed class ProviderClient<TClient>
         Sent<TResponse>? first = null;
         while (true)
         {
-            var token = await _tokens.TokenAsync(refused, ct);
+            var token = await tokens.TokenAsync(refused, ct, client);
             if (!token.IsSuccess)
             {
                 ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null), ct, written, retryOf: first);
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null, tokens), ct, written, retryOf: first);
             if (!sent.Refused)
             {
                 return sent.Result;
@@ -345,7 +390,7 @@ public sealed class ProviderClient<TClient>
             {
                 // Let go as the wire answers, before its record is kept: no send takes a token the vendor refused, a
                 // replacement's included.
-                _tokens!.Refuse(token.Issued);
+                token.Tokens.Refuse(token.Issued);
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
                     return token.Again
@@ -374,7 +419,7 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or the client refused (the second).</summary>
-    private sealed record BearerToken(ClientCredentialsToken Issued, bool Again)
+    private sealed record BearerToken(ClientCredentialsToken Issued, bool Again, ProviderClientCredentials Tokens)
     {
         public override string ToString() => "a bearer token";
     }
