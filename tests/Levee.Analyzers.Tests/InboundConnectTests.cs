@@ -74,6 +74,27 @@ public sealed class InboundConnectTests
     };
 
     [Theory]
+    [InlineData("o.Connect ??= ")]
+    [InlineData("o.Connect += ")]
+    public async Task A_Connect_set_by_any_assignment_that_reaches_the_key_ring_is_refused(string assignment)
+    {
+        var output = await Compile("public static class Inbox\n{\n    public static IServiceCollection AddHooks(IServiceCollection services) =>\n"
+            + "        services.AddLeveeInbound<HookSource, Hook>(\"hooks\", o =>\n        {\n            " + assignment
+            + "(services, connection, ct) => { _ = services.GetRequiredService<IDataProtector>(); return ValueTask.FromResult<InboundConnection?>(null); };\n        });\n}");
+
+        Assert.StartsWith("HookSource's Connect reaches the key ring itself (IDataProtector)", Message(Assert.Single(output.Errors, d => d.Id == "LEVEE126")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Connect_set_in_an_object_initializer_that_reaches_the_key_ring_is_refused()
+    {
+        var output = await Compile("public static class Inbox\n{\n    public static InboundOptions Options() => new()\n    {\n"
+            + "        Connect = (services, connection, ct) => { _ = services.GetRequiredService<IDataProtectionProvider>(); return ValueTask.FromResult<InboundConnection?>(null); },\n    };\n}");
+
+        Assert.StartsWith("<YourSource>'s Connect reaches the key ring itself (IDataProtectionProvider)", Message(Assert.Single(output.Errors, d => d.Id == "LEVEE126")), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [MemberData(nameof(ByHand))]
     public async Task A_Connect_that_reaches_the_key_ring_is_refused(string connect, string reached)
     {

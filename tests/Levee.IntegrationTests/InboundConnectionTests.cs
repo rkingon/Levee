@@ -217,6 +217,31 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task A_job_a_connections_delivery_enqueues_is_recorded_as_no_ones_with_no_authority_of_the_systems()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, bytes, "j1", new HookBody("acme", null, "later")));
+        Assert.Equal("processed", await SettledAsync(db, "j1"));
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await HooksAsync(db) == "" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.Equal("acme:projects:j1", await HooksAsync(db));
+        // The job's own write: recorded as the connection's kind, run as a job of no system's.
+        Assert.Equal("system", (string)(await OwnerAsync(db.Owner,
+            "select subject_kind from levee_audit where operation = 'probe.hook_record' and scope = 'acme'"))!);
+        Assert.Equal($"false|{(int)SubjectKind.System}", (string)(await OwnerAsync(db.Owner,
+            "select (args->>'system') || '|' || (args->>'kind') from oxbow_job where kind = 'levee_operation' and args->>'operation' = 'probe.hook_record'"))!);
+    }
+
+    [Fact]
     public async Task An_organizations_delivery_is_processed_under_its_parent_and_written_into_its_project()
     {
         var db = await DatabaseAsync();

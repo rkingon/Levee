@@ -202,9 +202,11 @@ internal static class SealedOpen
 {
     public static (SealedOutcome Outcome, IReadOnlyDictionary<string, string?>? Payload, Exception? Failure) Open(Func<byte[], byte[]> unprotect, byte[] ciphertext)
     {
+        byte[]? plain = null;
         try
         {
-            return (SealedOutcome.Opened, SealedPayload.Read(unprotect(ciphertext)), null);
+            plain = unprotect(ciphertext);
+            return (SealedOutcome.Opened, SealedPayload.Read(plain), null);
         }
         catch (System.Security.Cryptography.CryptographicException e) when (Unreachable(e))
         {
@@ -214,6 +216,14 @@ internal static class SealedOpen
         catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or FormatException or JsonException or InvalidOperationException)
         {
             return (SealedOutcome.Unreadable, null, e);
+        }
+        finally
+        {
+            // Read into its members by now: the decrypted payload isn't left for the collector to find.
+            if (plain is not null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain);
+            }
         }
     }
 

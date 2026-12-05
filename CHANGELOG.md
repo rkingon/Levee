@@ -30,10 +30,10 @@ the root, binds its deliveries where the row's isolation puts it, and opens its 
   (`Utf8`, `Base64`, `StandardWebhooks`) reads the key's text as the vendor issued it.
 - **`InboundMaterial.Account`:** the root's vendor account, where one key signs several accounts' deliveries, for `Verify`
   to compare with the account the signed envelope names.
-- **`ConnectionPrincipal`, `ConnectionInScope` (an `IScopedPrincipal`), `ConnectionUnderParent` (an
-  `IParentScopedPrincipal`):** a connection's deliveries' caller, made by Levee alone, its subject
-  `connection/<source>/<schema>.<table>/<key>`, each part escaped, recorded as `SubjectKind.System` (no person's); a root every scope shares runs as a `SystemPrincipal`
-  named the same way.
+- **`ConnectionInScope` (an `IScopedPrincipal`), `ConnectionUnderParent` (an `IParentScopedPrincipal`):** a connection's
+  deliveries' caller, sealed, made by Levee alone, its subject `connection/<source>/<schema>.<table>/<key>`, each part
+  escaped, recorded as `SubjectKind.System` (no person's), and so is a job one of its writes enqueues, which keeps the kind
+  without the system's authority; a root every scope shares runs as a `SystemPrincipal` named the same way.
 - **Start:** a source connecting from a root its context doesn't map, a column it names unmapped, or a table not isolated
   as Levee's installers isolate one; or with no store of Levee's composed.
 - **The acceptor:** a delivery's payload sealed inside the store's `try`, so a ring that can't seal answers 503.

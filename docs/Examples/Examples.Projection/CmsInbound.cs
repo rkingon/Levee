@@ -1,18 +1,31 @@
 using System.Text;
+using System.Text.Json;
 using Examples.Contracts;
 using Levee;
 
 namespace Examples.Projection;
 
-/// <summary>A document the CMS published, as its webhook posts it.</summary>
-public sealed record CmsDocument(string Id, string Type);
+/// <summary>A document the CMS published, as its webhook posts it: the revision is the publish, the CMS's id for the event.</summary>
+public sealed record CmsDocument(string Id, string Type, string Revision);
 
 // begin-snippet: cms-source
-// The platform's CMS: it signs "{t}.{body}" with its secret, base64 HMAC-SHA256, in "Cms-Signature: t=<seconds>,v1=<signature>",
-// and names each delivery in "Cms-Event-Id". A published document is recorded as the system, at no tenant's level.
+// The platform's CMS: it signs "{t}.{body}" with its secret, base64 HMAC-SHA256, in "Cms-Signature: t=<seconds>,v1=<signature>".
+// What it signs is the body alone, so the event is named from the body (the document's revision), never from a header a replay
+// could change. A published document is recorded as the system, at no tenant's level.
 public sealed class CmsInbound : IInboundSource<CmsDocument>
 {
-    public string? EventId(InboundEnvelope envelope) => envelope.Header("Cms-Event-Id");
+    public string? EventId(InboundEnvelope envelope)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty("revision", out var revision) && revision.ValueKind == JsonValueKind.String ? revision.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
     {

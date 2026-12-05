@@ -72,7 +72,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         var rowName = $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
         var (caller, binding) = isolation.Level switch
         {
-            RootLevel.Platform => ((Principal)new SystemPrincipal(ConnectionPrincipal.SubjectOf(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
+            RootLevel.Platform => ((Principal)new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
             RootLevel.Parent => (new ConnectionUnderParent(source, rowName, key, owner!), InboundBinding.UnderParent($"{rowName}/{key:D}@parent:{owner}", owner!)),
             _ => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InScope($"{rowName}/{key:D}@scope:{owner}", owner!)),
         };
@@ -206,38 +206,47 @@ internal sealed class RootQuery<TRoot> : RootQuery
 /// </summary>
 internal static class InboundRootIsolation
 {
-    private sealed record Policy(string Name, string Command, bool Permissive, bool Public, string? Using, string? Check, string[] Columns, string[] Printed,
-        long[] Functions);
+    // Plain: the policy depends on nothing but Levee's functions and its own table: an operator, a cast, a type or a collation
+    // of the app's, which can print as Postgres's own, makes it no isolation Levee wrote.
+    private sealed record Policy(string Name, string Command, bool Permissive, bool Public, bool Plain, string? Using, string? Check, string[] Columns,
+        string[] Printed, string[] Types, long[] Functions);
 
     public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct)
     {
         var levee = db.LeveeSchemaName();
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        // Its first statement sets how names print for the rest of this transaction, or of this batch outside one, so a
+        // session quoting every identifier prints the predicates as Levee's installers are compared with.
         command.CommandText = """
+            select pg_catalog.set_config('quote_all_identifiers', 'off', true);
             select c.relrowsecurity and c.relforcerowsecurity, pg_catalog.quote_ident(@levee),
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_platform()')::oid::int8, 0),
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_scope()')::oid::int8, 0),
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_parent()')::oid::int8, 0)
             from pg_catalog.pg_class c where c.oid = pg_catalog.to_regclass(@relation);
             select p.polname::text, p.polcmd::text, p.polpermissive, p.polroles = '{0}'::oid[],
+              not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
+                and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid))),
               pg_catalog.pg_get_expr(p.polqual, p.polrelid), pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid),
               -- Each dependency is recorded once per predicate: USING's and WITH CHECK's.
-              array(select distinct a.attname::text from pg_catalog.pg_depend d
-                    join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
-                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
-                      and d.refobjsubid > 0 order by 1),
-              array(select distinct pg_catalog.quote_ident(a.attname) from pg_catalog.pg_depend d
-                    join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
-                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
-                      and d.refobjsubid > 0 order by 1),
+              coalesce(c.names, '{}'), coalesce(c.printed, '{}'), coalesce(c.types, '{}'),
               array(select distinct d.refobjid::int8 from pg_catalog.pg_depend d
                     where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
-            from pg_catalog.pg_policy p where p.polrelid = pg_catalog.to_regclass(@relation) order by 1;
+            from pg_catalog.pg_policy p
+            left join lateral (
+              select array_agg(a.attname::text order by a.attname) as names, array_agg(pg_catalog.quote_ident(a.attname) order by a.attname) as printed,
+                array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) order by a.attname) as types
+              from pg_catalog.pg_attribute a
+              where a.attrelid = p.polrelid and a.attnum in (select d.refobjsubid from pg_catalog.pg_depend d
+                where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0)
+            ) c on true
+            where p.polrelid = pg_catalog.to_regclass(@relation) order by 1;
             """;
         command.Parameters.Add(new NpgsqlParameter<string>("levee", levee));
         command.Parameters.Add(new NpgsqlParameter<string>("relation", relation));
         await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.NextResultAsync(ct);
         if (!await reader.ReadAsync(ct))
         {
             return (null, "it isn't found where the transaction resolves names");
@@ -253,44 +262,37 @@ internal static class InboundRootIsolation
         var policies = new List<Policy>();
         while (await reader.ReadAsync(ct))
         {
-            policies.Add(new(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3),
-                await reader.IsDBNullAsync(4, ct) ? null : Unqualified(reader.GetString(4), quoted),
+            policies.Add(new(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4),
                 await reader.IsDBNullAsync(5, ct) ? null : Unqualified(reader.GetString(5), quoted),
-                reader.GetFieldValue<string[]>(6), reader.GetFieldValue<string[]>(7), reader.GetFieldValue<long[]>(8)));
+                await reader.IsDBNullAsync(6, ct) ? null : Unqualified(reader.GetString(6), quoted),
+                reader.GetFieldValue<string[]>(7), reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetFieldValue<long[]>(10)));
         }
-        await reader.DisposeAsync();
-        return await JudgeAsync(db, relation, policies, platform, scope, parent, ct);
+        return Judge(policies, platform, scope, parent);
     }
 
-    private static async Task<(RootIsolation?, string)> JudgeAsync(DbContext db, string relation, List<Policy> policies, long platform, long scope, long parent,
-        CancellationToken ct)
+    private static (RootIsolation?, string) Judge(List<Policy> policies, long platform, long scope, long parent)
     {
         var names = string.Join(", ", policies.Select(p => p.Name));
         const string Writes = "levee_platform()";
-        bool Is(Policy p, string command, string? @using, string? check, string[] columns, params long[] functions) =>
-            p.Command == command && p.Permissive && p.Public && p.Using == @using && p.Check == check
+        // A policy for every command checks a write as it reads (its WITH CHECK its USING); a read's has none.
+        bool Is(Policy p, string command, IReadOnlyCollection<string> @using, string[] columns, params long[] functions) =>
+            p.Command == command && p.Permissive && p.Public && p.Plain && p.Using is { } predicate && @using.Contains(predicate)
+            && p.Check == (command == "*" ? predicate : null)
             && p.Columns.SequenceEqual(columns, StringComparer.Ordinal) && p.Functions.Order().SequenceEqual(functions.Order());
         switch (policies)
         {
-            case [{ Name: "levee_scope", Columns: [var column], Printed: [var printed] } only]:
-            {
-                var cast = await CastAsync(db, relation, column, ct);
-                var whole = $"(levee_platform() OR ({printed} = {Cast("NULLIF(levee_scope(), ''::text)", cast)}))";
-                var partition = $"(levee_platform() OR ({printed} = {Cast("NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)", cast)}))";
-                return Is(only, "*", whole, whole, [column], platform, scope) ? (new(RootLevel.Scope, column), "")
-                    : Is(only, "*", partition, partition, [column], platform, scope) ? (new(RootLevel.Partition, column), "")
+            case [{ Name: "levee_scope", Columns: [var column], Printed: [var printed], Types: [var type] } only]:
+                return Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column), "")
+                    : Is(only, "*", Owned(printed, type, "NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)"), [column], platform, scope)
+                        ? (new(RootLevel.Partition, column), "")
                     : (null, "its levee_scope policy isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes");
-            }
-            case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed] } read, { Name: "levee_parent_write" } write]:
-            {
-                var cast = await CastAsync(db, relation, column, ct);
-                var reads = $"(levee_platform() OR ({printed} = {Cast("NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)", cast)}))";
-                return Is(read, "r", reads, null, [column], platform, parent) && Is(write, "*", Writes, Writes, [], platform)
+            case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_parent_write" } write]:
+                return Is(read, "r", Owned(printed, type, "NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)"), [column], platform, parent)
+                    && Is(write, "*", [Writes], [], platform)
                     ? (new(RootLevel.Parent, column), "")
                     : (null, "its levee_parent_read and levee_parent_write policies aren't the ones EnableScopeParentIsolation writes");
-            }
             case [{ Name: "levee_shared_read" } read, { Name: "levee_shared_write" } write]:
-                return Is(read, "r", "true", null, []) && Is(write, "*", Writes, Writes, [], platform)
+                return Is(read, "r", ["true"], []) && Is(write, "*", [Writes], [], platform)
                     ? (new(RootLevel.Platform, null), "")
                     : (null, "its levee_shared_read and levee_shared_write policies aren't the ones ShareAcrossScopes writes");
             default:
@@ -298,22 +300,22 @@ internal static class InboundRootIsolation
         }
     }
 
-    /// <summary>The cast Levee's installer writes to the column's type, which Postgres prints for any type but text.</summary>
-    private static async Task<string?> CastAsync(DbContext db, string relation, string column, CancellationToken ct)
+    /// <summary>
+    /// The predicates Levee's installers write for an owner column of <paramref name="type"/>, as Postgres prints them: the
+    /// scope cast to the installer's column type (text, the column's own, or varchar, read back as text), compared with the
+    /// column as it is, or as text where it's a varchar. Each compares the owner's text with the scope's, exactly.
+    /// </summary>
+    private static HashSet<string> Owned(string column, string type, string scope)
     {
-        await using var command = db.Database.GetDbConnection().CreateCommand();
-        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
-        command.CommandText = """
-            select pg_catalog.format_type(a.atttypid, a.atttypmod) from pg_catalog.pg_attribute a
-            where a.attrelid = pg_catalog.to_regclass(@relation) and a.attname = @column
-            """;
-        command.Parameters.Add(new NpgsqlParameter<string>("relation", relation));
-        command.Parameters.Add(new NpgsqlParameter<string>("column", column));
-        var type = (string?)await command.ExecuteScalarAsync(ct);
-        return type == "text" ? null : type;
+        var varchar = type.StartsWith("character varying", StringComparison.Ordinal);
+        string[] owners = varchar ? [column, $"({column})::text"] : [column];
+        List<string> scopes = [scope, $"(({scope})::character varying)::text"];
+        if (type != "text" && !varchar)
+        {
+            scopes.Add($"({scope})::{type}");
+        }
+        return [.. owners.SelectMany(o => scopes.Select(s => $"(levee_platform() OR ({o} = {s}))"))];
     }
-
-    private static string Cast(string scope, string? type) => type is null ? scope : $"({scope})::{type}";
 
     /// <summary>The predicate with Levee's schema left off its functions, as Postgres prints them when it's on the search path; the dependencies say which functions they are.</summary>
     private static string Unqualified(string predicate, string levee) => predicate.Replace($"{levee}.levee_", "levee_", StringComparison.Ordinal);

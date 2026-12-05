@@ -156,7 +156,7 @@ public sealed class InboundOptions
     /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, its key the route's <c>{connection}</c>,
     /// and its webhook key a <see cref="Sealed{TCredential}"/> on it: Levee reads the root in a read-only transaction of its
     /// own, binds its deliveries where the root's table isolates the row (its scope, its parent, or the platform), makes
-    /// their caller (<see cref="ConnectionPrincipal"/>, or the system for a root shared across scopes), and opens the keys
+    /// their caller (<see cref="ConnectionInScope"/>, <see cref="ConnectionUnderParent"/>, or the system for a root shared across scopes), and opens the keys
     /// there, as a delivery is accepted, into the <see cref="InboundMaterial"/> the source verifies with. No code of the
     /// app's opens them.
     /// </summary>
@@ -217,21 +217,22 @@ public enum InboundKeyText
 }
 
 /// <summary>
-/// Who a delivery from a connection Levee reads (<see cref="InboundOptions.ConnectFrom"/>) runs as: made by Levee alone, as the
-/// delivery is verified with the root's own keys, its subject the source and the root's row. The app's access policy grants it
-/// as any principal, by its <see cref="Source"/>.
+/// Who a delivery runs as when the connection it came for (<see cref="InboundOptions.ConnectFrom"/>) is one scope's root: its
+/// deliveries run in that scope. Made by Levee alone, as the delivery is verified with the root's own keys, its subject the
+/// source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its <see cref="Source"/>.
 /// </summary>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
     Shape = "A [Credential] record of the webhook key's own ([property: Secret] string Secret), sealed on the connection's aggregate root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, the app's own job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} is the root's key, its table isolated by EnableScopeIsolation, EnableScopeParentIsolation or ShareAcrossScopes, and the access policy grants ConnectionInScope or ConnectionUnderParent by its Source, or the system. Never a lookup of the key in Connect.",
     Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root, read, bound and opened by Levee",
     Doc = "docs/inbound.md#From a connection")]
-public abstract record ConnectionPrincipal : Principal
+public sealed record ConnectionInScope : Principal, IScopedPrincipal
 {
-    private protected ConnectionPrincipal(string source, string row, Guid connection)
-        : base(SubjectOf(source, row, connection))
+    internal ConnectionInScope(string source, string row, Guid connection, string scope)
+        : base(ConnectionSubject.Of(source, row, connection))
     {
         Source = source;
         Connection = connection;
+        Scope = scope;
     }
 
     /// <summary>The inbound source the delivery came to, as it's registered.</summary>
@@ -240,35 +241,50 @@ public abstract record ConnectionPrincipal : Principal
     /// <summary>The root's key: the connection the route named.</summary>
     public Guid Connection { get; }
 
+    public string Scope { get; }
+
     /// <summary>No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.</summary>
     public override SubjectKind Kind => SubjectKind.System;
 
     public override CredentialKind? Credential => CredentialKind.ApiKey;
 
-    /// <summary>Each part escaped, so no source or table extends another's prefix: <c>connection/&lt;source&gt;/&lt;schema&gt;.&lt;table&gt;/&lt;key&gt;</c>.</summary>
-    internal static string SubjectOf(string source, string row, Guid connection) => $"connection/{Uri.EscapeDataString(source)}/{row}/{connection:D}";
-}
-
-/// <summary>A connection whose root is one scope's (its table isolated by scope): its deliveries run in that scope.</summary>
-public sealed record ConnectionInScope : ConnectionPrincipal, IScopedPrincipal
-{
-    internal ConnectionInScope(string source, string row, Guid connection, string scope)
-        : base(source, row, connection) => Scope = scope;
-
-    public string Scope { get; }
-
     string IScopedPrincipal.ScopeKey => Scope;
 }
 
-/// <summary>A connection whose root is a parent's own (an organization's): its deliveries run in partitions under that parent.</summary>
-public sealed record ConnectionUnderParent : ConnectionPrincipal, IParentScopedPrincipal
+/// <summary>
+/// Who a delivery runs as when the connection it came for is a parent's own root (an organization's): its deliveries run in
+/// partitions under that parent. Made by Levee alone, as <see cref="ConnectionInScope"/> is.
+/// </summary>
+public sealed record ConnectionUnderParent : Principal, IParentScopedPrincipal
 {
     internal ConnectionUnderParent(string source, string row, Guid connection, string parent)
-        : base(source, row, connection) => Parent = parent;
+        : base(ConnectionSubject.Of(source, row, connection))
+    {
+        Source = source;
+        Connection = connection;
+        Parent = parent;
+    }
+
+    /// <summary>The inbound source the delivery came to, as it's registered.</summary>
+    public string Source { get; }
+
+    /// <summary>The root's key: the connection the route named.</summary>
+    public Guid Connection { get; }
 
     public string Parent { get; }
 
+    /// <summary>No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.</summary>
+    public override SubjectKind Kind => SubjectKind.System;
+
+    public override CredentialKind? Credential => CredentialKind.ApiKey;
+
     string IParentScopedPrincipal.ParentKey => Parent;
+}
+
+/// <summary>A connection's caller's subject: <c>connection/&lt;source&gt;/&lt;schema&gt;.&lt;table&gt;/&lt;key&gt;</c>, each part escaped, so no source or table extends another's prefix.</summary>
+internal static class ConnectionSubject
+{
+    public static string Of(string source, string row, Guid connection) => $"connection/{Uri.EscapeDataString(source)}/{row}/{connection:D}";
 }
 
 /// <summary>A root a source connects from, as <see cref="InboundOptions.ConnectFrom"/> named it.</summary>
@@ -338,8 +354,13 @@ internal sealed class InboundRoot(Type type, Type key, IReadOnlyList<LambdaExpre
             return Encoding.UTF8.GetBytes(text);
         }
         var encoded = kind == InboundKeyText.StandardWebhooks && text.StartsWith("whsec_", StringComparison.Ordinal) ? text["whsec_".Length..] : text;
-        var bytes = new byte[encoded.Length];
-        return Convert.TryFromBase64String(encoded, bytes, out var written) ? bytes[..written] : null;
+        // Decoded into a buffer of exactly its size: no larger one is left holding the key.
+        if (!System.Buffers.Text.Base64.IsValid(encoded, out var length))
+        {
+            return null;
+        }
+        var decoded = new byte[length];
+        return Convert.TryFromBase64String(encoded, decoded, out _) ? decoded : null;
     }
 
     private static PropertyInfo? Property(LambdaExpression selection) =>

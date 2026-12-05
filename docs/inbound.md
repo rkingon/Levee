@@ -179,10 +179,12 @@ own isolation" before it's found. In that transaction it:
   `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated any other way doesn't start;
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
   the model makes of it;
-- **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row), or, for a
-  root every scope shares, a `SystemPrincipal` named the same way. The app's access policy grants it by its source. Each
-  is no one's account, so its writes are recorded as the platform acting (`SubjectKind.System`, credential `api_key`), and
-  a [drain](events.md) counts none of them as a customer's;
+- **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row, sealed,
+  so nothing outside Levee makes or derives one), or, for a root every scope shares, a `SystemPrincipal` named the same
+  way. The app's access policy grants it by its source. Each is no one's account, so its writes are recorded as the
+  platform acting (`SubjectKind.System`), and a [drain](events.md) counts none of them as a customer's; a scope's or a
+  parent's connection is recorded as established by a key (`api_key`), the platform's as the system's own (`none`). A job
+  one of its writes enqueues is recorded the same, and runs with no authority of the system's;
 - **opens the keys**, as a delivery is accepted and never as it's processed, each under its own row's slot, and hands only
   their bytes to the source's `Verify`, which is trusted with them as a provider's own handlers are with what's on the
   wire; Levee clears its buffers once `Verify` returns.
@@ -376,11 +378,23 @@ public static IServiceCollection AddCmsInbox(this IServiceCollection services) =
 
 <!-- snippet: cms-source -->
 ```csharp
-// The platform's CMS: it signs "{t}.{body}" with its secret, base64 HMAC-SHA256, in "Cms-Signature: t=<seconds>,v1=<signature>",
-// and names each delivery in "Cms-Event-Id". A published document is recorded as the system, at no tenant's level.
+// The platform's CMS: it signs "{t}.{body}" with its secret, base64 HMAC-SHA256, in "Cms-Signature: t=<seconds>,v1=<signature>".
+// What it signs is the body alone, so the event is named from the body (the document's revision), never from a header a replay
+// could change. A published document is recorded as the system, at no tenant's level.
 public sealed class CmsInbound : IInboundSource<CmsDocument>
 {
-    public string? EventId(InboundEnvelope envelope) => envelope.Header("Cms-Event-Id");
+    public string? EventId(InboundEnvelope envelope)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty("revision", out var revision) && revision.ValueKind == JsonValueKind.String ? revision.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now)
     {

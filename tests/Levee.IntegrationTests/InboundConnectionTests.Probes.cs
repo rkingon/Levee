@@ -286,6 +286,22 @@ internal sealed class RecordHookHandler(IHookLines lines) : IOperationHandler<Re
     }
 }
 
+/// <summary>A delivery's write that leaves the hook's record to a job: what the job writes is still the connection's.</summary>
+[Operation("probe.hook_later", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordHookLater(string Scope, string Source, string EventId, string Body) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class RecordHookLaterHandler(IJobs jobs) : IOperationHandler<RecordHookLater, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordHookLater operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(new RecordHook(operation.Scope, operation.Source, operation.EventId, operation.Body), null, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+
 /// <summary>A platform account's delivery's write, in no tenant's scope.</summary>
 [Operation("probe.hook_platform", "root.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RecordPlatformHook(string Source, string EventId, string Body) : IOperation<Unit>;
@@ -312,6 +328,8 @@ internal sealed class HookLineAccess : IAccessPolicy
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
             ("root.hook", ConnectionInScope { Source: "projects" or "modes" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" }) => null,
+            // A job a project's connection enqueued: its own authority, never the system's.
+            ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal) => null,
             ("root.platform", SystemPrincipal s) when s.Subject.StartsWith("connection/cms/", StringComparison.Ordinal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
@@ -329,7 +347,9 @@ internal abstract class HookSource(string name) : IInboundSource<HookBody>
 
     public virtual async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
-        var written = await send.WriteAsync("record", new RecordHook(record.Project!, name, delivery.EventId, record.Text), ct);
+        var written = record.Text == "later"
+            ? await send.WriteAsync("record", new RecordHookLater(record.Project!, name, delivery.EventId, record.Text), ct)
+            : await send.WriteAsync("record", new RecordHook(record.Project!, name, delivery.EventId, record.Text), ct);
         return written.IsSuccess ? Unit.Value : written.Error;
     }
 }

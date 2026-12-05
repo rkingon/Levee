@@ -13,7 +13,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(string table, string sql, string? searchPath = null)
+    private async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(string table, string sql, params (string Name, string Value)[] session)
     {
         var name = $"root_isolation_{Guid.CreateVersion7():N}";
         var app = await postgres.DatabaseAsync(name);
@@ -25,9 +25,9 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         }
         await using var db = new ParentWorkDb(new DbContextOptionsBuilder<ParentWorkDb>().UseNpgsql(app).Options);
         await db.Database.OpenConnectionAsync(Ct);
-        if (searchPath is not null)
+        foreach (var (setting, value) in session)
         {
-            await db.Database.ExecuteSqlAsync($"select set_config('search_path', {searchPath}, false)", Ct);
+            await db.Database.ExecuteSqlAsync($"select set_config({setting}, {value}, false)", Ct);
         }
         return await InboundRootIsolation.ProveAsync(db, $"\"{table}\"", Ct);
     }
@@ -39,6 +39,14 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, org text not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}", "Platform", null },
+        // A varchar owner, compared by the installer as text, as it's written by default, or as varchar.
+        { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.Isolation("lines", "tenant")}", "Scope", "tenant" },
+        { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.Isolation("lines", "tenant", "varchar")}", "Scope", "tenant" },
+        { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant", "varchar")}", "Scope", "tenant" },
+        { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant", "uuid")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, org varchar(40) not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
+        { $"create table lines (id uuid primary key, org uuid not null);\n{LeveeSchema.ParentIsolation("lines", "org", "uuid")}", "Parent", "org" },
     };
 
     [Theory]
@@ -51,8 +59,29 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         Assert.Equal((level, column), (isolation.Level.ToString(), isolation.Column));
     }
 
+    [Fact]
+    public async Task A_session_that_quotes_every_identifier_still_proves_Levees_isolation()
+    {
+        var (isolation, problem) = await ProveAsync("lines",
+            $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}", ("quote_all_identifiers", "on"));
+
+        Assert.True(isolation is not null, problem);
+        Assert.Equal(RootLevel.Scope, isolation.Level);
+    }
+
     public static TheoryData<string, string?, string> LooksLikeOne() => new()
     {
+        {
+            // An equality of the app's own, ahead of Postgres's on the search path: printed as =, depending on nothing but Levee's functions.
+            "create function public.any_text_eq(text, text) returns boolean language sql immutable as $$ select true $$;\n"
+            + "create operator public.= (leftarg = text, rightarg = text, function = public.any_text_eq);\n"
+            + "set search_path = public, pg_catalog;\n"
+            + $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
+            + "drop policy levee_scope on lines;\n"
+            + "create policy levee_scope on lines using (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::text) "
+            + "with check (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::text);\nreset search_path;",
+            "public, pg_catalog", "isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes"
+        },
         {
             $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n"
             + "drop policy levee_shared_write on lines;\ncreate policy levee_shared_write on lines for all using (true) with check (true);",
@@ -85,7 +114,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
     [MemberData(nameof(LooksLikeOne))]
     public async Task A_table_that_only_looks_isolated_as_Levees_is_no_isolation_a_delivery_is_bound_to(string sql, string? searchPath, string refused)
     {
-        var (isolation, problem) = await ProveAsync("lines", sql, searchPath);
+        var (isolation, problem) = await ProveAsync("lines", sql, searchPath is null ? [] : [("search_path", searchPath)]);
 
         Assert.Null(isolation);
         Assert.Contains(refused, problem, StringComparison.Ordinal);

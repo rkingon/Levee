@@ -30,9 +30,10 @@ public sealed class InboundAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
+            // Every way a property is set: =, ??= and a delegate's +=, in a statement or an object initializer.
             start.RegisterOperationAction(c =>
             {
-                var assignment = (ISimpleAssignmentOperation)c.Operation;
+                var assignment = (IAssignmentOperation)c.Operation;
                 if (assignment.Target is not IPropertyReferenceOperation { Property: { Name: "Connect" } property }
                     || !SymbolEqualityComparer.Default.Equals(property.ContainingType, options))
                 {
@@ -44,7 +45,7 @@ public sealed class InboundAnalyzer : DiagnosticAnalyzer
                     return;
                 }
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ConnectOpensByHand, reached.Syntax.GetLocation(), Source(assignment), Named(reached)));
-            }, OperationKind.SimpleAssignment);
+            }, OperationKind.SimpleAssignment, OperationKind.CoalesceAssignment, OperationKind.CompoundAssignment);
         });
     }
 

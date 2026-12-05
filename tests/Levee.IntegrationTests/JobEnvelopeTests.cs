@@ -49,15 +49,15 @@ public sealed class JobEnvelopeShapeTests
 
     [Theory]
     [MemberData(nameof(Envelopes))]
-    public void Every_member_but_the_trace_and_the_credential_is_the_unique_key(string name, Type alpha3)
+    public void Every_member_but_the_trace_the_credential_and_the_kind_is_the_unique_key(string name, Type alpha3)
     {
         _ = alpha3;
         var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
         // An operation's deadline and its end, and any job's timeout, are what it's held to, not what it is: an equal job still to run
-        // keeps its own.
-        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending", "Timeout"]
-                : ["TraceParent", "Credential", "Timeout"],
+        // keeps its own. Who its enqueuer is recorded as is how it's recorded, as its credential is.
+        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending", "Timeout", "Kind"]
+                : ["TraceParent", "Credential", "Timeout", "Kind"],
             members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
     }
 

@@ -94,21 +94,21 @@ there to write it with.
 - `Dedup = 0 -> Levee.ClaimKind`: An event's: the parent's, kept when the partition that claimed it moves, so a redelivery after a move is still a duplicate.
 - `Route = 1 -> Levee.ClaimKind`: A route's: the partition's, dropped as the partition moves to another parent, since the route is no longer that parent's to give.
 
-**`Levee.ConnectionInScope`**: A connection whose root is one scope's (its table isolated by scope): its deliveries run in that scope.
-
-- `Scope { get; } -> string!`
-
-**`Levee.ConnectionPrincipal`**: Who a delivery from a connection Levee reads (`InboundOptions.ConnectFrom`) runs as: made by Levee alone, as the delivery is verified with the root's own keys, its subject the source and the root's row. The app's access policy grants it as any principal, by its `ConnectionPrincipal.Source`.
+**`Levee.ConnectionInScope`**: Who a delivery runs as when the connection it came for (`InboundOptions.ConnectFrom`) is one scope's root: its deliveries run in that scope. Made by Levee alone, as the delivery is verified with the root's own keys, its subject the source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its `ConnectionInScope.Source`.
 
 - `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
-- `ConnectionPrincipal(Levee.ConnectionPrincipal! original) -> void`
 - `override Credential { get; } -> Levee.CredentialKind?`
 - `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
+- `Scope { get; } -> string!`
 - `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
 
-**`Levee.ConnectionUnderParent`**: A connection whose root is a parent's own (an organization's): its deliveries run in partitions under that parent.
+**`Levee.ConnectionUnderParent`**: Who a delivery runs as when the connection it came for is a parent's own root (an organization's): its deliveries run in partitions under that parent. Made by Levee alone, as `ConnectionInScope` is.
 
+- `Connection { get; } -> System.Guid`: The root's key: the connection the route named.
+- `override Credential { get; } -> Levee.CredentialKind?`
+- `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
 - `Parent { get; } -> string!`
+- `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
 
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
 

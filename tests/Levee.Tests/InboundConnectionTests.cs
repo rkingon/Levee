@@ -56,10 +56,23 @@ public sealed class InboundConnectionTests
     [InlineData("aHVudGVyMg==", InboundKeyText.Base64, "aHVudGVyMg==")]
     [InlineData("whsec_aHVudGVyMg==", InboundKeyText.StandardWebhooks, "aHVudGVyMg==")]
     [InlineData("whsec_aHVudGVyMg==", InboundKeyText.Base64, null)]
+    [InlineData("aHVu dGVy Mg==", InboundKeyText.Base64, "aHVudGVyMg==")]
+    [InlineData("aHVudGVyMg", InboundKeyText.Base64, null)]
     [InlineData(" ", InboundKeyText.Utf8, null)]
     public void A_key_is_its_texts_bytes_as_the_vendor_issued_it(string text, InboundKeyText kind, string? bytes)
     {
         Assert.Equal(bytes, InboundRoot.Bytes(text, kind) is { } read ? Convert.ToBase64String(read) : null);
+    }
+
+    [Fact]
+    public void A_decrypted_payload_is_cleared_once_its_members_are_read()
+    {
+        byte[] plain = [1, .. "{\"Secret\":\"k\"}"u8];
+
+        var opened = SealedOpen.Open(_ => plain, [1]);
+
+        Assert.Equal("k", opened.Payload!["Secret"]);
+        Assert.All(plain, b => Assert.Equal(0, b));
     }
 
     [Fact]
@@ -90,6 +103,17 @@ public sealed class InboundConnectionTests
         Assert.Equal("t1", ((IScopedPrincipal)scoped).ScopeKey);
         Assert.IsNotAssignableFrom<IParentScopedPrincipal>(scoped);
         Assert.Equal((SubjectKind.System, SubjectKind.System), (parent.Kind, scoped.Kind));
+    }
+
+    [Theory]
+    [InlineData(typeof(ConnectionInScope))]
+    [InlineData(typeof(ConnectionUnderParent))]
+    public void Nothing_outside_Levee_makes_or_derives_a_connections_caller(Type caller)
+    {
+        Assert.True(caller.IsSealed);
+        Assert.Empty(caller.GetConstructors(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance));
+        Assert.DoesNotContain(caller.GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance),
+            c => c.IsFamily || c.IsFamilyOrAssembly);
     }
 
     public sealed record Hook(string Id);
