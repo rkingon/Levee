@@ -1015,3 +1015,15 @@ override Levee.InboundDeliveryView.GetHashCode() -> int
 override Levee.InboundDeliveryView.ToString() -> string!
 static Levee.InboundDeliveryView.operator !=(Levee.InboundDeliveryView? left, Levee.InboundDeliveryView? right) -> bool
 static Levee.InboundDeliveryView.operator ==(Levee.InboundDeliveryView? left, Levee.InboundDeliveryView? right) -> bool
+Levee.IPageQueued<TCursor>
+Levee.IPageQueued<TCursor>.Done.get -> bool
+Levee.IPageQueued<TCursor>.Next.get -> TCursor
+Levee.IPageQueued<TCursor>.Queued.get -> int
+Levee.IReadVersionedOperation<TId>
+Levee.IReadVersionedOperation<TId>.ReadRootId.get -> TId
+Levee.IReadVersionedOperation<TId>.ReadVersion.get -> uint
+Levee.JobOptions.Timeout.get -> System.TimeSpan?
+Levee.JobOptions.Timeout.init -> void
+Levee.ProcessContext.EachPageAsync<TCursor, TPage>(string! name, TCursor start, System.Func<TCursor, Levee.IOperation<TPage>!>! page, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<int>>!
+Levee.ProcessContext.HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static readonly Levee.JobOptions.MaxTimeout -> System.TimeSpan

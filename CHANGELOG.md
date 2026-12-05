@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.1-alpha.6.8 (2026-12-04)
 
 A consumer's derived values: the three pieces every value computed from an aggregate needs, and a guide to building one
 on them ([guide](docs/derived.md)); the value, its fingerprint and when it's stale stay the app's.
