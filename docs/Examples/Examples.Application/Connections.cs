@@ -1,0 +1,71 @@
+using Examples.Contracts;
+using Examples.Domain;
+using Levee;
+
+namespace Examples.Application;
+
+public interface ITenantConnections : IRepository<TenantConnection>
+{
+    void Add(TenantConnection connection);
+
+    Task<TenantConnection?> FindAsync(Guid id, CancellationToken ct);
+}
+
+// begin-snippet: connection-port
+// What's needed from the tenant's own account: the port takes its sealed credential, which only the adapter opens.
+[Port]
+public interface IAccountPrices
+{
+    Task<Result<decimal>> MedianAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct);
+
+    Task<Result<decimal>> BalanceAsync(string ledgerAccount, Sealed<AcmeLedgerClient> client, CancellationToken ct);
+}
+// end-snippet
+
+// begin-snippet: connection-intake
+// Connected, or its key rotated, and checked once that commits: the key just taken in is never sent by the operation that sealed it.
+internal sealed class ConnectAcmeHandler(ITenantConnections connections, IJobs jobs) : IOperationHandler<ConnectAcme, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ConnectAcme operation, OperationContext context, CancellationToken ct)
+    {
+        var account = new AcmeAccount(operation.Account, operation.Key);
+        if (await connections.FindAsync(operation.Connection, ct) is { } connected)
+        {
+            connected.Rotate(account);
+        }
+        else
+        {
+            connections.Add(TenantConnection.Connect(operation.Connection, operation.Tenant, account));
+        }
+        var queued = await jobs.EnqueueAsync(new CheckAcmeConnection(operation.Connection, operation.Tenant), null, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+// end-snippet
+
+internal sealed class CheckAcmeConnectionHandler(ITenantConnections connections, IAccountPrices prices) : IOperationHandler<CheckAcmeConnection, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(CheckAcmeConnection operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { Enabled: true } connection
+            ? (await prices.MedianAsync(new Zip3("100"), connection.Account, ct)).Map(_ => Unit.Value)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+}
+
+// begin-snippet: connection-read
+// The connection loaded in the operation that sends: its credential goes down the port as it is, opened by the adapter.
+internal sealed class FindAccountPriceHandler(ITenantConnections connections, IAccountPrices prices) : IOperationHandler<FindAccountPrice, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(FindAccountPrice operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { Enabled: true } connection
+            ? await prices.MedianAsync(new Zip3(operation.Zip3), connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+}
+// end-snippet
+
+internal sealed class FindTenantBalanceHandler(ITenantConnections connections, IAccountPrices prices) : IOperationHandler<FindTenantBalance, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(FindTenantBalance operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { Enabled: true, LedgerClient: { } client }
+            ? await prices.BalanceAsync(operation.Account, client, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no Acme ledger client connected.");
+}

@@ -39,6 +39,7 @@ public sealed class CredentialTests
         { "[Credential] public sealed partial record AcmeKey(string Account, string Key);", "none of its members is marked [Secret]" },
         { "[Credential] public sealed partial record AcmeKey(string Account, [property: Secret] string Key) { public override string ToString() => Key; }", "its own ToString prints it" },
         { "[Credential] public sealed partial record AcmeKey;", "it has no parameters" },
+        { "[Credential, Settings(\"Acme\")] public sealed partial record AcmeKey(string Account, [property: Secret] string Key);", "it's also a [Settings] record" },
     };
 
     [Theory]

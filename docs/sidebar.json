@@ -20,6 +20,7 @@
         "jobs",
         "derived",
         "providers",
+        "connections",
         "inbound",
         "subscriptions",
         "clients",

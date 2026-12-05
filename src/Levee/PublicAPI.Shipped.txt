@@ -1028,3 +1028,12 @@ Levee.JobOptions.Timeout.init -> void
 Levee.ProcessContext.EachPageAsync<TCursor, TPage>(string! name, TCursor start, System.Func<TCursor, Levee.IOperation<TPage>!>! page, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<int>>!
 Levee.ProcessContext.HeartbeatAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 static readonly Levee.JobOptions.MaxTimeout -> System.TimeSpan
+Levee.CredentialAttribute
+Levee.CredentialAttribute.CredentialAttribute() -> void
+Levee.Sealed
+Levee.Sealed<TCredential>
+override Levee.Sealed<TCredential>.ToString() -> string!
+static Levee.Sealed.Of<TCredential>(TCredential! credential) -> Levee.Sealed<TCredential!>!
+Levee.LeveeCredentialAttribute
+Levee.LeveeCredentialAttribute.LeveeCredentialAttribute(System.Type! type) -> void
+Levee.LeveeCredentialAttribute.Type.get -> System.Type!

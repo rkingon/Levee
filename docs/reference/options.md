@@ -117,6 +117,7 @@ How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's
 | `Scope` | `string?` |  | The scope the token is asked for, space-separated, where the vendor takes one; none when unset. |
 | `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
 | `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter. |
+| `Connections` | `int` | `1000` | Where each connection is a client of its own (`AddLeveeConnectionClientCredentials`), how many connections' tokens this process keeps: past it, the least recently sent is let go, and had again when it's next sent. |
 
 ### ProviderOptions
 

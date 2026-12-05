@@ -94,6 +94,10 @@ there to write it with.
 - `Dedup = 0 -> Levee.ClaimKind`: An event's: the parent's, kept when the partition that claimed it moves, so a redelivery after a move is still a duplicate.
 - `Route = 1 -> Levee.ClaimKind`: A route's: the partition's, dropped as the partition moves to another parent, since the route is no longer that parent's to give.
 
+**`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
+
+- `CredentialAttribute() -> void`
+
 **`Levee.CredentialKind`**: How a caller proved who it is, as Levee records it: a closed set, so what's recorded means the same in every app and every release. Four, as they differ in what an analyst asks of them: no proof at all; a person's interactive session (a cookie the host can revoke); a key issued to a client or a tenant (long-lived, a machine's); a token minted by an identity provider or a link (a bearer's, short-lived, scoped). The platform acting on its own presents none.
 
 - `ApiKey = 2 -> Levee.CredentialKind`
@@ -467,6 +471,11 @@ there to write it with.
 - `LeveeContractAttribute(System.Type! operation, string! contract) -> void`
 - `Operation { get; } -> System.Type!`
 
+**`Levee.LeveeCredentialAttribute`**: Generated: one per `CredentialAttribute` record of the assembly, whose printing Levee's generator wrote with its secrets left out, so a project that seals it from another assembly knows it prints so (LEVEE125).
+
+- `LeveeCredentialAttribute(System.Type! type) -> void`
+- `Type { get; } -> System.Type!`
+
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
@@ -833,6 +842,12 @@ there to write it with.
 - `Parent = 1 -> Levee.ScopeLevel`: Its caller's parent (`IParentScopedPrincipal.ParentKey`), with no partition: a read of the parent's own rows (`EnableScopeParentIsolation`) and what every scope shares, and of no partition's.
 - `Partition = 0 -> Levee.ScopeLevel`: The scope its declaration names: `IScopedOperation`, `CallerScoped`, `Unscoped` or `Platform`.
 
+**`Levee.Sealed`**: Seals a credential an entity keeps: `Key = Sealed.Of(new AcmeKey(account, key))`.
+
+- `static Of<TCredential>(TCredential! credential) -> Levee.Sealed<TCredential!>!`
+
+**`Levee.Sealed<TCredential>`**: A vendor credential an entity keeps, sealed at rest: encrypted as the unit of work saves it, under the app's Data Protection key ring, bound to the row and column it's saved in, so a copy in another row doesn't open. Nothing of the app's reads it: an adapter sends it, as a `ProviderCredential` made from it, in the operation that loaded it, and the send names the row it came from.
+
 **`Levee.SecretAttribute`**: Shown once. On an input, of any type (a value object written by its own converter included): read by the handler as it was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in a key's kept hash, keyed by the seal in a process step's (an unsealed process refuses to send it from a step), and in a job's stored input only sealed; a read found by one isn't cached (LEVEE121). On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is `PersonalAttribute`. Property-only, so on a positional record it must be `[property: Secret]`: a bare `[Secret]` there would land on the constructor parameter and protect nothing.
 
 - `SecretAttribute() -> void`
@@ -936,7 +951,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeConventionsExtensions`**
 
-- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; and every child row a root holds loads with it. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
+- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; and every `Sealed` is a `bytea` of ciphertext. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
 
 **`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
 
@@ -1104,12 +1119,14 @@ there to write it with.
 
 - `Authentication { get; set; } -> Levee.Http.TokenEndpointAuthentication`: How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise.
 - `ClientCredentialsOptions() -> void`
+- `Connections { get; set; } -> int`: Where each connection is a client of its own (`AddLeveeConnectionClientCredentials`), how many connections' tokens this process keeps: past it, the least recently sent is let go, and had again when it's next sent.
 - `ExpirySkew { get; set; } -> System.TimeSpan`: How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter.
 - `Scope { get; set; } -> string?`: The scope the token is asked for, space-separated, where the vendor takes one; none when unset.
 
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
 - `static AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+- `static AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
@@ -1138,11 +1155,17 @@ there to write it with.
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
 
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
+- `static Bearer<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! token) -> Levee.Http.ProviderCredential!`
+- `static ClientCredentials<TCredential>(Levee.Sealed<TCredential!>! credential) -> Levee.Http.ProviderCredential!`
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
+- `static Header<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 - `static Headers(string! connection, params (string! Name, string! Value)[]! parts) -> Levee.Http.ProviderCredential!`: A credential the vendor reads from several headers together (an account's id and its key): one connection, every part held to the wire, kept out of every log, span and exception, refused and had again as a whole.
+- `static Headers<TCredential>(Levee.Sealed<TCredential!>! credential, params (string! Name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! Value)[]! parts) -> Levee.Http.ProviderCredential!`
 - `const InPath = "{credential}" -> string!`: The segment of an action's path a `ProviderCredential.Path` credential is put in, `{credential}`, written into the path as it's interpolated: `ProviderRequest.Get($"{ProviderCredential.InPath}/info.json/{zip}")`.
 - `static Path(string! connection, string! value) -> Levee.Http.ProviderCredential!`: A key in the URL's path, where the vendor takes it there alone: put where the action's path names `ProviderCredential.InPath`, once, escaped as a segment's data. The path Levee shows (a test's `VendorSend.Path`) keeps the placeholder.
+- `static Path<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
+- `static Query<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 
 **`Levee.Http.ProviderCredentialExchange`**: The app's own exchange for a call's credential (a token for one of its connections, which live in its database, so no registration's): had before the send, and had again, once, when the action's read answers `ProviderReply.CredentialRefused`, the request then sent once more and recorded as a retry of the refused send. `refused` is the credential the vendor refused, which the exchange never hands back; null for the call's first. A failure it answers is the call's, nothing sent.
 

@@ -37,6 +37,92 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is held to the … it read, which this scope may read but not write (…'s update policy is narrower than its select policy: shared across scopes, a parent's rows). Its commit takes the root for share, which Postgres holds to the update policy, so the hold would never be taken and every call would fail. Fix: hold the derived write from an operation that may write …, a platform operation (Platform = true on its [Operation]); or derive it from a root of the caller's own scope.
 ```
 
+## Connections
+
+### Sealed credential moved
+
+```text wrap
+….… was set to a sealed … loaded from another row or column, and ciphertext is bound to the row and column it was sealed for. Fix: a credential belongs to one connection; set the other from the credential itself, Sealed.Of(credential), from an operation whose input carries it [property: Secret].
+```
+
+### Sealed credential stored unsealed
+
+```text wrap
+A … not yet sealed reached the database: the unit of work seals it as it saves the entity holding it. Fix: set it on an entity (connection.Rotate(credential), with Sealed.Of(credential) inside it) and let the unit of work save it; never write it with SQL or a context outside the operation's unit of work.
+```
+
+### Sealed from no row
+
+```text wrap
+….… was set to a sealed … read from no row (a query that selected the column alone), which can't be told from ciphertext copied from anywhere. Fix: set it from the credential itself, Sealed.Of(credential), or leave the value the entity loaded with.
+```
+
+### Sealed outside a unit
+
+```text wrap
+….…, a sealed credential, was saved outside an operation's unit of work, where nothing seals it. Fix: change it in an operation's handler, which the dispatcher commits.
+```
+
+### Sealed part missing
+
+```text wrap
+… … was refused: …'s credential has no …, which the send puts on the wire. Nothing was sent. Fix: hold the credential's required members to a value where it's taken in (the operation's validation), or send a member every credential has.
+```
+
+### Sealed selection not a member
+
+```text wrap
+A sealed …'s credential was made from …, which isn't one of its record's members: what's sent is read from the sealed record by member, never computed. Fix: name the member itself, ProviderCredential.Bearer(connection.Key, c => c.<YourMember>), one of …'s positional parameters.
+```
+
+### Sealed sent before saved
+
+```text wrap
+… … was sent with a … that hasn't been saved, so it names no row and may never commit. Fix: send it from a job the operation that sets it enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Sealed sent from no row
+
+```text wrap
+… … was sent with a … read from no row (a query that selected the column alone), so what it is can't be told. Fix: load the entity that keeps it (await connections.FindAsync(id, ct)) and send its credential.
+```
+
+### Sealed sent in the clear
+
+```text wrap
+… … was sent with …'s sealed credential to …, not https. Fix: register the provider's base address as https, where it's registered.
+```
+
+### Sealed sent outside its operation
+
+```text wrap
+… … was sent with …'s credential outside the operation that loaded it (kept past its operation, carried into another, or sent from a check). Fix: load the connection in the operation that sends, and pass its credential down the port within that operation's handler.
+```
+
+### Sealed sent where it was sealed
+
+```text wrap
+… … was sent with …'s credential in the operation that sealed it, which may still roll back. Fix: send it from a job the operation enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Sealed sent with no key ring
+
+```text wrap
+… … was sent with …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
+### Sealed unreadable
+
+```text wrap
+… … was refused: …'s credential doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row). Nothing was sent. Fix: keep every key the ring has made, shared by every node under one application name; a row whose credential doesn't open is taken in again (the tenant enters it once more), never copied.
+```
+
+### Sealed with no key ring
+
+```text wrap
+….…, a sealed credential, was saved with no Data Protection key ring registered. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
 ## Inbound
 
 ### Decision unreadable
@@ -547,6 +633,24 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+```
+
+### Connection client missing
+
+```text wrap
+… … was sent with no connection, but …'s calls are each authenticated by a connection's own client. Fix: send it WithCredential(ProviderCredential.ClientCredentials(<yourConnection>.<YourClient>)), the connection the call is for.
+```
+
+### Connection client of another kind
+
+```text wrap
+… … was sent with a connection's client sealed as a …, but …'s registration reads its id and secret from a …. Fix: keep the connection's client as the … its registration names.
+```
+
+### Connection client unregistered
+
+```text wrap
+… … was sent with a connection's own client (ProviderCredential.ClientCredentials), but … has no token endpoint for one. Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).
 ```
 
 ### Credential changed

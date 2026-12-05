@@ -35,6 +35,12 @@ public sealed partial class OperationGenerator
                 Report("it isn't a sealed record class of its own (top-level, not generic, deriving nothing), which a seal reads member by member");
                 continue;
             }
+            if (type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.SettingsAttribute"))
+            {
+                Report("it's also a [Settings] record, which the deployment sets for every tenant, where a credential is one connection's, sealed on its row",
+                    $"one or the other: the platform's own key a [Settings] record's [property: Secret], a tenant's own a [Credential] record of its own, {type.Name}(string <YourAccount>, [property: Secret] string <YourKey>)");
+                continue;
+            }
             if (!type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is RecordDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)))
             {
                 Report("it isn't partial, and a record's ToString prints every member it has, its secrets too",

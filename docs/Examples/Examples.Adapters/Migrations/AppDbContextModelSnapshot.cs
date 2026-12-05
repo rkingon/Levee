@@ -285,6 +285,36 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("teams", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.TenantConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Account")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<byte[]>("LedgerClient")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("tenant_connections", (string)null);
+                });
+
             modelBuilder.Entity("Levee.EntityFrameworkCore.LeveeAuditRecord", b =>
                 {
                     b.Property<Guid>("Id")

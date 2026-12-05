@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.0.1-alpha.6.10 (2026-12-05)
+
+A tenant's vendor connection: the connection stays the app's aggregate, and its credential is Levee's value on it, sealed
+where it's kept and opened only as an adapter sends it ([decision](docs/decisions/a-tenants-vendor-connection-kept-sealed.md),
+[guide](docs/connections.md)).
+
+**Upgrading:**
+
+- **No schema of Levee's changes.** A connection's table is the app's, in its own migration; a credential kept in a
+  plaintext column today moves to a sealed one by the app's own backfill ([the guide](docs/connections.md#coming-from-a-plaintext-column)).
+- **The key ring now keeps data, not only jobs:** a Host whose model keeps a sealed credential doesn't start without a Data
+  Protection key ring that seals and opens. Persist it, share it across every node under one application name, and keep
+  every key it made: a credential whose key is gone doesn't open.
+- **The unit of work reads its schema:** each transaction's opening round trip also reads `current_schema()`.
+
+### Levee
+- **A credential an entity keeps, sealed:** `Sealed<TCredential>`, set with `Sealed.Of(credential)` on a `[Credential]`
+  record. `AddLeveeConventions()` maps it to a `bytea` of its ciphertext; the unit of work seals it as it saves, under the
+  app's `IDataProtectionProvider`, bound to its database, schema-qualified table, column and row key (one UUID the app
+  assigns), and binds it again as its entity loads, tracked or not, to the unit of work that loaded it. A value set from
+  another row or column, or from a column read alone, is refused as it saves; one not yet sealed never reaches the
+  database. The audit keeps `[secret]` for its column. Start refuses one in a complex value, on an entity of no table of its
+  own or keyed otherwise than by one UUID the app assigns, and a model with one and no key ring, or a ring that doesn't open
+  what it seals.
+- **LEVEE125, a sealed credential is a record of secrets:** a `[Credential]` type is a sealed partial record of text, no
+  member but its parameters, at least one `[Secret]`, no printing of its own, never also `[Settings]`; the build writes how
+  it prints, its secrets as `[secret]`, and publishes it (`[assembly: LeveeCredential(typeof(...))]`) so a `Sealed<T>` of a
+  record from another assembly is held to having been printed so.
+
+### Levee.Http
+- **A sealed credential sent as its row:** `ProviderCredential.Bearer(sealed, c => c.Token)`, `.Header(sealed, name, c => c.Key)`,
+  `.Headers(sealed, (name, c => ...), ...)`, `.Query(sealed, name, c => c.Key)`, `.Path(sealed, c => c.Key)`, each member named
+  by a selection of one of the record's parameters, read from the opened record by name. Opened at the send, before its
+  record, any exchange or the wire: only from a row, only in the operation that loaded it, never in the one that sealed it,
+  only to https. The billed send's record and span name `<schema>.<table>/<key>`. A credential that doesn't open, or opens
+  without a member the send needs, answers `internal`, never transient, nothing recorded or sent.
+- **A tenant's own OAuth client:** `AddLeveeConnectionClientCredentials<TSettings, TCredential>(s => s.TokenUrl, c => c.ClientId,
+  c => c.Secret)`, sent as `ProviderCredential.ClientCredentials(sealed)`: Levee's client-credentials exchange per connection,
+  its token kept per connection and per credential (`ClientCredentialsOptions.Connections`, 1000), never its secret; a 401
+  had again once and the resend linked, as for the provider's own client. A provider has its own client or each
+  connection's, never both.
+
+### Docs
+- **A tenant's vendor connection** ([guide](docs/connections.md)): the aggregate, its mapping and migration, intake with a
+  `[Secret]` input and the first send as a job, the port and the adapter, a tenant's own OAuth client, where a credential
+  opens, the key ring, and coming from a plaintext column. [Security](docs/security.md)'s redaction and trust tables, and
+  [Vendor calls](docs/providers.md), point to it.
+
 ## 0.0.1-alpha.6.9 (2026-12-05)
 
 A vendor account the platform itself holds (its CMS, its scheduler), its webhook kept and processed through the inbox as

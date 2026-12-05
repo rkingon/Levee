@@ -1,0 +1,35 @@
+using Levee;
+
+namespace Examples.Contracts;
+
+// begin-snippet: connection-intake-contract
+// The tenant's key, taken in once: written, never answered back, kept out of the audit, and sealed where it's kept.
+[Operation("acme.connect", "member", Summary = "Connects the tenant's own Acme account, or takes the new key Acme issued it.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ConnectAcme(Guid Connection, string Tenant, string Account, [property: Secret] string Key) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
+// begin-snippet: connection-first-send
+// The first send with a key just taken in: a job, run once the connection has committed, as the tenant's member who connected it.
+[Operation("acme.check", "member", Summary = "Checks the tenant's Acme account answers with its key.", Internal = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record CheckAcmeConnection(Guid Connection, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
+[Operation("acme.price", "member", Summary = "The median price in an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
+public sealed record FindAccountPrice(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("acme.ledger_balance", "member", Summary = "A balance at Acme's ledger, through the tenant's own client there.", Errors = ["acme.unknown_connection"])]
+public sealed record FindTenantBalance(Guid Connection, string Tenant, string Account) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

@@ -33,9 +33,9 @@ public static class Sealed
 /// the send names the row it came from.
 /// </summary>
 /// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
-[Brief("A vendor credential a tenant brings (its own API key, its OAuth client), kept on the app's own connection aggregate",
-    Shape = "A [Credential] sealed partial record of string members, its secrets [property: Secret] (in Kernel or Domain), held on the aggregate as Sealed<TCredential>, set by its own methods with Sealed.Of(credential) from an operation whose input carries it [property: Secret]; the port takes the Sealed<TCredential>, and the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (or .Header, .Headers, .Query, .Path, .ClientCredentials). The first send after it's set is a job that loads the connection. Never a credential in a plain column, nor its text passed to the adapter.",
-    Index = "`Sealed<TCredential>` on the app's aggregate, sent as `ProviderCredential.Bearer(sealed, c => c.Key)`",
+[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header, the query, or a segment of the URL's path",
+    Shape = "A tenant's own: a [Credential] sealed partial record of string members, its secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its own methods with Sealed.Of(credential) from an operation whose input carries it [property: Secret]; the port takes the Sealed<TCredential>, and the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (or .Header, .Headers, .Query, .Path, or .ClientCredentials for its own OAuth client, registered with AddLeveeConnectionClientCredentials). The first send after it's set is a job that loads the connection. Never a credential in a plain column, nor its text passed to the adapter.",
+    Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate, sent as `ProviderCredential.Bearer(sealed, c => c.Key)`",
     Doc = "docs/connections.md")]
 public sealed class Sealed<TCredential> : ISealed
     where TCredential : class
