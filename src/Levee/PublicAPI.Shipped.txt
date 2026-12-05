@@ -1072,3 +1072,50 @@ static Levee.ConnectionInScope.operator !=(Levee.ConnectionInScope? left, Levee.
 static Levee.ConnectionInScope.operator ==(Levee.ConnectionInScope? left, Levee.ConnectionInScope? right) -> bool
 static Levee.ConnectionUnderParent.operator !=(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool
 static Levee.ConnectionUnderParent.operator ==(Levee.ConnectionUnderParent? left, Levee.ConnectionUnderParent? right) -> bool
+Levee.CredentialOpened
+Levee.CredentialOpened.Opened = 0 -> Levee.CredentialOpened
+Levee.CredentialOpened.Unavailable = 2 -> Levee.CredentialOpened
+Levee.CredentialOpened.Unreadable = 1 -> Levee.CredentialOpened
+Levee.CredentialOpening
+Levee.CredentialOpening.<Clone>$() -> Levee.CredentialOpening!
+Levee.CredentialOpening.Action.get -> string?
+Levee.CredentialOpening.Action.init -> void
+Levee.CredentialOpening.At.get -> System.DateTimeOffset
+Levee.CredentialOpening.At.init -> void
+Levee.CredentialOpening.Caller.get -> Levee.Principal?
+Levee.CredentialOpening.Caller.init -> void
+Levee.CredentialOpening.Column.get -> string!
+Levee.CredentialOpening.Column.init -> void
+Levee.CredentialOpening.Connection.get -> string!
+Levee.CredentialOpening.CredentialOpening(System.Type! Root, string! Schema, string! Table, System.Guid Key, string! Column, Levee.CredentialOpened Outcome, System.DateTimeOffset At) -> void
+Levee.CredentialOpening.Deconstruct(out System.Type! Root, out string! Schema, out string! Table, out System.Guid Key, out string! Column, out Levee.CredentialOpened Outcome, out System.DateTimeOffset At) -> void
+Levee.CredentialOpening.Equals(Levee.CredentialOpening? other) -> bool
+Levee.CredentialOpening.Key.get -> System.Guid
+Levee.CredentialOpening.Key.init -> void
+Levee.CredentialOpening.Operation.get -> Levee.OperationDescriptor?
+Levee.CredentialOpening.Operation.init -> void
+Levee.CredentialOpening.Outcome.get -> Levee.CredentialOpened
+Levee.CredentialOpening.Outcome.init -> void
+Levee.CredentialOpening.Provider.get -> string?
+Levee.CredentialOpening.Provider.init -> void
+Levee.CredentialOpening.Root.get -> System.Type!
+Levee.CredentialOpening.Root.init -> void
+Levee.CredentialOpening.Schema.get -> string!
+Levee.CredentialOpening.Schema.init -> void
+Levee.CredentialOpening.Scope.get -> Levee.WorkScope?
+Levee.CredentialOpening.Scope.init -> void
+Levee.CredentialOpening.Source.get -> string?
+Levee.CredentialOpening.Source.init -> void
+Levee.CredentialOpening.Table.get -> string!
+Levee.CredentialOpening.Table.init -> void
+Levee.ICredentialOpenings
+Levee.ICredentialOpenings.OpenedAsync(Levee.CredentialOpening! opening, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.LeveeOptions.CredentialOpeningTimeout.get -> System.TimeSpan
+Levee.LeveeOptions.CredentialOpeningTimeout.set -> void
+const Levee.LeveeErrors.ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!
+const Levee.LeveeErrors.ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!
+override Levee.CredentialOpening.Equals(object? obj) -> bool
+override Levee.CredentialOpening.GetHashCode() -> int
+override Levee.CredentialOpening.ToString() -> string!
+static Levee.CredentialOpening.operator !=(Levee.CredentialOpening? left, Levee.CredentialOpening? right) -> bool
+static Levee.CredentialOpening.operator ==(Levee.CredentialOpening? left, Levee.CredentialOpening? right) -> bool

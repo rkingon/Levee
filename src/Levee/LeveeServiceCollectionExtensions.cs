@@ -32,6 +32,7 @@ public static class LeveeServiceCollectionExtensions
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), provider.GetService<ObservedEvents>() is { Drains.Count: > 0 } events ? events : null,
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true));
+        services.TryAddSingleton<CredentialOpeningsTold>();
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();
         return services;

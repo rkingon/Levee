@@ -29,7 +29,8 @@ internal sealed record RootIsolation(RootLevel Level, string? Column);
 /// from its row, by its key. The binding is the owner its table's isolation names; the keys open only under that row's own
 /// slots, and only their bytes leave.
 /// </summary>
-internal sealed partial class PostgresInboundRoots<TContext>(TContext db, IsolationChecked isolated, ILogger<PostgresInboundRoots<TContext>> log) : IInboundRoots
+internal sealed partial class PostgresInboundRoots<TContext>(TContext db, IsolationChecked isolated, ILogger<PostgresInboundRoots<TContext>> log,
+    CredentialOpeningsTold? openings = null) : IInboundRoots
     where TContext : DbContext
 {
     public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, CancellationToken ct)
@@ -80,15 +81,17 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         {
             return new Connected(caller, binding, null, Owned: false);
         }
-        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys);
+        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, caller);
         return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
     }
 
     /// <summary>
     /// Each key set, opened under its own row's slot: one the ring can't reach now fails the whole read (it may be the one that
-    /// signed, so the vendor is answered 503 and tries again); one that won't open, or holds no key, is left out.
+    /// signed, so the vendor is answered 503 and tries again); one that won't open, or holds no key, is left out. Each tried is
+    /// told to the app's <see cref="ICredentialOpenings"/> as the connection's caller, before the delivery's signature is verified.
     /// </summary>
-    private List<byte[]> Open(string source, InboundRoot root, SealedUnit sealing, string schema, string table, Guid key, List<string> slots, byte[]?[] ciphertexts)
+    private List<byte[]> Open(string source, InboundRoot root, SealedUnit sealing, string schema, string table, Guid key, List<string> slots, byte[]?[] ciphertexts,
+        Principal caller)
     {
         var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.NoKeyRingForSealedCredentials.Format(typeof(TContext).Name));
         var keys = new List<byte[]>();
@@ -100,11 +103,13 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
                 continue;
             }
             var slot = new SealedSlot(sealing.Database, schema, table, slots[i], key);
-            var (outcome, payload, failure) = SealedOpen.Open(protection.CreateProtector(slot.Purposes).Unprotect, ciphertext);
+            var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.Purposes).Unprotect(bytes), ciphertext);
+            var told = CredentialOpened.Unreadable;
             switch (outcome)
             {
                 case SealedOutcome.Unreachable:
                     unreachable ??= failure;
+                    told = CredentialOpened.Unavailable;
                     break;
                 case SealedOutcome.Unreadable:
                     LogUnreadable(log, source, slot.Connection, slots[i]);
@@ -113,6 +118,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
                     if (InboundRoot.Bytes(payload!.GetValueOrDefault(root.Secret), root.Text) is { Length: > 0 } bytes)
                     {
                         keys.Add(bytes);
+                        told = CredentialOpened.Opened;
                     }
                     else
                     {
@@ -120,6 +126,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
                     }
                     break;
             }
+            openings?.Tell(new CredentialOpening(root.Type, schema, table, key, slots[i], told, openings.Time.GetUtcNow()) { Caller = caller, Source = source });
         }
         if (unreachable is not null)
         {

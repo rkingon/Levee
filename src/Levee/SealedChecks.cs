@@ -82,20 +82,6 @@ internal static class SealedChecks
         "{0} {1} was sent with {2}'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every "
         + "node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...).");
 
-    public static readonly RunTimeCheck SealedUnreadable = new(Area,
-        "{0} {1} was refused: {2}'s credential doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row). "
-        + "Nothing was sent. Fix: keep every key the ring has made, shared by every node under one application name; a row whose credential "
-        + "doesn't open is taken in again (the tenant enters it once more), never copied.");
-
-    public static readonly RunTimeCheck SealedKeyUnreachable = new(Area,
-        "{0} {1} was refused for now: {2}'s credential couldn't be opened because the key ring couldn't reach its key (its store, or what "
-        + "protects it, didn't answer). Nothing was sent, and the call may be tried again. Fix: keep the ring's key store and its protection "
-        + "(the KMS key, Key Vault) reachable from every node; a job is retried on its own.");
-
-    public static readonly RunTimeCheck SealedPartMissing = new(Area,
-        "{0} {1} was refused: {2}'s credential has no {3}, which the send puts on the wire. Nothing was sent. Fix: hold the credential's required "
-        + "members to a value where it's taken in (the operation's validation), or send a member every credential has.");
-
     public static readonly RunTimeCheck SealedSentOffItsOrigin = new(Area,
         "{0} {1} was sent with {2}'s sealed credential to {3}, not the https address {0} was registered with. Fix: register the provider's base "
         + "address as https where it's registered (AddLeveeProvider), and configure its named client nowhere else.");

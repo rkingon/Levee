@@ -399,9 +399,14 @@ internal sealed class CountingRing(IDataProtectionProvider ring) : IDataProtecti
 
     public bool Unreachable { get; set; }
 
+    /// <summary>The ring fails as a sealed credential's protector is made, as one whose key store is read then does.</summary>
+    public bool UnreachableAsMade { get; set; }
+
     public int Opens => Volatile.Read(ref _opens);
 
-    public IDataProtector CreateProtector(string purpose) => new Protector(this, ring.CreateProtector(purpose), purpose == "Levee.Sealed.v1");
+    public IDataProtector CreateProtector(string purpose) => UnreachableAsMade && purpose == "Levee.Sealed.v1"
+        ? throw new System.Security.Cryptography.CryptographicException("An error occurred during a cryptographic operation.", new IOException("The key store didn't answer."))
+        : new Protector(this, ring.CreateProtector(purpose), purpose == "Levee.Sealed.v1");
 
     private sealed class Protector(CountingRing ring, IDataProtector inner, bool sealedCredential) : IDataProtector
     {

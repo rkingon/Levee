@@ -19,6 +19,7 @@ public sealed class BriefTests
         ["Levee.AdapterAttribute"] = "Levee.PortAttribute",
         ["Levee.RefusesAttribute"] = "Levee.IAccessPolicy",
         ["Levee.CredentialAttribute"] = "Levee.Sealed<TCredential>",
+        ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";

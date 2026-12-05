@@ -28,6 +28,8 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
 
     private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-roots-keys");
 
+    private readonly OpeningsHeard _heard = new();
+
     public void Dispose() => _keys.Delete(recursive: true);
 
     private sealed record Database(string Owner, string App, string Jobs);
@@ -91,6 +93,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         // Registered last, so it's the ring Levee and Oxbow are handed.
         builder.Services.AddSingleton(_ => new CountingRing(DataProtectionProvider.Create(_keys, ring => ring.SetApplicationName("levee-inbound-roots-tests"))));
         builder.Services.AddSingleton<IDataProtectionProvider>(sp => sp.GetRequiredService<CountingRing>());
+        builder.Services.AddSingleton<ICredentialOpenings>(_heard);
         builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o =>
             {
                 if (works)
@@ -350,6 +353,31 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(0, await KeptAsync(db, "k2"));
         // Accepted once: one open. Processed: none, so a delivery accepted before an outage still processes in it.
         Assert.Equal(1, opened);
+        Assert.Equal([CredentialOpened.Opened, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
+    }
+
+    [Fact]
+    public async Task Each_key_tried_as_a_delivery_is_accepted_is_told_with_its_own_outcome_as_the_connections_caller()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var (next, _) = Key();
+        var (other, _) = Key();
+        var (line, elsewhere) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("project", line, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("project", line, "rotate", Secret: next));
+        await ChangeAsync(host, new ChangeHookLine("project", elsewhere, "connect", "acme", other));
+        await AcrossAsync(db, $"update project_lines set key_b = (select key_a from project_lines where id = '{elsewhere}') where id = '{line}'");
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "projects", line, bytes, "o1", new HookBody("acme", null, "one usable")));
+        Assert.Equal("processed", await SettledAsync(db, "o1"));
+
+        var told = await _heard.AtLeastAsync(2);
+        Assert.Equal([("key_a", CredentialOpened.Opened), ("key_b", CredentialOpened.Unreadable)], told.Select(o => (o.Column, o.Outcome)).Order());
+        Assert.All(told, o => Assert.Equal((typeof(ProjectLine), "projects", line, (OperationDescriptor?)null, (string?)null),
+            (o.Root, o.Source, o.Key, o.Operation, o.Provider)));
+        Assert.All(told, o => Assert.IsType<ConnectionInScope>(o.Caller));
     }
 
     [Fact]

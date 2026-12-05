@@ -121,6 +121,30 @@ there to write it with.
 - `Session = 1 -> Levee.CredentialKind`
 - `Token = 3 -> Levee.CredentialKind`
 
+**`Levee.CredentialOpened`**: How a sealed credential Levee tried to open came out.
+
+- `Opened = 0 -> Levee.CredentialOpened`
+- `Unavailable = 2 -> Levee.CredentialOpened`: The key ring couldn't reach its key now: `provider.credential_unavailable` at a send.
+- `Unreadable = 1 -> Levee.CredentialOpened`: It didn't open under its own row, or opened without what its use needs: `provider.credential_unreadable` at a send.
+
+**`Levee.CredentialOpening`**: A sealed credential Levee opened, or tried to: the row and column it's kept in, how it came out, and what for, a send (`CredentialOpening.Provider`, `CredentialOpening.Action`, in `CredentialOpening.Operation`) or a vendor's delivery being accepted (`CredentialOpening.Source`), before its signature is verified. Never the credential.
+
+- `Action { get; init; } -> string?`: The provider's action the send is; null for a delivery's.
+- `At { get; init; } -> System.DateTimeOffset`: When it was judged.
+- `Caller { get; init; } -> Levee.Principal?`: Who the operation runs as, or, for a delivery, the connection's own caller the row makes.
+- `Column { get; init; } -> string!`: The column it's kept in.
+- `Connection { get; } -> string!`: The connection, as a billed send's record names it: `schema.table/key`.
+- `CredentialOpening(System.Type! Root, string! Schema, string! Table, System.Guid Key, string! Column, Levee.CredentialOpened Outcome, System.DateTimeOffset At) -> void`
+- `Key { get; init; } -> System.Guid`: Its row's key.
+- `Operation { get; init; } -> Levee.OperationDescriptor?`: The operation whose send opened it; null for a delivery's.
+- `Outcome { get; init; } -> Levee.CredentialOpened`: How it came out, judged as what opened it uses it.
+- `Provider { get; init; } -> string?`: The provider the send is to; null for a delivery's.
+- `Root { get; init; } -> System.Type!`: The entity it's kept on.
+- `Schema { get; init; } -> string!`: The schema its table resolved to.
+- `Scope { get; init; } -> Levee.WorkScope?`: The operation's scope; null for a delivery's.
+- `Source { get; init; } -> string?`: The inbound source whose delivery opened its webhook key; null for a send's.
+- `Table { get; init; } -> string!`: Its table.
+
 **`Levee.Dispatcher`**: Every operation, from every client and job, goes through here: find its contract, authorize the principal, open a unit of work scoped and read-only as the contract says, admit, run its one handler, audit, commit. Each call gets its own DI scope, shared by the unit of work and the handler. A subscription is authorized and scoped the same way as it opens. In-process callers (the host, jobs) reach internal operations; clients reach them only through the `FromClient` methods, which refuse them.
 
 - `Catalog { get; } -> Levee.OperationCatalog!`
@@ -238,6 +262,10 @@ there to write it with.
 - `RaiseAsync(string! kind, string? key, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Raises `kind` in the operation's own scope, delivered when it commits. An unscoped operation's is heard only by unscoped watchers; a platform operation has no scope of its own, so it names one with the other overload.
 - `RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: As `IChangeSignals.RaiseAsync`, into `scope`: a platform operation's, changing one scope's rows.
 - `WatchAsync(string! kind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.ChangeSignal!>!>!`: The signals of `kind` in the subscription's own scope (every scope's, for a platform subscription), as they commit: called from a subscription's handler, scoped by what the dispatcher authorized it for. It returns once Levee is listening, so watch, then read what's there, then follow the signals, and nothing that commits between is missed. A signal whose `ChangeSignal.Key` is null means anything of the kind may have changed (the listening connection dropped and came back, say): read again.
+
+**`Levee.ICredentialOpenings`**: Told of every sealed credential Levee opens or tries to (at a send, and as a vendor's delivery is accepted), after it's judged, and never awaited by what opened it: every hook in turn, in one DI scope per opening, within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or overruns is logged, and the send stands; an opening told as a process stops may be lost.
+
+- `OpenedAsync(Levee.CredentialOpening! opening, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
 **`Levee.IDiscardedAs<TDiscard>`**: The operation a job of this one sends, once, when Levee ends the job without its success: its attempts spent on a transient failure, a refusal that won't pass, or its deadline (`JobOptions.Deadline`). Declared on the job's operation, which writes; `TDiscard` is an internal write in the same scope kind (LEVEE123), made here from what the job's input says and how it ended, and sent as the job's caller in the job's scope.
 
@@ -526,6 +554,8 @@ there to write it with.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
+- `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
+- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -570,6 +600,7 @@ there to write it with.
 **`Levee.LeveeOptions`**
 
 - `AppVersion { get; set; } -> string?`: The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too.
+- `CredentialOpeningTimeout { get; set; } -> System.TimeSpan`: How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running.
 - `IdempotencyKeyLifetime { get; set; } -> System.TimeSpan`: How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
 - `LeveeOptions() -> void`
 - `OutcomeTimeout { get; set; } -> System.TimeSpan`: How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited.
@@ -1178,6 +1209,8 @@ there to write it with.
 
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
 
+- `static Basic(string! connection, string! username, string! password) -> Levee.Http.ProviderCredential!`: HTTP Basic (RFC 7617): `Authorization: Basic`, the username and password joined by a colon as UTF-8, in base64. The username holds no colon, and neither holds a control character; the password may be empty, as a vendor that takes its key as the username has it.
+- `static Basic<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! password) -> Levee.Http.ProviderCredential!`
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Bearer<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! token) -> Levee.Http.ProviderCredential!`
 - `static ClientCredentials<TCredential>(Levee.Sealed<TCredential!>! credential) -> Levee.Http.ProviderCredential!`

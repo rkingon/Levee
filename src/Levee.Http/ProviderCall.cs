@@ -279,6 +279,13 @@ internal sealed partial class ProviderCall
     public static void Untokened(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
         LogUntokened(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
 
+    /// <summary>
+    /// A send that never left: its connection's sealed credential didn't open, or can't be sent. Logged with what the ring
+    /// threw, which never holds the credential.
+    /// </summary>
+    public static void Unopened(ILogger log, Exception? failure, string provider, string action, string connection, string code) => Tell(() =>
+        LogUnopened(log, failure, provider, action, connection, code, (AmbientOperation.Current as OperationContext)?.Descriptor.Name ?? "(none)"));
+
     public void Cancelled() => Tell(() =>
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
@@ -338,6 +345,9 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action}'s credential was refused, and its exchange is asked for another for one more send (call {Call}, operation {Operation})")]
     private static partial void LogRehad(ILogger logger, string provider, string action, string call, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action} wasn't sent: {Connection}'s sealed credential answered {Code} (operation {Operation})")]
+    private static partial void LogUnopened(ILogger logger, Exception? exception, string provider, string action, string connection, string code, string operation);
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its credential's exchange answered {Code} (operation {Operation})")]
     private static partial void LogUnhad(ILogger logger, LogLevel level, string provider, string action, string code, string operation);

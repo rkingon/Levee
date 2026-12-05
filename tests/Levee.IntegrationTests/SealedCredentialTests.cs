@@ -13,7 +13,7 @@ using Sample.Domain;
 namespace Levee.IntegrationTests;
 
 /// <summary>A tenant's vendor credential, sealed on its own connection's row and sent as that connection, as the app's own role.</summary>
-public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed partial class SealedCredentialTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,6 +25,10 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
 
     private readonly Logs _logs = new();
 
+    private CountingRing? _keys;
+
+    private readonly OpeningsHeard _heard = new();
+
     public void Dispose()
     {
         _wire.Dispose();
@@ -34,7 +38,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
     }
 
     private IHost Build(bool keyRing = true, string application = "levee-sealed-tests", string tokenUrl = "https://auth.ledger.test/oauth2/token",
-        string? meterMovedTo = null, bool ringUnreachable = false)
+        string? meterMovedTo = null, Action<IServiceCollection>? more = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
@@ -49,12 +53,12 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         if (keyRing)
         {
             builder.Services.AddDataProtection().SetApplicationName(application).PersistKeysToFileSystem(_ring);
-            if (ringUnreachable)
-            {
-                // Registered last, so it's the ring Levee is handed; its Unprotect fails whatever it wraps.
-                builder.Services.AddSingleton<IDataProtectionProvider>(new UnreachableRing(new EphemeralDataProtectionProvider()));
-            }
+            // Registered last, so it's the ring Levee is handed: the same keys, behind a store a test can take down.
+            _keys = new CountingRing(DataProtectionProvider.Create(_ring, ring => ring.SetApplicationName(application)));
+            builder.Services.AddSingleton<IDataProtectionProvider>(_keys);
         }
+        builder.Services.AddSingleton<ICredentialOpenings>(_heard);
+        more?.Invoke(builder.Services);
         builder.Services.AddLeveeProvider<MeteredApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
         if (meterMovedTo is not null)
@@ -90,6 +94,8 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
     /// <summary>Why a call answered internal: the bug Levee threw, as it's logged.</summary>
     private void Refused(string because) =>
         Assert.Contains(_logs.Entries, e => e.Exception?.Message.Contains(because, StringComparison.Ordinal) == true);
+
+    private CountingRing Keys => _keys!;
 
     private Task<long> SendsAsync(string tenant) => postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant);
 
@@ -177,9 +183,9 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
 
         var read = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", to), ada, Ct);
 
-        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
-        Assert.False(read.Error!.Transient);
-        Refused("credential doesn't open"); 
+        Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, read.Error?.Code);
+        Assert.Equal(ErrorKind.Forbidden, read.Error!.Kind);
+        Assert.False(read.Error.Transient);
         Assert.Empty(_wire.Accounts);
         Assert.Equal(0, await SendsAsync(tenant));
     }
@@ -229,8 +235,8 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
         var region = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", id, Member: "Region"), ada, Ct);
         var key = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
 
-        Assert.Equal(LeveeErrors.Internal, region.Error?.Code);
-        Refused("has no Region, which the send puts on the wire"); 
+        Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, region.Error?.Code);
+        Assert.Contains("has no Region, which the send puts on the wire", region.Error!.Message, StringComparison.Ordinal);
         Assert.Equal(1m, key.Value);
     }
 
@@ -346,8 +352,7 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
 
         var read = await dispatcher.SendAsync(new ReadLedgerStatement(tenant, id), ada, Ct);
 
-        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
-        Refused("credential doesn't open");
+        Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, read.Error?.Code);
         Assert.Single(_ledger.Exchanges);
         Assert.Single(_ledger.Calls);
     }
@@ -405,38 +410,23 @@ public sealed class SealedCredentialTests(PostgresFixture postgres) : IClassFixt
     [Fact]
     public async Task A_key_the_ring_cant_reach_now_refuses_the_send_as_one_to_try_again_and_nothing_is_sent()
     {
-        await TableAsync();
-        var tenant = $"t{Guid.CreateVersion7():N}";
-        var ada = new Member($"ada@{tenant}", tenant);
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
         var id = Guid.CreateVersion7();
-        using (var host = Build())
-        {
-            await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ConnectMeter(id, tenant, "acct-14", "key-14"), ada, Ct);
-        }
-        using var down = Build(ringUnreachable: true);
+        await dispatcher.SendAsync(new ConnectMeter(id, tenant, "acct-14", "key-14"), ada, Ct);
+        Keys.Unreachable = true;
 
-        var read = await down.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
+        var read = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
+        Keys.Unreachable = false;
+        Keys.UnreachableAsMade = true;
+        var made = await dispatcher.SendAsync(new ReadMeterWith(tenant, "p-1", id), ada, Ct);
 
-        Assert.Equal(LeveeErrors.Internal, read.Error?.Code);
-        Assert.True(read.Error!.Transient);
-        Refused("couldn't reach its key");
+        Assert.Equal(LeveeErrors.ProviderCredentialUnavailable, read.Error?.Code);
+        Assert.Equal(ErrorKind.Unavailable, read.Error!.Kind);
+        Assert.True(read.Error.Transient);
+        Assert.Equal(LeveeErrors.ProviderCredentialUnavailable, made.Error?.Code);
         Assert.Empty(_wire.Accounts);
         Assert.Equal(0, await SendsAsync(tenant));
-    }
-
-    /// <summary>A ring whose key's store doesn't answer: Data Protection wraps the cause, as it does a KMS's failure.</summary>
-    private sealed class UnreachableRing(IDataProtectionProvider ring) : IDataProtectionProvider
-    {
-        public IDataProtector CreateProtector(string purpose) => new Protector(ring.CreateProtector(purpose));
-
-        private sealed class Protector(IDataProtector inner) : IDataProtector
-        {
-            public IDataProtector CreateProtector(string purpose) => new Protector(inner.CreateProtector(purpose));
-
-            public byte[] Protect(byte[] plaintext) => inner.Protect(plaintext);
-
-            public byte[] Unprotect(byte[] protectedData) =>
-                throw new System.Security.Cryptography.CryptographicException("An error occurred during a cryptographic operation.", new IOException("The key store didn't answer."));
-        }
+        Assert.Equal([CredentialOpened.Unavailable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(2)).Select(o => o.Outcome));
     }
 }

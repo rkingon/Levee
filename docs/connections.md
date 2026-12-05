@@ -188,9 +188,21 @@ internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedger
 ```
 <!-- end-snippet -->
 
-`ProviderCredential.Bearer(sealed, c => c.Token)`, `.Header(sealed, name, c => c.Key)`, `.Headers(sealed, (name, c => ...), ...)`,
-`.Query(sealed, name, c => c.Key)` and `.Path(sealed, c => c.Key)` are the sealed forms of
-[the per-call credentials](providers.md#which-connection-it-was-made-with), held the same way at the wire.
+`ProviderCredential.Bearer(sealed, c => c.Token)`, `.Basic(sealed, c => c.Username, c => c.Password)`,
+`.Header(sealed, name, c => c.Key)`, `.Headers(sealed, (name, c => ...), ...)`, `.Query(sealed, name, c => c.Key)` and
+`.Path(sealed, c => c.Key)` are the sealed forms of [the per-call credentials](providers.md#which-connection-it-was-made-with),
+held the same way at the wire. HTTP Basic is built from two members as it's sent, never kept encoded:
+
+<!-- snippet: connection-basic -->
+```csharp
+// A vendor that takes HTTP Basic: the username and password are two of the account's members, encoded as it's sent and
+// never kept encoded.
+internal static class AcmeArchiveCredential
+{
+    public static ProviderCredential Of(Sealed<AcmeAccount> account) => ProviderCredential.Basic(account, a => a.Account, a => a.Key);
+}
+```
+<!-- end-snippet -->
 
 ## A tenant's own OAuth client
 
@@ -255,10 +267,54 @@ credential. The guarantee is that the adapter's action and the app's other code 
 held only by the source's `Verify`, which is trusted with it the same way.
 
 A credential that doesn't open (its key gone from the ring, its ciphertext changed or copied from another row) answers
-`internal`, never transient, nothing recorded or sent, logged as its connection; one that opens without a member the send
-puts on the wire is refused the same way. A key the ring can't reach now (its store, or the KMS protecting it, not
-answering) answers `internal` and transient, nothing recorded or sent, so a job tries it again. `provider.credential_refused` stays the vendor's answer to a credential it
-doesn't know.
+`provider.credential_unreadable`, `Forbidden` and never retried, nothing recorded, exchanged or sent, logged as its
+connection; so does one that opens without a member the send puts on the wire, or with one the wire can't carry (a
+control character in a header, a username with a colon in HTTP Basic, a path segment of dots). The tenant takes it in
+again; it's never copied. A key the ring can't reach now (its store, or the KMS protecting it, not answering) answers
+`provider.credential_unavailable`, `Unavailable` and transient, nothing recorded or sent, so a job tries it again after
+its backoff. Both are Levee's own codes, so the operation declares neither, and the app maps them as it maps any:
+the first to "reconnect your account", the second to "try again". A connection's own client is judged the same way,
+before any token is looked up, so a token held fresh isn't sent for a credential that no longer opens.
+`provider.credential_refused` stays the vendor's answer to a credential it doesn't know.
+
+The send's answer is the judgement: there's no way to open a credential to see whether it would, which would be a read
+of the plaintext by the app's code ([held](decisions/a-sealed-credential-judged-before-its-send.md)).
+
+## Who opened it
+
+Every credential Levee opens, or tries to, is told to the app's `ICredentialOpenings`: at a send, with its provider,
+action, operation, scope and caller, and as a vendor's delivery is accepted, with its source and the connection's own
+caller, before its signature is verified. Each says the row and column it's kept in and how it came out (`Opened`,
+`Unreadable`, `Unavailable`), never the credential:
+
+<!-- snippet: credential-openings -->
+```csharp
+// Every open of a tenant's credential, kept where the platform keeps its access log: the connection, what opened it and
+// the caller's subject, each named, never the record or the principal whole, which may carry more than its subject.
+internal sealed partial class CredentialOpeningsLog(ILogger<CredentialOpeningsLog> log) : ICredentialOpenings
+{
+    public Task OpenedAsync(CredentialOpening opening, CancellationToken ct)
+    {
+        Opened(log, opening.Connection, opening.Column, opening.Outcome, opening.Operation?.Name ?? opening.Source, opening.Caller?.Subject);
+        return Task.CompletedTask;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Connection} {Column}: {Outcome}, for {Use} as {Subject}")]
+    private static partial void Opened(ILogger logger, string connection, string column, CredentialOpened outcome, string? use, string? subject);
+}
+
+public static class CredentialOpeningsComposition
+{
+    public static IServiceCollection AddCredentialOpeningsLog(this IServiceCollection services) =>
+        services.AddScoped<ICredentialOpenings, CredentialOpeningsLog>();
+}
+```
+<!-- end-snippet -->
+
+It's told after the open is judged, off the send's path: never awaited by the send, with none of the send's context, in a
+DI scope of its own, every hook in turn within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or
+overruns is logged and the send stands, so an access log is never what stops a send, and an opening told as a process
+stops may be lost.
 
 ## The key ring
 
@@ -290,8 +346,8 @@ audited), then the old column dropped. No schema of Levee's changes.
   UUID the app assigns; no key ring, or one that doesn't seal and open; a provider with both its own client and each
   connection's ([startup checks](reference/startup-checks.md#connections)).
 - **As it runs:** a credential not yet sealed reaching the database, set from another row or from no row, sent before it's
-  saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, without a key
-  ring, or missing a member the send needs; a selection that isn't one of the record's members; a connection's client sent
+  saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, or without a
+  key ring; a selection that isn't one of the record's members; a connection's client sent
   to a provider without a token endpoint for one, or sealed as another record ([run-time checks](reference/run-time-checks.md#connections)).
 - **The database:** the column holds ciphertext alone, under the table's row-level security, and the audit keeps
   `[secret]` for it, changed or not.
@@ -302,6 +358,8 @@ The aggregate: who owns a connection, whether it's on, what else it holds (the v
 it's linked to), and which one a call uses, a router over [`IAdapters<TPort>`](decisions/adapter-chosen-per-call.md) where
 a tenant's own falls back to the platform's. The platform's own key stays a [setting](shape.md#settings), a send made with
 it naming no connection. Where the ring lives and what protects its keys, and how many connections' tokens a process keeps.
+What `provider.credential_unreadable` and `provider.credential_unavailable` say to the tenant, and what's kept of each
+opening (an `ICredentialOpenings`).
 
 ## Not here
 
@@ -309,6 +367,8 @@ it naming no connection. Where the ring lives and what protects its keys, and ho
   aggregate, its credential Levee's value.
 - [A secret referenced in a vault](decisions/a-secret-referenced-in-a-vault.md): open; the platform's own key is a setting
   its configuration reads from the vault.
+- [A sealed credential judged before its send](decisions/a-sealed-credential-judged-before-its-send.md): held; the send
+  answers `provider.credential_unreadable` or `provider.credential_unavailable`, which is the judgement.
 - [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md):
   open.
 - [An organization's own connection](decisions/a-scope-at-the-parent-level.md): open, with every write at a parent's level.

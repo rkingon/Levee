@@ -181,11 +181,32 @@ internal sealed class MeteredApi(ProviderClient<MeteredApi> meter)
     [ProviderAction("reading.exchanged", Acts.Reads, Billed = true)]
     public Task<Result<MeterReading>> ReadExchangedAsync(string point, ProviderCredentialExchange exchange, CancellationToken ct) =>
         meter.SendAsync<MeterReading>(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(exchange), ct);
+
+    [ProviderAction("reading.keyed", Acts.Reads, Billed = true)]
+    public Task<Result<MeterReading>> ReadKeyedAsync(string point, ProviderCredential credential, CancellationToken ct) =>
+        meter.SendAsync<MeterReading>(ProviderRequest.Get($"{ProviderCredential.InPath}/readings/{Uri.EscapeDataString(point)}").WithCredential(credential), ct);
+
+    /// <summary>An exchanged credential the meter refuses with a 401, which the read answers as refused.</summary>
+    [ProviderAction("reading.exchanged_refusable", Acts.Reads, Billed = true)]
+    public Task<Result<MeterReading>> ReadExchangedRefusableAsync(string point, ProviderCredentialExchange exchange, CancellationToken ct) =>
+        meter.SendAsync(ProviderRequest.Get($"readings/{Uri.EscapeDataString(point)}").WithCredential(exchange),
+            reply => reply.Status == System.Net.HttpStatusCode.Unauthorized ? reply.CredentialRefused() : reply.Read<MeterReading>(), ct);
 }
 
 internal static class MeteredCredential
 {
     public static ProviderCredential Of(Sealed<MeterKey> key) => ProviderCredential.Headers(key, ("X-Meter-Account", k => k.Account), ("X-Meter-Key", k => k.Key));
+
+    /// <summary>The credential in the form named: several headers by default.</summary>
+    public static ProviderCredential As(Sealed<MeterKey> key, string form) => form switch
+    {
+        "Region" => ProviderCredential.Header(key, "X-Meter-Region", k => k.Region),
+        "Bearer" => ProviderCredential.Bearer(key, k => k.Key),
+        "Header" => ProviderCredential.Header(key, "X-Meter-Key", k => k.Key),
+        "Basic" => ProviderCredential.Basic(key, k => k.Account, k => k.Key),
+        "Path" => ProviderCredential.Path(key, k => k.Key),
+        _ => Of(key),
+    };
 }
 
 [Operation("probe.meter_connect", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -223,6 +244,45 @@ internal sealed class ReadMeterExchangedSealedHandler(IConnections db, MeteredAp
         return (await meter.ReadExchangedAsync(operation.Point, (_, _) => Task.FromResult(Result<ProviderCredential>.Success(MeteredCredential.Of(key))), ct))
             .Map(r => r.Value);
     }
+}
+
+/// <summary>
+/// The meter read through an exchange handing back <paramref name="First"/>'s sealed credential, then, once the meter refuses
+/// it, <paramref name="Second"/>'s; the credential refused handed back to it is kept, for a later operation to send.
+/// </summary>
+[Operation("probe.meter_read_exchanged_twice", "member")]
+public sealed record ReadMeterExchangedTwice(string Tenant, string Point, Guid First, Guid Second) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadMeterExchangedTwiceHandler(IConnections db, MeteredApi meter) : IOperationHandler<ReadMeterExchangedTwice, decimal>
+{
+    public static ProviderCredential? Refused { get; set; }
+
+    public async Task<Result<decimal>> HandleAsync(ReadMeterExchangedTwice operation, OperationContext context, CancellationToken ct)
+    {
+        var first = (await db.Meters.SingleAsync(c => c.Id == operation.First, ct)).Key;
+        var second = (await db.Meters.SingleAsync(c => c.Id == operation.Second, ct)).Key;
+        return (await meter.ReadExchangedRefusableAsync(operation.Point, (refused, _) =>
+        {
+            Refused ??= refused;
+            return Task.FromResult(Result<ProviderCredential>.Success(MeteredCredential.Of(refused is null ? first : second)));
+        }, ct)).Map(r => r.Value);
+    }
+}
+
+/// <summary>Sends the credential an exchange was handed back as refused, from an operation of its own.</summary>
+[Operation("probe.meter_read_refused", "member")]
+public sealed record ReadMeterRefused(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadMeterRefusedHandler(MeteredApi meter) : IOperationHandler<ReadMeterRefused, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterRefused operation, OperationContext context, CancellationToken ct) =>
+        (await meter.ReadAsync(operation.Point, ReadMeterExchangedTwiceHandler.Refused!, ct)).Map(r => r.Value);
 }
 
 [Operation("probe.meter_connect_and_read", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -276,8 +336,9 @@ internal sealed class ReadMeterWithHandler(IConnections db, MeteredApi meter) : 
             MeterLoad.Untracked => (await db.Meters.AsNoTracking().SingleAsync(c => c.Id == operation.Connection, ct)).Key,
             _ => await db.Meters.Where(c => c.Id == operation.Connection).Select(c => c.Key).SingleAsync(ct),
         };
-        var credential = operation.Member == "Region" ? ProviderCredential.Header(key, "X-Meter-Region", k => k.Region) : MeteredCredential.Of(key);
-        return (await meter.ReadAsync(operation.Point, credential, ct)).Map(r => r.Value);
+        var credential = MeteredCredential.As(key, operation.Member);
+        return (operation.Member == "Path" ? await meter.ReadKeyedAsync(operation.Point, credential, ct) : await meter.ReadAsync(operation.Point, credential, ct))
+            .Map(r => r.Value);
     }
 }
 

@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.0.1-alpha.6.12 (2026-12-05)
+
+A sealed credential's open, answered: one that won't open, or whose key is out of reach, is a declared error the app maps,
+never `internal`; HTTP Basic from two of its members; and every open told to the app
+([decisions](docs/decisions/a-sealed-credentials-open-answered.md), [guide](docs/connections.md#where-its-opened)).
+
+**Upgrading:**
+
+- **No schema of Levee's changes.**
+- **A send whose sealed credential doesn't open answers `provider.credential_unreadable`** (`Forbidden`, a 403, never
+  retried), where it answered `internal`; one that opens without a member the send needs, or with one the wire can't carry
+  (a control character in a header, a path segment of dots), answers it too. **One whose key the ring can't reach answers
+  `provider.credential_unavailable`** (`Unavailable`, a 503, transient), where it answered a transient `internal`. Both are
+  Levee's codes, declared by every operation: map them where the app maps `provider.credential_refused`. Nothing is
+  recorded, exchanged or sent for either, as before.
+- **A sealed header value with a control character but a tab is refused** at the send, where it was handed to the wire.
+- **An exchange handed back the credential the vendor refused** is handed the one it handed in, sealed if it was, never
+  the opened one.
+
+### Levee
+- **`LeveeErrors.ProviderCredentialUnreadable`, `LeveeErrors.ProviderCredentialUnavailable`:** a send's sealed credential
+  answered, for every form (`Bearer`, `Basic`, `Header`, `Headers`, `Query`, `Path`, a connection's own client, a sealed
+  credential an exchange hands back), before anything is recorded, exchanged or sent, and logged as its connection. A
+  connection's own client is judged once per call, before any token is looked up; the ring's protector is made inside the
+  judgement. The run-time checks `SealedUnreadable`, `SealedKeyUnreachable` and `SealedPartMissing` are gone, now answers.
+- **`ICredentialOpenings`, `CredentialOpening`, `CredentialOpened`:** told of every sealed credential Levee opens or tries
+  to, at a send and as a delivery is accepted, after it's judged: its root, schema, table, key, column and outcome, the
+  send's provider, action, operation, scope and caller, or the delivery's source and caller; never the credential. Off the
+  send's path, with none of its context, every hook in turn within `LeveeOptions.CredentialOpeningTimeout` (5 seconds); a
+  hook that throws or overruns is logged.
+- **A provider authenticated by its own client** refuses an action's credential before a sealed one is opened, and a
+  connection's client moved off its registered resource before its credential is opened.
+
+### Levee.Http
+- **`ProviderCredential.Basic(sealed, c => c.Username, c => c.Password)` and `ProviderCredential.Basic(connection,
+  username, password)`:** HTTP Basic (RFC 7617), encoded as it's sent; a username with a colon, or either with a control
+  character, refused; an empty password sent as one.
+
+### Docs
+- **[A tenant's vendor connection](docs/connections.md):** Basic, the two codes, [who opened it](docs/connections.md#who-opened-it);
+  [providers](docs/providers.md#failures) and [failures](docs/failures.md) list the codes. The example app logs each opening.
+- **Decisions:** [answered](docs/decisions/a-sealed-credentials-open-answered.md),
+  [judged before its send](docs/decisions/a-sealed-credential-judged-before-its-send.md) (held),
+  [HTTP Basic](docs/decisions/http-basic-from-a-sealed-credential.md), [every opening told](docs/decisions/every-credential-opening-told.md).
+
 ## 0.0.1-alpha.6.11 (2026-12-05)
 
 Inbound from a connection: a vendor's webhook key is a sealed credential on the connection's own aggregate, and Levee reads

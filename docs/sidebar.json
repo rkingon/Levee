@@ -123,6 +123,13 @@
         "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version",
         "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id"
       }
+    },
+    "reference/run-time-checks": {
+      "fragments": {
+        "sealed-key-unreachable": "connections/#where-its-opened",
+        "sealed-part-missing": "connections/#where-its-opened",
+        "sealed-unreadable": "connections/#where-its-opened"
+      }
     }
   }
 }

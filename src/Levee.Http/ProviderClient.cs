@@ -32,11 +32,13 @@ public sealed class ProviderClient<TClient>
     private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? _protection;
     private readonly ConnectionClients? _connections;
     private readonly Func<Uri?>? _registered;
+    private readonly CredentialOpeningsTold? _told;
 
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
-        ConnectionClients? connections = null, Func<Uri?>? registered = null)
+        ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null)
     {
+        _told = told;
         _protection = protection;
         _connections = connections;
         _registered = registered;
@@ -93,24 +95,30 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionClientMissing.Format(_provider.Name, action.Name));
         }
+        if (_tokens is not null)
+        {
+            HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+            // Before a sealed credential is opened: a provider authenticated by its own client sends none of the action's.
+            if (request.Authenticated)
+            {
+                throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
+            }
+            return await TokenedAsync(request, action, read, _tokens, client: null, ct);
+        }
         if (request.Credential is { Source: not null } held)
         {
-            request = request.Had(Opened(held, action));
+            var opened = Opened(held, action);
+            if (!opened.IsSuccess)
+            {
+                return opened.Error;
+            }
+            request = request.Had(opened.Value);
         }
-        if (request.Exchange is { } exchange && _tokens is null)
+        if (request.Exchange is { } exchange)
         {
             return await ExchangedAsync(request, exchange, action, read, ct);
         }
-        if (_tokens is null)
-        {
-            return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
-        }
-        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
-        if (request.Authenticated)
-        {
-            throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
-        }
-        return await TokenedAsync(request, action, read, _tokens, client: null, ct);
+        return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
     }
 
     /// <summary>
@@ -128,10 +136,18 @@ public sealed class ProviderClient<TClient>
             throw new InvalidOperationException(ProviderChecks.ConnectionClientOfAnotherKind.Format(_provider.Name, action.Name, client.Source.Credential.Name,
                 connections.Credential.Name));
         }
-        var (slot, payload) = client.Opened(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
+        HoldResource(action, connections.Resource);
+        // Judged once for the call, whether a token is held fresh, had by another send, or had here, and after a 401 too.
+        var opener = Opener(action);
+        var judged = client.Judged(opener, (slot, payload) => ProviderCredential.Required(payload, connections.ClientId, slot, opener)
+            .Bind(id => ProviderCredential.Required(payload, connections.Secret, slot, opener).Map(secret => (Slot: slot, Id: id, Secret: secret))));
+        if (!judged.IsSuccess)
+        {
+            return judged.Error;
+        }
+        var (slot, id, secret) = judged.Value;
         return await TokenedAsync(request.Connected(slot.Connection), action, read, connections.For(slot, client.Source.Ciphertext!),
-            () => new ClientCredentials(connections.TokenEndpoint, ProviderCredential.Required(payload, connections.ClientId, slot, _provider.Name, action.Name),
-                ProviderCredential.Required(payload, connections.Secret, slot, _provider.Name, action.Name)), ct, connections.Resource);
+            () => new ClientCredentials(connections.TokenEndpoint, id, secret), ct, connections.Resource);
     }
 
     /// <summary>
@@ -141,14 +157,7 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> TokenedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         ProviderClientCredentials tokens, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
     {
-        // The token is for the vendor the provider was registered for: a configuration of its named client after that can't
-        // move where it goes.
-        var held = resource ?? tokens.Resource;
-        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, held))
-        {
-            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(held),
-                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
-        }
+        HoldResource(action, resource ?? tokens.Resource);
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);
         ClientCredentialsToken? refused = null;
@@ -172,6 +181,19 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
+    /// The token is for the vendor the provider was registered for: a configuration of its named client after that can't move
+    /// where it goes.
+    /// </summary>
+    private void HoldResource(ProviderAction action, Uri held)
+    {
+        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, held))
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(held),
+                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
+        }
+    }
+
+    /// <summary>
     /// A send authenticated by what the app's exchange has: had before anything is recorded or sent, and when the read
     /// answers it refused, had again and sent once more, as a retry of the first, unless the exchange hands back the
     /// credential refused, which the vendor would refuse again, a charge for nothing where the action is billed.
@@ -187,28 +209,29 @@ public sealed class ProviderClient<TClient>
         {
             return had.Error;
         }
-        var first = await SendOnceAsync(request.Had(had.Value), action, read, token: null, ct, written, rehad: true);
+        var first = await SendOnceAsync(request.Had(had.Value.Sent), action, read, token: null, ct, written, rehad: true);
         if (!first.Refused)
         {
             return first.Result;
         }
-        var again = await HaveAsync(exchange, had.Value, action, ct);
+        // Handed back as the exchange handed it in: a sealed one still sealed, so kept by it, it opens nowhere else.
+        var again = await HaveAsync(exchange, had.Value.Handed, action, ct);
         if (!again.IsSuccess)
         {
             return again.Error;
         }
-        if (again.Value.Same(had.Value))
+        if (again.Value.Sent.Same(had.Value.Sent))
         {
             return first.Result;
         }
-        return (await SendOnceAsync(request.Had(again.Value), action, read, token: null, ct, written, retryOf: first)).Result;
+        return (await SendOnceAsync(request.Had(again.Value.Sent), action, read, token: null, ct, written, retryOf: first)).Result;
     }
 
     /// <summary>
     /// A credential an entity keeps sealed, opened for this send before anything is recorded or sent: in the operation that
     /// loaded it, to the provider's https origin alone.
     /// </summary>
-    private ProviderCredential Opened(ProviderCredential held, ProviderAction action)
+    private Result<ProviderCredential> Opened(ProviderCredential held, ProviderAction action)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
         // Held to the address the provider was registered with, as a client-credentials token is: a later configuration of
@@ -218,10 +241,15 @@ public sealed class ProviderClient<TClient>
             throw new InvalidOperationException(SealedChecks.SealedSentOffItsOrigin.Format(_provider.Name, action.Name, held.Connection,
                 _http.BaseAddress is { } address ? ClientCredentials.Shown(address) : "no base address"));
         }
-        return held.Open(_protection, (AmbientOperation.Current as OperationContext)?.Unit, _provider.Name, action.Name);
+        return held.Open(Opener(action));
     }
 
-    private async Task<Result<ProviderCredential>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
+    private Opener Opener(ProviderAction action) => new(_protection, _told, _log, _provider.Name, action.Name);
+
+    /// <summary>What the exchange handed back, and what's sent of it: the same unless it's sealed, opened for the send alone.</summary>
+    private readonly record struct Had(ProviderCredential Handed, ProviderCredential Sent);
+
+    private async Task<Result<Had>> HaveAsync(ProviderCredentialExchange exchange, ProviderCredential? refused, ProviderAction action, CancellationToken ct)
     {
         var had = await exchange(refused, ct);
         if (!had.IsSuccess)
@@ -236,7 +264,11 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionClientFromAnExchange.Format(_provider.Name, action.Name));
         }
-        return credential.Source is null ? credential : Opened(credential, action);
+        if (credential.Source is null)
+        {
+            return new Had(credential, credential);
+        }
+        return Opened(credential, action).Map(opened => new Had(credential, opened));
     }
 
     /// <param name="rehad">Whether a refusal of its credential is had again and sent once more: the first send of an exchange's.</param>

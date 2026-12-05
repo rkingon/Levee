@@ -69,6 +69,15 @@ internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedger
 }
 // end-snippet
 
+// begin-snippet: connection-basic
+// A vendor that takes HTTP Basic: the username and password are two of the account's members, encoded as it's sent and
+// never kept encoded.
+internal static class AcmeArchiveCredential
+{
+    public static ProviderCredential Of(Sealed<AcmeAccount> account) => ProviderCredential.Basic(account, a => a.Account, a => a.Key);
+}
+// end-snippet
+
 // begin-snippet: connection-client-credentials
 // Acme's ledger, through each tenant's own client there: the token endpoint is the deployment's, which members are the
 // client's is declared once, and Levee has each connection's token, keeps it for that connection, and has it again.
