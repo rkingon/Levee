@@ -16,6 +16,9 @@ public interface IHouseholds : IRepository<Household>
 /// <summary>A forecast as it was appended: what it was computed from, and whether it was the quick estimate.</summary>
 public sealed record Forecast(ForecastFingerprint Fingerprint, decimal InTenYears, bool Quick);
 
+/// <summary>A household's inputs version as it is now, and its newest forecast, if it has one: read together, one snapshot.</summary>
+public sealed record HouseholdForecast(int InputsVersion, Forecast? Latest);
+
 public sealed record StaleHousehold(HouseholdId Id, string Tenant, int InputsVersion);
 
 /// <summary>A household's forecasts, appended and never changed: the table refuses an update or a delete.</summary>
@@ -25,8 +28,11 @@ public interface IForecasts
     /// <summary>Once per fingerprint and kind: appended again, it changes nothing.</summary>
     Task AppendAsync(HouseholdId household, string tenant, ForecastFingerprint fingerprint, decimal inTenYears, bool quick, CancellationToken ct);
 
-    /// <summary>The newest by what it was computed from (its inputs, then its engine and policy), a full one before a quick one.</summary>
-    Task<Forecast?> LatestAsync(HouseholdId household, CancellationToken ct);
+    /// <summary>
+    /// The household's inputs version now, beside its newest forecast by what it was computed from (its inputs, then its
+    /// engine and policy, a full one before a quick one), in one statement; null if there's no such household.
+    /// </summary>
+    Task<HouseholdForecast?> LatestAsync(HouseholdId household, CancellationToken ct);
 
     /// <summary>Households past <paramref name="after"/>, by id, with no full forecast of their inputs as they are, by this engine and policy.</summary>
     Task<IReadOnlyList<StaleHousehold>> StaleAsync(Guid after, int engine, int policy, int take, CancellationToken ct);
@@ -54,14 +60,29 @@ public static class ForecastEngine
 }
 
 // begin-snippet: derived-process
-// The inputs version it's for is in its input: Unique skips only a recompute of the same inputs, never a newer one queued
-// behind an older one still running.
-internal sealed record ForecastDue(Guid Household, string Tenant, int InputsVersion);
+// What it's for is in its input, the inputs version and the engine and policy that asked: Unique skips only a recompute of
+// the same inputs by the same engine, never a newer one queued behind an older one still running, nor a new engine's backfill.
+internal sealed record ForecastDue(Guid Household, string Tenant, int InputsVersion, int Engine, int Policy);
+
+// The value with the engine and policy that computed it, recorded together and published under them, never the node's
+// constants: a value is stamped only with the fingerprint that computed it.
+internal sealed record ComputedForecast(decimal InTenYears, int Engine, int Policy);
 
 internal sealed class ForecastHousehold : IProcess<ForecastDue>
 {
     public async Task RunAsync(ForecastDue due, ProcessContext context, CancellationToken ct)
     {
+        // A node of another deploy than the one that asked, mid-rollout: one behind it leaves the run to a node of the new
+        // deploy; one past it stops, since its own deploy's writes and backfill ask for its engine.
+        var asked = (due.Engine, due.Policy).CompareTo((ForecastEngine.Version, ForecastEngine.Policy));
+        if (asked > 0)
+        {
+            context.Snooze(TimeSpan.FromMinutes(1));
+        }
+        if (asked < 0)
+        {
+            return;
+        }
         // The household with its version: what the forecast is computed from, and what its publish is held to.
         var read = await context.StepAsync("read the household", t => context.SendAsync(new ReadHousehold(due.Household, due.Tenant), t), ct);
         if (!read.IsSuccess)
@@ -85,7 +106,7 @@ internal sealed class ForecastHousehold : IProcess<ForecastDue>
                 }
                 balance = ForecastEngine.Month(balance, household.MonthlySavings);
             }
-            return Result<decimal>.Success(decimal.Round(balance, 2));
+            return Result<ComputedForecast>.Success(new ComputedForecast(decimal.Round(balance, 2), ForecastEngine.Version, ForecastEngine.Policy));
         }, ct);
         if (!forecast.IsSuccess)
         {
@@ -95,7 +116,7 @@ internal sealed class ForecastHousehold : IProcess<ForecastDue>
         {
             var at = household;
             var published = await context.StepAsync($"publish:{attempt}", t => context.SendAsync(
-                new PublishForecast(due.Household, due.Tenant, at.Version, at.InputsVersion, ForecastEngine.Version, ForecastEngine.Policy, forecast.Value), t), ct);
+                new PublishForecast(due.Household, due.Tenant, at.Version, at.InputsVersion, forecast.Value.Engine, forecast.Value.Policy, forecast.Value.InTenYears), t), ct);
             if (published.IsSuccess)
             {
                 return;
@@ -202,7 +223,7 @@ internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs job
         {
             // One job per household, the same recompute its own writes start, on the backfill's queue, whose workers set the
             // pace. Unique skips one still queued or running.
-            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion),
+            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, operation.Engine, operation.Policy),
                 new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
             queued += started.Duplicate ? 0 : 1;
         }

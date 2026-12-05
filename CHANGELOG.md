@@ -15,28 +15,37 @@ on them ([guide](docs/derived.md)); the value, its fingerprint and when it's sta
   `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`), for a write derived from a root it doesn't change (a
   summary, a recompute). The root loaded at another version refuses the call `store.stale` before its handler goes on;
   as it commits, after its last save and before its audit, the root is locked `for share` and its `xmin` compared again:
-  moved, gone or not the operation's scope's, the call is `store.stale` and nothing it wrote commits. LEVEE114 holds it
-  to declaring a write; start refuses an id that keys no root, or several. No schema change.
+  moved, gone or not the operation's scope's, the call is `store.stale` and nothing it wrote commits. A root the scope
+  may read but not write (shared across scopes, a parent's rows), which Postgres won't lock `for share`, fails the call
+  `internal`, not transient, with its fix, rather than `store.stale` every time. LEVEE114 holds it to declaring a write;
+  start refuses an id that keys no root, or several, and a scope's operation held to a root on a table Levee's own
+  policies share. No schema change.
 - **A job's timeout** ([decision](docs/decisions/a-jobs-timeout.md)): `JobOptions.Timeout`, an `init` property, how long
   one run of an operation's job or a process may take before its token is signalled, in place of the node's
-  `JobTimeout`; finite, a millisecond up to `JobOptions.MaxTimeout`, refused otherwise as it's asked. Not part of what
-  `Unique` compares. Oxbow's rescuer reads it too, so a dead run that never heartbeat is rescued once both it and
-  `RescueStuckJobsAfter` pass. `ProcessContext.HeartbeatAsync` tells the queue a step that computes without sending is
-  alive, so the rescuer doesn't take it; it doesn't extend the timeout.
+  `JobTimeout`; finite, a millisecond up to `JobOptions.MaxTimeout`, refused otherwise as it's asked, and a stored one
+  outside that range read as none, logged once per job. Not part of what `Unique` compares. Oxbow's rescuer reads it
+  too, so a dead run that never heartbeat is rescued once both it and `RescueStuckJobsAfter` pass.
+  `ProcessContext.HeartbeatAsync` tells the queue a step that computes without sending is alive, so the rescuer doesn't
+  take it; it doesn't extend the timeout.
 - **A backfill a page at a time** ([decision](docs/decisions/a-backfill-a-page-at-a-time.md)):
   `ProcessContext.EachPageAsync(name, start, page, ct)` walks every root, each page a step (`{name}:1`, `{name}:2`, ...)
   sending an operation of the app's that reads the roots past the cursor and enqueues one job per root, answering an
   `IPageQueued<TCursor>` (`Queued`, `Next`, `Done`); it answers the total queued, or a page's failure. A run that ends
-  between pages resumes at its next page and queues none twice. A page that isn't done and doesn't move its cursor is
-  thrown. The rate is the queue's: `MaxWorkers` per node, Oxbow's `RateLimit` across them. No schema change.
+  between pages resumes at its next page and queues none twice, so a page's input is the same on every run (a value of
+  the clock's or the deploy's is the process's input). A page that isn't done and doesn't move its cursor, compared as
+  the contract writes it (a `byte[]` too), is thrown, naming the walk and the page, never the cursor. The rate is the
+  queue's: `MaxWorkers` per node, Oxbow's `RateLimit` across them. No schema change.
 
 ### Docs
 - **A value derived from an aggregate** ([guide](docs/derived.md)): the root that counts its own inputs, the quick value
   appended with the write and the slow one a process with a timeout, published held to the version it read; what a
   stale refusal means, the latest read by fingerprint rather than insertion order, and a new engine backfilled a page at
-  a time. Levee keeping the value itself is [declined](docs/decisions/a-derived-value-kept-by-levee.md).
+  a time. A recompute asks for an engine and policy, and records its value with the ones that computed it, so a run
+  resumed across a deploy never publishes an old engine's value under a new fingerprint; the read takes the household and
+  its forecast in one snapshot; the backfill's system job is granted its pages and each household's read and publish,
+  and nothing else. Levee keeping the value itself is [declined](docs/decisions/a-derived-value-kept-by-levee.md).
 - **The queue's metrics:** [Telemetry](docs/telemetry.md#the-queues-metrics) lists Oxbow's instruments, their tags and
-  what each says, beside Levee's.
+  what each says, beside Levee's; a run cancelled at its timeout is `discarded` on its last attempt, `errored` before.
 
 ## 0.0.1-alpha.6.7 (2026-12-04)
 

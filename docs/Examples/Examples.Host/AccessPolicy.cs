@@ -49,6 +49,10 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("platform-admin", Operator) when request.Scope.Platform => null,
             ("webhook", TextConnection) => null, // the database holds an organization's webhook to its own projects
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
+            // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
+            // in that household's tenant, and nothing else a member may do.
+            ("system", JobPrincipal { System: true }) when request.Input is QueueStaleForecasts => null,
+            ("member", JobPrincipal { System: true }) when request.Input is ReadHousehold or PublishForecast => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });

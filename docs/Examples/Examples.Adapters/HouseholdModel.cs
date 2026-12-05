@@ -38,13 +38,19 @@ internal sealed class SqlForecasts(AppDbContext db) : IForecasts
             on conflict do nothing
             """, ct);
 
-    // By what it was computed from, never by when it was written: a forecast's commit order isn't its inputs' order.
-    public async Task<Forecast?> LatestAsync(HouseholdId household, CancellationToken ct) =>
+    // One statement, so the household and its forecast are of one snapshot. The newest by what it was computed from, never
+    // by when it was written: a forecast's commit order isn't its inputs' order.
+    public async Task<HouseholdForecast?> LatestAsync(HouseholdId household, CancellationToken ct) =>
         (await db.Database.SqlQuery<ForecastRow>($"""
-            select inputs_version as "Inputs", engine as "Engine", policy as "Policy", in_ten_years as "InTenYears", quick as "Quick"
-            from household_forecasts where household_id = {household.Value}
-            order by inputs_version desc, engine desc, policy desc, quick limit 1
-            """).ToListAsync(ct)).Select(r => new Forecast(new(r.Inputs, r.Engine, r.Policy), r.InTenYears, r.Quick)).SingleOrDefault();
+            select h."InputsVersion" as "Current", f.inputs_version as "Inputs", f.engine as "Engine", f.policy as "Policy",
+              f.in_ten_years as "InTenYears", f.quick as "Quick"
+            from households h left join lateral (
+              select * from household_forecasts f where f.household_id = h."Id"
+              order by f.inputs_version desc, f.engine desc, f.policy desc, f.quick limit 1) f on true
+            where h."Id" = {household.Value}
+            """).ToListAsync(ct)).Select(r => new HouseholdForecast(r.Current, r.Inputs is { } inputs
+                ? new Forecast(new(inputs, r.Engine!.Value, r.Policy!.Value), r.InTenYears!.Value, r.Quick!.Value)
+                : null)).SingleOrDefault();
 
     public async Task<IReadOnlyList<StaleHousehold>> StaleAsync(Guid after, int engine, int policy, int take, CancellationToken ct) =>
         (await db.Database.SqlQuery<StaleRow>($"""
@@ -55,7 +61,7 @@ internal sealed class SqlForecasts(AppDbContext db) : IForecasts
             order by h."Id" limit {take}
             """).ToListAsync(ct)).Select(r => new StaleHousehold(new(r.Id), r.Tenant, r.InputsVersion)).ToList();
 
-    private sealed record ForecastRow(int Inputs, int Engine, int Policy, decimal InTenYears, bool Quick);
+    private sealed record ForecastRow(int Current, int? Inputs, int? Engine, int? Policy, decimal? InTenYears, bool? Quick);
 
     private sealed record StaleRow(Guid Id, string Tenant, int InputsVersion);
 }

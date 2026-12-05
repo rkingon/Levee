@@ -105,7 +105,7 @@ internal sealed class ReviseHouseholdHandler(IHouseholds households, IForecasts 
             // sees a forecast at once, and it's never mistaken for the full one.
             await forecasts.AppendAsync(household.Id, household.Tenant, ForecastEngine.Fingerprint(household.InputsVersion), quick, quick: true, ct);
             // The full forecast runs for minutes: a process with a timeout of its own, queued only if this commits.
-            await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion),
+            await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, ForecastEngine.Version, ForecastEngine.Policy),
                 new JobOptions(Queue: "forecasts", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
         }
         return new ForecastView(quick, household.InputsVersion, Quick: true, Stale: false);
@@ -114,19 +114,39 @@ internal sealed class ReviseHouseholdHandler(IHouseholds households, IForecasts 
 ```
 <!-- end-snippet -->
 
-The process reads the household with its version (its `xmin`, the view's `Version`) and its inputs version, computes
-in a step that tells the queue it's alive, and publishes through an operation held to the version it read:
+The process is asked for an inputs version and an engine and policy. It reads the household with its version (its
+`xmin`, the view's `Version`) and its inputs version, computes in a step that tells the queue it's alive and records the
+value with the engine and policy that computed it, and publishes it under those, never the node's constants, through an
+operation held to the version it read: a value is stamped only with the fingerprint that computed it, which the
+append-only table keeps for good. A node of another deploy than the one that asked doesn't compute at all: one behind it
+snoozes, so a node of the new deploy takes the run; one past it stops, since its own deploy's writes and backfill ask
+for its engine.
 
 <!-- snippet: derived-process -->
 ```csharp
-// The inputs version it's for is in its input: Unique skips only a recompute of the same inputs, never a newer one queued
-// behind an older one still running.
-internal sealed record ForecastDue(Guid Household, string Tenant, int InputsVersion);
+// What it's for is in its input, the inputs version and the engine and policy that asked: Unique skips only a recompute of
+// the same inputs by the same engine, never a newer one queued behind an older one still running, nor a new engine's backfill.
+internal sealed record ForecastDue(Guid Household, string Tenant, int InputsVersion, int Engine, int Policy);
+
+// The value with the engine and policy that computed it, recorded together and published under them, never the node's
+// constants: a value is stamped only with the fingerprint that computed it.
+internal sealed record ComputedForecast(decimal InTenYears, int Engine, int Policy);
 
 internal sealed class ForecastHousehold : IProcess<ForecastDue>
 {
     public async Task RunAsync(ForecastDue due, ProcessContext context, CancellationToken ct)
     {
+        // A node of another deploy than the one that asked, mid-rollout: one behind it leaves the run to a node of the new
+        // deploy; one past it stops, since its own deploy's writes and backfill ask for its engine.
+        var asked = (due.Engine, due.Policy).CompareTo((ForecastEngine.Version, ForecastEngine.Policy));
+        if (asked > 0)
+        {
+            context.Snooze(TimeSpan.FromMinutes(1));
+        }
+        if (asked < 0)
+        {
+            return;
+        }
         // The household with its version: what the forecast is computed from, and what its publish is held to.
         var read = await context.StepAsync("read the household", t => context.SendAsync(new ReadHousehold(due.Household, due.Tenant), t), ct);
         if (!read.IsSuccess)
@@ -150,7 +170,7 @@ internal sealed class ForecastHousehold : IProcess<ForecastDue>
                 }
                 balance = ForecastEngine.Month(balance, household.MonthlySavings);
             }
-            return Result<decimal>.Success(decimal.Round(balance, 2));
+            return Result<ComputedForecast>.Success(new ComputedForecast(decimal.Round(balance, 2), ForecastEngine.Version, ForecastEngine.Policy));
         }, ct);
         if (!forecast.IsSuccess)
         {
@@ -160,7 +180,7 @@ internal sealed class ForecastHousehold : IProcess<ForecastDue>
         {
             var at = household;
             var published = await context.StepAsync($"publish:{attempt}", t => context.SendAsync(
-                new PublishForecast(due.Household, due.Tenant, at.Version, at.InputsVersion, ForecastEngine.Version, ForecastEngine.Policy, forecast.Value), t), ct);
+                new PublishForecast(due.Household, due.Tenant, at.Version, at.InputsVersion, forecast.Value.Engine, forecast.Value.Policy, forecast.Value.InTenYears), t), ct);
             if (published.IsSuccess)
             {
                 return;
@@ -232,20 +252,24 @@ internal sealed class PublishForecastHandler(IForecasts forecasts) : IOperationH
 <!-- end-snippet -->
 
 A read answers the newest forecast by what it was computed from, and judges it stale by comparing its fingerprint with
-the household's and the app's now; a stale one is still shown, the last good value, marked:
+the household's and the app's now; a stale one is still shown, the last good value, marked. The household's inputs
+version and the forecast are read in one statement, one snapshot: read apart, a revision committing between them would
+mark the forecast of its own inputs stale:
 
 <!-- snippet: derived-read -->
 ```csharp
-internal sealed class CurrentForecastHandler(IHouseholds households, IForecasts forecasts) : IOperationHandler<CurrentForecast, ForecastView>
+internal sealed class CurrentForecastHandler(IForecasts forecasts) : IOperationHandler<CurrentForecast, ForecastView>
 {
     public async Task<Result<ForecastView>> HandleAsync(CurrentForecast operation, OperationContext context, CancellationToken ct)
     {
-        if (await households.FindAsync(new HouseholdId(operation.Household), ct) is not { } household)
+        // The household's inputs version and its newest forecast in one snapshot: read apart, a revision committing between
+        // them would mark the forecast of its own inputs stale.
+        if (await forecasts.LatestAsync(new HouseholdId(operation.Household), ct) is not { } household)
         {
             return Error.NotFound("household.missing", "There's no such household.");
         }
         // The newest by what it was computed from, whenever it was written.
-        if (await forecasts.LatestAsync(household.Id, ct) is not { } latest)
+        if (household.Latest is not { } latest)
         {
             return Error.NotFound("forecast.none", "This household has no forecast yet.");
         }
@@ -268,13 +292,19 @@ internal sealed class SqlForecasts(AppDbContext db) : IForecasts
             on conflict do nothing
             """, ct);
 
-    // By what it was computed from, never by when it was written: a forecast's commit order isn't its inputs' order.
-    public async Task<Forecast?> LatestAsync(HouseholdId household, CancellationToken ct) =>
+    // One statement, so the household and its forecast are of one snapshot. The newest by what it was computed from, never
+    // by when it was written: a forecast's commit order isn't its inputs' order.
+    public async Task<HouseholdForecast?> LatestAsync(HouseholdId household, CancellationToken ct) =>
         (await db.Database.SqlQuery<ForecastRow>($"""
-            select inputs_version as "Inputs", engine as "Engine", policy as "Policy", in_ten_years as "InTenYears", quick as "Quick"
-            from household_forecasts where household_id = {household.Value}
-            order by inputs_version desc, engine desc, policy desc, quick limit 1
-            """).ToListAsync(ct)).Select(r => new Forecast(new(r.Inputs, r.Engine, r.Policy), r.InTenYears, r.Quick)).SingleOrDefault();
+            select h."InputsVersion" as "Current", f.inputs_version as "Inputs", f.engine as "Engine", f.policy as "Policy",
+              f.in_ten_years as "InTenYears", f.quick as "Quick"
+            from households h left join lateral (
+              select * from household_forecasts f where f.household_id = h."Id"
+              order by f.inputs_version desc, f.engine desc, f.policy desc, f.quick limit 1) f on true
+            where h."Id" = {household.Value}
+            """).ToListAsync(ct)).Select(r => new HouseholdForecast(r.Current, r.Inputs is { } inputs
+                ? new Forecast(new(inputs, r.Engine!.Value, r.Policy!.Value), r.InTenYears!.Value, r.Quick!.Value)
+                : null)).SingleOrDefault();
 
     public async Task<IReadOnlyList<StaleHousehold>> StaleAsync(Guid after, int engine, int policy, int take, CancellationToken ct) =>
         (await db.Database.SqlQuery<StaleRow>($"""
@@ -285,7 +315,7 @@ internal sealed class SqlForecasts(AppDbContext db) : IForecasts
             order by h."Id" limit {take}
             """).ToListAsync(ct)).Select(r => new StaleHousehold(new(r.Id), r.Tenant, r.InputsVersion)).ToList();
 
-    private sealed record ForecastRow(int Inputs, int Engine, int Policy, decimal InTenYears, bool Quick);
+    private sealed record ForecastRow(int Current, int? Inputs, int? Engine, int? Policy, decimal? InTenYears, bool? Quick);
 
     private sealed record StaleRow(Guid Id, string Tenant, int InputsVersion);
 }
@@ -338,7 +368,7 @@ internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs job
         {
             // One job per household, the same recompute its own writes start, on the backfill's queue, whose workers set the
             // pace. Unique skips one still queued or running.
-            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion),
+            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, operation.Engine, operation.Policy),
                 new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
             queued += started.Duplicate ? 0 : 1;
         }
@@ -348,9 +378,10 @@ internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs job
 ```
 <!-- end-snippet -->
 
-Each recompute is the same process a household's own write starts, held the same way: a household revised while the
-backfill's recompute of it runs is refused `store.stale` there, and stops. Until a household's recompute lands, its read
-answers the last good forecast, marked stale.
+Each recompute is the same process a household's own write starts, asked for the walk's engine and policy (from its
+input, never the page's constants, so a page replayed after a deploy queues what it queued before), held the same way:
+a household revised while the backfill's recompute of it runs is refused `store.stale` there, and stops. Until a
+household's recompute lands, its read answers the last good forecast, marked stale.
 
 ## Cost
 
@@ -360,7 +391,7 @@ answers the last good forecast, marked stale.
   it for that long and no longer.
 - **The history:** a row per inputs version per engine and policy, two where the quick one was kept. Append-only, so
   the app's role never prunes it; the owner does, if ever, in a migration.
-- **A read:** the household by its key, and the newest forecast by an index on its key's columns.
+- **A read:** one statement, the household by its key and its newest forecast by an index on its key's columns.
 - **A backfill:** a transaction per page, and a job per stale household, run at the rate its queue allows.
 
 ## Coming from elsewhere
@@ -378,7 +409,8 @@ answers the last good forecast, marked stale.
 
 - **The build:** an `IReadVersionedOperation<TId>` declares a write (LEVEE114: a read held to a version lands over
   nothing); what a process keeps, its input and each step's result, is in the contract language (LEVEE115).
-- **At start:** a read-versioned operation's id keys one root, or the Host doesn't start.
+- **At start:** a read-versioned operation's id keys one root, and a scope's isn't held to a root only platform
+  operations write (shared, a parent's), or the Host doesn't start.
 - **At run time:** a timeout that isn't finite and positive is refused as it's asked; a backfill's page that isn't done and
   doesn't move its cursor is thrown ([Run-time checks](reference/run-time-checks.md#jobs)).
 - **The database:** the publish's commit takes the household `for share` and compares its `xmin`, so no write of it lands
