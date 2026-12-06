@@ -8,6 +8,9 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
+| `access.beyond_issuer` | Forbidden | 403 | no | A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued. |
+| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read, whatever the access policy grants. |
+| `access.unknown` | Validation | 400 | no | A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | The store refused a duplicate: what a repeated `Conflicts` write gets. |
 | `effects.undeclared` | Forbidden | 403 | no | A write through a read-only unit of work: the contract or the handler is wrong. |

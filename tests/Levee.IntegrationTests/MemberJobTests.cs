@@ -58,4 +58,15 @@ public sealed class MemberJobTests
 
         Assert.IsType<JobPrincipal>(restored);
     }
+
+    [Fact]
+    public async Task Work_a_limited_credential_queued_is_restored_held_to_its_access()
+    {
+        await using var plain = With(restore: null);
+
+        var restored = await Run.RestoreAsync(plain, "key-1", system: false, scope: "acme:live", "enqueued", Ct, access: ["integration"]);
+
+        Assert.Equal(["integration"], Assert.IsType<JobPrincipal>(restored).Access!);
+        Assert.Equal(["integration"], CredentialLimits.Of(restored)!);
+    }
 }

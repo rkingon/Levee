@@ -115,6 +115,9 @@ public static class LeveeClaims
     /// <summary>A client's scope key, the one it was registered for.</summary>
     public const string Scope = "levee_scope";
 
+    /// <summary>An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.</summary>
+    public const string Access = "levee_access";
+
     /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
     public static string Of(Caller caller) => caller switch
     {

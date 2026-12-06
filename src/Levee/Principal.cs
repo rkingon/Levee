@@ -114,6 +114,12 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
     /// </summary>
     public bool Member { get; init; }
 
+    /// <summary>
+    /// The access words whoever enqueued it was limited to (an API key, a registered client), null when nothing limited them:
+    /// its run is held to them, and restored as a principal without them, or with more, it doesn't run.
+    /// </summary>
+    public IReadOnlySet<string>? Access { get; init; }
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 

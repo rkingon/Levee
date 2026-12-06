@@ -9,11 +9,11 @@ public sealed record Person(string Subject) : Principal(Subject), IMemberPrincip
 
 /// <summary>A tenant's server, its client registered for one scope key: one mode of one tenant.</summary>
 [SignedIn(Caller.Client)]
-public sealed record Integration(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;
+public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
 /// <summary>The platform's own back office.</summary>
 [SignedIn(Caller.Platform)]
-public sealed record Backoffice(string Subject) : Principal(Subject)
+public sealed record Backoffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }

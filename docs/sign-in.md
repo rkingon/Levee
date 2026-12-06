@@ -17,8 +17,9 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 <!-- snippet: identity-host -->
 ```csharp
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
-// (Postgres:Logins:identity), which no connection of the app's reads.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment);
+// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+    .AddLeveeApiKeys();
 ```
 <!-- end-snippet -->
 
@@ -59,11 +60,12 @@ generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-reco
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-[SignedIn(Caller.Client)] // a tenant's server, its client registered for one scope key, one mode of the tenant
-public sealed record TenantClient(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+[SignedIn(Caller.Client)]
+public sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
-[SignedIn(Caller.Platform)] // the platform's own back office
-internal sealed record BackOffice(string Subject) : Principal(Subject)
+[SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
+internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }
@@ -141,8 +143,9 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
   version 3); external logins, each a scheme the app adds to the builder `AddLeveeIdentity` answers
   (`.AddGoogle(...)`). No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web, client credentials for a
-  server, ending a session and revoking a token. `connect/authorize`, `connect/token`, `connect/endsession` and
-  `connect/revoke` are mapped by `MapLeveeIdentity`, with Identity's pages. Its certificates are the deployment's
+  server, the device authorization grant for a CLI or a TV, ending a session, revoking a token and introspecting one.
+  `connect/authorize`, `connect/token`, `connect/endsession`, `connect/revoke`, `connect/device` and `connect/introspect`
+  are mapped by `MapLeveeIdentity`, with Identity's pages and the device's approval page. Its certificates are the deployment's
   (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`); in Development, with none set, a
   pair is made once for the app and kept in the user's own application data, so a restart signs no one out.
 - **Who a request is:** an operation's caller is the bearer token OpenIddict validates, never a cookie; Identity's cookie
@@ -150,7 +153,7 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
   site posts.
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `client` (with `levee_scope`, the scope key it was registered for, mode and all)
-  or `platform`. A refresh is refused once its user can't sign in: removed, locked out, or their security stamp moved (a
+  or `platform`; a client's and the platform's carry a `levee_access` for each access word they were registered for. A refresh is refused once its user can't sign in: removed, locked out, or their security stamp moved (a
   password changed, signed out everywhere).
 - **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
   role. `LeveeIdentitySetup.Grants` holds that role to the schema's tables, never their migrations' history and nothing of
@@ -172,13 +175,136 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
 
 - **A web:** `LeveeIdentitySetup.WebClientAsync`, its redirect its `/signin-oidc`: the authorization code flow with
   PKCE, refresh tokens, signing out.
-- **A tenant's server:** `ScopedClientAsync(owner, id, secret, scopeKey, ct)`, client credentials, its token the app's
-  `[SignedIn(Caller.Client)]` record in that scope key. A key with a mode is one mode: a live credential never reaches test.
-  The policy grants it only where `request.Scope.Key` is its `ScopeKey`, whole.
-- **The platform's own server:** `PlatformClientAsync`, its token the `[SignedIn(Caller.Platform)]` record, granted what
-  the access policy grants it.
+- **A tenant's server:** `ScopedClientAsync(owner, id, secret, scopeKey, access, ct)`, client credentials, its token the
+  app's `[SignedIn(Caller.Client)]` record in that scope key, limited to `access`, the operations' access words it may call.
+  A key with a mode is one mode: a live credential never reaches test.
+- **The platform's own server:** `PlatformClientAsync(owner, id, secret, access, ct)`, its token the
+  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words.
+- **A resource server:** `ResourceServerAsync(owner, id, secret, ct)`, which checks the tokens presented to it
+  ([below](#resource-servers)) and gets none of its own.
+- **A device:** `DeviceClientAsync(owner, id, displayName, ct)`, a public client with no secret, signed in as the person
+  who approves it ([below](#a-device)).
 
 Each is made again on every run, its secret the one given, so rotating one is a deploy.
+
+A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential
+wasn't given is refused `access.not_granted`, and a scope's credential runs only in its own scope key, whole, or in no
+scope (`scope.violation`), whatever the policy grants. The record carries them, `(string Subject, string ScopeKey,
+IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string> Access)` for the platform, as the
+positional parameter's own property, which LEVEE044 holds, so the policy may read them and no record can widen them. A
+job or a process the caller enqueues keeps them, and runs held to them, whatever the app's `IJobPrincipals` restores.
+
+## API keys
+
+A tenant's integration that calls with a key rather than a token: issued in the scope's own write, bound to its scope key
+whole (mode and all), limited to the access words it's issued, answered once and kept as a SHA-256 hash, since a key is
+256 random bits and a fast hash is the right one. The table is Levee's (`levee_api_key`), reached by the app's role through
+Levee's functions alone. The contract is the app's:
+
+<!-- snippet: api-keys-contract -->
+```csharp
+// Revoked at once: the next call with it is refused.
+[Operation("keys.revoke", "member", Summary = "Revokes one of the tenant's API keys.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeKey(Guid Id, string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// Never the key itself: what it may do, and when it was last used, to the hour.
+[Operation("keys.list", "member", Summary = "The tenant's API keys.")]
+public sealed record ListKeys(string Tenant) : IOperation<IReadOnlyList<KeyView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record KeyView(Guid Id, string Prefix, IReadOnlyList<string> Access, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt);
+```
+<!-- end-snippet -->
+
+and its handlers ask `IApiKeys`, in the operation's own transaction, so a key commits with the write that issues it:
+
+<!-- snippet: api-keys-handler -->
+```csharp
+internal sealed class IssueKeyHandler(IApiKeys keys) : IOperationHandler<IssueKey, IssuedKey>
+{
+    // Bound to the scope key the write runs in, limited to what its caller may do, answered once and kept as a hash.
+    public async Task<Result<IssuedKey>> HandleAsync(IssueKey operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await keys.IssueAsync(operation.Id, ["member"], expiresAt: null, ct);
+        return issued.IsSuccess ? new IssuedKey(issued.Value.Id, issued.Value.Key) : issued.Error;
+    }
+}
+
+internal sealed class RevokeKeyHandler(IApiKeys keys) : IOperationHandler<RevokeKey, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeKey operation, OperationContext context, CancellationToken ct) =>
+        await keys.RevokeAsync(operation.Id, ct);
+}
+
+internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKeys, IReadOnlyList<KeyView>>
+{
+    public async Task<Result<IReadOnlyList<KeyView>>> HandleAsync(ListKeys operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<KeyView>>.Success([.. (await keys.ListAsync(ct)).Select(k => new KeyView(k.Id, k.Prefix, k.Access, k.LastUsedAt, k.RevokedAt))]);
+}
+```
+<!-- end-snippet -->
+
+The Host takes keys with `.AddLeveeApiKeys()` on the builder `AddLeveeIdentity` answers ([You write](#you-write)): a bearer
+token shaped as a key (`lvk_`, its public id, its secret) goes to the key scheme, any other to OpenIddict, and a key becomes
+the same `[SignedIn(Caller.Client)]` record a registered client's token does, its subject the key's public id. A Host that
+signs no one in with Levee.Identity takes keys alone: `builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys()`,
+the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Principal(http.User)`.
+
+- **Resolved by Levee:** the key's public id is read in a read-only unit of Levee's own, as the system subject
+  `levee.keys`, never an operation of the app's; its secret's hash is compared in constant time.
+- **Refused alike:** a key unknown, revoked, expired or with the wrong secret is 401, the same answer each way, on every
+  route (an operation anyone may call included): a credential presented that doesn't hold is never answered as no one.
+- **Issued within its issuer:** a key is issued only access words some operation declares (`access.unknown`), and only
+  ones its issuer holds (`access.beyond_issuer`): a member, what its role here grants; a key or a client, its own access.
+  A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
+- **Repeated, not doubled:** the key's id is the write's own, so a repeat of the write conflicts, and its answer, which
+  carries a `[Secret]`, is never kept to be answered again.
+- **Its last use:** `last_used_at`, to the hour: written in a short unit of its own only when it's an hour old, so a busy
+  key writes once an hour, and a write that fails never fails the call. `ListAsync` is never `[Cached]`, nor anything that
+  sends it.
+- **A stream** opened with a key is ended once the key no longer holds, as it's rechecked
+  (`LeveeOptions.SubscriptionRecheck`).
+
+## A device
+
+A CLI or a TV signs a person in by the device authorization grant: it asks `connect/device` for a code, shows the person
+the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. The page is Levee's, on the sign-in
+pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
+in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
+the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
+person's, with what the device asked for (`offline_access`, for a refresh token), and their memberships decide the rest.
+A code answers once, and a person tries a few a minute: a code presented again after it's been answered revokes what it
+was answered with, as OpenIddict holds a token replayed.
+
+## Resource servers
+
+A service that receives Levee's tokens but isn't the Host (they're encrypted for the Host alone) checks each at
+`connect/introspect`, as a resource server registered for it. It's told whether the token is active and, when it is, who
+it is in Levee's terms: `sub`, `client_id`, `exp`, `iat`, `levee_caller`, `levee_scope` and `levee_access`, never a claim
+of OpenIddict's own. A token that doesn't verify, one revoked or expired, a refresh token, or anything else that isn't an
+access token, is `{ "active": false }` and nothing more. Each resource server asks at a bounded rate, counted once it has
+authenticated (a burst of 100, then 50 a second), and is answered 429 past it.
+
+## Revoking, and what's immediate
+
+Removing someone is immediate where it matters: **a member removed from a partition is refused there at once**, since the
+dispatcher and the database read the membership as every one of the partition's operations opens, whatever token they
+hold; and **an API key revoked or expired stops at once**, since every request with it reads its row. A registered client
+removed, or its secret rotated, gets no new token from then on.
+
+What a token carries lives out its lifetime at the Host, which validates it locally, with no store read per request:
+
+- **A refresh token** (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is refused
+  at its next use, and so is the session or the device it kept going; so is every refresh once the person's security stamp
+  moves (a password changed, signed out everywhere) or they're locked out.
+- **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
+  (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime. Client credentials
+  issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
 
 ## In development
 
@@ -254,6 +380,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 
 ## What holds it
 
+- **The dispatcher:** a credential's caller (a key, a registered client) runs only what it was given, in its own scope key,
+  whatever the policy grants (`access.not_granted`, `scope.violation`); a key is issued only what its issuer holds.
 - **The build:** Identity's and OpenIddict's managers and stores, wherever an operation runs
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape, two of a kind, or outside
   where the app composes
@@ -263,8 +391,10 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
-  none of them; the grants refuse to give either the store.
-- **At run time:** a token whose claims make no record the app marks, or make one twice, is no one's (401).
+  none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
+  alone: a scope's keys from that scope's operations, and a key's secret only as Levee's key unit.
+- **At run time:** a token whose claims make no record the app marks, or make one twice, is no one's (401); a credential
+  presented that doesn't hold (a key unknown, revoked or expired, a token that doesn't verify) is 401 on every route.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build. No rule can tell an operation that verifies a credential from one that reads a row
   ([the open decision](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
@@ -275,6 +405,7 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
+- **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
 - **The pages:** Identity's, restyled page by page, and the external logins offered.
 - **The session:** how long the web's cookie lasts within its tokens, and signing out of the cookie and the provider both.
 

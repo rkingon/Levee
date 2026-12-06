@@ -52,6 +52,18 @@ there to write it with.
 - `override Credential { get; } -> Levee.CredentialKind?`
 - `override Kind { get; } -> Levee.SubjectKind`
 
+**`Levee.ApiKey`**: A key of the scope, as listed: never its secret.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ApiKey(System.Guid Id, string! Prefix, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset? RevokedAt, System.DateTimeOffset? LastUsedAt) -> void`
+- `ExpiresAt { get; init; } -> System.DateTimeOffset?`
+- `Id { get; init; } -> System.Guid`
+- `IssuedAt { get; init; } -> System.DateTimeOffset`
+- `IssuedBy { get; init; } -> string!`
+- `LastUsedAt { get; init; } -> System.DateTimeOffset?`
+- `Prefix { get; init; } -> string!`
+- `RevokedAt { get; init; } -> System.DateTimeOffset?`
+
 **`Levee.BilledOutcome`**: How a billed send ended, as far as the app knows.
 
 - `Answered = 1 -> Levee.BilledOutcome`: The vendor answered, with `BilledSend.Status`.
@@ -239,6 +251,10 @@ there to write it with.
 - `Next { get; init; } -> Levee.FeedCursor`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
+**`Levee.IAccessLimitedPrincipal`**: A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher refuses an operation whose access isn't among them (`LeveeErrors.AccessNotGranted`), whatever the policy grants, and, when it's an `IScopedPrincipal`, any scope but its own key, whole.
+
+- `Access { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
+
 **`Levee.IAccessPolicy`**: The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the dispatcher fails, at the first operation. Handlers never check permissions.
 
 - `AuthorizeAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Error?>`
@@ -258,6 +274,12 @@ there to write it with.
 - `OfAsync<TId>(TId id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.AggregateChange!>!>!`
 
 **`Levee.IAggregateRoot`**: An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).
+
+**`Levee.IApiKeys`**: The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write, so they're held to the access policy like any write; resolved by the Host's `AddLeveeApiKeys` scheme into the app's `[SignedIn(Caller.Client)]` principal.
+
+- `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!`: The scope's keys, never their secret or its hash. From an operation in the scope, never a [Cached] one.
+- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the scope's key `id` at once: false when the scope has no such key unrevoked. From a scope's write.
 
 **`Levee.IBilledSends`**: Every send of a billed vendor action (`[ProviderAction(..., Billed = true)]`), as Levee.Http recorded it: each one committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 
@@ -486,6 +508,13 @@ there to write it with.
 - `Refused = 3 -> Levee.InboundState`: Its hook refused it, or its connection no longer binds as it did.
 - `Rejected = 4 -> Levee.InboundState`: Its payload didn't read as its source's record, or named no event.
 
+**`Levee.IssuedApiKey`**: A key as it's issued: `IssuedApiKey.Key` is answered this once, and kept nowhere but its hash.
+
+- `Id { get; init; } -> System.Guid`: The key's id, the one the issuing write gave.
+- `IssuedApiKey(System.Guid Id, string! Prefix, string! Key) -> void`
+- `Key { get; init; } -> string!`: The key itself, the caller's to keep.
+- `Prefix { get; init; } -> string!`: Its public id, what the audit names a caller with it by.
+
 **`Levee.JobDiscarded`**: How a job ended without its success, as Levee recorded it once: why, the last failure's code and kind (codes only, never a message, which is whatever a handler wrote), how many attempts ran its operation, and whether a billed send of the job's may have reached its vendor (one with no outcome, or one handed to the wire, its credential not refused).
 
 - `Attempts { get; init; } -> int`
@@ -515,6 +544,7 @@ there to write it with.
 
 **`Levee.JobPrincipal`**: A job, running for whoever enqueued it: `Principal.Subject` is theirs, so the audit names them, and `JobPrincipal.System` says whether that was the platform itself. The enqueue was authorized as them; the access policy decides again what the job may do now.
 
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>?`: The access words whoever enqueued it was limited to (an API key, a registered client), null when nothing limited them: its run is held to them, and restored as a principal without them, or with more, it doesn't run.
 - `JobPrincipal(string! Subject, bool System, string? Scope = null) -> void`
 - `override Kind { get; } -> Levee.SubjectKind`
 - `Member { get; init; } -> bool`: Whether whoever enqueued it was a member (`IMemberPrincipal`): restored as the app's member principal, its run is held to their membership as it is now; restored as anything else, it doesn't run.
@@ -548,6 +578,7 @@ there to write it with.
 
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
+- `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
 - `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `client` or `platform`.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for.
@@ -566,6 +597,9 @@ there to write it with.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
+- `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued.
+- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read, whatever the access policy grants.
+- `const AccessUnknown = "access.unknown" -> string!`: A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: The operation answers once, subscribed to as if it streamed: send it.
 - `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.
@@ -1148,7 +1182,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the API keys issued in each scope. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
@@ -1168,6 +1202,11 @@ there to write it with.
 - `static MapLeveeApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Levee.Principal?>! caller, string! document = "v1") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: A group of the app's public routes under `prefix`, in OpenAPI document `document`. A route whose handler returns an operation is sent through the dispatcher as `caller` makes it, with the request's `Idempotency-Key`, and answered with what it returned: 200, or 201 with `LeveeApiEndpointRouteBuilderExtensions.Created`; a failure, or a request that can't be read, as a problem. Any other route in the group is the app's own, documented as ASP.NET Core documents it.
 - `static MapLeveeApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix, System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! caller, string! document = "v1") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!`: A group of the app's public routes under `prefix`, in OpenAPI document `document`. A route whose handler returns an operation is sent through the dispatcher as `caller` makes it, with the request's `Idempotency-Key`, and answered with what it returned: 200, or 201 with `LeveeApiEndpointRouteBuilderExtensions.Created`; a failure, or a request that can't be read, as a problem. Any other route in the group is the app's own, documented as ASP.NET Core documents it.
 - `static Translates(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! route, string! code, string! to) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!`: Answers the operation's `code` as `to`, its kind, message, fields and trace kept: a code an operation stopped declaring, kept for the clients built on it. The document lists `to` for this route, not `code`.
+
+**`Levee.AspNetCore.LeveeApiKeys`**: API keys, resolved where the Host authenticates: a key presented as `Authorization: Bearer lvk_...` is read by its public id in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the scope's client (`sub` its public id, `levee_caller` client, `levee_scope` its full scope key, a `levee_access` for each word it was issued), so `LeveeSignIn.Principal` makes the app's `[SignedIn(Caller.Client)]` record from it as from a registered client's token.
+
+- `static AddLeveeApiKeys(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! builder) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Resolves an API key presented as a bearer token. With Levee.Identity's scheme the default, a key is sent here and any other bearer token to OpenIddict, with nothing more to wire.
+- `const Scheme = "Levee.ApiKeys" -> string!`: The scheme a presented API key authenticates with.
 
 **`Levee.AspNetCore.LeveeBody<T>`**: A public route's JSON body, read as the operation's input is read on `/ops` (Levee's wire options: an unknown member, a member sent twice or a number in quotes refused), whatever the host's own JSON options are. One that can't be read is answered `input.invalid` before the route's handler runs.
 
@@ -1224,10 +1263,12 @@ there to write it with.
 
 **`Levee.Identity.LeveeIdentitySetup`**: Sign-in's owner work, run by a Tool every deploy: the libraries' tables, migrated as Levee ships them, the identity role's grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 
+- `static DeviceClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A device that signs a person in by the device authorization grant (a CLI, a TV): a public client, no secret, whose user approves it at `/Identity/Account/Device`, signed in as the app signs people in. Its token is the person's, kept going by refresh tokens, each revocable. `displayName` is what the approval page names it. Made, or brought to these values.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the identity role may reach: the stores' tables and nothing else, never their migrations' history; reset to that list, so it's run every deploy, after `LeveeSchema.Roles` and the migrations. Refuses the app's role and the jobs role.
 - `static MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The tables Identity and OpenIddict keep, made or brought up to this release's, in the `identity` schema.
-- `static PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The platform's own server's client (a back-office service): its token's caller is the app's `[SignedIn(Caller.Platform)]` principal, granted what the access policy grants it. Made, or brought to these values.
-- `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone. Made, or brought to these values.
+- `static PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The platform's own server's client (a back-office service), limited to `access`: its token's caller is the app's `[SignedIn(Caller.Platform)]` principal, granted what the access policy grants it among those words. Made, or brought to these values.
+- `static ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A resource server that checks the tokens presented to it at the introspection endpoint (`connect/introspect`), any access token this Host issued; it gets no token of its own. Made, or brought to these values.
+- `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
 - `static WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A web that signs people in through the provider: the authorization code flow with PKCE, refresh tokens, and signing out, redirected to `redirect` (its `/signin-oidc`) and `signedOut`. Made, or brought to these values.
 
 ## Levee.Oxbow

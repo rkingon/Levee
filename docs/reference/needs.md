@@ -23,7 +23,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A brand's look (colors, fonts, corners), for one web or several](#a-brands-look-colors-fonts-corners-for-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A button on each row of a live list (archive it, mark it done, set its status)](#a-button-on-each-row-of-a-live-list-archive-it-mark-it-done-set-its-status) → `dotnet levee generate action`
 - [A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions](#a-caller-authenticated-for-a-parent-an-organizations-webhook-that-hands-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
-- [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → an `IScopedPrincipal`, its operations `CallerScoped = true`
+- [A caller bound to one tenant by its credentials (an API key issued to it)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it) → `IApiKeys` in the scope's write, `.AddLeveeApiKeys()` in the Host; an `IScopedPrincipal`, its operations `CallerScoped = true`; `.AddLeveeApiKeys()` on the Host's authentication
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
@@ -112,7 +112,9 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A caller bound to one tenant by its credentials (an API key issued to it)
 
+- `IApiKeys`: IApiKeys, taken by the handler of a scope's write (IScopedOperation or CallerScoped, Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, returned as the contract's own result with the key [property: Secret]; RevokeAsync(id) from a scope's write; ListAsync() from a scope's read, never [Cached]. The Host adds .AddLeveeApiKeys() to the builder AddLeveeIdentity answers (or to AddAuthentication(LeveeApiKeys.Scheme) without it), and maps LeveeSignIn.Principal(http.User) from a [SignedIn(Caller.Client)] record (string Subject, string ScopeKey, IReadOnlySet&lt;string> Access), an IAccessLimitedPrincipal the dispatcher holds to its access words and its own scope key. ([Sign-in: API keys](../sign-in.md#api-keys))
 - `IScopedPrincipal`: A principal that is an IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another. ([LEVEE106](../rules.md#levee106-every-operation-declares-its-scope))
+- `LeveeApiKeys`: builder.Services.AddLeveeIdentity(...).AddLeveeApiKeys() with Levee.Identity, or builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without it; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); keys issued by IApiKeys in a scope's write. ([Sign-in: API keys](../sign-in.md#api-keys))
 
 ### A capability: anything a caller, an agent or a job does
 

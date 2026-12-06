@@ -1652,8 +1652,12 @@ scope key, the platform's own) and nothing else, and the mapping from its claims
 couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
-  memberships, never a claim the token carries; a client is an `IScopedPrincipal` made from `(string Subject, string
-  ScopeKey)`, the scope key it was registered for, mode and all; the platform's is made from `(string Subject)`.
+  memberships, never a claim the token carries; a client (a registered client's token, or an API key) is an
+  `IScopedPrincipal` made from `(string Subject, string ScopeKey, IReadOnlySet<string> Access)`, the scope key it was
+  registered or issued for, mode and all, and the access words it was given; the platform's is made from `(string Subject,
+  IReadOnlySet<string> Access)`. A credential's record is an `IAccessLimitedPrincipal`, and its `Access` is the positional
+  parameter's own property, never one the record declares or implements itself, so the dispatcher holds the caller to the
+  words its credential carried and nothing a record could widen.
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1680,11 +1684,12 @@ Right: one record of each kind, the mapping generated.
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-[SignedIn(Caller.Client)] // a tenant's server, its client registered for one scope key, one mode of the tenant
-public sealed record TenantClient(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+[SignedIn(Caller.Client)]
+public sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
-[SignedIn(Caller.Platform)] // the platform's own back office
-internal sealed record BackOffice(string Subject) : Principal(Subject)
+[SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
+internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }

@@ -59,25 +59,61 @@ public static class LeveeIdentitySetup
     }
 
     /// <summary>
-    /// A server's client bound to <paramref name="scopeKey"/> (a tenant's integration, one mode of it): its token's caller is
-    /// the app's <c>[SignedIn(Caller.Client)]</c> principal in that scope alone. Made, or brought to these values.
+    /// A server's client bound to <paramref name="scopeKey"/> (a tenant's integration, one mode of it) and limited to
+    /// <paramref name="access"/> (operations' access words): its token's caller is the app's <c>[SignedIn(Caller.Client)]</c>
+    /// principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
     /// </summary>
-    public static Task ScopedClientAsync(NpgsqlDataSource owner, string clientId, string secret, string scopeKey, CancellationToken ct)
+    public static Task ScopedClientAsync(NpgsqlDataSource owner, string clientId, string secret, string scopeKey, IReadOnlyCollection<string> access,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scopeKey);
-        var client = Server(clientId, secret);
+        var client = Server(clientId, secret, access);
         client.Properties[IdentityEndpoints.ScopeProperty] = JsonSerializer.SerializeToElement(scopeKey);
         return SaveAsync(owner, client, ct);
     }
 
     /// <summary>
-    /// The platform's own server's client (a back-office service): its token's caller is the app's
-    /// <c>[SignedIn(Caller.Platform)]</c> principal, granted what the access policy grants it. Made, or brought to these values.
+    /// The platform's own server's client (a back-office service), limited to <paramref name="access"/>: its token's caller is
+    /// the app's <c>[SignedIn(Caller.Platform)]</c> principal, granted what the access policy grants it among those words. Made,
+    /// or brought to these values.
     /// </summary>
-    public static Task PlatformClientAsync(NpgsqlDataSource owner, string clientId, string secret, CancellationToken ct)
+    public static Task PlatformClientAsync(NpgsqlDataSource owner, string clientId, string secret, IReadOnlyCollection<string> access, CancellationToken ct)
     {
-        var client = Server(clientId, secret);
+        var client = Server(clientId, secret, access);
         client.Properties[IdentityEndpoints.PlatformProperty] = JsonSerializer.SerializeToElement(true);
+        return SaveAsync(owner, client, ct);
+    }
+
+    /// <summary>
+    /// A resource server that checks the tokens presented to it at the introspection endpoint (<c>connect/introspect</c>), any
+    /// access token this Host issued; it gets no token of its own. Made, or brought to these values.
+    /// </summary>
+    public static Task ResourceServerAsync(NpgsqlDataSource owner, string clientId, string secret, CancellationToken ct)
+    {
+        var client = Client(clientId, secret);
+        client.Permissions.Add(Permissions.Endpoints.Introspection);
+        client.Properties[IdentityEndpoints.ResourceServerProperty] = JsonSerializer.SerializeToElement(true);
+        return SaveAsync(owner, client, ct);
+    }
+
+    /// <summary>
+    /// A device that signs a person in by the device authorization grant (a CLI, a TV): a public client, no secret, whose user
+    /// approves it at <c>/Identity/Account/Device</c>, signed in as the app signs people in. Its token is the person's, kept
+    /// going by refresh tokens, each revocable. <paramref name="displayName"/> is what the approval page names it. Made, or
+    /// brought to these values.
+    /// </summary>
+    public static Task DeviceClientAsync(NpgsqlDataSource owner, string clientId, string displayName, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
+        var client = new OpenIddictApplicationDescriptor
+        {
+            ClientId = clientId, DisplayName = displayName, ClientType = ClientTypes.Public, ConsentType = ConsentTypes.Explicit,
+        };
+        client.Permissions.UnionWith([
+            Permissions.Endpoints.DeviceAuthorization, Permissions.Endpoints.Token, Permissions.Endpoints.Revocation,
+            Permissions.GrantTypes.DeviceCode, Permissions.GrantTypes.RefreshToken, Permissions.Prefixes.Scope + Scopes.OfflineAccess,
+        ]);
         return SaveAsync(owner, client, ct);
     }
 
@@ -88,10 +124,17 @@ public static class LeveeIdentitySetup
         return new() { ClientId = clientId, ClientSecret = secret, ClientType = ClientTypes.Confidential, ConsentType = ConsentTypes.Implicit };
     }
 
-    private static OpenIddictApplicationDescriptor Server(string clientId, string secret)
+    // Its access words are its token's, never OAuth scopes it asks for: a client is issued what it was registered for.
+    private static OpenIddictApplicationDescriptor Server(string clientId, string secret, IReadOnlyCollection<string> access)
     {
+        ArgumentNullException.ThrowIfNull(access);
+        if (access.Count == 0 || access.Any(a => string.IsNullOrWhiteSpace(a) || a.Any(char.IsWhiteSpace)))
+        {
+            throw new ArgumentException("A client is registered for one access word or more, each without spaces: an operation's access.", nameof(access));
+        }
         var client = Client(clientId, secret);
-        client.Permissions.UnionWith([Permissions.Endpoints.Token, Permissions.GrantTypes.ClientCredentials]);
+        client.Permissions.UnionWith([Permissions.Endpoints.Token, Permissions.Endpoints.Revocation, Permissions.GrantTypes.ClientCredentials]);
+        client.Properties[IdentityEndpoints.AccessProperty] = JsonSerializer.SerializeToElement(access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
         return client;
     }
 

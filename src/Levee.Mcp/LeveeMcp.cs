@@ -271,7 +271,9 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(RequestContext<CallToolRequestParams> request)
     {
-        var caller = await mcp.Principal!(request);
+        var caller = request.Services?.GetService<IRequestCredential>() is { } credential && await credential.RefusedAsync()
+            ? null
+            : await mcp.Principal!(request);
         var dispatcher = request.Services?.GetRequiredService<Dispatcher>()
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null
