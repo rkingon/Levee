@@ -130,6 +130,11 @@
         "sealed-part-missing": "connections/#where-its-opened",
         "sealed-unreadable": "connections/#where-its-opened"
       }
+    },
+    "roadmap": {
+      "fragments": {
+        "001-alpha7": "roadmap/#080"
+      }
     }
   }
 }

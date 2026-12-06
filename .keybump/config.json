@@ -1,0 +1,6 @@
+{
+  "sections": ["Upgrading", "@packages", "Levee.Analyzers", "Docs", "Repository"],
+  "watch": ["src/**", "docs/**", "README.md", "Directory.Build.props", "Directory.Packages.props"],
+  "stamp": [{ "files": ["docs/decisions/*.md"], "replace": "release: next", "with": "release: {version}" }],
+  "archive": { "keep": 2, "directory": "docs/changelog" }
+}

@@ -161,7 +161,16 @@ From a consumer whose pipeline tests started a container for each of a dozen Hos
   `LeveePostgresOptions.Shared`.
 - **A fixture's database cloned from one migrated once:** held, [its decision](decisions/a-migrated-template-cloned-per-fixture.md).
 
-## 0.0.1-alpha.7
+## 0.7.0
+
+Levee's numbering leaves the alphas, and its changelog is written a change at a time.
+
+- **The changelog by release:** built, [its decision](decisions/the-changelog-a-change-at-a-time.md). `.keybump/`, by
+  KeyBump; releases before the newest two in `docs/changelog/`.
+
+## 0.8.0
+
+Each item ships in a 0.8.x patch release of its own, once it's built.
 
 ### Web
 
@@ -226,8 +235,6 @@ From a consumer that runs everything in containers.
 - **Every open decision decided.** Each decision still `open` is slotted into a release, held or declined, with why.
 - **The roadmap is what's next.** A shipped release's section leaves it; what shipped is in the changelog and the
   decisions.
-- **The changelog by release.** `CHANGELOG.md` keeps the current release and the one before; earlier ones move to a
-  file per release under `docs/changelog/`.
 - **The repository's sample apps under `tests/Fixtures`.** `tests/Sample`, the sample web and the identity stand-in move
   out from among the test suites; the brief and the guides that point an agent at `tests/Sample` follow it.
 

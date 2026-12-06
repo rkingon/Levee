@@ -1,0 +1,4 @@
+#!/bin/sh
+# What the Changes check refuses in CI, refused before it leaves: a watched path changed without a .keybump/ change.
+# git push --no-verify skips it, as the no-changelog label does there.
+exec dotnet keybump check --base origin/main

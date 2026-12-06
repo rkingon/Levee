@@ -162,7 +162,8 @@ export function decisionProblems(list = decisions()) {
 	for (const d of list) {
 		const at = `docs/decisions/${d.file}`;
 		if (!statuses.includes(d.status)) problems.push(`${at}: status "${d.status}" isn't one of ${statuses.join(', ')}.`);
-		if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(d.release ?? '')) problems.push(`${at}: release "${d.release}" isn't a version.`);
+		// `next` until the release that ships it stamps its version (.keybump/config.json).
+		if (d.release !== 'next' && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(d.release ?? '')) problems.push(`${at}: release "${d.release}" isn't a version, or next.`);
 		if (!sources.includes(d.from)) problems.push(`${at}: from "${d.from}" isn't one of ${sources.join(', ')}.`);
 		if (d.supersedes && !slugs.has(d.supersedes)) problems.push(`${at}: supersedes ${d.supersedes}, which isn't a decision.`);
 		if (!/^\*\*Why:\*\* /m.test(d.body)) problems.push(`${at}: says no **Why:**.`);

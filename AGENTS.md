@@ -10,11 +10,14 @@ generated.
   (`IAccessPolicy`, `IAdmission`).
 - A rule's message is the instructions: what's wrong, then `Fix:` and the conventional shape. Its section in
   `docs/rules.md` has why, the wrong shape and the right one. `MessageTests` holds both.
-- A consumer's request ends up in `docs/decisions/`, a file per decision, built, held, declined or open, with its reason.
+- A consumer's request ends up in `docs/decisions/`, a file per decision, built, held, declined or open, with its reason;
+  `release: next` until the release that ships it stamps it.
 - Every rule has a test that proves it fires and one that proves it doesn't: `tests/Levee.Analyzers.Tests` for the build,
   `tests/Levee.IntegrationTests` for the database (run as the least-privilege role, never the owner).
 - `tests/Sample` is a consumer in five roles; it must keep building with no suppressions.
-- All packages ship in lockstep at `Directory.Build.props`'s `Version`; record every change in `CHANGELOG.md`.
+- All packages ship in lockstep at the version their tag names. Every change adds its notes as `.keybump/<slug>.md`
+  (`dotnet keybump add`), never an edit to `CHANGELOG.md`; a push without one is refused once a clone runs
+  `git config core.hooksPath .githooks`.
 - Internal by default: public is only what an app writes against. Levee's packages share the rest through
   `InternalsVisibleTo`; what generated code must reach stays public, and a rule refuses it written by hand (LEVEE020).
 - Public API is tracked (`PublicAPI.Unshipped.txt` per package): a change to it is a deliberate diff, and a release moves
