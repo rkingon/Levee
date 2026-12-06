@@ -80,7 +80,7 @@ internal sealed record JobEndRow(JobLink Job, string State, JobDiscarded? Discar
 }
 
 /// <summary>Who a job runs as, as its envelope says: what a discard is restored as, its run's credential included.</summary>
-internal sealed record JobEndCaller(string Subject, bool System, string? Scope, CredentialKind? Credential, SubjectKind? Kind = null);
+internal sealed record JobEndCaller(string Subject, bool System, string? Scope, CredentialKind? Credential, SubjectKind? Kind = null, bool Member = false);
 
 /// <summary>
 /// Levee's record of each job's end (<c>levee_job_end</c>), reached only through its functions, in the unit of work open in

@@ -283,6 +283,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
 ```
 
+### Member unrestored
+
+```text wrap
+A member (IMemberPrincipal) … it, and the app's IJobPrincipals restored them as …, which no membership holds, so it isn't run. Fix: in the app's IJobPrincipals, restore one whose job.Member is set as its member principal, job.Member ? new <YourMember>(job.Subject) : <YourOtherRestore>, so its run is held to their membership as it is now.
+```
+
 ### No process
 
 ```text wrap
@@ -443,6 +449,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Membership not installed
+
+```text wrap
+Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership (an installation from before 0.8.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Not a feed
 
 ```text wrap
@@ -535,6 +547,48 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 
 ```text wrap
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
+```
+
+### Mine cached
+
+```text wrap
+… asked IMemberships for its caller's own memberships from a [Cached] read, and no write's generation covers every partition a member is in, so a kept answer would outlive a grant. Fix: take [Cached] off the read; it costs one lookup by the caller's subject.
+```
+
+### Mine scoped
+
+```text wrap
+… asked IMemberships for its caller's own memberships from a scope: they're the caller's across every partition, read before it's in any. Fix: declare the read [Operation(..., Unscoped = true)], with no scope key.
+```
+
+### Mine unmembered
+
+```text wrap
+… asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
+```
+
+### Outside handler
+
+```text wrap
+IMemberships was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: change memberships in the handler of the partition's write, awaited before it returns.
+```
+
+### Outside partition
+
+```text wrap
+… asked IMemberships to … …: a membership is a partition's. Fix: ….
+```
+
+### Undeclared
+
+```text wrap
+… ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
+```
+
+### Undeclared role
+
+```text wrap
+… granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
 ```
 
 ## Subscriptions

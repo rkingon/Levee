@@ -34,8 +34,11 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
+| `scope.last_owner` | Conflict | 409 | no | A membership change would leave the partition with no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written. |
+| `scope.member` | Forbidden | 403 | no | A member (`IMemberPrincipal`) sent work to a partition it holds no membership of, as the unit of work opened: nothing was read. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
 | `scope.parent` | Forbidden | 403 | no | A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read. |
+| `scope.role` | Forbidden | 403 | no | A member's role in the partition doesn't grant the operation's access (`LeveeOptions.Membership`): nothing was read. |
 | `scope.undeclared` | Forbidden | 403 | no | The operation declares no scope, or more than one: its contract is wrong (LEVEE106). |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
 | `store.constraint` | Conflict | 409 | no | The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help. |

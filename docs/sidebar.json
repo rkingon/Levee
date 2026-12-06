@@ -122,7 +122,8 @@
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails",
         "a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted": "reference/needs/#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed",
         "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version",
-        "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id"
+        "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id",
+        "signing-people-in-in-production-staff-members-customers-a-password-single-sign-on": "reference/needs/#signing-people-in-in-production-staff-members-customers-a-password-a-passkey-an-external-login"
       }
     },
     "reference/run-time-checks": {
@@ -135,6 +136,13 @@
     "roadmap": {
       "fragments": {
         "001-alpha7": "roadmap/#080"
+      }
+    },
+    "sign-in": {
+      "fragments": {
+        "the-provider": "sign-in/#whats-composed",
+        "development": "sign-in/#in-development",
+        "what-it-isnt": "sign-in/#levee-decides"
       }
     }
   }

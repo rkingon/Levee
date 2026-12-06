@@ -134,7 +134,7 @@ builder.Services.AddLeveeOpenApi("public");
 
 <!-- snippet: public-api-map -->
 ```csharp
-app.MapNotesApi(Authentication.Principal); // the public API, as the same caller
+app.MapNotesApi(http => LeveeSignIn.Principal(http.User)); // the public API, as the same caller
 app.MapOpenApi();                          // /openapi/public.json
 ```
 <!-- end-snippet -->

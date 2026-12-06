@@ -10,6 +10,7 @@
     <ProjectReference Include="../Examples.Composition/Examples.Composition.csproj" />
     <ProjectReference Include="../Examples.Projection/Examples.Projection.csproj" />
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../../src/Levee.Mcp/Levee.Mcp.csproj" />
   </ItemGroup>
@@ -18,8 +19,6 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.UI" />
-    <PackageReference Include="OpenIddict.AspNetCore" />
     <PackageReference Include="Oxbow.DataProtection" />
   </ItemGroup>
 </Project>

@@ -43,6 +43,9 @@ internal sealed class IsolationChecked
     /// <summary>Whether each installation holds a caller to its parent (0.0.1-alpha.6.6), asked once: one upgraded while the Host runs is held from its restart.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Holds { get; } = new();
 
+    /// <summary>Whether each installation's runtime role may pin a member's transaction to their membership.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(IsolationTarget, string), bool> Members { get; } = new();
+
     /// <summary>
     /// The schema each table that keeps a sealed credential resolves to, once per model and target: the relation itself,
     /// which the search path finds, what a credential's encryption context names.
@@ -57,6 +60,8 @@ internal sealed class IsolationChecked
 /// The database found a caller held to a parent sent where its parent isn't (another's partition, one moved since, one with
 /// none): answered <see cref="LeveeErrors.ParentElsewhere"/>, before anything was read.
 /// </summary>
+internal sealed class NotAMemberException() : Exception("The caller holds no membership of this transaction's partition.");
+
 internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
 
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
@@ -295,6 +300,29 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
     }
 
+    /// <summary>
+    /// Pins a member's transaction to their membership of its partition before anything reads, answering their role there, or
+    /// refuses it: a write holds the membership's row for share, so a revoke waits for its commit. An installation that can't
+    /// pin one fails the operation, never runs it unheld.
+    /// </summary>
+    private async Task<string> PinMemberAsync(IsolationTarget target, WorkScope scope, Principal principal, CancellationToken ct)
+    {
+        var installation = (target, Schema);
+        if (!isolated.Members.TryGetValue(installation, out var pins))
+        {
+            pins = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_membership_pin()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
+            isolated.Members.TryAdd(installation, pins);
+        }
+        if (!pins)
+        {
+            throw new InvalidOperationException(PostgresChecks.MembershipNotInstalled.Format(scope.Key, principal.GetType().Name, Schema));
+        }
+        return await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select {Schema}.levee_membership_pin() as \"Value\"")).SingleAsync(ct)
+            ?? throw new NotAMemberException();
+    }
+
     private sealed record Unprotected(string Value, bool Oxbow);
 
     /// <summary>How row-level security holds a table, policy by policy, with the columns each reads written as the policy writes them.</summary>
@@ -425,6 +453,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     {
                         PostgresErrorCodes.ReadOnlySqlTransaction => Error.Forbidden(LeveeErrors.UndeclaredWrite, "It tried to write, but its contract declares only reads."),
                         PostgresErrorCodes.UniqueViolation => Error.Conflict(LeveeErrors.Conflict, $"That already exists ({pg.ConstraintName})."),
+                        LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave no holder of the top role here."),
                         PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
                             Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
@@ -443,6 +472,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             Error.Unavailable(LeveeErrors.StoreUnavailable, "The database stopped it; try again."),
                         _ => null,
                     };
+                case NotAMemberException:
+                    return Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.");
                 case ParentElsewhereException:
                     return Error.Forbidden(LeveeErrors.ParentElsewhere, "The caller is held to a parent this isn't under.");
                 case DbUpdateConcurrencyException:
@@ -459,12 +490,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
     /// and in the same round trip says where it resolves names.
     /// </summary>
-    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
+    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
-          set_config('levee.caller_scope', {caller.Scope ?? ""}, true)) as scoped
+          set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
+          set_config('levee.member', '', true)) as scoped
         """).SingleAsync(ct);
 
     private async Task<IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemasAsync(IsolationTarget target, CancellationToken ct)
@@ -513,7 +545,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var problems = new List<string>();
                 try
                 {
-                    await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), ct), ct);
+                    await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), membered: false, ct), ct);
                 }
                 // A refusal of Levee's own leaves the transaction usable, so the start names every fix at once.
                 catch (InvalidOperationException refused) when (Npgsql(refused) is null)
@@ -617,10 +649,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
         }
-        // A read held to a parent takes no lock on the mapping its hold checked, so it reads the snapshot its first statement
-        // took, before the hold: a move and a write under the new parent committed since are none of what it sees. A write
-        // holds the mapping's row until it commits instead.
-        var snapshot = scope.ReadOnly && (scope.Snapshot || scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal));
+        // A read held to a parent, or a member's, takes no lock on the row its hold checked, so it reads the snapshot its first
+        // statement took, before the hold: a move, or a revoke, and what's written after it committed since are none of what it
+        // sees. A write holds the row until it commits instead.
+        var snapshot = scope.ReadOnly && (scope.Snapshot || scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal or IMemberPrincipal));
         var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
         witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
@@ -631,8 +663,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
             }
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
-            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), ct);
+            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), principal is IMemberPrincipal, ct);
             await IsolatedAsync(target, ct);
+            // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it.
+            var role = principal is IMemberPrincipal && scope.Key is not null ? await PinMemberAsync(target, scope, principal, ct) : null;
             // Platform and unscoped work reads no parent's rows as its own: nothing to pin.
             if (scope.Parent is { } parent)
             {
@@ -647,7 +681,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs);
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role };
             Aggregates.Begin(db, new SealedUnit(protection, target.Database, await SealedSchemasAsync(target, ct), work, target));
             return work;
         }

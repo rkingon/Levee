@@ -1,0 +1,173 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers;
+
+public sealed partial class OperationGenerator
+{
+    private const string SignedInAttribute = "Levee.SignedInAttribute";
+
+    /// <summary>The claims Levee's identity provider issues (<c>LeveeClaims</c>), read by the mapping alone.</summary>
+    private const string SubjectClaim = "sub";
+    private const string CallerClaim = "levee_caller";
+    private const string ScopeClaim = "levee_scope";
+
+    /// <summary>Each kind of caller, as its claim writes it, the constructor its record takes, and the interface it is.</summary>
+    private static readonly (int Kind, string Name, string Claim, int Parameters, string? Interface, string Shape)[] Callers =
+    [
+        (0, "Person", "person", 1, "Levee.IMemberPrincipal", "public sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (1, "Client", "client", 2, "Levee.IScopedPrincipal", "public sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;"),
+        (2, "Platform", "platform", 1, null, "internal sealed record {0}(string Subject) : Principal(Subject);"),
+    ];
+
+    /// <summary>
+    /// LEVEE044, and the mapping from a token's claims to the app's principal records marked <c>[SignedIn]</c>:
+    /// <c>LeveeSignIn.Principal(user)</c>, where the app composes. One record per kind, of its kind's shape; a token of a kind
+    /// with no record, or whose claims don't make one, is no one's (null, answered 401).
+    /// </summary>
+    private static void SignIn(SourceProductionContext context, Compilation compilation, Role role, List<INamedTypeSymbol> own)
+    {
+        var marked = own.Select(t => (Type: t, Attribute: t.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SignedInAttribute)))
+            .Where(m => m.Attribute is { ConstructorArguments.Length: 1 })
+            .Select(m => (m.Type, Kind: m.Attribute!.ConstructorArguments[0].Value is int k ? k : -1, Location: m.Type.Locations.FirstOrDefault() ?? Location.None))
+            .ToList();
+        if (marked.Count == 0)
+        {
+            return;
+        }
+        // A test that composes a Host of its own (no Composition referenced) maps its own, as that Host would.
+        var composes = role is Role.Composition or Role.Host
+            || (role == Role.Test && !compilation.SourceModule.ReferencedAssemblySymbols.Any(a => Roles.Of(a) == Role.Composition));
+        if (!composes)
+        {
+            foreach (var (type, kind, location) in marked)
+            {
+                Report(context, location, type, kind, $"it's in a {role} project, and a token is made the app's principal only where the app composes",
+                    "declare it in Composition, or in the Host where the app has none");
+            }
+            return;
+        }
+        // One assembly holds them, so one mapping knows every kind: a Host beside a Composition that has some keeps none.
+        if (role == Role.Host && compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(a => Roles.Of(a) == Role.Composition
+                && a.GetTypeByMetadataName("Levee.Generated.LeveeSignIn") is not null) is { } composition)
+        {
+            foreach (var (type, kind, location) in marked)
+            {
+                Report(context, location, type, kind, $"{composition.Name} marks the app's signed-in records already, and one mapping reads every token",
+                    $"move it to {composition.Name}, beside the others");
+            }
+            return;
+        }
+        var mapped = new List<(INamedTypeSymbol Type, int Kind)>();
+        foreach (var group in marked.GroupBy(m => m.Kind))
+        {
+            if (Callers.FirstOrDefault(c => c.Kind == group.Key) is not { Name: not null } caller)
+            {
+                continue;
+            }
+            var all = group.ToList();
+            if (all.Count > 1)
+            {
+                foreach (var (type, kind, location) in all)
+                {
+                    Report(context, location, type, kind, $"so {(all.Count == 2 ? "is" : "are")} {string.Join(" and ", all.Where(a => !SymbolEqualityComparer.Default.Equals(a.Type, type)).Select(a => a.Type.Name))}, and a token is made one principal of each kind",
+                        $"mark one record [SignedIn(Caller.{caller.Name})]");
+                }
+                continue;
+            }
+            var (only, _, at) = all[0];
+            if (Unfit(only, caller.Parameters, caller.Interface) is { } why)
+            {
+                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name));
+                continue;
+            }
+            mapped.Add((only, group.Key));
+        }
+        if (mapped.Count == 0)
+        {
+            return;
+        }
+        var source = new StringBuilder()
+            .AppendLine("// <auto-generated/>")
+            .AppendLine("#nullable enable")
+            .Append(OwnNamespace(compilation, role, out var ownNamespace))
+            .AppendLine($"namespace {ownNamespace}")
+            .AppendLine("{")
+            .AppendLine("    /// <summary>The app's principal, made from a token Levee's identity provider issued, by the records marked [SignedIn].</summary>")
+            .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+            .AppendLine($"    {(role == Role.Composition ? "public" : "internal")} static class LeveeSignIn")
+            .AppendLine("    {")
+            .AppendLine("        /// <summary>")
+            .AppendLine("        /// Who <paramref name=\"user\"/> is: no one signed in is anonymous; a token of a kind the app marks a record for, its claims")
+            .AppendLine("        /// each present once, is that record; anything else is null, answered 401.")
+            .AppendLine("        /// </summary>")
+            .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
+            .AppendLine("        {")
+            .AppendLine("            if (user.Identity?.IsAuthenticated != true)")
+            .AppendLine("            {")
+            .AppendLine("                return new global::Levee.AnonymousPrincipal();")
+            .AppendLine("            }")
+            .AppendLine($"            if (Single(user, \"{SubjectClaim}\") is not {{ }} subject)")
+            .AppendLine("            {")
+            .AppendLine("                return null;")
+            .AppendLine("            }")
+            .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
+            .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
+            .AppendLine("            {");
+        foreach (var (type, kind) in mapped.OrderBy(m => m.Kind))
+        {
+            var caller = Callers.First(c => c.Kind == kind);
+            var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.AppendLine(caller.Parameters == 2
+                ? $"                \"{caller.Claim}\" when scope is not null && !Several(user, \"{ScopeClaim}\") => new {name}(Subject: subject, ScopeKey: scope),"
+                : $"                \"{caller.Claim}\" when !user.HasClaim(c => c.Type == \"{ScopeClaim}\") => new {name}(Subject: subject),");
+        }
+        source.AppendLine("                _ => null,")
+            .AppendLine("            };")
+            .AppendLine("        }")
+            .AppendLine()
+            .AppendLine("        // A claim present once, not blank: one present twice is refused, never one of them chosen.")
+            .AppendLine("        private static string? Single(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
+            .AppendLine("            !Several(user, type) && user.FindFirst(type)?.Value is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;")
+            .AppendLine()
+            .AppendLine("        private static bool Several(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
+            .AppendLine("            global::System.Linq.Enumerable.Count(user.FindAll(type)) > 1;")
+            .AppendLine("    }")
+            .AppendLine("}");
+        context.AddSource("Levee.SignIn.g.cs", source.ToString());
+    }
+
+    /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
+    private static string? Unfit(INamedTypeSymbol type, int parameters, string? @interface)
+    {
+        if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
+        {
+            return "it isn't a principal the mapping can make: a sealed record deriving from Principal";
+        }
+        if (@interface is not null && !type.AllInterfaces.Any(i => i.ToDisplayString() == @interface))
+        {
+            return $"it isn't an {@interface.Substring("Levee.".Length)}";
+        }
+        // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
+        string[] names = parameters == 2 ? ["Subject", "ScopeKey"] : ["Subject"];
+        var made = type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+            && c.Parameters.Length == parameters && c.Parameters.All(p => p.Type.SpecialType == SpecialType.System_String && names.Contains(p.Name)));
+        return made ? null : $"it has no constructor taking {(parameters == 2 ? "the subject and the scope key, (string Subject, string ScopeKey)" : "the subject alone, (string Subject)")}";
+    }
+
+    private static bool Derives(INamedTypeSymbol type, string name)
+    {
+        for (var t = type.BaseType; t is not null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == name)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void Report(SourceProductionContext context, Location location, INamedTypeSymbol type, int kind, string why, string fix) =>
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.SignedInShape, location, type.Name,
+            Callers.FirstOrDefault(c => c.Kind == kind).Name ?? kind.ToString(System.Globalization.CultureInfo.InvariantCulture), why, fix));
+}

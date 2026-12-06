@@ -252,6 +252,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             ComposeTestPart(context, compilation, operations, handlers, registration);
             DuplicateProcesses(context, compilation, processes, ownOnly: true);
         }
+        SignIn(context, compilation, role, own);
         if (role == Role.Contracts && operations.Any(o => !o.Internal))
         {
             CatalogContracts(context, compilation, operations);

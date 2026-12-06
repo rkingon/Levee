@@ -42,4 +42,19 @@ public sealed class LeveeOptions
     /// says which build made it, during a rolling deploy too.
     /// </summary>
     public string? AppVersion { get; set; } = EventFacts.EntryVersion();
+
+    /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
+    internal MembershipRoles Roles { get; } = new();
+
+    /// <summary>
+    /// Declares, once, the roles a partition's members (<see cref="IMemberPrincipal"/>) hold and the access words each grants:
+    /// a member runs a partition's operation only where their role grants its access. The first role is the top one, which
+    /// no change leaves a partition without.
+    /// </summary>
+    public LeveeOptions Membership(Action<MembershipRoles> roles)
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        roles(Roles);
+        return this;
+    }
 }

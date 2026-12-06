@@ -49,7 +49,8 @@ The Host composes what the generator wrote:
 
 <!-- snippet: host -->
 ```csharp
-builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member"))); // who belongs to a tenant, and what each role grants
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
@@ -65,7 +66,9 @@ builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the a
 
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
-app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
+app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
+app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 ```
 <!-- end-snippet -->
 

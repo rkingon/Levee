@@ -194,7 +194,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -214,6 +214,14 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
 }
 ```
 <!-- end-snippet -->
+
+An app that signs people in with Levee.Identity names sign-in's role among them (`LeveeSchema.Roles(app, jobs, identity)`),
+and after Levee's grants sets up the store: its tables, migrated as the Levee release ships them, and that role's grants,
+the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write)).
+
+A tenant's first member, before anyone's there to add one through an operation, is the Tool's too, in the owner's own
+transaction: `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership
+already there, so a rerun never demotes anyone.
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
@@ -441,6 +449,12 @@ The grants are an allow-list:
 - **Kept reads' generations:** nothing of `levee_read_generation` itself, only `levee_read_generations()`, which answers
   its own transaction's partition's and the shared one, and the parent it reads as; the audit's trigger counts each
   write as it commits ([Caching](caching.md#when-its-dropped)).
+- **Memberships:** nothing of `levee_membership` itself, only `levee_membership_pin()`, which the unit of work pins a
+  member's transaction to its own row with, and `levee_membership_list()`, `levee_membership_mine()`,
+  `levee_membership_grant(subject, role, top)` and `levee_membership_revoke(subject, top)`, each held to the transaction's
+  own partition, or its own subject, and a write ([Security](security.md#a-subject-in-many-scopes)). `levee_scope()` answers
+  no scope at all in a member's transaction its membership didn't pin, so every policy holds a member out of a partition
+  it doesn't belong to.
 - **Parents:** nothing of the mapping (`levee_scope_parent`) or of the table naming its source, only `levee_parent()`,
   which the parent policies read, `levee_scope_parent_pin()`, which the unit of work pins the transaction's own parent
   with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own. For a
@@ -515,7 +529,8 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 1. `begin`; `set transaction read only` when the operation declares only reads.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
-   transaction; then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
+   transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
+   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
    its own, or refused `scope.parent`), or a parent-level read's parent.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
@@ -625,10 +640,10 @@ interceptor registered after Levee's; and a retrying execution strategy (`Enable
 transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
 retries.
 
-One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data
-(identity: OpenIddict's applications and tokens, ASP.NET Core Identity's users), used by the library outside every
-operation. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
-contexts ([Sign-in](sign-in.md#the-provider) has Identity's):
+One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data,
+used by the library outside every operation. Sign-in's are two, Levee.Identity's own ([Sign-in](sign-in.md)); a library
+of the app's own is held the same way. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
+contexts ([Sign-in](sign-in.md#whats-composed) has sign-in's):
 
 <!-- snippet: separate-context -->
 ```csharp
