@@ -299,6 +299,32 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return value;
     }
 
+    /// <summary>
+    /// As <see cref="InUnitAsync{T}"/>, answering the unit's refusal as it opens (a member no longer one there) where it would
+    /// throw it: what Levee records of a job's end is then recorded as refused, never retried as if it might still open.
+    /// </summary>
+    internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IServiceProvider, CancellationToken, Task<T>> run,
+        CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, what);
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        IUnitOfWork unit;
+        try
+        {
+            unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+        }
+        catch (Exception e) when (factory.Classify(e) is { Kind: ErrorKind.Forbidden } refused)
+        {
+            return refused;
+        }
+        await using (unit)
+        {
+            var value = await run(services.ServiceProvider, ct);
+            await unit.CommitAsync(ct);
+            return Result<T>.Success(value);
+        }
+    }
+
     // Every way in (a send, an enqueue, a subscription's opening) is held here: to a process's scope, and to a delivery's binding.
     private static Result<WorkScope> Confine(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         HoldToBinding(ConfineToProcess(scoped, descriptor, principal), descriptor, principal);

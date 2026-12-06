@@ -40,7 +40,8 @@ public static class IdentityEndpoints
         || path.StartsWithSegments("/" + EndSession, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Maps Identity's pages and the token endpoints' handlers, after <c>app.UseAuthentication()</c>. An app restyles a page
+    /// Maps Identity's pages and the token endpoints' handlers, after <c>app.UseAuthentication()</c> and
+    /// <c>app.UseAuthorization()</c>, so Identity's own pages read their cookie before they're authorized. An app restyles a page
     /// by adding its own at the same path under <c>Areas/Identity/Pages</c>, as Identity documents.
     /// </summary>
     public static IEndpointRouteBuilder MapLeveeIdentity(this IEndpointRouteBuilder endpoints)
@@ -53,18 +54,27 @@ public static class IdentityEndpoints
         return endpoints;
     }
 
-    // Who Identity's cookie says signed in becomes a person's token; anyone else is sent to sign in first.
+    // Who Identity's cookie says signed in, as recently as the client asks, becomes a person's token; anyone else signs in
+    // first, unless the client asked that no one be asked.
     private static async Task<IResult> AuthorizeAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
-        if ((await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } signedIn
-            || await users.GetUserAsync(signedIn) is not { } user
-            || !await signIn.CanSignInAsync(user))
+        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var recent = !request.HasPromptValue(PromptValues.Login)
+            && (request.MaxAge is not { } maxAge || cookie.Properties?.IssuedUtc is { } issued && DateTimeOffset.UtcNow - issued <= TimeSpan.FromSeconds(maxAge));
+        if (cookie.Principal is { } signedIn && recent && await users.GetUserAsync(signedIn) is { } user && await signIn.CanSignInAsync(user))
         {
-            return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + http.Request.QueryString },
-                [IdentityConstants.ApplicationScheme]);
+            return await PersonAsync(users, http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value, user, request.GetScopes());
         }
-        return await PersonAsync(users, http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value, user, request.GetScopes());
+        if (request.HasPromptValue(PromptValues.None))
+        {
+            return Refused(Errors.LoginRequired, "No one is signed in, and the client asked that no one be asked.");
+        }
+        // Back here once signed in, with every parameter it came with (a form's too) but the prompt to sign in again, now answered.
+        var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
+            .Where(p => p.Key != Parameters.Prompt);
+        return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
+            [IdentityConstants.ApplicationScheme]);
     }
 
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,

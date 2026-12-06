@@ -1206,7 +1206,7 @@ there to write it with.
 
 **`Levee.Identity.IdentityEndpoints`**: The Host's sign-in endpoints: Identity's pages, and OpenIddict's authorization, token and end-session endpoints, each issuing Levee's claims (`LeveeClaims`) and nothing of the app's, so the generated mapping reads every token the same way.
 
-- `static MapLeveeIdentity(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: Maps Identity's pages and the token endpoints' handlers, after `app.UseAuthentication()`. An app restyles a page by adding its own at the same path under `Areas/Identity/Pages`, as Identity documents.
+- `static MapLeveeIdentity(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: Maps Identity's pages and the token endpoints' handlers, after `app.UseAuthentication()` and `app.UseAuthorization()`, so Identity's own pages read their cookie before they're authorized. An app restyles a page by adding its own at the same path under `Areas/Identity/Pages`, as Identity documents.
 
 **`Levee.Identity.LeveeIdentityOptions`**: What of sign-in is the app's to choose; the rest is composed the same way in every app (`AddLeveeIdentity`).
 

@@ -93,9 +93,9 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         Assert.Contains("public static class LeveeSignIn", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") => new global::App.Member(subject),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") => new global::App.Integration(subject, scope),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") => new global::App.Staff(subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") => new global::App.Integration(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") => new global::App.Staff(Subject: subject),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
     }
 
@@ -120,6 +120,10 @@ public sealed class SignInRuleTests
         "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject and the scope key")]
     [InlineData("Host", "[SignedIn(Caller.Platform)] public sealed record Staff(string Subject) : Principal(Subject);\n[SignedIn(Caller.Platform)] public sealed record Admin(string Subject) : Principal(Subject);",
         "Staff is marked [SignedIn(Caller.Platform)], but so is Admin, and a token is made one principal of each kind")]
+    [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Integration(string Tenant, string Subject) : Principal(Subject), IScopedPrincipal { public string ScopeKey => Tenant; }",
+        "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject and the scope key")]
+    [InlineData("Composition", "[SignedIn(Caller.Person)] public record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
+        "Member is marked [SignedIn(Caller.Person)], but it isn't a principal the mapping can make")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)
     {
         var output = await Compile(role, code);

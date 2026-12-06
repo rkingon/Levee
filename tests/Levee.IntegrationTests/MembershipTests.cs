@@ -169,6 +169,21 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(LeveeErrors.Internal, fromWithin.Error?.Code);
     }
 
+    [Fact]
+    public async Task What_Levee_records_for_a_member_removed_since_is_refused_not_thrown()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        // A job's end, decided in its scope as its caller: a member no longer there is a durable refusal, recorded as such.
+        var removed = await dispatcher.InUnitOrRefusedAsync(new WorkScope(Acme, ReadOnly: false), new Person("zed"), "a job's end", (_, _) => Task.FromResult(true), Ct);
+        var member = await dispatcher.InUnitOrRefusedAsync(new WorkScope(Acme, ReadOnly: false), new Person("ada"), "a job's end", (_, _) => Task.FromResult(true), Ct);
+
+        Assert.Equal(LeveeErrors.NotAMember, removed.Error?.Code);
+        Assert.True(member.Value);
+    }
+
     /// <summary>A transaction as the runtime role, its settings set as the unit of work sets them for a member.</summary>
     private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> AsMemberAsync(string app, string subject, string scope, bool pin)
     {

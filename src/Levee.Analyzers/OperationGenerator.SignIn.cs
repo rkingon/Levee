@@ -119,8 +119,8 @@ public sealed partial class OperationGenerator
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             source.AppendLine(caller.Parameters == 2
-                ? $"                \"{caller.Claim}\" when scope is not null && !Several(user, \"{ScopeClaim}\") => new {name}(subject, scope),"
-                : $"                \"{caller.Claim}\" when !user.HasClaim(c => c.Type == \"{ScopeClaim}\") => new {name}(subject),");
+                ? $"                \"{caller.Claim}\" when scope is not null && !Several(user, \"{ScopeClaim}\") => new {name}(Subject: subject, ScopeKey: scope),"
+                : $"                \"{caller.Claim}\" when !user.HasClaim(c => c.Type == \"{ScopeClaim}\") => new {name}(Subject: subject),");
         }
         source.AppendLine("                _ => null,")
             .AppendLine("            };")
@@ -140,7 +140,7 @@ public sealed partial class OperationGenerator
     /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
     private static string? Unfit(INamedTypeSymbol type, int parameters, string? @interface)
     {
-        if (type.IsAbstract || type.IsGenericType || !Derives(type, "Levee.Principal"))
+        if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
         {
             return "it isn't a principal the mapping can make: a sealed record deriving from Principal";
         }
@@ -148,8 +148,10 @@ public sealed partial class OperationGenerator
         {
             return $"it isn't an {@interface.Substring("Levee.".Length)}";
         }
+        // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
+        string[] names = parameters == 2 ? ["Subject", "ScopeKey"] : ["Subject"];
         var made = type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
-            && c.Parameters.Length == parameters && c.Parameters.All(p => p.Type.SpecialType == SpecialType.System_String));
+            && c.Parameters.Length == parameters && c.Parameters.All(p => p.Type.SpecialType == SpecialType.System_String && names.Contains(p.Name)));
         return made ? null : $"it has no constructor taking {(parameters == 2 ? "the subject and the scope key, (string Subject, string ScopeKey)" : "the subject alone, (string Subject)")}";
     }
 

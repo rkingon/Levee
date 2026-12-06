@@ -272,6 +272,35 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         Assert.Equal("invalid_grant", (await RefreshAsync(http, tokens)).GetProperty("error").GetString());
     }
 
+    private const string Authorize = "connect/authorize?client_id=web&response_type=code&scope=openid&redirect_uri=https%3A%2F%2Fweb.test%2Fsignin-oidc"
+        + "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=s";
+
+    [Fact]
+    public async Task Authorizing_asks_for_a_sign_in_as_the_client_asks_and_keeps_what_it_posted()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        await UserAsync(app, "cy@example.test", "Correct-horse-3");
+        await SignInAsync(http, "cy@example.test", "Correct-horse-3");
+
+        // Signed in: a code at once, unless the client asks for a sign-in afresh.
+        using var known = await http.GetAsync(Authorize, Ct);
+        using var again = await http.GetAsync(Authorize + "&prompt=login", Ct);
+        Assert.StartsWith(Web, known.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("/Identity/Account/Login", new Uri(new Uri("https://localhost/"), again.Headers.Location!).AbsolutePath);
+
+        // No one signed in: an error to the client when it asked that no one be asked; a form's parameters kept across the sign-in.
+        using var stranger = Client(app);
+        using var silent = await stranger.GetAsync(Authorize + "&prompt=none", Ct);
+        Assert.Equal("login_required", System.Web.HttpUtility.ParseQueryString(silent.Headers.Location!.Query)["error"]);
+        using var posted = await stranger.PostAsync("connect/authorize", new FormUrlEncodedContent(
+            System.Web.HttpUtility.ParseQueryString(Authorize.Split('?')[1]).AllKeys.ToDictionary(k => k!, k => System.Web.HttpUtility.ParseQueryString(Authorize.Split('?')[1])[k]!)), Ct);
+        var back = System.Web.HttpUtility.ParseQueryString(new Uri(new Uri("https://localhost/"), posted.Headers.Location!).Query)["ReturnUrl"]!;
+        Assert.Contains("client_id=web", back, StringComparison.Ordinal);
+        Assert.Contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", back, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_apps_role_reaches_none_of_sign_ins_tables()
     {

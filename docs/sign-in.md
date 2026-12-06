@@ -22,7 +22,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment);
 ```
 <!-- end-snippet -->
 
-and maps its endpoints after `UseAuthentication`, the caller made from the token by generated code:
+and maps its endpoints after `UseAuthentication` and `UseAuthorization`, the caller made from the token by generated code:
 
 <!-- snippet: host -->
 ```csharp
@@ -43,6 +43,7 @@ builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the a
 
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
+app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
 app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 ```
