@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1 (2026-12-05)
+
+Levee's first stable release, on Oxbow 1.0.0. 0.7.0 was tagged but never published: a stable package can't depend on a
+prerelease, and Levee depended on Oxbow's release candidate. 0.7.1 is 0.7.0 on Oxbow 1.0.0.
+
+**Upgrading:**
+
+- **Oxbow 1.0.0:** `Levee.Oxbow` and `Levee.Testing` depend on Oxbow 1.0.0, where they depended on 1.0.0-rc.1. An app that
+  names Oxbow's packages itself moves them to 1.0.0.
+
+### Repository
+- **CI packs as a release does,** at a stable version, so a prerelease dependency fails a pull request (NU5104) rather
+  than the release: 0.7.0 was tagged but never published for it.
+
 ## 0.7.0 (2026-12-05)
 
 Levee leaves the alphas: 0.7.0 is 0.0.1-alpha.6.13's code under the numbering Levee keeps from here, and its changelog
@@ -23,21 +37,3 @@ is written a change at a time ([decision](docs/decisions/the-changelog-a-change-
   to `docs/changelog/<version>.md`.
 - **A push without one is refused** by `.githooks/pre-push`, once a clone runs `git config core.hooksPath .githooks`.
 - **Publish refuses a tag** that isn't `CHANGELOG.md`'s newest release, on the commit that released it.
-
-## 0.0.1-alpha.6.13 (2026-12-05)
-
-A fixture's database on a server the run shares, rather than a container of its own
-([decisions](docs/decisions/a-database-per-fixture-on-a-shared-server.md), [guide](docs/testing.md#several-fixtures-one-server)).
-
-**Upgrading:**
-
-- **No schema of Levee's changes, and no fixture's behaviour:** a start without `Shared` has a container of its own, as
-  before.
-
-### Levee.Testing
-- **`LeveePostgresOptions.Shared`:** a start gets a database of its own (`levee_<n>`, never reused in a process; its
-  `Settings` name it) on a container the run's shared starts of the same image share, set up as every start is, and
-  dropped when it's disposed. A container takes one setup or drop at a time, and a start that finds none free starts
-  another; containers stay up for the run, and one whose setup failed takes no more starts. Roles are the server's,
-  and the database is made from `template1`: a fixture that needs its roles or its image's own database to itself
-  leaves it off. With `Database` named, refused before any container starts (`SharedNamedDatabase`).

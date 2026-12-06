@@ -9,8 +9,8 @@
     <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
-    <PackageVersion Include="Oxbow" Version="1.0.0-rc.1" />
-    <PackageVersion Include="Oxbow.EntityFrameworkCore" Version="1.0.0-rc.1" />
+    <PackageVersion Include="Oxbow" Version="1.0.0" />
+    <PackageVersion Include="Oxbow.EntityFrameworkCore" Version="1.0.0" />
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.0" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <!-- Its schema converter (Microsoft.OpenApi 2.13) reads a JSON Schema as an OpenAPI one: what a Levee route's are made from. -->
@@ -40,7 +40,7 @@
     <PackageVersion Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.15" />
     <PackageVersion Include="OpenIddict.AspNetCore" Version="7.10.0" />
     <PackageVersion Include="OpenIddict.EntityFrameworkCore" Version="7.10.0" />
-    <PackageVersion Include="Oxbow.DataProtection" Version="1.0.0-rc.1" />
+    <PackageVersion Include="Oxbow.DataProtection" Version="1.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
