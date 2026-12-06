@@ -1,0 +1,78 @@
+using Examples.Contracts;
+using Examples.Domain;
+using Examples.Kernel;
+using Levee;
+
+namespace Examples.Application;
+
+// begin-snippet: tenant-founding-handler
+internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<FoundTenant, MyTenant>
+{
+    // Its caller is the tenant's owner already: what it writes is in the new tenant, by them, or nothing is.
+    public Task<Result<MyTenant>> HandleAsync(FoundTenant operation, OperationContext context, CancellationToken ct)
+    {
+        teams.Add(Team.Form(new TeamId(context.NewId()), operation.Tenant, operation.Team));
+        return Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, context.Role!));
+    }
+}
+// end-snippet
+
+// begin-snippet: invitation-handlers
+internal sealed class InviteMemberHandler(IInvitations invitations) : IOperationHandler<InviteMember, TenantInvitation>
+{
+    // Answered alike whether or not anyone holds the address: Levee never looks.
+    public async Task<Result<TenantInvitation>> HandleAsync(InviteMember operation, OperationContext context, CancellationToken ct)
+    {
+        var invited = await invitations.InviteAsync(operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member", context.Now.AddDays(7), ct);
+        return invited.IsSuccess ? Invitations.View(invited.Value) : invited.Error;
+    }
+}
+
+internal sealed class MyInvitationsHandler(IInvitations invitations) : IOperationHandler<MyInvitations, IReadOnlyList<MyInvitation>>
+{
+    public async Task<Result<IReadOnlyList<MyInvitation>>> HandleAsync(MyInvitations operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, i.Role, i.ExpiresAt))]);
+}
+
+internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitation, MyTenant>
+{
+    // A member by the time it runs: the invitation was accepted as its unit of work opened.
+    public Task<Result<MyTenant>> HandleAsync(AcceptInvitation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, context.Role!));
+}
+// end-snippet
+
+internal sealed class DeclineInvitationHandler(IInvitations invitations) : IOperationHandler<DeclineInvitation, bool>
+{
+    public async Task<Result<bool>> HandleAsync(DeclineInvitation operation, OperationContext context, CancellationToken ct) =>
+        await invitations.DeclineAsync(operation.Invitation, ct);
+}
+
+internal sealed class ListInvitationsHandler(IInvitations invitations) : IOperationHandler<ListInvitations, IReadOnlyList<TenantInvitation>>
+{
+    public async Task<Result<IReadOnlyList<TenantInvitation>>> HandleAsync(ListInvitations operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<TenantInvitation>>.Success([.. (await invitations.ListAsync(ct)).Select(Invitations.View)]);
+}
+
+internal sealed class RevokeInvitationHandler(IInvitations invitations) : IOperationHandler<RevokeInvitation, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeInvitation operation, OperationContext context, CancellationToken ct) =>
+        await invitations.RevokeAsync(operation.Invitation, ct);
+}
+
+// begin-snippet: invitation-delivery-handler
+internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHandler<SendInvitationEmail, Unit>
+{
+    // The vendor's key is the invitation's and its expiry's: a refreshed invitation is sent again, a retried send isn't.
+    public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
+        mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
+                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}."),
+            $"invitation:{operation.Invitation}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+}
+// end-snippet
+
+internal static class Invitations
+{
+    public static TenantInvitation View(Invitation invitation) =>
+        new(invitation.Id, invitation.Address, invitation.Role, invitation.ExpiresAt, (InvitationStatus)invitation.State);
+}

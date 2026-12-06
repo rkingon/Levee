@@ -536,7 +536,7 @@ public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IC
             alter table levee_idempotency owner to schema_owner;
             alter table levee_process_job_table owner to schema_owner;
             alter function levee_idempotency_sweep_processes(regclass) owner to schema_owner;
-            grant execute on function levee_platform(), levee_scope() to schema_owner;
+            grant execute on function levee_platform(), levee_scope(), levee_invitation_sweep() to schema_owner;
             alter table oxbow_job enable row level security;
             {hiding};
             """);

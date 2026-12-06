@@ -86,8 +86,9 @@ public abstract class OperationDescriptor
 {
     private protected OperationDescriptor(string name, string summary, string access, Effects effects, Idempotency idempotency,
         bool platform, bool @internal, IReadOnlyList<Attribute> metadata, IReadOnlyList<string> errors, Type inputType, Type resultType,
-        bool callerScoped = false, bool unscoped = false, bool resultNullable = false, ScopeLevel level = ScopeLevel.Partition)
+        bool callerScoped = false, bool unscoped = false, bool resultNullable = false, ScopeLevel level = ScopeLevel.Partition, Join joins = Join.None)
     {
+        Joins = joins;
         ResultNullable = resultNullable || Nullable.GetUnderlyingType(resultType) is not null;
         Level = level;
         CallerScoped = callerScoped;
@@ -122,6 +123,9 @@ public abstract class OperationDescriptor
 
     /// <summary>The level its scope is at: <see cref="ScopeLevel.Parent"/> runs at its caller's parent's.</summary>
     public ScopeLevel Level { get; }
+
+    /// <summary>How a person who isn't yet a member joins its partition as its unit of work opens; <see cref="Join.None"/> for most.</summary>
+    public Join Joins { get; }
 
     /// <summary>The platform's own: never projected to a client.</summary>
     public bool Internal { get; }
@@ -169,7 +173,15 @@ public abstract class OperationDescriptor
         bool callerScoped = false, bool unscoped = false, bool resultNullable = false, ScopeLevel level = ScopeLevel.Partition)
         where TOperation : class, IOperation<TResult> =>
         new OperationDescriptor<TOperation, TResult>(name, summary, access, effects, idempotency, platform, @internal, metadata ?? [], errors ?? [], callerScoped,
-            unscoped, resultNullable, level);
+            unscoped, resultNullable, level, Join.None);
+
+    /// <summary>A descriptor whose operation joins its caller to its partition: what the generator makes for <c>Joins</c>.</summary>
+    public static OperationDescriptor CreateJoining<TOperation, TResult>(string name, string summary, string access, Effects effects,
+        Idempotency idempotency, Join joins, bool @internal = false, IReadOnlyList<Attribute>? metadata = null, IReadOnlyList<string>? errors = null,
+        bool resultNullable = false)
+        where TOperation : class, IOperation<TResult> =>
+        new OperationDescriptor<TOperation, TResult>(name, summary, access, effects, idempotency, platform: false, @internal, metadata ?? [], errors ?? [], false,
+            false, resultNullable, ScopeLevel.Partition, joins);
 
     /// <summary>A subscription's descriptor. Its result type is the type of each item.</summary>
     public static OperationDescriptor CreateSubscription<TSubscription, TItem>(string name, string summary, string access, bool platform,
@@ -213,9 +225,9 @@ internal sealed class SubscriptionDescriptor<TSubscription, TItem> : OperationDe
 
 internal sealed class OperationDescriptor<TOperation, TResult>(string name, string summary, string access, Effects effects, Idempotency idempotency,
     bool platform, bool @internal, IReadOnlyList<Attribute> metadata, IReadOnlyList<string> errors, bool callerScoped, bool unscoped, bool resultNullable,
-    ScopeLevel level)
+    ScopeLevel level, Join joins = Join.None)
     : OperationDescriptor(name, summary, access, effects, idempotency, platform, @internal, metadata, errors, typeof(TOperation), typeof(TResult), callerScoped,
-        unscoped, resultNullable, level)
+        unscoped, resultNullable, level, joins)
     where TOperation : class, IOperation<TResult>
 {
     internal override HandleOperation HandlerOf(IServiceProvider services)
@@ -266,6 +278,7 @@ public sealed class OperationCatalog
         RefuseUnheldExternal(list);
         RefuseUncacheable(list);
         RefuseParentLevelEffects(list);
+        RefuseUnfitJoins(list);
         RefuseUndiscardable(list);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
@@ -331,6 +344,19 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.ParentLevelActs.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
+        }
+    }
+
+    /// <summary>LEVEE129 again, for an assembly the build didn't judge.</summary>
+    private static void RefuseUnfitJoins(IEnumerable<OperationDescriptor> operations)
+    {
+        var refused = operations.Where(o => o.Joins != Join.None)
+            .Select(o => (o.Name, o.Joins, Why: JoinFit.Refusal(o.Streams, !o.ReadOnly,
+                typeof(IScopedOperation).IsAssignableFrom(o.InputType) && !o.Platform && !o.Unscoped && !o.CallerScoped && o.Level == ScopeLevel.Partition)))
+            .Where(o => o.Why is not null).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ContractChecks.JoinUnfit.Format(o.Name, o.Joins, o.Why!.Value.Why, o.Why.Value.Fix))));
         }
     }
 

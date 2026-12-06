@@ -1,0 +1,170 @@
+using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.EntityFrameworkCore;
+
+/// <summary>
+/// Invitations through Levee's functions, in the operation's own transaction: a partition's write invites and revokes, a
+/// partition's operation lists them, a person reads and declines their own by their verified addresses, and the runtime role
+/// reaches the table not at all.
+/// </summary>
+internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog,
+    IServiceProvider services) : IInvitations
+    where TContext : DbContext
+{
+    private string Schema => db.LeveeSchemaName();
+
+    public async Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        var context = InPartition("invite", write: true);
+        if (!options.Roles.Declares(role))
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitedRoleUndeclared.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
+        }
+        if (expiresAt <= context.Now)
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitedUntilPast.Format(context.Descriptor.Name, expiresAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        if (Addresses.Canonical(address) is not { } canonical)
+        {
+            return Error.Validation(LeveeErrors.InvalidInput, "The address is neither an email address nor a phone number (+ and 8 to 15 digits).");
+        }
+        // A membership reaches every mode of its partition, so a credential bound to one mode grants none of it.
+        if (CredentialLimits.BoundTo(context.Principal).Any(key => key != context.Scope.Partition))
+        {
+            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one mode of the partition, and a membership reaches every mode.");
+        }
+        if (CredentialLimits.HeldBy(context, catalog, options) is { } held && options.Roles.GrantsOf(role).FirstOrDefault(w => !held.Contains(w)) is { } beyond)
+        {
+            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't invite as {role}, which does.");
+        }
+        var id = await db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_invitation_slot({{0}}) as \"Value\"", canonical)).SingleAsync(ct) ?? context.NewId();
+        var trimmed = address.Trim();
+        // Before the row: a delivery the queue refuses leaves no invitation it would have announced.
+        if (options.Roles.Delivery is { } delivery)
+        {
+            var jobs = services.GetService<IJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name));
+            var enqueued = await jobs.EnqueueAsync(delivery.Make(new InvitationDelivery(id, trimmed, context.Scope.Partition!, role, expiresAt)), null, ct);
+            if (!enqueued.IsSuccess)
+            {
+                return enqueued.Error;
+            }
+        }
+        var row = await db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
+            $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.levee_invitation_invite({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
+            id, trimmed, canonical, role, expiresAt.ToUniversalTime())).SingleAsync(ct);
+        return new Invitation(row.Id, trimmed, role, context.Principal.Subject, row.InvitedAt, expiresAt, InvitationState.Pending, null);
+    }
+
+    public async Task<bool> RevokeAsync(Guid id, CancellationToken ct)
+    {
+        InPartition("revoke an invitation", write: true);
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_invitation_revoke({{0}}) as \"Value\"", id))
+            .SingleAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<Invitation>> ListAsync(CancellationToken ct)
+    {
+        var context = InPartition("list invitations", write: false);
+        // An invitation expires with no write, so no generation covers what this answers.
+        if (context.Descriptor.Cached is not null)
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitationsCached.Format(context.Descriptor.Name, "the partition's invitations"));
+        }
+        context.ReadsBeyondEveryPartition();
+        var rows = await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
+            $"select id as \"Id\", address as \"Address\", role as \"Role\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
+            + $"expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\" from {Schema}.levee_invitation_list()")).ToListAsync(ct);
+        return [.. rows.Select(r => new Invitation(r.Id, r.Address, r.Role, r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
+    }
+
+    public async Task<IReadOnlyList<PendingInvitation>> MineAsync(CancellationToken ct)
+    {
+        var context = Own("list its own invitations", write: false);
+        if (context.Descriptor.Cached is not null)
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitationsCached.Format(context.Descriptor.Name, "its caller's own invitations"));
+        }
+        context.ReadsBeyondEveryPartition();
+        var addresses = await VerifiedAddresses.OfAsync(services, context.Principal, context.Descriptor.Name, ct);
+        var rows = await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
+            $"select id as \"Id\", partition as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_invitation_mine({{0}})",
+            (object)addresses)).ToListAsync(ct);
+        return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt))];
+    }
+
+    public async Task<bool> DeclineAsync(Guid id, CancellationToken ct)
+    {
+        var context = Own("decline an invitation", write: true);
+        var addresses = await VerifiedAddresses.OfAsync(services, context.Principal, context.Descriptor.Name, ct);
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct);
+    }
+
+    private static InvitationState StateOf(string state) => state switch
+    {
+        "pending" => InvitationState.Pending,
+        "accepted" => InvitationState.Accepted,
+        "declined" => InvitationState.Declined,
+        "revoked" => InvitationState.Revoked,
+        _ => InvitationState.Expired,
+    };
+
+    private OperationContext InPartition(string what, bool write)
+    {
+        var context = Running(what);
+        if (context.Scope.Key is null || (write && context.Scope.ReadOnly))
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitationOutsidePartition.Format(context.Descriptor.Name, what,
+                context.Scope.Key is null ? "in no partition" : "in a read, which commits nothing",
+                write ? "invite and revoke in a partition's write (IScopedOperation, Effects.Write)" : "list invitations from an operation in the partition (IScopedOperation)"));
+        }
+        return context;
+    }
+
+    private OperationContext Own(string what, bool write)
+    {
+        var context = Running(what);
+        if (context.Principal is not IMemberPrincipal || !context.Scope.Unscoped || (write && context.Scope.ReadOnly))
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitationNotThePersons.Format(context.Descriptor.Name, what, context.Principal.GetType().Name,
+                context.Scope.Unscoped ? "" : " in a scope", write ? ", Effects = Effects.Write, Idempotency = Idempotency.Idempotent" : ""));
+        }
+        return context;
+    }
+
+    private OperationContext Running(string what) =>
+        AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
+            ? running
+            : throw new InvalidOperationException(InvitationChecks.InvitationOutsideHandler.Format(what));
+
+    private sealed class InvitedRow
+    {
+        public Guid Id { get; init; }
+        public DateTimeOffset InvitedAt { get; init; }
+    }
+
+    private sealed class ListedRow
+    {
+        public Guid Id { get; init; }
+        public string Address { get; init; } = "";
+        public string Role { get; init; } = "";
+        public string InvitedBy { get; init; } = "";
+        public DateTimeOffset InvitedAt { get; init; }
+        public DateTimeOffset ExpiresAt { get; init; }
+        public string State { get; init; } = "";
+        public DateTimeOffset? EndedAt { get; init; }
+    }
+
+    private sealed class PendingRow
+    {
+        public Guid Id { get; init; }
+        public string Partition { get; init; } = "";
+        public string Role { get; init; } = "";
+        public DateTimeOffset ExpiresAt { get; init; }
+    }
+}

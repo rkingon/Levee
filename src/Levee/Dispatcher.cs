@@ -486,7 +486,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, principal, observed, ct);
+            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, principal, services.ServiceProvider, ct));
             if (RoleRefuses(descriptor, principal, scope, unit) is { } unentitled)
             {
                 return unentitled;
@@ -574,6 +574,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
+            }
+            // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
+            if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
+            {
+                return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
             }
             // Held to the versions it names from here, a fresh request's alone: a key's repeat answers what it did, whose own write
             // may have moved one. What an admission read of a root is held as it was read; what loads after, as it loads.

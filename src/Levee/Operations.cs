@@ -179,6 +179,13 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public ScopeLevel Level { get; set; }
 
     /// <summary>
+    /// A person (<see cref="IMemberPrincipal"/>) who isn't yet a member of its partition joins it as its unit of work opens,
+    /// before its handler runs: <see cref="Join.Found"/> as the top role of a partition no one holds, <see cref="Join.Invited"/>
+    /// with the role an invitation to one of their verified addresses names. A partition's write only (LEVEE129).
+    /// </summary>
+    public Join Joins { get; set; }
+
+    /// <summary>
     /// The platform's own: in the catalog and through the pipeline (authorized, scoped, audited) like any other, but never
     /// projected to a client (HTTP, MCP): no client can call it. <c>dotnet levee catalog</c>, which reads the catalog offline,
     /// lists it, marked internal. For what runs before there's a caller (sign-in) or for the platform alone.

@@ -305,7 +305,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// refuses it: a write holds the membership's row for share, so a revoke waits for its commit. An installation that can't
     /// pin one fails the operation, never runs it unheld.
     /// </summary>
-    private async Task<string> PinMemberAsync(IsolationTarget target, WorkScope scope, Principal principal, CancellationToken ct)
+    private async Task<string?> PinMemberAsync(IsolationTarget target, WorkScope scope, Principal principal, CancellationToken ct, bool joining = false)
     {
         var installation = (target, Schema);
         if (!isolated.Members.TryGetValue(installation, out var pins))
@@ -318,9 +318,35 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             throw new InvalidOperationException(PostgresChecks.MembershipNotInstalled.Format(scope.Key, principal.GetType().Name, Schema));
         }
-        return await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select {Schema}.levee_membership_pin() as \"Value\"")).SingleAsync(ct)
-            ?? throw new NotAMemberException();
+        var role = await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select {Schema}.levee_membership_pin() as \"Value\"")).SingleAsync(ct);
+        // A person's joining write that finds no membership joins next, before anything reads.
+        return role is not null || joining ? role : throw new NotAMemberException();
+    }
+
+    /// <summary>
+    /// Joins a person to the transaction's partition before anything reads, after its turn, pinning the transaction to the
+    /// membership it makes; or, a member already, keeps their role (and an invitation to them is accepted).
+    /// </summary>
+    private async Task<(string Role, Joined Joined)> JoinAsync(JoinRequest join, string? pinned, CancellationToken ct)
+    {
+        if (join.Kind == Join.Found && pinned is not null)
+        {
+            return (pinned, Joined.AlreadyMember);
+        }
+        var made = join.Kind == Join.Found
+            ? await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct)
+            : await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_invitation_accept({{0}}, {{1}}, {{2}})",
+                join.Addresses, join.Roles, join.Top)).SingleAsync(ct);
+        return (made.Role, made.Joined ? Joined.Joined : Joined.AlreadyMember);
+    }
+
+    private sealed class JoinRow
+    {
+        public string Role { get; init; } = "";
+        public bool Joined { get; init; }
     }
 
     private sealed record Unprotected(string Value, bool Oxbow);
@@ -454,6 +480,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         PostgresErrorCodes.ReadOnlySqlTransaction => Error.Forbidden(LeveeErrors.UndeclaredWrite, "It tried to write, but its contract declares only reads."),
                         PostgresErrorCodes.UniqueViolation => Error.Conflict(LeveeErrors.Conflict, $"That already exists ({pg.ConstraintName})."),
                         LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave no holder of the top role here."),
+                        LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
+                        LeveeSchema.UninvitedState => Error.Forbidden(LeveeErrors.Uninvited, "No pending invitation here names one of the caller's verified addresses."),
                         PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
                             Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
@@ -490,13 +518,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
     /// and in the same round trip says where it resolves names.
     /// </summary>
-    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false) => db.Database.SqlQuery<IsolationTarget>($"""
+    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
+        string joining = "") => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
-          set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true)) as scoped
+          set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
+          set_config('levee.joining', {joining}, true)) as scoped
         """).SingleAsync(ct);
 
     private async Task<IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemasAsync(IsolationTarget target, CancellationToken ct)
@@ -638,7 +668,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return problems;
     }
 
-    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct)
+    public async Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct, JoinRequest? join = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(witness);
@@ -664,10 +694,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), principal is IMemberPrincipal,
-                CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal));
+                CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
+                join is null || scope.Key is null ? "" : join.Kind == Join.Found ? "found" : "invited");
             await IsolatedAsync(target, ct);
-            // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it.
-            var role = principal is IMemberPrincipal && scope.Key is not null ? await PinMemberAsync(target, scope, principal, ct) : null;
+            // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
+            // a person's joining write joins them.
+            var role = principal is IMemberPrincipal && scope.Key is not null ? await PinMemberAsync(target, scope, principal, ct, joining: join is not null) : null;
+            var joined = Joined.None;
+            if (join is not null && scope.Key is not null && !scope.ReadOnly)
+            {
+                (role, joined) = await JoinAsync(join, role, ct);
+            }
             // Platform and unscoped work reads no parent's rows as its own: nothing to pin.
             if (scope.Parent is { } parent)
             {
@@ -682,7 +719,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role };
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, Joined = joined };
             Aggregates.Begin(db, new SealedUnit(protection, target.Database, await SealedSchemasAsync(target, ct), work, target));
             return work;
         }

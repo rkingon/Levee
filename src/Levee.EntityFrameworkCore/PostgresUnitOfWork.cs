@@ -83,6 +83,8 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public string? MemberRole { get; init; }
 
+    public Joined Joined { get; init; }
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);

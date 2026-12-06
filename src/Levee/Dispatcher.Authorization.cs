@@ -156,6 +156,11 @@ public sealed partial class Dispatcher
     private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
         CancellationToken ct)
     {
+        // A join is written by the write alone, so asking ahead is the policy's: its admissions run once it has joined.
+        if (descriptor.Joins != Join.None)
+        {
+            return null;
+        }
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
         // A caller held to a parent, or a member, is held as a unit of work opens, so one opens to ask, admissions or not.
@@ -191,12 +196,31 @@ public sealed partial class Dispatcher
     }
 
     /// <summary>
+    /// What a person joins as their write's unit of work opens: the top role of a partition no one holds, or an invitation to one
+    /// of their verified addresses, asked of the provider before anything opens. Null for an operation that joins nothing.
+    /// </summary>
+    private async Task<JoinRequest?> JoinOfAsync(OperationDescriptor descriptor, Principal principal, IServiceProvider services, CancellationToken ct)
+    {
+        if (descriptor.Joins == Join.None || principal is not IMemberPrincipal)
+        {
+            return null;
+        }
+        if (options.Roles.Top is null)
+        {
+            throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
+        }
+        return new JoinRequest(descriptor.Joins, [.. options.Roles.Names],
+            descriptor.Joins == Join.Invited ? await VerifiedAddresses.OfAsync(services, principal, descriptor.Name, ct) : []);
+    }
+
+    /// <summary>
     /// For a member in a partition, whether the role its unit of work pinned grants the operation's access: the membership
     /// itself the unit of work held as it opened (<see cref="LeveeErrors.NotAMember"/>), so no admission of the app's asks.
     /// </summary>
     private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, IUnitOfWork unit)
     {
-        if (principal is not IMemberPrincipal || scope.Key is null)
+        // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds.
+        if (principal is not IMemberPrincipal || scope.Key is null || descriptor.Joins != Join.None)
         {
             return null;
         }
@@ -270,7 +294,12 @@ public sealed partial class Dispatcher
             var scoped = descriptor.Level == ScopeLevel.Parent
                 ? AtParent(descriptor, operation, (principal as IParentScopedPrincipal)?.ParentKey)
                 : Scoping(descriptor, operation, caller);
-            return principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
+            // Only a person becomes a member: a guest verifies first, and a credential or the platform is granted by the policy.
+            return descriptor.Joins != Join.None && principal is not IMemberPrincipal && scoped.IsSuccess
+                ? principal is AnonymousPrincipal
+                    ? Error.Unauthenticated($"{descriptor.Name} makes its caller a member: sign in first.")
+                    : Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} makes its caller a member, and only a person (IMemberPrincipal) becomes one.")
+                : principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
                 ? Error.Unauthenticated($"{descriptor.Name} runs in its caller's own scope: sign in first.")
                 // Every tenant's rows are never what anyone may do, whatever the policy grants: that's Unscoped, which sees none.
                 : principal is AnonymousPrincipal && scoped is { IsSuccess: true, Value.Platform: true }

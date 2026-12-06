@@ -28,7 +28,7 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
         {
             return Error.Validation(LeveeErrors.AccessUnknown, unknown is null ? "A key is issued for at least one access word." : $"No operation declares the access '{unknown}'.");
         }
-        if (Held(context) is { } held && words.FirstOrDefault(w => !held.Contains(w)) is { } beyond)
+        if (CredentialLimits.HeldBy(context, catalog, options) is { } held && words.FirstOrDefault(w => !held.Contains(w)) is { } beyond)
         {
             return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't issue a key that does.");
         }
@@ -59,20 +59,6 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
             $"select id as \"Id\", prefix as \"Prefix\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
             + $"expires_at as \"ExpiresAt\", revoked_at as \"RevokedAt\", last_used_at as \"LastUsedAt\" from {Schema}.levee_api_key_list()")).ToListAsync(ct);
         return [.. rows.Select(r => new ApiKey(r.Id, r.Prefix, r.Access, r.IssuedBy, r.IssuedAt, r.ExpiresAt, r.RevokedAt, r.LastUsedAt))];
-    }
-
-    // What the caller itself holds, which a key it issues can't exceed: a member's role here, a credential's own access, both
-    // where both are known; null where Levee knows no limit, and the policy's grant of the issuing write is the authority.
-    private IReadOnlySet<string>? Held(OperationContext context)
-    {
-        var held = CredentialLimits.Of(context.Principal);
-        if (context.Principal is IMemberPrincipal)
-        {
-            var role = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
-                .Where(a => context.Role is { } r && options.Roles.Grants(r, a)).ToHashSet(StringComparer.Ordinal);
-            held = CredentialLimits.Intersect(held, role);
-        }
-        return held;
     }
 
     private OperationContext InScope(string what, bool write)

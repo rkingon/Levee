@@ -73,7 +73,7 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the API keys issued in each scope. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -82,7 +82,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // Membership first, since it defines levee_scope() as every later part reads it; parents before what reads a
         // transaction's parent (idempotency keys, generations); generations before the billed sends' writers, which count in them.
-        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema);
+        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + Joins(schema);
     }
 
     /// <summary>

@@ -219,9 +219,10 @@ An app that signs people in with Levee.Identity names sign-in's role among them 
 and after Levee's grants sets up the store: its tables, migrated as the Levee release ships them, and that role's grants,
 the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write)).
 
-A tenant's first member, before anyone's there to add one through an operation, is the Tool's too, in the owner's own
-transaction: `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership
-already there, so a rerun never demotes anyone.
+A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
+`LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
+so a rerun never demotes anyone. A person founds a tenant of their own with a founding write
+([Security](security.md#a-tenant-founded-by-a-person)).
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).

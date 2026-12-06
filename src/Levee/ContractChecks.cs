@@ -27,6 +27,9 @@ internal static class ContractChecks
     public static readonly StartupCheck ParentLevelActs = new(Area,
         "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2} (LEVEE124).");
 
+    public static readonly StartupCheck JoinUnfit = new(Area,
+        "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3} (LEVEE129).");
+
     public static readonly StartupCheck NotInLanguage = new(Area, "{0} isn't in the contract language." + Language);
 
     public static readonly StartupCheck NotOwnRecord = new(Area, "{0} is {1}'s, not the contract's own." + Language);

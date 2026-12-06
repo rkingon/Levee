@@ -1624,10 +1624,10 @@ Right: the invite a write of the tenant's, the membership Levee's.
 
 <!-- snippet: membership-handler -->
 ```csharp
-internal sealed class InviteMemberHandler(IMemberships memberships) : IOperationHandler<InviteMember, Unit>
+internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationHandler<GrantMember, Unit>
 {
-    // In the invite's own transaction: the membership commits with it, or not at all.
-    public async Task<Result<Unit>> HandleAsync(InviteMember operation, OperationContext context, CancellationToken ct)
+    // In the grant's own transaction: the membership commits with it, or not at all.
+    public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
         await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
         return Unit.Value;
@@ -2784,3 +2784,47 @@ Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
 
 A vendor's answer is asserted through its adapter or the operation that reaches it, on the wire it was answered on; an
 adapter's own test asserts what its port answers with the framework's `Assert`, since no operation was sent.
+
+## LEVEE129: A partition is joined in its own write
+
+`Joins = Join.Found` and `Joins = Join.Invited` make a person a member of a partition they aren't in yet, as their write's
+unit of work opens: the partition's first owner, or the role an invitation to one of their verified addresses names
+([Security](security.md#a-tenant-founded-by-a-person)). The membership commits with that write, in the same transaction,
+pinned before anything reads, so what the handler writes is in the partition joined, by the member it made. So a joining
+operation is:
+
+- **A write:** a read commits no membership.
+- **In the partition its input names:** an `IScopedOperation`, its key the partition joined, with no `CallerScoped`,
+  `Unscoped`, `Platform` or `Level`: a caller's scope is a credential's, and no scope, or every one, is no partition to
+  join.
+- **Not a subscription:** a stream commits nothing.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the dispatcher holds
+the rest (only a person joins, `scope.member` for any other caller), and the database the turn, the collision
+(`scope.taken`) and the invitation (`scope.uninvited`).
+
+Wrong: a tenant founded in no one's scope.
+
+<!-- snippet: levee129-wrong -->
+```csharp
+// A tenant founded in no one's scope: its caller would join no partition, and its first write lands in none.
+[Operation("tenants.found", "person", Summary = "Founds a tenant.", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Joins = Join.Found)]
+public sealed record FoundTenant(string Tenant, string Team) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the founding write in the tenant it founds.
+
+<!-- snippet: tenant-founding-contract -->
+```csharp
+// A person's own new tenant: they become its owner as its unit of work opens, in the transaction its first team is formed in.
+// The key is the app's to pick; one that has a member, or was ever written in, is taken (scope.taken).
+[Operation("tenants.found", "person", Summary = "Founds a tenant, its caller its owner, and forms its first team.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTenant>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->

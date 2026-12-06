@@ -4,10 +4,10 @@ using Levee;
 namespace Examples.Application;
 
 // begin-snippet: membership-handler
-internal sealed class InviteMemberHandler(IMemberships memberships) : IOperationHandler<InviteMember, Unit>
+internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationHandler<GrantMember, Unit>
 {
-    // In the invite's own transaction: the membership commits with it, or not at all.
-    public async Task<Result<Unit>> HandleAsync(InviteMember operation, OperationContext context, CancellationToken ct)
+    // In the grant's own transaction: the membership commits with it, or not at all.
+    public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
         await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
         return Unit.Value;

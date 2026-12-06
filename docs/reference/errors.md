@@ -43,7 +43,9 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
 | `scope.parent` | Forbidden | 403 | no | A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read. |
 | `scope.role` | Forbidden | 403 | no | A member's role in the partition doesn't grant the operation's access (`LeveeOptions.Membership`): nothing was read. |
+| `scope.taken` | Conflict | 409 | no | A person sent a founding write (`Joins = Join.Found`) for a partition that has a member already, or in which a write was audited: the key is taken. Nothing was read or written. |
 | `scope.undeclared` | Forbidden | 403 | no | The operation declares no scope, or more than one: its contract is wrong (LEVEE106). |
+| `scope.uninvited` | Forbidden | 403 | no | A person sent a write that accepts an invitation (`Joins = Join.Invited`) to a partition where no pending invitation names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read. |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
 | `store.constraint` | Conflict | 409 | no | The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help. |
 | `store.contention` | Unavailable | 503 | yes | Concurrent transactions collided (a serialization failure, a deadlock): try again. |
