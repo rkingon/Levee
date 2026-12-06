@@ -40,6 +40,6 @@ bump: minor
   the policy in Composition; `AddLeveeIdentity` and the mapping in the Host ([Sign-in](docs/sign-in.md#you-write)).
 - **The Tool's Development settings:** the web client's id, secret and redirects in the Tool's
   `appsettings.Development.json` ([Clients](docs/sign-in.md#clients)).
-- **The sign-in code's email reaches its recipient:** the snippet passes the address to the mailer, marked `[Personal]`.
+- **A sign-in code's address is `[Personal]`:** the audit never keeps it as written.
 - **No password asked for, no hash stored:** the store's `PasswordHash` column is the same in every app, and null for an
   account made without one ([Sign-in](docs/sign-in.md#levee-decides)).
