@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Levee's own suite, using the Sample as its fixture: the Sample's outcomes are its own tests' to assert. -->
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />

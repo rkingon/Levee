@@ -120,3 +120,53 @@ public sealed class LeveeHeldSecretAttribute(Type type, string? wired, string? w
 
     public IReadOnlyList<int> TypeParameters { get; } = typeParameters;
 }
+
+/// <summary>
+/// Generated: one per status a vendor action reads its answer by (<c>HttpStatusCode.UnprocessableEntity =&gt; ...</c>), for a
+/// test project to answer each on the vendor's wire (LEVEE127) and <c>dotnet levee catalog</c> to read from the build.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeMapsAttribute(string provider, string action, int status) : Attribute
+{
+    public string Provider { get; } = provider;
+
+    public string Action { get; } = action;
+
+    public int Status { get; } = status;
+}
+
+/// <summary>
+/// Generated in a test project: one per operation a test sends through the dispatcher, by its name and its type's full name,
+/// so a catalog credits only the operation it serves, not another app's of the same name.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeSentAttribute(string operation, string type) : Attribute
+{
+    public string Operation { get; } = operation;
+
+    public string Type { get; } = type;
+}
+
+/// <summary>Generated in a test project: one per code a test asserts an operation fails with (<c>Outcomes.Failed</c> on its send's result), the operation by its name and its type's full name.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeAssertedAttribute(string operation, string type, string code) : Attribute
+{
+    public string Operation { get; } = operation;
+
+    public string Type { get; } = type;
+
+    public string Code { get; } = code;
+}
+
+/// <summary>Generated in a test project: one per status a test answers on a vendor's wire (<c>AddLeveeVendorWire</c>).</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeAnsweredAttribute(string provider, int status) : Attribute
+{
+    public string Provider { get; } = provider;
+
+    public int Status { get; } = status;
+}

@@ -1,1 +1,19 @@
 #nullable enable
+Levee.LeveeAnsweredAttribute
+Levee.LeveeAnsweredAttribute.LeveeAnsweredAttribute(string! provider, int status) -> void
+Levee.LeveeAnsweredAttribute.Provider.get -> string!
+Levee.LeveeAnsweredAttribute.Status.get -> int
+Levee.LeveeAssertedAttribute
+Levee.LeveeAssertedAttribute.Code.get -> string!
+Levee.LeveeAssertedAttribute.LeveeAssertedAttribute(string! operation, string! type, string! code) -> void
+Levee.LeveeAssertedAttribute.Operation.get -> string!
+Levee.LeveeAssertedAttribute.Type.get -> string!
+Levee.LeveeMapsAttribute
+Levee.LeveeMapsAttribute.Action.get -> string!
+Levee.LeveeMapsAttribute.LeveeMapsAttribute(string! provider, string! action, int status) -> void
+Levee.LeveeMapsAttribute.Provider.get -> string!
+Levee.LeveeMapsAttribute.Status.get -> int
+Levee.LeveeSentAttribute
+Levee.LeveeSentAttribute.LeveeSentAttribute(string! operation, string! type) -> void
+Levee.LeveeSentAttribute.Operation.get -> string!
+Levee.LeveeSentAttribute.Type.get -> string!

@@ -6,5 +6,7 @@
     <CompilerVisibleProperty Include="LeveeAllowedReferences" />
     <!-- An app migrating onto Levee: a Levee rule may be suppressed beside the code, with a reason, until check is green. -->
     <CompilerVisibleProperty Include="LeveeAllowSuppressions" />
+    <!-- A Test project beside the app's own tests (its unit tests): held to no declared outcome, its assertions still in the catalog's (LEVEE127). -->
+    <CompilerVisibleProperty Include="LeveeSecondaryTests" />
   </ItemGroup>
 </Project>

@@ -400,6 +400,12 @@ reader remains; a subscription is never queued and its items never kept.
 Every difference fails `diff`, breaking or not: a change left out of `catalog.json` would hide the next one (an optional
 member added unrecorded, then removed).
 
+A Host's catalog also records what the app's tests assert of it, every Test project's together
+([What the catalog declares, a test asserts](testing.md#what-the-catalog-declares-a-test-asserts)): under `tested`, each
+operation a test sends (`sent`), each declared code it asserts (`codes`), and each vendor status it answers (`vendors`).
+An outcome a test asserted that's still declared and none asserts now strands no client, but nothing holds it any more:
+`diff` lists it apart, as no longer asserted, whatever deleted the test, and `catalog --write` says so as it records it.
+
 #### Operations
 
 | Change | Breaking | Why |

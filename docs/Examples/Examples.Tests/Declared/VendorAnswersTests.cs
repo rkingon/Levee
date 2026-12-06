@@ -1,0 +1,122 @@
+using System.Net;
+using Examples.Adapters;
+using Levee;
+using Levee.Generated;
+using Levee.Http;
+using Levee.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Tests.Declared;
+
+/// <summary>
+/// Each answer a vendor client no port reaches yet reads by its status, through the client as the app composes it, over a fake
+/// of each vendor's wire: what each status means is the client's, so each is answered here.
+/// </summary>
+public sealed class VendorAnswersTests : IAsyncDisposable
+{
+    private readonly ServiceProvider _services;
+    private readonly VendorWire _auth;
+    private readonly VendorWire _lookups;
+    private readonly VendorWire _reports;
+    private readonly VendorWire _parts;
+
+    public VendorAnswersTests()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Providers:HomePrices"] = "embedded",
+            ["AcmeAuth:Url"] = "https://auth.acme.test/",
+            ["AcmeLookups:Url"] = "https://api.acme.test/",
+            ["AcmeReports:Url"] = "https://api.acme.test/",
+            ["AcmeParts:Url"] = "https://api.acme.test/",
+        }).Build();
+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
+        services.AddLeveeBilledSendRecorder();
+        _auth = services.AddLeveeVendorWire("acme_auth");
+        _lookups = services.AddLeveeVendorWire("acme_lookups");
+        _reports = services.AddLeveeVendorWire("acme_reports");
+        _parts = services.AddLeveeVendorWire("acme_parts");
+        _services = services.BuildServiceProvider();
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public ValueTask DisposeAsync() => _services.DisposeAsync();
+
+    private T Client<T>()
+        where T : notnull => _services.GetRequiredService<T>();
+
+    [Fact]
+    public async Task A_token_is_issued_for_an_assertion_and_a_refused_assertion_is_the_credentials_fault()
+    {
+        _auth.AnswersJson(HttpStatusCode.OK, """{"access_token":"t-1","expires_in":3600}""")
+            .AnswersJson(HttpStatusCode.BadRequest, """{"error":"invalid_grant"}""")
+            .AnswersJson(HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""");
+        var auth = Client<AcmeAuthApi>();
+
+        var issued = await auth.TokenAsync("assertion-1", Ct);
+        var malformed = await auth.TokenAsync("assertion-2", Ct);
+        var unknown = await auth.TokenAsync("assertion-3", Ct);
+
+        Assert.Equal("t-1", issued.Value.AccessToken);
+        Assert.Equal((LeveeErrors.ProviderCredentialRefused, LeveeErrors.ProviderCredentialRefused), (malformed.Error?.Code, unknown.Error?.Code));
+    }
+
+    [Fact]
+    public async Task An_area_is_found_none_is_null_and_an_unknown_key_is_the_credentials_fault()
+    {
+        _lookups.AnswersJson(HttpStatusCode.OK, """{"city":"Springfield","state":"IL"}""")
+            .AnswersJson(HttpStatusCode.NotFound, "{}")
+            .AnswersJson(HttpStatusCode.Unauthorized, "{}");
+        var lookups = Client<AcmeLookupsApi>();
+        var key = ProviderCredential.Path("conn-1", "key-1");
+
+        // A billed read is sent from an operation's handler, as production sends it.
+        using (AdapterOperation.Enter())
+        {
+            var found = await lookups.AreaAsync("62701", key, Ct);
+            var none = await lookups.AreaAsync("00000", key, Ct);
+            var refused = await lookups.AreaAsync("62701", key, Ct);
+
+            Assert.Equal(new AcmeArea("Springfield", "IL"), found.Value);
+            Assert.Null(none.Value);
+            Assert.Equal(LeveeErrors.ProviderCredentialRefused, refused.Error?.Code);
+        }
+    }
+
+    [Fact]
+    public async Task A_report_is_read_with_the_connections_token_and_a_token_refused_twice_is_the_credentials_fault()
+    {
+        _auth.AnswersJson(HttpStatusCode.OK, """{"access_token":"t-1","expires_in":3600}""").EveryTime();
+        _reports.AnswersJson(HttpStatusCode.OK, """{"account":"acct-1","balance":12.5}""")
+            .AnswersJson(HttpStatusCode.Unauthorized, "{}").EveryTime();
+        var reports = Client<AcmeAccountReports>();
+
+        using (AdapterOperation.Enter())
+        {
+            var balance = await reports.BalanceAsync("conn-1", "assertion-1", "acct-1", Ct);
+            var refused = await reports.BalanceAsync("conn-1", "assertion-1", "acct-1", Ct);
+
+            Assert.Equal(12.5m, balance.Value);
+            Assert.Equal(LeveeErrors.ProviderCredentialRefused, refused.Error?.Code);
+        }
+    }
+
+    [Fact]
+    public async Task A_part_is_found_none_is_null_and_one_discontinued_is_the_callers_to_hear()
+    {
+        _parts.AnswersJson(HttpStatusCode.OK, """{"number":"p-1","name":"Widget"}""")
+            .AnswersJson(HttpStatusCode.NotFound, "{}")
+            .AnswersJson(HttpStatusCode.UnprocessableEntity, """{"code":"discontinued"}""");
+        var parts = Client<AcmePartsApi>();
+
+        var found = await parts.FindAsync("p-1", Ct);
+        var none = await parts.FindAsync("p-2", Ct);
+        var discontinued = await parts.FindAsync("p-3", Ct);
+
+        Assert.Equal(new AcmePart("p-1", "Widget"), found.Value);
+        Assert.Null(none.Value);
+        Assert.Equal((ErrorKind.Validation, "parts.discontinued"), (discontinued.Error?.Kind, discontinued.Error?.Code));
+    }
+}

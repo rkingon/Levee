@@ -517,6 +517,19 @@ there to write it with.
 - `Name { get; } -> string?`
 - `Port { get; } -> System.Type!`
 
+**`Levee.LeveeAnsweredAttribute`**: Generated in a test project: one per status a test answers on a vendor's wire (`AddLeveeVendorWire`).
+
+- `LeveeAnsweredAttribute(string! provider, int status) -> void`
+- `Provider { get; } -> string!`
+- `Status { get; } -> int`
+
+**`Levee.LeveeAssertedAttribute`**: Generated in a test project: one per code a test asserts an operation fails with (`Outcomes.Failed` on its send's result), the operation by its name and its type's full name.
+
+- `Code { get; } -> string!`
+- `LeveeAssertedAttribute(string! operation, string! type, string! code) -> void`
+- `Operation { get; } -> string!`
+- `Type { get; } -> string!`
+
 **`Levee.LeveeContractAttribute`**: Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type, nullability and default, at every depth, and whether a key's retry is answered what was kept), for `dotnet levee catalog` to read from the build without running it. The generator alone knows what the source declares; metadata loses a reference's nullability.
 
 - `Contract { get; } -> string!`: The contract as the catalog's JSON: the input, the result, and every type they reach.
@@ -597,6 +610,13 @@ there to write it with.
 
 - `static Options { get; } -> System.Text.Json.JsonSerializerOptions!`: The contract wire: strict (unknown members refused, nullability and required parameters respected, every member written, numbers as numbers), enums by name, and a value's own JSON its value object's. Nothing configures it: every schema Levee shows is this wire's, so a setting changed would make each of them a promise the wire breaks. What's answered is read with `LeveeJson.Answers`, this wire but for a member its reader doesn't know.
 
+**`Levee.LeveeMapsAttribute`**: Generated: one per status a vendor action reads its answer by (`HttpStatusCode.UnprocessableEntity => ...`), for a test project to answer each on the vendor's wire (LEVEE127) and `dotnet levee catalog` to read from the build.
+
+- `Action { get; } -> string!`
+- `LeveeMapsAttribute(string! provider, string! action, int status) -> void`
+- `Provider { get; } -> string!`
+- `Status { get; } -> int`
+
 **`Levee.LeveeOptions`**
 
 - `AppVersion { get; set; } -> string?`: The release writing the audit and product events: the entry assembly's informational version by default, so a fact says which build made it, during a rolling deploy too.
@@ -623,6 +643,12 @@ there to write it with.
 - `LeveeRoleAttribute(string! role) -> void`
 - `Metadata { get; set; } -> int`: What else the generator that built the assembly publishes on it: 1 from 0.0.1-alpha.4, whose `LeveeHeldSecretAttribute` says which types its reference assembly hides a secret in. Without it (0), none is said, which isn't the same as none held.
 - `Role { get; } -> string!`
+
+**`Levee.LeveeSentAttribute`**: Generated in a test project: one per operation a test sends through the dispatcher, by its name and its type's full name, so a catalog credits only the operation it serves, not another app's of the same name.
+
+- `LeveeSentAttribute(string! operation, string! type) -> void`
+- `Operation { get; } -> string!`
+- `Type { get; } -> string!`
 
 **`Levee.LeveeServesAttribute`**: Generated on a composition root (the Composition project, or a Host that composes itself): the operations its catalog holds, which a host built on it serves. What `dotnet levee catalog` publishes, where a reference alone would also count a Contracts project the host only calls.
 
@@ -1327,6 +1353,11 @@ there to write it with.
 
 - `static AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!`: Records the billed vendor sends of what `services` composes in memory, in place of the database's record, and returns the recorder to assert: for a test of an adapter alone, whose billed sends are otherwise refused outside any operation's handler.
 
+**`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
+
+- `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope.
+- `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent.
+
 **`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada tenant=acme` prints one.
 
 - `static For(params (string! Claim, string! Value)[]! claims) -> string!`: A token carrying `claims`, each named as the app's identity provider names it (`("sub", "ada")`, `("tenant", "acme")`), in order: at least one, each named once, none blank.
@@ -1363,6 +1394,10 @@ there to write it with.
 **`Levee.Testing.LeveeStandardWebhook`**: A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's `MapLeveeWebhook` route: verified by `InboundSignatures.StandardWebhooks` as production's is, kept and processed as production's is.
 
 - `static Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `key` (the secret's bytes) under `eventId` (a new one when null), as sent at `at` (now when null).
+
+**`Levee.Testing.Outcomes`**: What a test asserts an operation answered, as the build reads it: a code asserted here on the result of the dispatcher's send counts for that operation's declared code (LEVEE127), where one compared by hand counts for nothing.
+
+- `static Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string! code) -> Levee.Error!`
 
 **`Levee.Testing.TestOutputLogs`**: A Host's logs in the output of the test whose call wrote them. A pipeline test sees a failure as a client does, `internal` and a trace to quote, so the exception behind it is in the Host's logs alone: the scaffold's fixture adds this to the Host it composes, and a failing test's output holds them.
 

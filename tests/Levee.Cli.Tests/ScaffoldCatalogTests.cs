@@ -23,8 +23,24 @@ public sealed class ScaffoldCatalogTests
         build.Compile("Host", "Acme.Billing.Host", [.. framework, .. Generated.Framework(web), levee[0], MetadataReference.CreateFromFile(contracts),
             MetadataReference.CreateFromFile(application)], Generated.Usings + " global using Microsoft.AspNetCore.Http;", files["src/Acme.Billing.Host/AccessPolicy.cs"]);
 
+        var served = CatalogCommand.Read(build.Directory);
+        // Its Test project, compiled after the Host is read: what its tests assert, as the catalog reads it from their build.
+        var tests = build.Compile("Test", "Acme.Billing.Tests", [.. framework, .. levee, MetadataReference.CreateFromFile(contracts), MetadataReference.CreateFromFile(application),
+            MetadataReference.CreateFromFile(typeof(FactAttribute).Assembly.Location), MetadataReference.CreateFromFile(typeof(TestContext).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Assert).Assembly.Location)],
+            Generated.Usings + " global using Xunit;", files["tests/Acme.Billing.Tests/Health/PingTests.cs"], """
+                namespace Acme.Billing.Tests;
+                public sealed class PipelineFixture
+                {
+                    public const string Name = "Pipeline";
+                    public Stand Host { get; } = new();
+                    public sealed class Stand { public IServiceProvider Services => null!; }
+                }
+                """);
+
         // Failing, the scaffold's catalog changed: add what its build serves now to NewApp.Placeholders, keeping the ones before.
-        Assert.Equal(files["src/Acme.Billing.Host/catalog.json"], CatalogFile.Serialize(CatalogCommand.Read(build.Directory)));
+        Assert.Equal(files["src/Acme.Billing.Host/catalog.json"],
+            CatalogFile.Serialize(served with { Tested = CatalogCommand.Tested(served, CatalogCommand.Assertions(new(tests, null))) }));
     }
 
     [Fact]

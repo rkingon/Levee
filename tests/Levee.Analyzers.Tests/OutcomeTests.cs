@@ -1,0 +1,346 @@
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>LEVEE127 and LEVEE128: what the catalog declares, a test asserts, read from what the tests run.</summary>
+public sealed class OutcomeTests
+{
+    private static readonly MetadataReference Levee = GeneratorTests.Levee;
+    private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(global::Levee.Http.ProviderClient<>).Assembly.Location);
+    private static readonly MetadataReference Testing = MetadataReference.CreateFromFile(typeof(global::Levee.Testing.Outcomes).Assembly.Location);
+    private static readonly MetadataReference Xunit = MetadataReference.CreateFromFile(typeof(FactAttribute).Assembly.Location);
+    private static readonly MetadataReference Services =
+        MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.DependencyInjection.ServiceCollection).Assembly.Location);
+
+    private const string Contracts = """
+        using Levee;
+        namespace App.Contracts;
+        public sealed record NoteView(string Text);
+        [Operation("notes.create", "member", Effects = Effects.Write, Idempotency = Idempotency.None, Platform = true, Errors = ["notes.too_long"])]
+        public sealed record CreateNote(string Text) : IOperation<NoteView>;
+        [Operation("notes.count", "member", Platform = true, Internal = true)]
+        public sealed record CountNotes : IOperation<int>;
+        """;
+
+    private const string Application = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using App.Contracts;
+        namespace App.Application;
+        internal sealed class CreateNoteHandler : IOperationHandler<CreateNote, NoteView>
+        {
+            public Task<Result<NoteView>> HandleAsync(CreateNote operation, OperationContext context, CancellationToken ct) =>
+                Task.FromResult<Result<NoteView>>(new NoteView(operation.Text));
+        }
+        internal sealed class CountNotesHandler : IOperationHandler<CountNotes, int>
+        {
+            public Task<Result<int>> HandleAsync(CountNotes operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(0);
+        }
+        """;
+
+    private const string Adapters = """
+        using System;
+        using System.Net;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using Levee.Http;
+        namespace App.Adapters;
+        [Provider("acme")]
+        internal sealed class AcmeApi(ProviderClient<AcmeApi> acme, Microsoft.Extensions.Logging.ILogger<AcmeApi> log)
+        {
+            [ProviderAction("parts.find", Acts.Reads)]
+            public Task<Result<string>> FindAsync(CancellationToken ct) => acme.SendAsync(ProviderRequest.Get("parts"), reply => reply.Status switch
+            {
+                HttpStatusCode.OK => reply.Read<string>(),
+                HttpStatusCode.NotFound or HttpStatusCode.Gone => Result<string>.Success(""),
+                _ => reply.Unexpected(),
+            }, ct);
+
+            [ProviderAction("parts.count", Acts.Reads)]
+            public Task<Result<int>> CountAsync(CancellationToken ct)
+            {
+                // Named, not compared with the reply's status: no answer the action reads.
+                Console.WriteLine(HttpStatusCode.BadGateway);
+                return acme.SendAsync(ProviderRequest.Get("parts/count"), Counted, ct);
+            }
+
+            private static Result<int> Counted(ProviderReply reply) =>
+                reply.Status == (HttpStatusCode)409 ? Result<int>.Success(0) : reply.Read<int>();
+        }
+        """;
+
+    /// <summary>A test project's body, inside a test class whose one test is <paramref name="test"/>, beside <paramref name="members"/>.</summary>
+    private static string Tests(string test, string members = "") => $$"""
+        using System.Net;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using Levee.Testing;
+        using App.Contracts;
+        using Microsoft.Extensions.DependencyInjection;
+        using Xunit;
+        namespace App.Tests;
+        public sealed record Member(string Subject) : Principal(Subject);
+        public sealed class NoteTests
+        {
+            private static readonly Dispatcher Dispatcher = null!;
+            private static readonly Member Ada = new("ada");
+            private static CancellationToken Ct => CancellationToken.None;
+            private VendorWire _acme;
+
+            public NoteTests()
+            {
+                var services = new ServiceCollection();
+                _acme = services.AddLeveeVendorWire("acme");
+            }
+        {{members}}
+            [Fact]
+            public async Task Test()
+            {
+        {{test}}
+            }
+        }
+        """;
+
+    private const string Everything = """
+                var created = await Dispatcher.SendAsync(new CreateNote("x"), Ada, Ct);
+                Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+                await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);
+                _acme.Answers(HttpStatusCode.OK).Answers(HttpStatusCode.NotFound);
+                _acme.AnswersJson(HttpStatusCode.Gone, "{}");
+                _acme.Answers(HttpStatusCode.Conflict);
+        """;
+
+    private static async Task<Probe.Output> Compile(string tests, IReadOnlyDictionary<string, string>? properties = null, bool testing = true, bool referenceAssemblies = false)
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, Reference(contracts, referenceAssemblies));
+        var adapters = await Probe.CompileAsync("Adapter", Adapters, "App.Adapters", Levee, Http, GeneratorTests.Di, Logging, Reference(contracts, referenceAssemblies),
+            Reference(application, referenceAssemblies));
+        MetadataReference[] references = [Levee, Http, Xunit, Services, GeneratorTests.Di, GeneratorTests.Configuration, Logging,
+            Reference(contracts, referenceAssemblies), Reference(application, referenceAssemblies), Reference(adapters, referenceAssemblies),
+            .. testing ? [Testing] : Array.Empty<MetadataReference>()];
+        return await Probe.CompileAsync(new Probe.Settings("Test", properties), tests, "App.Tests", references);
+    }
+
+    /// <summary>A project's build as a referencing project sees it: its full assembly, or the reference assembly the SDK builds against.</summary>
+    private static MetadataReference Reference(Probe.Output output, bool referenceAssembly)
+    {
+        if (!referenceAssembly)
+        {
+            return output.Reference();
+        }
+        using var image = new MemoryStream();
+        Assert.True(output.Compilation.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true), cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    private static readonly MetadataReference Logging =
+        MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.Logging.ILogger<>).Assembly.Location);
+
+    private static List<string> Messages(Probe.Output output, string id) => [.. output.Errors.Where(d => d.Id == id).Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
+
+    [Fact]
+    public async Task Every_declared_outcome_asserted_fires_nothing_and_is_published()
+    {
+        var output = await Compile(Tests(Everything));
+
+        Assert.Empty(Messages(output, "LEVEE127"));
+        Assert.Empty(Messages(output, "LEVEE128"));
+        var published = output.Generated("Levee.Assembly.g.cs");
+        Assert.Contains("""LeveeSent("notes.create", "App.Contracts.CreateNote")""", published, StringComparison.Ordinal);
+        Assert.Contains("""LeveeAsserted("notes.create", "App.Contracts.CreateNote", "notes.too_long")""", published, StringComparison.Ordinal);
+        Assert.Contains("""LeveeAnswered("acme", 410)""", published, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_a_reference_assembly_declares_is_held_and_asserted_alike()
+    {
+        var unasserted = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);", "", StringComparison.Ordinal)), referenceAssemblies: true);
+        var asserted = await Compile(Tests(Everything), referenceAssemblies: true);
+
+        Assert.StartsWith("notes.count is declared and handled", Assert.Single(Messages(unasserted, "LEVEE127")), StringComparison.Ordinal);
+        Assert.Empty(Messages(asserted, "LEVEE127"));
+    }
+
+    [Fact]
+    public async Task An_adapter_publishes_each_status_its_actions_compare_the_reply_with_and_none_it_only_names()
+    {
+        var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, contracts.Reference());
+        var adapters = await Probe.CompileAsync("Adapter", Adapters, "App.Adapters", Levee, Http, GeneratorTests.Di, Logging, contracts.Reference(), application.Reference());
+
+        var published = adapters.Generated("Levee.Assembly.g.cs");
+
+        Assert.Equal(["\"acme\", \"parts.count\", 409", "\"acme\", \"parts.find\", 200", "\"acme\", \"parts.find\", 404", "\"acme\", \"parts.find\", 410"],
+            published.Split('\n').Where(l => l.Contains("LeveeMaps(", StringComparison.Ordinal))
+                .Select(l => l[(l.IndexOf("LeveeMaps(", StringComparison.Ordinal) + "LeveeMaps(".Length)..l.IndexOf(")]", StringComparison.Ordinal)]).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_operation_no_test_sends_is_named_with_the_send_that_tests_it()
+    {
+        var output = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);", "", StringComparison.Ordinal)));
+
+        var message = Assert.Single(Messages(output, "LEVEE127"));
+        Assert.StartsWith("notes.count is declared and handled, and no test here sends it", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: send it in a test as a caller it admits, and assert what it answers: var result = await dispatcher.SendAsync(new CountNotes(<YourArguments>), <YourPrincipal>, ct);",
+            message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_declared_code_no_test_asserts_is_named_with_the_assertion_that_holds_it()
+    {
+        var output = await Compile(Tests(Everything.Replace("""Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");""", "", StringComparison.Ordinal)));
+
+        var message = Assert.Single(Messages(output, "LEVEE127"));
+        Assert.Contains("""Fix: send CreateNote as it fails, and assert the code on what that send answered: Outcomes.Failed(await dispatcher.SendAsync(new CreateNote(<YourArguments>), <YourPrincipal>, ct), ErrorKind.<YourKind>, "notes.too_long");""",
+            message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_status_no_test_answers_on_the_vendors_wire_is_named_with_its_action()
+    {
+        var output = await Compile(Tests(Everything.Replace("""_acme.AnswersJson(HttpStatusCode.Gone, "{}");""", "", StringComparison.Ordinal)));
+
+        var message = Assert.Single(Messages(output, "LEVEE127"));
+        Assert.StartsWith("acme's parts.find reads its answer by Gone (410), and no test here answers it on acme's wire", message, StringComparison.Ordinal);
+        Assert.Contains("<yourWire>.Answers(HttpStatusCode.Gone);", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""<LeveeSecondaryTests>""")]
+    [InlineData("""without Levee.Testing""")]
+    public async Task A_secondary_test_project_or_one_without_Levee_Testing_is_held_to_nothing_and_still_publishes(string why)
+    {
+        var secondary = why.StartsWith('<');
+        var test = secondary ? "await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);" : "await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);";
+        var source = secondary ? Tests(test) : """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using App.Contracts;
+            using Xunit;
+            namespace App.Tests;
+            public sealed record Member(string Subject) : Principal(Subject);
+            public sealed class NoteTests
+            {
+                private static readonly Dispatcher Dispatcher = null!;
+                [Fact]
+                public async Task Test() => await Dispatcher.SendAsync(new CountNotes(), new Member("ada"), CancellationToken.None);
+            }
+            """;
+
+        var output = await Compile(source, secondary ? new Dictionary<string, string> { ["LeveeSecondaryTests"] = "true" } : null, testing: secondary);
+
+        Assert.Empty(Messages(output, "LEVEE127"));
+        Assert.Contains("""LeveeSent("notes.count", "App.Contracts.CountNotes")""", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A helper no test calls: what a deleted test left behind.
+    [InlineData("", """private static async Task Left() => await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);""")]
+    // A test its runner skips.
+    [InlineData("", """[Fact(Skip = "later")] public async Task Skipped() => await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);""")]
+    // A mark of the app's own named as xUnit's.
+    [InlineData("", """[My.Fact] public async Task Marked() => await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);""")]
+    public async Task A_send_no_test_the_runner_runs_reaches_counts_for_nothing(string test, string members)
+    {
+        var output = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);", test, StringComparison.Ordinal), members)
+            + "\nnamespace My { public sealed class FactAttribute : System.Attribute; }");
+
+        Assert.StartsWith("notes.count is declared and handled", Assert.Single(Messages(output, "LEVEE127")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_send_in_a_helper_a_test_calls_counts()
+    {
+        var output = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);", "await Count();", StringComparison.Ordinal),
+            """private static async Task Count() => await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);"""));
+
+        Assert.Empty(Messages(output, "LEVEE127"));
+    }
+
+    [Fact]
+    public async Task A_test_local_operation_of_the_same_name_counts_for_nothing_of_the_apps()
+    {
+        var output = await Compile(Tests(Everything.Replace("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);", "await Dispatcher.SendAsync(new Mine(), Ada, Ct);", StringComparison.Ordinal))
+            + """
+
+            [Operation("notes.count", "member", Platform = true)]
+            public sealed record Mine : IOperation<int>;
+            public sealed class MineHandler : IOperationHandler<Mine, int>
+            {
+                public Task<Result<int>> HandleAsync(Mine operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+            }
+            """);
+
+        Assert.Contains(Messages(output, "LEVEE127"), m => m.StartsWith("notes.count is declared and handled", StringComparison.Ordinal));
+        Assert.DoesNotContain("LeveeSent(\"notes.count\"", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Assigned again from another send: which one answered isn't the declaration's.
+    [InlineData("""
+            var created = await Dispatcher.SendAsync(new CreateNote("x"), Ada, Ct);
+            created = await Dispatcher.SendAsync(new CreateNote("y"), Ada, Ct);
+            Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+        """, "")]
+    // A result handed in: no send the build can see.
+    [InlineData("""
+            await Check(await Dispatcher.SendAsync(new CreateNote("x"), Ada, Ct));
+        """, """private static Task Check(Result<NoteView> result) { Outcomes.Failed(result, ErrorKind.Validation, "notes.too_long"); return Task.CompletedTask; }""")]
+    public async Task A_code_asserted_on_a_result_no_send_answered_is_refused_and_counts_for_nothing(string test, string members)
+    {
+        var output = await Compile(Tests(Everything.Replace("""
+                var created = await Dispatcher.SendAsync(new CreateNote("x"), Ada, Ct);
+                Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+        """, test, StringComparison.Ordinal), members));
+
+        var untraced = Assert.Single(Messages(output, "LEVEE128"));
+        Assert.Contains("which no dispatcher's send here answered, so it counts for no operation's code", untraced, StringComparison.Ordinal);
+        Assert.StartsWith("notes.create declares it fails with notes.too_long", Assert.Single(Messages(output, "LEVEE127")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_code_that_isnt_a_constant_is_refused()
+    {
+        var output = await Compile(Tests(Everything.Replace("""ErrorKind.Validation, "notes.too_long");""", """ErrorKind.Validation, string.Concat("notes.", "too_long"));""", StringComparison.Ordinal)));
+
+        Assert.Contains("isn't a constant", Assert.Single(Messages(output, "LEVEE128")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Kept where another provider's wire is kept too.
+    [InlineData("""_acme = new ServiceCollection().AddLeveeVendorWire("other");""")]
+    // Kept where a wire the build can't read is written.
+    [InlineData("""_acme = Elsewhere();""")]
+    public async Task A_wire_kept_where_something_else_is_written_answers_for_nothing(string write)
+    {
+        var output = await Compile(Tests(Everything, $$"""
+                private static VendorWire Elsewhere() => new ServiceCollection().AddLeveeVendorWire("acme");
+                public void Again() { {{write}} }
+            """));
+
+        Assert.Equal(4, Messages(output, "LEVEE127").Count(m => m.StartsWith("acme's", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_wire_answered_inline_where_its_made_counts()
+    {
+        var output = await Compile(Tests(Everything.Replace("""_acme.AnswersJson(HttpStatusCode.Gone, "{}");""",
+            """new ServiceCollection().AddLeveeVendorWire("acme").AnswersJson(HttpStatusCode.Gone, "{}");""", StringComparison.Ordinal)));
+
+        Assert.Empty(Messages(output, "LEVEE127"));
+    }
+
+    [Fact]
+    public async Task What_a_test_asserts_written_by_hand_is_refused()
+    {
+        var output = await Compile("[assembly: Levee.LeveeSent(\"notes.count\", \"App.Contracts.CountNotes\")]\n" + Tests(Everything));
+
+        Assert.Contains("LEVEE020", output.Ids);
+    }
+}

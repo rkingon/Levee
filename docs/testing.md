@@ -128,7 +128,7 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 
         var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
 
-        Assert.Equal((ErrorKind.Validation, "notes.too_long"), (created.Error!.Kind, created.Error.Code));
+        Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
         Assert.Equal(0L, await NotesIn(ada.Tenant));
     }
 
@@ -161,8 +161,27 @@ unit of work, the handler, the audit and the commit. The test constructs the pri
 Host for that) and sends as it: how a request becomes a principal is the Host's authentication, not the operation's.
 HTTP and MCP are projections of the catalog with no logic of their own, so an operation's test needs neither.
 
-A failure is asserted by its kind and code (`created.Error!.Code`), the contract a client branches on, never by its
-message.
+A failure is asserted by its kind and code, the contract a client branches on, never by its message:
+`Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long")`, from Levee.Testing, on the send's own result (inline,
+or the local the send initializes), returning the error for whatever else the test asserts of it.
+
+## What the catalog declares, a test asserts
+
+What must be tested follows from what's declared, so the build holds a Test project that references Levee.Testing to it
+([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)): each operation the app declares and handles,
+internal ones too, sent through the dispatcher; each code an operation declares asserted with `Outcomes.Failed` on its
+send; each status a vendor action reads its answer by answered on that vendor's wire (`AddLeveeVendorWire`). Each one no
+test asserts fails the build, named with the send or the answer that tests it. It's read from what a test method runs, so a
+test deleted is an outcome named, and a helper it left behind counts for nothing.
+
+An operation a webhook's delivery sends runs as the connection it came for, which Levee alone makes; a test sends it as
+that caller with Levee.Testing's `InboundCallers.InScope(...)` or `InboundCallers.UnderParent(...)`, so what the access
+policy grants the connection is what admits it.
+
+A Test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
+Host builds the app's Test projects and writes what they assert under `tested`, and `dotnet levee diff` (and `check`)
+fails when an outcome a test asserted, still declared, is asserted by none
+([What strands whom](clients.md#what-strands-whom)).
 
 ## The access policy's own tests
 
@@ -343,12 +362,20 @@ private static async Task Until(Func<Task<bool>> done)
   the Host starts, and a Host given the owner's connection string doesn't start.
 - **The fixture:** `LeveePostgres.StartAsync` refuses options that can't make the database production has, with what to
   write instead ([Testing](reference/run-time-checks.md#testing)).
+- **The build, again:** each declared outcome no test asserts
+  ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and a code asserted on a result no send
+  answered ([LEVEE128](rules.md#levee128-a-code-is-asserted-on-the-send-that-answered-it)).
+- **The catalog:** what the tests assert, every Test project's together, recorded beside the Host, and `diff` failing
+  when it drops.
 
 ## Your choice
 
 `LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's), the role, the database's name,
 where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
+
+A Test project beside the app's own (its domain's unit tests) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
+held to no declared outcome, since the app's pipeline tests hold them, and read for the catalog all the same.
 
 ## Not here
 

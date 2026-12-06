@@ -3,6 +3,10 @@
     <LeveeRole>Adapter</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The vendor clients no port reaches yet are the docs' shapes; their tests read each answer through the client itself. -->
+    <InternalsVisibleTo Include="Examples.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Examples.Application/Examples.Application.csproj" />
     <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />

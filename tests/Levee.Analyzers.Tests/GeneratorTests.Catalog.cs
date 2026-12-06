@@ -323,7 +323,7 @@ public sealed partial class GeneratorTests
     {
         var generated = output.Compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("Levee.Assembly.g.cs", StringComparison.Ordinal));
         var lines = generated.ToString().Split('\n').Where(l => !l.Contains("LeveeHeldSecret", StringComparison.Ordinal))
-            .Select(l => l.Replace(", Metadata = 1", "", StringComparison.Ordinal));
+            .Select(l => l.Replace(", Metadata = 2", "", StringComparison.Ordinal));
         var before = output.Compilation.ReplaceSyntaxTree(generated,
             Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(string.Join('\n', lines), (Microsoft.CodeAnalysis.CSharp.CSharpParseOptions)generated.Options, generated.FilePath));
         using var image = new MemoryStream();

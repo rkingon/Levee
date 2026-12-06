@@ -22,7 +22,7 @@ internal static partial class CatalogCommand
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var (target, project) = await TargetAsync(args, workingDirectory, ct);
-        var catalog = Read(target);
+        var catalog = project is null ? Read(target) : await TestedAsync(project, target, args.Flag("no-build"), ct);
         if (args.Flag("write"))
         {
             var path = CatalogFile.Beside(project ?? throw new CliException(
@@ -32,6 +32,14 @@ internal static partial class CatalogCommand
             var recorded = File.Exists(path) ? CatalogDiff.Of(await File.ReadAllTextAsync(path, ct), path, catalog) : [];
             CatalogFile.Write(path, catalog);
             await output.WriteLineAsync($"  write  {path}");
+            if (recorded.Where(c => c.Untested).ToList() is { Count: > 0 } untested)
+            {
+                await output.WriteLineAsync($"It records {(untested.Count == 1 ? "an outcome" : $"{untested.Count} outcomes")} a test asserted and none does now: what each held is held by nothing.");
+                foreach (var change in untested)
+                {
+                    await output.WriteLineAsync($"  {Diff.Line(change)}");
+                }
+            }
             if (recorded.Where(c => c.Breaking).ToList() is { Count: > 0 } breaking)
             {
                 await output.WriteLineAsync($"It records {(breaking.Count == 1 ? "a breaking change" : $"{breaking.Count} breaking changes")}: each strands a client built on the catalog it "
@@ -103,7 +111,8 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>What to read, and where restore put its packages: a project's own folders, as its restore resolved them, when it's known.</summary>
-    internal sealed record Build(string Target, IReadOnlyList<string>? Packages);
+    /// <param name="Role">The project's <c>LeveeRole</c>, when it's a project's build.</param>
+    internal sealed record Build(string Target, IReadOnlyList<string>? Packages, string? Role = null);
 
     /// <param name="Scope">Whose rows it sees: <c>input</c>, <c>caller</c>, <c>unscoped</c> (none), <c>platform</c> (every tenant's) or <c>parent</c> (its caller's parent's own).</param>
     /// <param name="Type">Its input's type: a record in <paramref name="Types"/>.</param>
@@ -132,37 +141,61 @@ internal static partial class CatalogCommand
     /// <param name="Types">Every named type it reaches, by name.</param>
     internal sealed record EventView(string Name, string Type, IReadOnlyDictionary<string, TypeShape> Types);
 
-    /// <summary>What a target publishes: the operations it serves, and the product events their contracts declare.</summary>
+    /// <summary>What a target publishes: the operations it serves, the product events their contracts declare, and what the app's tests assert of them.</summary>
+    /// <param name="Tested">What the app's tests assert, read with a composition root's project; null for anything else (an assembly, a Contracts build).</param>
     [JsonConverter(typeof(CatalogJson))]
-    internal sealed record CatalogView(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events)
+    internal sealed record CatalogView(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events, TestedView? Tested = null)
     {
         public CatalogView(IReadOnlyList<OperationView> operations)
             : this(operations, [])
         {
         }
+
+        /// <summary>Each status a vendor action in the build reads its answer by: what a test may answer, never written.</summary>
+        [JsonIgnore]
+        public IReadOnlyList<VendorMap> Maps { get; init; } = [];
+
+        /// <summary>The adapter assemblies in the build that say nothing of their actions' statuses (built before LeveeMaps), never written.</summary>
+        [JsonIgnore]
+        public IReadOnlyList<string> Unmapped { get; init; } = [];
     }
 
-    /// <summary>A catalog with events, as it's written; one without is the list of its operations alone.</summary>
-    private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events);
+    /// <summary>A status a vendor action reads its answer by.</summary>
+    internal sealed record VendorMap(string Provider, string Action, int Status);
+
+    /// <summary>
+    /// What the app's tests assert of what the build declares, every Test project's together: each operation a test sends
+    /// through the dispatcher and each declared code it asserts on that send (by name), each status a vendor action reads
+    /// answered on its wire (by provider). Only what's asserted is written, so a test deleted is a line gone from the diff.
+    /// </summary>
+    internal sealed record TestedView(IReadOnlyDictionary<string, OperationTested> Operations, IReadOnlyDictionary<string, IReadOnlyList<int>> Vendors);
+
+    /// <param name="Sent">A test sends it through the dispatcher.</param>
+    /// <param name="Codes">The declared codes a test asserts it fails with, on its send's result.</param>
+    internal sealed record OperationTested(bool Sent, IReadOnlyList<string> Codes);
+
+    /// <summary>A catalog with events or what's tested, as it's written; one with neither is the list of its operations alone.</summary>
+    private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TestedView? Tested = null);
 
     private sealed class CatalogJson : JsonConverter<CatalogView>
     {
         public override CatalogView Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
         {
             JsonTokenType.StartArray => new(JsonSerializer.Deserialize<IReadOnlyList<OperationView>>(ref reader, options)!),
-            JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events),
+            JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events, read.Tested),
             _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
         };
 
         public override void Write(Utf8JsonWriter writer, CatalogView value, JsonSerializerOptions options)
         {
-            if (value.Events.Count == 0)
+            if (value.Events.Count == 0 && value.Tested is null)
             {
                 JsonSerializer.Serialize(writer, value.Operations, options);
             }
             else
             {
-                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events), options);
+                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested), options);
             }
         }
     }
@@ -329,7 +362,20 @@ internal static partial class CatalogCommand
             throw new CliException($"{string.Join(" and ", named.Select(e => e.Type))} are each the product event {named.Key}, so downstream can't tell them apart. "
                 + "Fix: give each its own name, [ProductEvent(\"...\")].");
         }
-        return new(views, events);
+        var maps = generated
+            .Where(d => d.AttributeType.FullName == "Levee.LeveeMapsAttribute")
+            .Select(d => new VendorMap((string)d.ConstructorArguments[0].Value!, (string)d.ConstructorArguments[1].Value!, (int)d.ConstructorArguments[2].Value!))
+            .Distinct()
+            .ToList();
+        // An adapter built before its generator published LeveeMaps (Metadata 2) says nothing of its statuses, which isn't none.
+        var unmapped = roled
+            .Where(a => a.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.LeveeRoleAttribute") is { } role
+                && role.ConstructorArguments is [{ Value: "Adapter" or "Infrastructure" }]
+                && (role.NamedArguments.FirstOrDefault(n => n.MemberName == "Metadata").TypedValue.Value as int? ?? 0) < 2)
+            .Select(a => a.GetName().Name!)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return new(views, events) { Maps = maps, Unmapped = unmapped };
     }
 
     /// <summary>A declared event as the generator wrote its shape, named as the dispatcher names it: its attribute's name, or its type's.</summary>
@@ -572,18 +618,18 @@ internal static partial class CatalogCommand
         string[] args = noBuild
             ? ["msbuild", project, .. Child.NoNodeReuse, .. properties ?? []]
             : ["build", project, "-t:Build", .. Child.NoBuildServers, .. properties ?? []];
-        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-nologo"]),
+        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-getProperty:LeveeRole", "-nologo"]),
             noBuild ? Child.Evaluate : Child.Build, ct);
-        var (path, assets) = ran.Code == 0 ? Properties(ran.Output) : (null, null);
+        var (path, assets, role) = ran.Code == 0 ? Properties(ran.Output) : (null, null, null);
         if (path is null || !File.Exists(path))
         {
             throw new CliException($"Building {Path.GetFileName(project)} failed:{Environment.NewLine}{ran.Said}".TrimEnd());
         }
-        return new Build(path, PackageFolders(assets));
+        return new Build(path, PackageFolders(assets), role);
     }
 
     /// <summary>What MSBuild reported: the JSON object it writes last, opening on a line of its own after anything else it said.</summary>
-    private static (string? TargetPath, string? Assets) Properties(string stdout)
+    private static (string? TargetPath, string? Assets, string? Role) Properties(string stdout)
     {
         var lines = stdout.ReplaceLineEndings("\n").Split('\n');
         var opens = Array.FindLastIndex(lines, l => l.TrimEnd() == "{");
@@ -591,12 +637,12 @@ internal static partial class CatalogCommand
         {
             using var properties = JsonDocument.Parse(opens < 0 ? "{}" : string.Join('\n', lines[opens..]));
             return properties.RootElement.TryGetProperty("Properties", out var values)
-                ? (Value(values, "TargetPath"), Value(values, "ProjectAssetsFile"))
-                : (null, null);
+                ? (Value(values, "TargetPath"), Value(values, "ProjectAssetsFile"), Value(values, "LeveeRole"))
+                : (null, null, null);
         }
         catch (JsonException)
         {
-            return (null, null);
+            return (null, null, null);
         }
 
         static string? Value(JsonElement values, string name) =>

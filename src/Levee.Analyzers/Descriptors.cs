@@ -629,6 +629,34 @@ internal static class Descriptors
         + "Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, "
         + "o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect");
 
+    public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0} is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. "
+        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await dispatcher.{2}(new {1}(<YourArguments>), <YourPrincipal>, ct);",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUnasserted = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0} declares it fails with {1}, and no test here asserts it by its kind and code, so a client branching on {1} is held to nothing. "
+        + "Fix: send {2} as it fails, and assert the code on what that send answered: Outcomes.Failed(await dispatcher.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, ct), ErrorKind.<YourKind>, \"{1}\");",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
+        "LEVEE128", "A code is asserted on the send that answered it",
+        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send here answered, so it counts for no operation's code. "
+        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await dispatcher.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, ct); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
+
+    public static readonly DiagnosticDescriptor OutcomeCodeNotConstant = Rule(
+        "LEVEE128", "A code is asserted on the send that answered it",
+        "Outcomes.Failed asserts a code that isn't a constant, so the build can't read which of an operation's codes it holds. "
+        + "Fix: write the code as a literal or a const: Outcomes.Failed(result, ErrorKind.<YourKind>, \"<YourCode>\");");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -640,6 +668,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125", "LEVEE126",
+        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128",
     ];
 }

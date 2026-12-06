@@ -411,6 +411,12 @@ internal static class CatalogFile
         {
             throw Unwritten(source, hole);
         }
+        if (catalog.Tested is { } tested && (tested.Operations is null || tested.Vendors is null
+            || tested.Operations.Any(o => o.Value?.Codes is null || o.Value.Codes.Any(c => c is null) || o.Value.Codes.Distinct(StringComparer.Ordinal).Count() != o.Value.Codes.Count)
+            || tested.Vendors.Any(v => v.Value is null || v.Value.Distinct().Count() != v.Value.Count)))
+        {
+            throw Unwritten(source, "what it says is tested holds a null, or a code or a status twice");
+        }
         if (catalog.Operations.GroupBy(o => o.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
             throw Unwritten(source, $"{twice.Key} is in it twice");

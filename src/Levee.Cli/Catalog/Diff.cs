@@ -29,7 +29,7 @@ internal static class Diff
         {
             throw new CliException($"There's no {published}, so nothing is published to compare with. Fix: {write}, and commit it.");
         }
-        var built = CatalogCommand.Read(await CatalogCommand.BuildAsync(project, args.Flag("no-build"), ct));
+        var built = await CatalogCommand.ReadProjectAsync(project, args.Flag("no-build"), ct);
         var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published, ct), published, built);
         if (args.Flag("json"))
         {
@@ -62,17 +62,30 @@ internal static class Diff
                 await output.WriteLineAsync($"  {Line(change)}");
             }
         }
-        if (breaking.Count < changes.Count)
+        var untested = changes.Where(c => c.Untested).ToList();
+        if (untested.Count > 0)
         {
-            await output.WriteLineAsync("Not breaking:");
-            foreach (var change in changes.Where(c => !c.Breaking))
+            await output.WriteLineAsync("No longer asserted: a test asserted each, and none does now, so what it held is held by nothing.");
+            foreach (var change in untested)
             {
                 await output.WriteLineAsync($"  {Line(change)}");
             }
         }
-        await output.WriteLineAsync(breaking.Count > 0
-            ? $"Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, {write} records the build's catalog, committed with the change, where its diff is reviewed."
-            : $"Fix: {write} records the build's catalog, committed with the change, where its diff is reviewed.");
+        if (breaking.Count + untested.Count < changes.Count)
+        {
+            await output.WriteLineAsync("Not breaking:");
+            foreach (var change in changes.Where(c => !c.Breaking && !c.Untested))
+            {
+                await output.WriteLineAsync($"  {Line(change)}");
+            }
+        }
+        await output.WriteLineAsync((breaking.Count, untested.Count) switch
+        {
+            ( > 0, 0) => $"Fix: keep what each breaking change strands, as its Fix says. To strand it on purpose, and for the rest, {write} records the build's catalog, committed with the change, where its diff is reviewed.",
+            (0, > 0) => $"Fix: assert again what no test asserts now, as each Fix says. To drop it on purpose, and for the rest, {write} records the build's catalog, committed with the change, where its diff is reviewed.",
+            ( > 0, > 0) => $"Fix: keep what each breaking change strands, and assert again what no test asserts now, as each Fix says. To do either on purpose, and for the rest, {write} records the build's catalog, committed with the change, where its diff is reviewed.",
+            _ => $"Fix: {write} records the build's catalog, committed with the change, where its diff is reviewed.",
+        });
     }
 
     internal static string Count(int changes) => changes == 1 ? "1 change" : $"{changes} changes";

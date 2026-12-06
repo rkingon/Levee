@@ -2548,3 +2548,122 @@ public static IServiceCollection AddTextsInbox(this IServiceCollection services)
         [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
 ```
 <!-- end-snippet -->
+
+## LEVEE127: What the catalog declares, a test asserts
+
+Strictness holds an operation's shape; only a test holds what it does, and a test can be deleted, by an agent clearing a
+red build as readily as by anyone. So what must be tested follows from what's declared, and a Test project that
+references Levee.Testing is held to it: each operation the projects it references declare and handle (internal ones too)
+sent through the dispatcher, each code an operation declares (`Errors = [...]`) asserted on that operation's send, and each
+status a vendor action of a referenced adapter reads its answer by (`HttpStatusCode.NotFound => ...`) answered on that
+vendor's wire. Each one no test asserts is named, with its Fix.
+
+What counts is what a test runs, never a label: a send is `dispatcher.SendAsync(new <YourOperation>(...), ...)` (or
+`SubscribeAsync`), the operation written at the send; a code is `Outcomes.Failed(result, kind, code)` on that send's result
+([LEVEE128](#levee128-a-code-is-asserted-on-the-send-that-answered-it)); a status is `Answers` or `AnswersJson` on the
+wire `AddLeveeVendorWire("<provider>")` returned, kept in a field, property or local that holds nothing else. Only code a
+test method runs counts (a `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]` not skipped, and the project's own methods it
+calls): a helper a deleted test left behind counts for nothing.
+
+Wrong: the code a client branches on, asserted by no test.
+
+```csharp
+[Operation("notes.create", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts, Errors = ["notes.too_long"])]
+public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation { ... }
+
+// The only test sends it as it succeeds.
+var created = await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, ct);
+Assert.True(created.IsSuccess, created.Error?.Message);
+```
+
+Right: each declared outcome asserted where a test sends it.
+
+<!-- snippet: pipeline-test -->
+```csharp
+[Collection(PipelineFixture.Name)]
+public sealed class CreateNoteTests(PipelineFixture pipeline)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    private static Member NewMember() => new("ada", $"acme-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task A_member_writes_a_note_in_their_own_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct);
+
+        Assert.True(created.IsSuccess, created.Error?.Message);
+        Assert.Equal("Hello", created.Value.Text);
+    }
+
+    [Fact]
+    public async Task A_member_is_refused_another_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), $"globex-{Guid.NewGuid():N}", "Hello"), ada, Ct);
+
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (created.Error!.Kind, created.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_note_too_long_is_refused_and_nothing_is_written()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
+
+        Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+        Assert.Equal(0L, await NotesIn(ada.Tenant));
+    }
+
+    // As the owner: what's there, whatever row-level security would show a caller.
+    private async Task<long> NotesIn(string tenant)
+    {
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand("select count(*) from notes where \"Tenant\" = $1", owner) { Parameters = { new() { Value = tenant } } };
+        return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+}
+```
+<!-- end-snippet -->
+
+A test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
+Host reads every Test project of the app, and `levee diff` fails when an outcome a test asserted, still declared, is
+asserted by none ([What strands whom](clients.md#what-strands-whom)).
+
+A test project beside the app's own (its domain's unit tests, Levee's own suites over a sample) sets
+`<LeveeSecondaryTests>true</LeveeSecondaryTests>`: held to nothing, since the app's pipeline tests hold its outcomes, and
+read for the catalog all the same, so setting it on the only Test project hides nothing from `diff`.
+
+## LEVEE128: A code is asserted on the send that answered it
+
+An operation's code is held per operation: `note.missing` asserted on a read's result says nothing of an edit that
+declares it too. So `Outcomes.Failed` counts for the operation whose send answered what it's handed, and the build has
+to see that send: the send itself, awaited, or a local whose declaration is the send and that nothing assigns again. A
+result handed to a helper, kept in a field, or a code that isn't a constant counts for no operation, and is refused
+where it's written, so the test that thinks it holds a code doesn't stand in for one that does.
+
+Wrong: the result handed to a helper that asserts it.
+
+```csharp
+await Refused(await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, ct));
+
+private static void Refused(Result<NoteView> result) => Outcomes.Failed(result, ErrorKind.Validation, "notes.too_long");
+```
+
+Right: asserted on the send's own result.
+
+```csharp
+var created = await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, ct);
+
+Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+```
+
+A vendor's answer is asserted through its adapter or the operation that reaches it, on the wire it was answered on; an
+adapter's own test asserts what its port answers with the framework's `Assert`, since no operation was sent.

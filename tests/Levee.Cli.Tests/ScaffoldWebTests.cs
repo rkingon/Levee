@@ -102,12 +102,17 @@ public sealed class ScaffoldWebTests : IDisposable
                 Guid IVersionedOperation<Guid>.RootId => Id;
 
             """);
+        // Its generated test sends what its contract declares, as an app widening a contract widens its tests.
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "ArchiveNoteTests.cs"), "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+            "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"), Guid.CreateVersion7(), 0)");
         await Levee(app, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote", "--web", "Site", "--confirm", "Archive this note?");
         // A form on the same page, sending a write generate operation writes, given what a reader types: text, a number, a
         // choice, a date they may leave empty, a checkbox, and the form's own id.
         await Levee(app, "generate", "operation", "notes.create", "CreateNote", "--writes", "--idempotency", "conflicts", "--scoped-by", "Tenant", "--result", "NoteView", "--access", "member", "--summary", "Writes a note.");
         await Edit(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "CreateNote.cs"), "CreateNote(string Tenant) : IOperation<NoteView>, IScopedOperation\n",
             "CreateNote(Guid Id, string Tenant, string Text, int Priority, NoteState State, DateOnly? Due, bool Pinned) : IOperation<NoteView>, IScopedOperation\n");
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "CreateNoteTests.cs"), "new CreateNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+            "new CreateNote(Guid.CreateVersion7(), Unwritten<string>(\"the Tenant it's sent in\"), \"Hello\", 1, NoteState.Open, null, false)");
         await Levee(app, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes", "--web", "Site");
         await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
         await Levee(app, "generate", "operation", "health.recent", "RecentTicks", "--result", "IReadOnlyList<Pong>", "--unscoped", "--access", "anyone", "--summary", "The platform's last times.");

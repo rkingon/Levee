@@ -19,7 +19,12 @@ public sealed partial class CliTests
         Assert.Contains("public sealed record AddOrderLine(string Tenant) : IOperation<OrderLineView>, IScopedOperation", contract, StringComparison.Ordinal);
         Assert.Contains("string IScopedOperation.ScopeKey => Tenant;", contract, StringComparison.Ordinal);
         Assert.Contains("internal sealed class AddOrderLineHandler : IOperationHandler<AddOrderLine, OrderLineView>", Read("Acme", "src", "Acme.Application", "OrderLines", "AddOrderLineHandler.cs"), StringComparison.Ordinal);
-        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", Read("Acme", "tests", "Acme.Tests", "OrderLines", "AddOrderLineTests.cs"), StringComparison.Ordinal);
+        var test = Read("Acme", "tests", "Acme.Tests", "OrderLines", "AddOrderLineTests.cs");
+        Assert.Contains("""Assert.Equal(("member", Effects.Write, false, false, false), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped))""", test, StringComparison.Ordinal);
+        // Sent, and each code asserted on its send, so the build holds both (LEVEE127): red until what's sent, as whom, is written.
+        Assert.Contains("""var result = await Dispatcher.SendAsync(new AddOrderLine(Unwritten<string>("the Tenant it's sent in")), Unwritten<Principal>("a caller its access policy admits"), Ct);""", test, StringComparison.Ordinal);
+        Assert.Contains("""Outcomes.Failed(result, Unwritten<ErrorKind>("the kind order_lines.too_many is failed with"), "order_lines.too_many");""", test, StringComparison.Ordinal);
+        Assert.Contains("public async Task Fails_OrderLinesClosed()", test, StringComparison.Ordinal);
 
         // A second operation answering with the same view reuses it.
         var (again, _, _) = await Run(app, "generate", "operation", "order_lines.get", "GetOrderLine", "--access", "member", "--summary", "One line.",
@@ -84,14 +89,19 @@ public sealed partial class CliTests
         Assert.True(handler.IndexOf("signals.WatchAsync(\"notes.changed\", ct)", StringComparison.Ordinal) < handler.IndexOf("ReadAsync(subscription, null", StringComparison.Ordinal), handler);
         Assert.Contains("await foreach (var change in changes.WithCancellation(ct))", handler, StringComparison.Ordinal);
         Assert.Contains("ReadAsync(subscription, change.Key, context, ct)", handler, StringComparison.Ordinal);
-        Assert.Contains("Effects.Read", Read("Acme", "tests", "Acme.Tests", "Notes", "WatchNotesTests.cs"), StringComparison.Ordinal);
+        var test = Read("Acme", "tests", "Acme.Tests", "Notes", "WatchNotesTests.cs");
+        Assert.Contains("Effects.Read", test, StringComparison.Ordinal);
+        // Opened and read once under a deadline: an open that succeeds before its handler runs proves nothing alone.
+        Assert.Contains("await Dispatcher.SubscribeAsync(new WatchNotes(", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.True(await items.MoveNextAsync());", test, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("--writes", "--idempotency", "none", "--result", "NoteView")]
     [InlineData("--result", "IReadOnlyList<NoteView>")]
+    [InlineData("--result", "NoteView", "--errors", "notes.gone")]
     [InlineData]
-    public async Task Generate_refuses_a_subscription_that_writes_streams_a_list_or_names_no_item(params string[] options)
+    public async Task Generate_refuses_a_subscription_that_writes_streams_a_list_declares_codes_or_names_no_item(params string[] options)
     {
         await Run(_dir, "new", "Acme", "--no-build");
 

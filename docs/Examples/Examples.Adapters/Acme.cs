@@ -94,6 +94,13 @@ internal sealed class AcmeQuotesApi(ProviderClient<AcmeQuotesApi> acme)
     // end-snippet
 }
 
+internal static class AcmePartsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeParts(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmePartsApi>(http => http.BaseAddress = new Uri(configuration["AcmeParts:Url"] ?? "https://api.acme.example/"));
+}
+
 internal sealed record AcmePart(string Number, string Name);
 
 internal sealed record AcmeRefusal(string Code);

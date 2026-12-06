@@ -39,7 +39,13 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var role = Roles.Of(start.Options);
-            if (role == Role.None || Roles.IsTest(role) || !Roles.UsesLevee(start.Compilation))
+            if (role == Role.None || !Roles.UsesLevee(start.Compilation))
+            {
+                return;
+            }
+            // What a test asserts is published by the generator for the catalog, so a test project is held to writing none by hand.
+            start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
+            if (Roles.IsTest(role))
             {
                 return;
             }
@@ -50,7 +56,6 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             start.RegisterOperationAction(c => Known.Unless(c, () => OnCreation(c, role)), OperationKind.ObjectCreation);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnByName(c)), OperationKind.DynamicInvocation);
             start.RegisterSyntaxNodeAction(OnOperationAttributeNamed, SyntaxKind.IdentifierName);
-            start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
             // A Client's or a Web's principal goes nowhere: it holds no dispatcher, and the platform makes the caller from the

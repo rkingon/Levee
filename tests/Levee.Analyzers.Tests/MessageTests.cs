@@ -929,6 +929,23 @@ public sealed class MessageTests
         Assert.Contains(pasted, File.ReadAllText(Path.Combine(Root(), "docs", "Examples", "Examples.Web", "Components", "Notes", "NoNotes.razor")), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void An_outcome_no_test_asserts_is_told_the_send_the_assertion_or_the_answer_that_tests_it()
+    {
+        Assert.Contains("var result = await dispatcher.{2}(new {1}(<YourArguments>), <YourPrincipal>, ct);", Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
+        Assert.Contains("Outcomes.Failed(await dispatcher.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, ct), ErrorKind.<YourKind>, \"{1}\");",
+            Fix("LEVEE127", "asserts it by its kind and code"), StringComparison.Ordinal);
+        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+            Fix("LEVEE127", "on {0}'s wire"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_code_asserted_on_no_send_is_told_to_assert_the_sends_own_result()
+    {
+        Assert.Contains("Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");", Fix("LEVEE128", "which no dispatcher's send here answered"), StringComparison.Ordinal);
+        Assert.Contains("Outcomes.Failed(result, ErrorKind.<YourKind>, \"<YourCode>\");", Fix("LEVEE128", "isn't a constant"), StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

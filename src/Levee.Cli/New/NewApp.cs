@@ -497,6 +497,58 @@ internal static partial class NewApp
             ]
 
             """,
+        // 0.8.0
+        name => $$"""
+            {
+              "operations": [
+                {
+                  "name": "health.ping",
+                  "access": "anyone",
+                  "effects": "read",
+                  "idempotency": "safe",
+                  "platform": false,
+                  "scope": "unscoped",
+                  "internal": false,
+                  "streams": false,
+                  "handled": true,
+                  "summary": "Answers with the platform's time.",
+                  "type": "{{name}}.Contracts.Health.Ping",
+                  "result": "{{name}}.Contracts.Health.Pong",
+                  "replayable": true,
+                  "errors": [],
+                  "refusals": [
+                    "access.unconfigured"
+                  ],
+                  "types": {
+                    "{{name}}.Contracts.Health.Ping": {
+                      "kind": "record",
+                      "members": []
+                    },
+                    "{{name}}.Contracts.Health.Pong": {
+                      "kind": "record",
+                      "members": [
+                        {
+                          "name": "at",
+                          "type": "DateTimeOffset"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "events": [],
+              "tested": {
+                "operations": {
+                  "health.ping": {
+                    "sent": true,
+                    "codes": []
+                  }
+                },
+                "vendors": {}
+              }
+            }
+
+            """,
     ];
 
     /// <summary>
