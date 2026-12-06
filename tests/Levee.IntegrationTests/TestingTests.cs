@@ -197,6 +197,139 @@ public sealed class TestingTests
         Assert.Equal("billing", await database.ExecuteScalarAsync(Ct));
     }
 
+    private static LeveePostgresOptions SharedOptions(string sql = "") => new()
+    {
+        Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+        Shared = true,
+        Jobs = true,
+        DrainRole = "drain",
+        Sql = "create table notes (id uuid primary key, tenant text not null);" + sql,
+    };
+
+    private static async Task<T> ScalarAsync<T>(string connectionString, string sql)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (T)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
+    [Fact]
+    public async Task Shared_starts_take_one_server_each_with_a_database_of_its_own_and_its_logins_on_it()
+    {
+        var first = await LeveePostgres.StartAsync(SharedOptions("insert into notes values (gen_random_uuid(), 'acme');"), Ct);
+        await using var second = await LeveePostgres.StartAsync(SharedOptions(), Ct);
+
+        Assert.Equal(first.Settings["Postgres:Port"], second.Settings["Postgres:Port"]);
+        Assert.NotEqual(first.Settings["Postgres:Database"], second.Settings["Postgres:Database"]);
+        foreach (var login in new[] { second.Owner, second.App, second.Jobs!, second.Drain! })
+        {
+            await using var connection = new NpgsqlConnection(login);
+            await connection.OpenAsync(Ct);
+            await using var reached = new NpgsqlCommand("select current_database(), ssl from pg_stat_ssl where pid = pg_backend_pid()", connection);
+            await using var row = await reached.ExecuteReaderAsync(Ct);
+            Assert.True(await row.ReadAsync(Ct));
+            Assert.Equal((second.Settings["Postgres:Database"], true), (row.GetString(0), row.GetBoolean(1)));
+        }
+        Assert.Equal(1L, await ScalarAsync<long>(first.Owner, "select count(*) from notes"));
+        Assert.Equal(0L, await ScalarAsync<long>(second.Owner, "select count(*) from notes"));
+    }
+
+    [Fact]
+    public async Task A_disposed_shared_start_drops_its_database_and_the_next_start_takes_its_server()
+    {
+        var first = await LeveePostgres.StartAsync(SharedOptions(), Ct);
+        var (port, dropped) = (first.Settings["Postgres:Port"], first.Settings["Postgres:Database"]);
+        await first.DisposeAsync();
+        await first.DisposeAsync();
+
+        await using var next = await LeveePostgres.StartAsync(SharedOptions(), Ct);
+
+        Assert.Equal(port, next.Settings["Postgres:Port"]);
+        Assert.NotEqual(dropped, next.Settings["Postgres:Database"]);
+        Assert.Equal(0L, await ScalarAsync<long>(next.Owner, $"select count(*) from pg_database where datname = '{dropped}'"));
+    }
+
+    [Fact]
+    public async Task A_database_already_under_the_next_name_is_left_alone()
+    {
+        await using var first = await LeveePostgres.StartAsync(SharedOptions(), Ct);
+        var taken = $"levee_{int.Parse(first.Settings["Postgres:Database"]!["levee_".Length..], System.Globalization.CultureInfo.InvariantCulture) + 1}";
+        await first.ExecuteAsync($"create database {taken}", Ct);
+        var theirs = new NpgsqlConnectionStringBuilder(first.Owner) { Database = taken }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(theirs, "create table marker (id int)", Ct);
+
+        await using var next = await LeveePostgres.StartAsync(SharedOptions(), Ct);
+
+        Assert.NotEqual(taken, next.Settings["Postgres:Database"]);
+        Assert.Equal(0L, await ScalarAsync<long>(theirs, "select count(*) from marker"));
+    }
+
+    [Fact]
+    public async Task A_shared_start_while_another_sets_up_takes_a_server_of_its_own()
+    {
+        var migrating = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var options = new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
+        };
+        var held = LeveePostgres.StartAsync(options with
+        {
+            Migrate = async (_, ct) =>
+            {
+                migrating.SetResult();
+                await release.Task.WaitAsync(ct);
+            },
+        }, Ct);
+        await migrating.Task.WaitAsync(Ct);
+
+        await using var other = await LeveePostgres.StartAsync(options, Ct);
+        Assert.False(held.IsCompleted);
+        release.SetResult();
+        await using var first = await held;
+
+        Assert.NotEqual(first.Settings["Postgres:Port"], other.Settings["Postgres:Port"]);
+    }
+
+    [Fact]
+    public async Task A_shared_server_whose_setup_failed_takes_no_more_starts()
+    {
+        var options = new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
+        };
+        string? failedOn = null;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(options with
+        {
+            Migrate = (owner, _) =>
+            {
+                failedOn = new NpgsqlConnectionStringBuilder(owner).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                throw new InvalidOperationException("The migration failed.");
+            },
+        }, Ct));
+
+        await using var next = await LeveePostgres.StartAsync(options, Ct);
+
+        Assert.NotNull(failedOn);
+        Assert.NotEqual(failedOn, next.Settings["Postgres:Port"]);
+    }
+
+    [Fact]
+    public async Task Shared_with_a_database_named_says_so()
+    {
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
+            Database = "billing",
+        }, Ct));
+
+        Assert.StartsWith("Shared gives each start a database of its own, named by Levee.Testing, and Database names it \"billing\". Fix:", failed.Message, StringComparison.Ordinal);
+    }
+
     // Oxbow's migrations and Levee's guard after them, as the app's own migrations install them.
     private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard();
 

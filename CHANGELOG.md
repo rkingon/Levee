@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.1-alpha.6.13 (2026-12-05)
+
+A fixture's database on a server the run shares, rather than a container of its own
+([decisions](docs/decisions/a-database-per-fixture-on-a-shared-server.md), [guide](docs/testing.md#several-fixtures-one-server)).
+
+**Upgrading:**
+
+- **No schema of Levee's changes, and no fixture's behaviour:** a start without `Shared` has a container of its own, as
+  before.
+
+### Levee.Testing
+- **`LeveePostgresOptions.Shared`:** a start gets a database of its own (`levee_<n>`, never reused in a process; its
+  `Settings` name it) on a container the run's shared starts of the same image share, set up as every start is, and
+  dropped when it's disposed. A container takes one setup or drop at a time, and a start that finds none free starts
+  another; containers stay up for the run, and one whose setup failed takes no more starts. Roles are the server's,
+  and the database is made from `template1`: a fixture that needs its roles or its image's own database to itself
+  leaves it off. With `Database` named, refused before any container starts (`SharedNamedDatabase`).
+
 ## 0.0.1-alpha.6.12 (2026-12-05)
 
 A sealed credential's open, answered: one that won't open, or whose key is out of reach, is a declared error the app maps,

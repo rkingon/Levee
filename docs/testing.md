@@ -215,8 +215,24 @@ says how it's made, in the order it's made:
 - `Sql` runs as the owner after `Migrate`: seed rows, or isolation a migration doesn't add.
 - `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
 - `Database` names the database as the app's owner SQL does (`grant connect on database billing`).
+- `Shared` gives the start a database of its own on a server the run shares (below).
 
 Every setting is in [Options](reference/options.md#leveepostgresoptions).
+
+### Several fixtures, one server
+
+A suite that composes its Host more than one way (a module off, a setting changed) needs a fixture for each, and when
+each Host works a queue, a database for each: a tenant apart won't do, since one Host's worker would take another's
+jobs. `Shared` keeps that from costing a container a fixture: each start gets a database of its own, named by
+Levee.Testing (its `Settings` carry the name), on a container the run's shared starts of the same image take in turn,
+and disposing it drops the database. A container takes one setup at a time, so fixtures starting together start on
+containers of their own; a container stays up for the run, so fixtures starting one after another start on one.
+
+Roles are the server's, not the database's: what a start does to a role (made, granted a role, its settings, and
+Levee's grants taking back what it held on any database but connecting) every database on that server sees. The
+database is made from `template1`, so an image that installs what the app needs only into its own database needs a
+container of its own. Owner SQL names the database as `current_database()`, never by name; a fixture whose owner SQL
+needs the name, its roles to itself, or its image's database leaves `Shared` off.
 
 ## Testing an adapter
 
@@ -331,11 +347,13 @@ private static async Task Until(Func<Task<bool>> done)
 ## Your choice
 
 `LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's), the role, the database's name,
-where the schema comes from. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
+where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
 
 ## Not here
 
+- [A fixture's database cloned from one migrated once](decisions/a-migrated-template-cloned-per-fixture.md): held; a
+  clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
 - [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open;

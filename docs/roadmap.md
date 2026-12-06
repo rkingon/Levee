@@ -153,6 +153,14 @@ and a record of every open.
 - **HTTP Basic from a sealed credential:** built, [its decision](decisions/http-basic-from-a-sealed-credential.md).
 - **Every open of a sealed credential told:** built, [its decision](decisions/every-credential-opening-told.md).
 
+## 0.0.1-alpha.6.13
+
+From a consumer whose pipeline tests started a container for each of a dozen Hosts.
+
+- **A fixture's database on a server the run shares:** built, [its decision](decisions/a-database-per-fixture-on-a-shared-server.md).
+  `LeveePostgresOptions.Shared`.
+- **A fixture's database cloned from one migrated once:** held, [its decision](decisions/a-migrated-template-cloned-per-fixture.md).
+
 ## 0.0.1-alpha.7
 
 ### Web
@@ -222,3 +230,4 @@ From a consumer that runs everything in containers.
   file per release under `docs/changelog/`.
 - **The repository's sample apps under `tests/Fixtures`.** `tests/Sample`, the sample web and the identity stand-in move
   out from among the test suites; the brief and the guides that point an agent at `tests/Sample` follow it.
+

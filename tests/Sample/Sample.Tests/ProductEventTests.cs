@@ -23,6 +23,7 @@ public sealed class EventsDatabase : IAsyncLifetime
         Postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
             Sql = SampleDbContext.Sql,
             Jobs = true,
             DrainRole = "drain",
