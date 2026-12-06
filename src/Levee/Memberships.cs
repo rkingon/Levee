@@ -1,0 +1,160 @@
+namespace Levee;
+
+/// <summary>
+/// Who belongs to the operation's partition, with which role: Levee's one table, read by the dispatcher and by row-level
+/// security, so a partition's operation admits only its members with no admission of the app's. Changed in the operation's
+/// own transaction, so a membership commits or rolls back with the write that grants it.
+/// </summary>
+[Brief("Who may do what",
+    Shape = "IMemberships, taken by the handler of the partition's write (IScopedOperation, Effects.Write): GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one, each in the operation's own transaction; refusing to leave the partition with no holder of its top role answers scope.last_owner. MineAsync() from an unscoped read lists the caller's own partitions.",
+    Index = "`IMemberships` in the partition's write",
+    Doc = "docs/security.md#A subject in many scopes")]
+public interface IMemberships
+{
+    /// <summary>The partition's members, each with their role. From any operation in a partition.</summary>
+    Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Makes <paramref name="subject"/> a member of the operation's partition with <paramref name="role"/>, or changes their
+    /// role: from a partition's write. Demoting the last holder of the top role fails the operation with
+    /// <see cref="LeveeErrors.LastOwner"/>.
+    /// </summary>
+    Task GrantAsync(string subject, string role, CancellationToken ct);
+
+    /// <summary>
+    /// Removes <paramref name="subject"/> from the operation's partition: from a partition's write. False when they weren't a
+    /// member; removing the last holder of the top role fails the operation with <see cref="LeveeErrors.LastOwner"/>.
+    /// </summary>
+    Task<bool> RevokeAsync(string subject, CancellationToken ct);
+
+    /// <summary>
+    /// The calling member's own partitions, each with their role: from an unscoped read a member
+    /// (<see cref="IMemberPrincipal"/>) sends, before it's in any partition (a workspace switcher). Never another subject's.
+    /// </summary>
+    Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct);
+}
+
+/// <summary>A member of a partition.</summary>
+public sealed record PartitionMember(string Subject, string Role);
+
+/// <summary>A partition the caller is a member of, and their role there.</summary>
+public sealed record Membership(string Partition, string Role);
+
+/// <summary>
+/// The roles a partition's members hold, each with the access words it grants, declared once
+/// (<see cref="LeveeOptions.Membership"/>). The first declared is the top role: no change leaves a partition without a holder.
+/// </summary>
+public sealed class MembershipRoles
+{
+    private readonly List<(string Role, HashSet<string> Grants)> _roles = [];
+
+    /// <summary>Declares <paramref name="role"/>, granting each of <paramref name="access"/> (operations' access words).</summary>
+    public MembershipRoles Role(string role, params string[] access)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentNullException.ThrowIfNull(access);
+        if (_roles.Any(r => r.Role == role))
+        {
+            throw new ArgumentException($"The role '{role}' is declared twice: a role is declared once, with every access it grants.", nameof(role));
+        }
+        if (access.Length == 0 || access.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException($"The role '{role}' grants no access: name each operation's access word it grants.", nameof(access));
+        }
+        _roles.Add((role, new HashSet<string>(access, StringComparer.Ordinal)));
+        return this;
+    }
+
+    /// <summary>The top role, which no change leaves a partition without; null when none is declared.</summary>
+    internal string? Top => _roles.Count > 0 ? _roles[0].Role : null;
+
+    internal IEnumerable<string> Names => _roles.Select(r => r.Role);
+
+    internal bool Declares(string role) => _roles.Any(r => r.Role == role);
+
+    internal bool Grants(string role, string access) => _roles.Any(r => r.Role == role && r.Grants.Contains(access));
+}
+
+/// <summary>
+/// On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a
+/// token's claims to it is generated (<c>LeveeSignIn.Principal</c>), never written by hand. One record per kind, in
+/// Composition or the Host (LEVEE044).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+    Shape = "The app's principal records marked [SignedIn(Caller.Person)] (an IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (an IScopedPrincipal, (string Subject, string ScopeKey)) and [SignedIn(Caller.Platform)] ((string Subject)), in Composition or the Host; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Index = "`[SignedIn(Caller.Person)]` on the app's principal records, `LeveeSignIn.Principal`",
+    Doc = "LEVEE044")]
+public sealed class SignedInAttribute(Caller caller) : Attribute
+{
+    public Caller Caller { get; } = caller;
+}
+
+/// <summary>Who a token Levee's identity provider issued was issued to, as its <c>levee_caller</c> claim names it.</summary>
+public enum Caller
+{
+    /// <summary>A person, signed in with a password, a passkey or an external login: an <see cref="IMemberPrincipal"/>.</summary>
+    Person,
+
+    /// <summary>A server's client, bound to the one scope it was registered for: an <see cref="IScopedPrincipal"/>.</summary>
+    Client,
+
+    /// <summary>The platform's own client (a back-office server), registered as the platform's.</summary>
+    Platform,
+}
+
+/// <summary>The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.</summary>
+public static class LeveeClaims
+{
+    /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
+    public const string Subject = "sub";
+
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>client</c> or <c>platform</c>.</summary>
+    public const string Caller = "levee_caller";
+
+    /// <summary>A client's scope key, the one it was registered for.</summary>
+    public const string Scope = "levee_scope";
+
+    /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
+    public static string Of(Caller caller) => caller switch
+    {
+        Levee.Caller.Person => "person",
+        Levee.Caller.Client => "client",
+        Levee.Caller.Platform => "platform",
+        _ => throw new ArgumentOutOfRangeException(nameof(caller)),
+    };
+}
+
+internal static class MembershipChecks
+{
+    private const string Area = "Security";
+
+    public static readonly RunTimeCheck Undeclared = new(Area,
+        "{0} ran as {1} and asked for a partition's membership, and no membership roles are declared, so none grants anything. "
+        + "Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role(\"<YourTopRole>\", \"<YourAccess>\"))), "
+        + "the first the role no partition is left without.");
+
+    public static readonly RunTimeCheck UndeclaredRole = new(Area,
+        "{0} granted the role '{1}', which LeveeOptions.Membership doesn't declare, so it would grant nothing. "
+        + "Fix: grant one of the declared roles ({2}), or declare it with the access it grants.");
+
+    public static readonly RunTimeCheck OutsideHandler = new(Area,
+        "IMemberships was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
+        + "Fix: change memberships in the handler of the partition's write, awaited before it returns.");
+
+    public static readonly RunTimeCheck MineUnmembered = new(Area,
+        "{0} asked IMemberships for its caller's own memberships as {1}, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. "
+        + "Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.");
+
+    public static readonly RunTimeCheck MineScoped = new(Area,
+        "{0} asked IMemberships for its caller's own memberships from a scope: they're the caller's across every partition, read before it's in any. "
+        + "Fix: declare the read [Operation(..., Unscoped = true)], with no scope key.");
+
+    public static readonly RunTimeCheck MineCached = new(Area,
+        "{0} asked IMemberships for its caller's own memberships from a [Cached] read, and no write's generation covers every partition a member is in, so a kept answer would outlive a grant. "
+        + "Fix: take [Cached] off the read; it costs one lookup by the caller's subject.");
+
+    public static readonly RunTimeCheck OutsidePartition = new(Area,
+        "{0} asked IMemberships to {1} {2}: a membership is a partition's. "
+        + "Fix: {3}.");
+}

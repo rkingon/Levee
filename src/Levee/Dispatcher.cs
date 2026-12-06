@@ -461,6 +461,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             await using var unit = await factory.BeginAsync(scope, principal, observed, ct);
+            if (RoleRefuses(descriptor, principal, scope, unit) is { } unentitled)
+            {
+                return unentitled;
+            }
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)
@@ -485,6 +489,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var sender = observed.SentBy;
             var context = new OperationContext(principal, descriptor, scope, Now())
             {
+                Role = unit.MemberRole,
+                SentBy = sender,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job,

@@ -55,9 +55,10 @@ public sealed class JobEnvelopeShapeTests
         var members = Envelope(name).GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
         // An operation's deadline and its end, and any job's timeout, are what it's held to, not what it is: an equal job still to run
-        // keeps its own. Who its enqueuer is recorded as is how it's recorded, as its credential is.
-        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending", "Timeout", "Kind"]
-                : ["TraceParent", "Credential", "Timeout", "Kind"],
+        // keeps its own. Who its enqueuer is recorded as is how it's recorded, as its credential is, and whether they were a member
+        // is how they're restored.
+        Assert.Equal(name.Contains("Operation", StringComparison.Ordinal) ? ["TraceParent", "Credential", "Deadline", "Ending", "Timeout", "Kind", "Member"]
+                : ["TraceParent", "Credential", "Timeout", "Kind", "Member"],
             members.Where(p => !p.IsDefined(typeof(UniqueKeyAttribute))).Select(p => p.Name));
     }
 

@@ -348,7 +348,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     {
         try
         {
-            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct) with { };
+            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct, caller.Member) with { };
             Dispatcher.Credit(principal, caller.Credential);
             Dispatcher.RecordAs(principal, caller.Kind);
             return (principal, false);

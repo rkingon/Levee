@@ -16,6 +16,8 @@
     <InternalsVisibleTo Include="Levee.Http" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
+    <!-- Sign-in's startup checks too. -->
+    <InternalsVisibleTo Include="Levee.Identity" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->

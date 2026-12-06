@@ -155,6 +155,24 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ParentElsewhere = "scope.parent";
 
+    /// <summary>
+    /// A member (<see cref="IMemberPrincipal"/>) sent work to a partition it holds no membership of, as the unit of work opened:
+    /// nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string NotAMember = "scope.member";
+
+    /// <summary>A member's role in the partition doesn't grant the operation's access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string RoleRefused = "scope.role";
+
+    /// <summary>
+    /// A membership change would leave the partition with no holder of its top role (the first <c>LeveeOptions.Membership</c>
+    /// declares): nothing was written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string LastOwner = "scope.last_owner";
+
     /// <summary>A write through a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
@@ -293,7 +311,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, RoleRefused, LastOwner, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,

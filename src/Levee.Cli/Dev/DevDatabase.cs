@@ -30,6 +30,11 @@ internal static partial class DevDatabase
 
     public const string JobsLogin = "jobs";
 
+    /// <summary>A Host signing people in with Levee.Identity: its stores' own role, <c>Postgres:Logins:identity</c>.</summary>
+    public const string IdentityLogin = "identity";
+
+    public const string IdentityRole = "identity";
+
     /// <summary>Its Tool's: the owner's.</summary>
     public const string OwnerLogin = "owner";
 
@@ -59,7 +64,8 @@ internal static partial class DevDatabase
     /// what of dev's own steps its Tool's owner work does itself (LeveeSchema.Create, LeveeJobsSchema.Create).
     /// </summary>
     internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf,
-        bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false);
+        bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
+        bool ToolGrantsIdentity = false);
 
     internal static App Read(string root)
     {
@@ -80,7 +86,9 @@ internal static partial class DevDatabase
             DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase),
             ToolMakesLeveeSchema: owned.Contains("LeveeSchema.Create(", StringComparison.Ordinal),
             ToolInstallsJobs: InstallsJobs(owned),
-            ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal));
+            ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal),
+            ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
+            ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal));
     }
 
     private static bool InstallsJobs(string code) =>
@@ -111,14 +119,24 @@ internal static partial class DevDatabase
     /// </summary>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
         chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
-            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>()]);
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. SignsIn(r) ? [IdentityLogin] : Array.Empty<string>()]);
+
+    /// <summary>Whether a Host signs people in with Levee.Identity, whose stores connect as a role of their own.</summary>
+    internal static bool SignsIn(Dev.Runnable host) => SignsIn(host.Project);
+
+    private static bool SignsIn(string project) => File.Exists(project) && File.ReadAllText(project).Contains("Levee.Identity", StringComparison.Ordinal);
 
     /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>
-    internal sealed record Roles(string App, string? Jobs)
+    internal sealed record Roles(string App, string? Jobs, string? Identity = null)
     {
-        public string[] All => [App, .. Jobs is null ? [] : new[] { Jobs }];
+        public string[] All => [App, .. Jobs is null ? [] : new[] { Jobs }, .. Identity is null ? [] : new[] { Identity }];
 
-        public string Of(string login) => login == JobsLogin ? Jobs ?? JobsRole : App;
+        public string Of(string login) => login switch
+        {
+            JobsLogin => Jobs ?? JobsRole,
+            IdentityLogin => Identity ?? IdentityRole,
+            _ => App,
+        };
     }
 
     /// <summary>
@@ -132,10 +150,19 @@ internal static partial class DevDatabase
         var all = hosts.ToList();
         var app = Name(all, AppLogin, AppRole, environment);
         var worker = jobs ? Name(all, JobsLogin, JobsRole, environment) : null;
-        return app == worker
-            ? throw new CliException($"The Hosts name {app} as both the app's role and the jobs role (Postgres:Logins:{AppLogin}:Username and Postgres:Logins:{JobsLogin}:Username), "
-                + "and the app's role only enqueues while the jobs role works the queue. Fix: a role of its own for each, as their Username in the Hosts' settings.")
-            : new(app, worker);
+        var signing = all.Where(SignsIn).ToList();
+        var identity = signing.Count > 0 ? Name(signing, IdentityLogin, IdentityRole, environment) : null;
+        if (app == worker)
+        {
+            throw new CliException($"The Hosts name {app} as both the app's role and the jobs role (Postgres:Logins:{AppLogin}:Username and Postgres:Logins:{JobsLogin}:Username), "
+                + "and the app's role only enqueues while the jobs role works the queue. Fix: a role of its own for each, as their Username in the Hosts' settings.");
+        }
+        if (identity is not null && (identity == app || identity == worker))
+        {
+            throw new CliException($"The Hosts name {identity} as both sign-in's role (Postgres:Logins:{IdentityLogin}:Username) and the {(identity == app ? "app's role" : "jobs role")}, "
+                + "and no connection of the app's reads a password's hash. Fix: a role of its own for sign-in's store, as its Username in the Hosts' settings.");
+        }
+        return new(app, worker, identity);
     }
 
     private static string Name(IReadOnlyList<Dev.Runnable> hosts, string login, string fallback, Func<string, string?> environment)
@@ -212,7 +239,7 @@ internal static partial class DevDatabase
         [.. Json(Path.Combine(Path.GetDirectoryName(project)!, "appsettings.json")) is { } settings
             && Section(settings.RootElement, "Postgres:Logins") is { ValueKind: JsonValueKind.Object } logins
             ? logins.EnumerateObject().Select(s => s.Name)
-                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
+                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && SignsIn(project)) && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
 
     /// <summary>
@@ -529,6 +556,7 @@ internal static partial class DevDatabase
                 from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                 where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_%'
                   and c.relname not like 'levee\_%' and c.relname not like 'oxbow\_%' and c.relname <> '__EFMigrationsHistory'
+                  and n.nspname <> 'identity'
                   and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read'))
                 order by 1
                 """, connection);
@@ -580,11 +608,19 @@ internal static partial class DevDatabase
             did.Add(state.JobsVersion == 0 ? "Oxbow's tables installed" : "Oxbow's tables up to date");
         }
 
+        if (roles.Identity is not null && !app.ToolSetsUpIdentity)
+        {
+            throw new CliException("A Host signs people in with Levee.Identity, and "
+                + (app.Tool is null ? "the app has no Tool" : $"{Path.GetFileNameWithoutExtension(app.Tool)} doesn't set up its store")
+                + ", so sign-in's tables would never be made. Fix: in the Tool's owner work, every run, await LeveeIdentitySetup.MigrateAsync(<yourOwnerDataSource>, ct), "
+                + "then LeveeIdentitySetup.Grants(<yourIdentityRole>) and each client (LeveeIdentitySetup.WebClientAsync for a web)"
+                + (app.Tool is null ? "; dotnet levee new --tool writes a Tool" : "") + ".");
+        }
         if (app.Tool is { } tool)
         {
             // The Hosts' logins too, so a Tool that makes or grants the roles reads the names the Hosts connect as.
             var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
-            foreach (var login in roles.Jobs is null ? [AppLogin] : new[] { AppLogin, JobsLogin })
+            foreach (var login in new[] { AppLogin, roles.Jobs is null ? null : JobsLogin, roles.Identity is null ? null : IdentityLogin }.OfType<string>())
             {
                 foreach (var (key, value) in Settings(login, OwnerSetup.As(connection, roles.Of(login))))
                 {
@@ -639,7 +675,16 @@ internal static partial class DevDatabase
         else
         {
             await owner.ExecuteAsync(OwnerSetup.Grants(Schema, roles.App, roles.Jobs), ct);
-            did.Add($"{string.Join(" and ", roles.All)} granted");
+            did.Add($"{string.Join(" and ", new[] { roles.App, roles.Jobs }.OfType<string>())} granted");
+        }
+        if (roles.Identity is { } identity)
+        {
+            // After Levee's grants, which record the app's role the store's grants refuse.
+            if (!app.ToolGrantsIdentity)
+            {
+                await owner.ExecuteAsync(Levee.EntityFrameworkCore.IdentitySchema.Grants(identity, Schema), ct);
+            }
+            did.Add(app.ToolGrantsIdentity ? "sign-in's store granted by its Tool" : $"{identity} granted sign-in's store");
         }
         return new(did, await owner.UnheldAsync(ct));
     }
@@ -730,7 +775,7 @@ internal static partial class DevDatabase
     internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles)
     {
         var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
-            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}. "
+            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}. "
             + "dotnet levee dev --reset-database starts it empty.";
         if (provisioned.Unheld.Count == 0)
         {

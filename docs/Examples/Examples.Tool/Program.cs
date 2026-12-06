@@ -8,4 +8,8 @@ using Microsoft.Extensions.Hosting;
 var builder = Host.CreateApplicationBuilder(args);
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 // end-snippet
-await OwnerWork.RunAsync(owner, builder.Configuration["Postgres:Logins:app:Username"] ?? "app", builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs", args, CancellationToken.None);
+var web = builder.Configuration.GetSection("Identity:Web") is { } client && client["ClientId"] is { Length: > 0 } id
+    ? new WebClient(id, client["Secret"]!, new Uri(client["Redirect"]!), new Uri(client["SignedOut"]!))
+    : null;
+await OwnerWork.RunAsync(owner, builder.Configuration["Postgres:Logins:app:Username"] ?? "app", builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs",
+    builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity", web, args, CancellationToken.None);

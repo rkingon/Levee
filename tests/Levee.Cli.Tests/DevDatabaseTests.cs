@@ -201,6 +201,45 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains("Fix: name a role of the app's own there", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A Host that signs people in with Levee.Identity, as its project references it.</summary>
+    private Dev.Runnable SigningHost(string? development = null, string name = "Api")
+    {
+        var host = Host(development: development, name: name);
+        File.WriteAllText(host.Project, "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup>"
+            + "<ItemGroup><PackageReference Include=\"Levee.Identity\" /></ItemGroup></Project>");
+        return host;
+    }
+
+    [Fact]
+    public void A_Host_signing_people_in_is_given_sign_ins_role_as_it_names_it_and_the_others_none()
+    {
+        var api = SigningHost();
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+
+        var unset = DevDatabase.Unset([api, worker], jobs: true, None);
+
+        Assert.Equal(["app", "jobs", "identity"], unset[api]);
+        Assert.Equal(["app", "jobs"], unset[worker]);
+        Assert.Equal(new DevDatabase.Roles("app", "jobs", "identity"), DevDatabase.Named([api, worker], jobs: true, None));
+        Assert.Equal(new DevDatabase.Roles("app", null, "desk_identity"),
+            DevDatabase.Named([SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "desk_identity" } } } }""", "Site")], jobs: false, None));
+        Assert.Equal(new DevDatabase.Roles("app", "jobs"), DevDatabase.Named([worker], jobs: true, None));
+        Assert.Equal("identity", new DevDatabase.Roles("app", "jobs", "identity").Of(DevDatabase.IdentityLogin));
+        // A Host signing people in is given sign-in's login, so it's none for the developer to set.
+        Assert.Empty(DevDatabase.Others(SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "" } } } }""", "Desk").Project, None));
+    }
+
+    [Fact]
+    public void Sign_ins_role_named_as_the_apps_is_refused()
+    {
+        var api = SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "app" } } } }""");
+
+        var refused = Assert.Throws<CliException>(() => DevDatabase.Named([api], jobs: false, _ => null));
+
+        Assert.StartsWith("The Hosts name app as both sign-in's role (Postgres:Logins:identity:Username) and the app's role", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void One_role_named_for_both_the_app_and_the_jobs_is_refused()
     {
