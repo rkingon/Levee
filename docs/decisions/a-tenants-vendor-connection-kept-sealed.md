@@ -16,9 +16,9 @@ tenant's own OAuth client is `ProviderCredential.ClientCredentials(sealed)`, its
 credential. A credential sealed by an operation isn't sent by it; its first send is a job.
 
 Not taken, each its own decision: [a connection table kept by Levee](a-connection-table-kept-by-levee.md) (declined),
-[a secret referenced in a vault](a-secret-referenced-in-a-vault.md) and [inbound deliveries from a
-connection](inbound-from-a-connection.md) (open), and an organization's own connection, a write at a parent's level
-([open](a-scope-at-the-parent-level.md)).
+[a secret referenced in a vault](a-secret-referenced-in-a-vault.md) (held), [inbound deliveries from a
+connection](inbound-from-a-connection.md) (built later), and an organization's own connection, a write at a parent's level
+([held](a-scope-at-the-parent-level.md)).
 
 **Why:** every app with tenants that bring a vendor account writes the row and keeps its secret in it, and wrong code
 compiled: a secret in a plaintext column, which a `[Secret]` mark only kept out of the audit; a send naming a connection

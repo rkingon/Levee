@@ -1,14 +1,14 @@
 ---
 status: open
-release: 0.0.1-alpha.3
+release: next
 from: an audit
 ---
 
 # Nullability inside a result's collections
 
-Open. Waits for an app that hits it; then the descriptor carries the contract's nullability at every depth. The
-published catalog shows each of them as taking null (`?`), as the wire holds it, so the change that holds them shows as
-one.
+Slotted into 0.9.0, among the gaps an audit found, as an upgrade of its own: the descriptor carries the contract's nullability
+at every depth, and the wire holds a collection's elements, a dictionary's values and a generic member to it. The
+published catalog shows each of them as taking null (`?`) until then, as the wire holds it, so the change shows as one.
 
 **Why:** A result, a stream's item, every non-generic record member, and a generic record's member whose type parameter
 is constrained `class` or `notnull` are held to their declared nullability on the wire (`ResultNullable`,

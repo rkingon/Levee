@@ -1,11 +1,12 @@
 ---
-status: open
-release: 0.0.1-alpha.1
+status: declined
+release: next
 from: app-b
 ---
 
 # A process that works no queue still checks Oxbow's schema at startup, so it can't start with the database down
 
-Until Oxbow offers a client-only mode, readiness waits on the database.
+Declined: Oxbow's to offer, not Levee's. A process that works no queue (`AddLeveeOxbow(jobs: null)`) still runs
+Oxbow's start check, so readiness waits on the database until Oxbow has a client-only mode.
 
 **Why:** It's Oxbow's to offer, not Levee's.

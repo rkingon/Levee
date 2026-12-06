@@ -2,7 +2,6 @@ using System.Net;
 using System.Text.Json;
 using Examples.Composition;
 using Examples.Contracts;
-using Examples.Host;
 using Levee;
 using Microsoft.Extensions.DependencyInjection;
 

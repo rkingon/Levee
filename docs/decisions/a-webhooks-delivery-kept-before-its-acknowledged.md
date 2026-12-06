@@ -21,7 +21,7 @@ operations inside the request: a burst or a short deadline has the vendor retry,
 held to a parent can't enqueue to defer them. Leaving it out lets each of those compile.
 
 Not taken:
-- **Polling and held connections:** [open](a-vendor-polled-into-the-inbox.md), and [open](a-vendors-held-connection.md).
+- **Polling and held connections:** [for 0.9.0](a-vendor-polled-into-the-inbox.md), and [held](a-vendors-held-connection.md).
 - **Registering the webhook with the vendor, and its secret:** the app's, as a provider action declared by what the
   vendor's endpoint does (one that appends a webhook isn't `Acts.Idempotently`).
 - **A metric per connection:** connections are unbounded; a connection gone quiet is the app's to watch from its rows.

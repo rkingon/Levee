@@ -1412,8 +1412,8 @@ export default class XEditor extends LeveeElement {
   sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
-  class names a web's markup uses aren't checked against the theme yet
-  ([open](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
+  class names a web's markup uses aren't checked against the theme
+  ([held](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
   WebKit ([the decision](decisions/web-browser-scenarios.md)).
 
 ## Your choice
@@ -1449,6 +1449,8 @@ export default class XEditor extends LeveeElement {
   platform is a region that asks for itself (`<HxRegion Get="@...">`).
 - [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
   `title` for a plain hint.
+- [Every class a web's markup names checked against the theme](decisions/web-design-system-class-check.md): a class
+  the theme doesn't produce renders nothing, which the page shows; name the theme's roles and steps.
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).

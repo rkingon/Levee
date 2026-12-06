@@ -25,7 +25,7 @@ is written a change at a time ([decision](docs/decisions/the-changelog-a-change-
   from here. Move the packages and the tool manifest's `levee.cli` to 0.7.0.
 
 ### Docs
-- **[Roadmap](docs/roadmap.md#080):** what was planned for alpha.7 is 0.8.0's, each item in a 0.8.x patch release of its
+- **[Roadmap](docs/roadmap.md):** what was planned for alpha.7 is 0.8.0's, each item in a 0.8.x patch release of its
   own.
 - **Decisions:** [the changelog a change at a time](docs/decisions/the-changelog-a-change-at-a-time.md).
 

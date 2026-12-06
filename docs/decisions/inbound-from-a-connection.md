@@ -33,4 +33,4 @@ Not taken:
   header); the source's `Verify` is trusted with the key's bytes, as a provider's handlers are with what's on the wire.
 - **A check for a plaintext copy of the key:** nothing Levee sees links a column or a setting to a source. LEVEE126 holds
   the shape that opens one by hand in `Connect`.
-- **A secret referenced in a vault:** still [open](a-secret-referenced-in-a-vault.md).
+- **A secret referenced in a vault:** [held](a-secret-referenced-in-a-vault.md).

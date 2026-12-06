@@ -113,8 +113,8 @@
         "planned-001-alpha2": "decisions/#built",
         "planned-001-alpha3": "decisions/#built",
         "planned-001-alpha4": "decisions/#built",
-        "planned-001-alpha5": "roadmap/#001-alpha5",
-        "planned-001-alpha6": "roadmap/#001-alpha6"
+        "planned-001-alpha5": "decisions/#built",
+        "planned-001-alpha6": "decisions/#built"
       }
     },
     "reference/needs": {
@@ -135,7 +135,26 @@
     },
     "roadmap": {
       "fragments": {
-        "001-alpha7": "roadmap/#080"
+        "001-alpha7": "decisions/#built",
+        "001-alpha5": "decisions/#built",
+        "001-alpha51": "decisions/#built",
+        "001-alpha6": "decisions/#built",
+        "001-alpha65": "decisions/#built",
+        "001-alpha66": "decisions/#built",
+        "001-alpha67": "decisions/#built",
+        "001-alpha68": "decisions/#built",
+        "001-alpha69": "decisions/#built",
+        "001-alpha610": "decisions/#built",
+        "001-alpha611": "decisions/#built",
+        "001-alpha612": "decisions/#built",
+        "001-alpha613": "decisions/#built",
+        "070": "decisions/#built",
+        "080": "decisions/#built",
+        "web": "decisions/#built",
+        "testing": "decisions/#built",
+        "containerized": "decisions/#built",
+        "housekeeping": "decisions/#built",
+        "identity": "decisions/#built"
       }
     },
     "sign-in": {

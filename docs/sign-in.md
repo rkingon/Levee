@@ -31,25 +31,12 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
 ```
 <!-- end-snippet -->
 
-and maps its endpoints after `UseAuthentication` and `UseAuthorization`, the caller made from the token by generated code:
+and calls the registration Composition holds ([Operations](operations.md#you-write)), then maps its endpoints after
+`UseAuthentication` and `UseAuthorization`, the caller made from the token by generated code:
 
 <!-- snippet: host -->
 ```csharp
-builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
-        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
-builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
-builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
-        _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
-        o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
-    .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-    .AddDrains(builder.Configuration, builder.Environment)  // product events, to the app's drains
-    .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
-builder.Services.AddTextsInbox()                            // an organization's texts, read from its line
-    .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection
-    .AddCmsInbox()                                          // the platform's CMS account, as the system
-    .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
-builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
+builder.Services.AddExamples(builder.Configuration, builder.Environment); // Composition's: the operations, the unit of work, the jobs, the policy
 
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
@@ -89,8 +76,7 @@ Where each goes in the scaffold's shape (`dotnet levee new --composition`): the 
 Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
 there; `AddLeveeIdentity`, `UseAuthentication`, `UseAuthorization`, `MapLeveeIdentity` and
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
-(`InternalsVisibleTo`). The Host above registers its own operations as well; in the scaffold's shape those lines are
-Composition's. An app with no Composition keeps all of it in the Host, the records public for its tests.
+(`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
 What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, which the
 access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
@@ -526,17 +512,26 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```
 <!-- end-snippet -->
 
+Its principals, where the app composes:
+
 <!-- snippet: principals -->
 ```csharp
-// Public, as a principal the Host's tests send as is.
-public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+// The callers the Host's own delegate makes (Authentication.Principal): internal, as Composition exposes only its
+// registration (LEVEE014), and the Host and the tests see them (InternalsVisibleTo).
+internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
 internal sealed record Operator(string Subject) : Principal(Subject)
 {
     // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+```
+<!-- end-snippet -->
 
+and the delegate that makes them, in the Host:
+
+<!-- snippet: authentication -->
+```csharp
 internal static class Authentication
 {
     // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
@@ -597,7 +592,7 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   before its operation is sent.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build. No rule can tell an operation that verifies a credential from one that reads a row
-  ([the open decision](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
+  ([the decision, a rule for 0.9.0](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
   at the provider.
 
 ## Your choice

@@ -6,7 +6,7 @@ namespace Levee;
 /// it began. Claimed in the write's own transaction, so a claim commits or rolls back with what it guards.
 /// </summary>
 [Brief("A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in",
-    Shape = "IPartitionClaims, taken by the handler of the partition's write its IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, \"event:<connection>:<id>\") not Acquired is a duplicate, answered without writing; ClaimAsync(ClaimKind.Route, \"conversation:<line>:<phone>\") held by another Partition fails the write with that partition, and the route sends it there. FindAsync(key) from the parent-level routing read.",
+    Shape = "IPartitionClaims, taken by the handler of the partition write an IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, \"event:<connection>:<id>\") not Acquired is a duplicate, answered unwritten; ClaimAsync(ClaimKind.Route, \"conversation:<line>:<phone>\") held by another Partition fails the write naming it, and the route sends it there. FindAsync(key) from the parent-level read.",
     Index = "`IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read",
     Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
 public interface IPartitionClaims

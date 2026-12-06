@@ -545,7 +545,7 @@ handler that points a request away from its provider's origin, or changes its ke
 
 Levee makes one OAuth 2.0 grant: client credentials (RFC 6749 §4.4), the app's own client id and secret exchanged for a
 short-lived bearer token, the shape of most server-to-server APIs. No refresh tokens, and no authorization-code or consent
-flow: a vendor that acts for each of the app's users, by their consent, isn't this, and [is open](decisions/oauth-authorization-code-and-refresh-token-grants.md).
+flow: a vendor that acts for each of the app's users, by their consent, isn't this, and [is held](decisions/oauth-authorization-code-and-refresh-token-grants.md).
 
 A provider whose API takes such a token is registered with `AddLeveeClientCredentials<TSettings>` in place of an
 authentication handler: the app's client (its token endpoint, its id and its secret) as `ClientCredentials` made from the
@@ -673,7 +673,7 @@ member a converter writes has no field to be, and LEVEE023 refuses it, as the cl
 it's held as an `Authorization` header is: no log, span or record of Levee's holds it ([below](#logs-and-events)). The
 token such an exchange answers is the adapter's to cache, and Levee's to have again when the vendor refuses it
 ([below](#a-token-the-app-exchanges-itself)). So is a refresh token or an authorization code, until Levee makes those
-grants ([open](decisions/oauth-authorization-code-and-refresh-token-grants.md)).
+grants ([held](decisions/oauth-authorization-code-and-refresh-token-grants.md)).
 
 ### A token the app exchanges itself
 
@@ -932,9 +932,10 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
-- Open: [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
-  (a user's consent, a connection's grant kept and refreshed),
-  [a vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md),
-  [a vendor with no key for an action that acts](decisions/vendor-without-a-header-idempotency-key.md),
+- [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
+  (a user's consent, a connection's grant kept and refreshed): the adapter's, its token sent per call.
+- [A vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md): the vendor's HTTP API,
+  through `Levee.Http`.
+- Open, for 0.9.0: [a vendor with no key for an action that acts](decisions/vendor-without-a-header-idempotency-key.md),
   [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),
   [scaffolding an adapter whose actions act](decisions/scaffolding-adapters-whose-actions-act.md).

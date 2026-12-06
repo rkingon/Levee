@@ -67,16 +67,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 ```
 <!-- end-snippet -->
 
-Registered in the Host by its options, over one data source connecting as the runtime role, made from the app's
+Registered where the app composes, by its options, over one data source connecting as the runtime role, made from the app's
 Postgres settings by `LeveeDataSource.Create` ([TLS to Postgres](#tls-to-postgres)), with `AddLeveePostgres<AppDbContext>()`
-making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow works its queue on a second data
+making it the unit of work ([Operations](operations.md#you-write)). With jobs, Oxbow works its queue on a second data
 source, the jobs role's (`LeveeDataSource.Create(..., "jobs")`), given to `AddLeveeOxbow` ([Jobs](jobs.md#the-jobs-role)):
 
 <!-- snippet: postgres-registration -->
 ```csharp
 // The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
-builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
 
@@ -791,8 +791,8 @@ right shape.
 - [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
   app's.
 - [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):
-  open; the unit of work holds it for a versioned operation.
-- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
+  open, for 0.9.0; the unit of work holds it for a versioned operation.
+- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open, for 0.9.0; the change is
   the aggregate's own method.
-- [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
+- [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.

@@ -1,4 +1,5 @@
 using Examples.Adapters;
+using Examples.Composition;
 using Examples.Host;
 using Levee;
 using Levee.EntityFrameworkCore;
@@ -80,7 +81,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
-        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
+        // Set on the options Composition registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
     }
 

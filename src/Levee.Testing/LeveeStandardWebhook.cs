@@ -8,7 +8,7 @@ namespace Levee.Testing;
 /// verified by <c>InboundSignatures.StandardWebhooks</c> as production's is, kept and processed as production's is.
 /// </summary>
 [Brief("A test of a vendor's webhook, posting what the vendor would",
-    Shape = "LeveeStandardWebhook.Delivery(\"/webhooks/<vendor>/<connection>\", key, body, eventId) sent with the Host's test client: the delivery goes through MapLeveeWebhook, its signature verified and the delivery kept and processed as production's; the test then waits for what processing committed. A source signed another way is posted as its vendor documents, against a vector the vendor publishes.",
+    Shape = "LeveeStandardWebhook.Delivery(\"/webhooks/<vendor>/<connection>\", key, body, eventId) sent with the Host's test client: through MapLeveeWebhook, verified, kept and processed as in production; the test waits for what processing committed. A source signed otherwise is posted as its vendor documents, against the vendor's published vector.",
     Index = "`LeveeStandardWebhook.Delivery(path, key, body, eventId)` with the Host's test client",
     Doc = "docs/inbound.md#Testing it")]
 public static class LeveeStandardWebhook
