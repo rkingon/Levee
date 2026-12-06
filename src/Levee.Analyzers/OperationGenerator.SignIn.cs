@@ -17,18 +17,18 @@ public sealed partial class OperationGenerator
 
     /// <summary>
     /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
-    /// shape. A credential's kinds carry the access words it was issued, in the record's own positional Access; a guest is no
-    /// credential's, so it carries none.
+    /// shape, its visibility <c>{1}</c>. A credential's kinds carry the access words it was issued, in the record's own positional
+    /// Access; a guest is no credential's, so it carries none.
     /// </summary>
     private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string Shape)[] Callers =
     [
-        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], "public sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
         (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited],
-            "public sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
+            "{1} sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
         (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited],
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
         (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"],
-            "public sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
+            "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
     ];
 
     /// <summary>
@@ -89,7 +89,9 @@ public sealed partial class OperationGenerator
             var (only, _, at) = all[0];
             if (Unfit(only, caller.Parameters, caller.Interfaces) is { } why)
             {
-                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name));
+                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name,
+                    // Composition exposes only its registration (LEVEE014); the Host's are public for its tests, which see none of its internals.
+                    role == Role.Composition ? "internal" : "public"));
                 continue;
             }
             mapped.Add((only, group.Key));

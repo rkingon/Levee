@@ -3,6 +3,10 @@
     <LeveeRole>Composition</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Examples.Host" />
+    <InternalsVisibleTo Include="Examples.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
     <ProjectReference Include="../Examples.Projection/Examples.Projection.csproj" />
   </ItemGroup>

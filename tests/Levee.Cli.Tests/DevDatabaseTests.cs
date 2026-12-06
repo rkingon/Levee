@@ -113,7 +113,7 @@ public sealed class DevDatabaseTests : IDisposable
     public async Task A_Tool_granting_to_a_role_dev_didnt_make_is_told_which_roles_dev_makes()
     {
         var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), Defaults, new Owner(OwnerState.Empty), Connection, "/app",
-            (_, _) => Task.FromResult((1, "Npgsql.PostgresException (0x80004005): 42704: role \"chassis_app\" does not exist")), Ct));
+            (_, _, _) => Task.FromResult((1, "Npgsql.PostgresException (0x80004005): 42704: role \"chassis_app\" does not exist")), Ct));
 
         Assert.Contains("role \"chassis_app\" does not exist\nchassis_app isn't a role dev makes: it makes app and jobs alone, the roles the Hosts name as "
             + "Postgres:Logins:app:Username and Postgres:Logins:jobs:Username (app and jobs where none does). Name it there, in the Hosts' appsettings.Development.json, "
@@ -368,7 +368,7 @@ public sealed class DevDatabaseTests : IDisposable
     private const string Connection = "Host=127.0.0.1;Port=5433;Database=acme_desk;Username=postgres;Password=levee";
 
     private static DevDatabase.App App(string? tool = "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", bool dotnetEf = false, params DevDatabase.Migration[] migrations) =>
-        new("Acme.Desk", Jobs: true, tool, migrations, dotnetEf);
+        new("Acme.Desk", Jobs: true, tool is null ? [] : [tool], migrations, dotnetEf);
 
     [Fact]
     public async Task A_fresh_database_gets_the_roles_Levees_schema_and_Oxbows_tables_then_the_Tools_migrations_as_the_owner_then_the_grants()
@@ -376,7 +376,7 @@ public sealed class DevDatabaseTests : IDisposable
         var owner = new Owner(OwnerState.Empty);
         var ran = new List<ProcessStartInfo>();
 
-        var provisioned = await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", (start, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", (start, _, _) =>
         {
             ran.Add(start);
             owner.State = owner.State with { Applied = new HashSet<string>(["20261129000000_Init"]) };
@@ -394,6 +394,8 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains("-- Oxbow schema version 1", before, StringComparison.Ordinal);
         var tool = Assert.Single(ran);
         Assert.Equal(["run", "--project", "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", "--no-build", "--no-launch-profile"], tool.ArgumentList);
+        // From its own directory, its content root, so its appsettings.Development.json is read as a Host's is.
+        Assert.Equal("/app/src/Acme.Desk.Tool", tool.WorkingDirectory);
         Assert.Equal(("127.0.0.1", "5433", "acme_desk", "Disable", "postgres", "levee", "Development"),
             (tool.Environment["Postgres__Host"], tool.Environment["Postgres__Port"], tool.Environment["Postgres__Database"], tool.Environment["Postgres__SslMode"],
                 tool.Environment["Postgres__Logins__owner__Username"], tool.Environment["Postgres__Logins__owner__Password"], tool.Environment["DOTNET_ENVIRONMENT"]));
@@ -406,7 +408,7 @@ public sealed class DevDatabaseTests : IDisposable
     public async Task Run_again_on_what_it_made_it_runs_the_same_steps_which_make_only_whats_missing_and_grants_again()
     {
         var owner = new Owner(OwnerState.Empty);
-        Task<(int, string)> Tool(ProcessStartInfo start, CancellationToken ct) => Task.FromResult((0, "Migrated."));
+        Task<(int, string)> Tool(ProcessStartInfo start, Action<string>? said, CancellationToken ct) => Task.FromResult((0, "Migrated."));
         await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", Tool, Ct);
         var first = owner.Ran.ToList();
         owner.Ran.Clear();
@@ -424,7 +426,7 @@ public sealed class DevDatabaseTests : IDisposable
         var ran = new List<ProcessStartInfo>();
         var migrations = new[] { new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false), new DevDatabase.Migration("2_Notes", "/app/src/B/B.csproj", false, false) };
 
-        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _) =>
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _, _) =>
         {
             ran.Add(start);
             return Task.FromResult((0, ""));
@@ -434,7 +436,7 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(["ef", "database", "update", "--project", "/app/src/B/B.csproj", "--startup-project", "/app/src/B/B.csproj", "--connection", Connection, "--no-build"], ef.ArgumentList);
         var none = new List<ProcessStartInfo>();
         owner.State = owner.State with { Applied = new HashSet<string>(["1_Init", "2_Notes"]) };
-        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _) =>
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _, _) =>
         {
             none.Add(start);
             return Task.FromResult((0, ""));
@@ -447,7 +449,7 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var app = App(tool: null, dotnetEf: false, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false));
 
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, new Owner(OwnerState.Empty), Connection, "/app", (_, _) => Task.FromResult((0, "")), Ct));
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, new Owner(OwnerState.Empty), Connection, "/app", (_, _, _) => Task.FromResult((0, "")), Ct));
 
         Assert.Contains("1 migration to apply (1_Init)", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: dotnet tool install dotnet-ef --version \"10.*\"", refused.Message, StringComparison.Ordinal);
@@ -459,7 +461,7 @@ public sealed class DevDatabaseTests : IDisposable
         var app = App(tool: null, dotnetEf: true, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", AddsLeveeSchema: true, InstallsJobs: true));
         var owner = new Owner(OwnerState.Empty);
 
-        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
+        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _, _) =>
         {
             owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true, Applied = new HashSet<string>(["1_Init"]) };
             return Task.FromResult((0, ""));
@@ -470,7 +472,7 @@ public sealed class DevDatabaseTests : IDisposable
         // dev made both before the app had a migration: AddLeveeSchema and LeveeJobsSchema.Create make them again harmlessly.
         var made = new Owner(OwnerState.Empty with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true });
         var ran = new List<ProcessStartInfo>();
-        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, made, Connection, "/app", (start, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, made, Connection, "/app", (start, _, _) =>
         {
             ran.Add(start);
             made.State = made.State with { Applied = new HashSet<string>(["1_Init"]) };
@@ -484,14 +486,14 @@ public sealed class DevDatabaseTests : IDisposable
     public async Task What_the_apps_Tool_makes_as_the_owner_dev_leaves_to_it()
     {
         var tool = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Tool")).FullName;
-        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Tool/Acme.Desk.Tool.csproj" /></Solution>""");
         File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
         File.WriteAllText(Path.Combine(tool, "Owner.cs"), "internal static class Owner { public static string Sql => LeveeSchema.Create() + LeveeJobsSchema.Create(); }");
         File.WriteAllText(Path.Combine(tool, "Grants.cs"), "internal static class Grants { public static string Sql(string app) => LeveeSchema.Grants(app) + LeveeJobsSchema.Grants(app, \"jobs\"); }");
         var app = DevDatabase.Read(_dir) with { Jobs = true };
         var owner = new Owner(OwnerState.Empty);
 
-        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, _dir, (_, _) =>
+        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, _dir, (_, _, _) =>
         {
             owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true, Runtime = "app", Worker = "jobs", Enqueues = true };
             return Task.FromResult((0, "Migrated."));
@@ -510,7 +512,7 @@ public sealed class DevDatabaseTests : IDisposable
         ProcessStartInfo? tool = null;
         var roles = new DevDatabase.Roles("desk_app", "desk_jobs");
 
-        var provisioned = await DevDatabase.ProvisionAsync(App(), roles, owner, Connection, "/app", (start, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(App(), roles, owner, Connection, "/app", (start, _, _) =>
         {
             tool = start;
             return Task.FromResult((0, "Migrated."));
@@ -533,7 +535,7 @@ public sealed class DevDatabaseTests : IDisposable
         var owner = new Owner(OwnerState.Empty);
         var app = App() with { ToolGrants = true };
 
-        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _, _) =>
         {
             owner.State = owner.State with { Runtime = "app", Worker = "jobs", Enqueues = true };
             return Task.FromResult((0, "Migrated."));
@@ -554,7 +556,7 @@ public sealed class DevDatabaseTests : IDisposable
         var owner = new Owner(OwnerState.Empty);
         var app = App() with { ToolGrants = true };
 
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _, _) =>
         {
             owner.State = owner.State with { Runtime = runtime, Worker = worker, Enqueues = enqueues };
             return Task.FromResult((0, "Migrated."));
@@ -574,7 +576,7 @@ public sealed class DevDatabaseTests : IDisposable
         var ran = 0;
 
         var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), new DevDatabase.Roles("desk_app", "desk_jobs"), owner, Connection, "/app",
-            (_, _) => Task.FromResult((++ran, "")), Ct));
+            (_, _, _) => Task.FromResult((++ran, "")), Ct));
 
         Assert.StartsWith($"The database dev keeps is granted to {granted}, while the Hosts name ", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: dotnet levee dev --reset-database, which starts it empty and makes the roles the Hosts name", refused.Message, StringComparison.Ordinal);
@@ -588,7 +590,7 @@ public sealed class DevDatabaseTests : IDisposable
         var owner = new Owner(OwnerState.Empty with { Runtime = "desk_app", Worker = "desk_jobs" });
 
         var provisioned = await DevDatabase.ProvisionAsync(App(), new DevDatabase.Roles("desk_app", "desk_jobs"), owner, Connection, "/app",
-            (_, _) => Task.FromResult((0, "")), Ct);
+            (_, _, _) => Task.FromResult((0, "")), Ct);
 
         Assert.Equal("desk_app and desk_jobs granted", provisioned.Did[^1]);
     }
@@ -597,7 +599,7 @@ public sealed class DevDatabaseTests : IDisposable
     public async Task A_table_no_policy_holds_is_named_with_the_command_for_each_never_a_guess()
     {
         var provisioned = await DevDatabase.ProvisionAsync(App(), Defaults, new Owner(OwnerState.Empty, "notes", "billing.invoices"), Connection, "/app",
-            (_, _) => Task.FromResult((0, "")), Ct);
+            (_, _, _) => Task.FromResult((0, "")), Ct);
 
         var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], Defaults);
 
@@ -641,7 +643,7 @@ public sealed class DevDatabaseTests : IDisposable
     [Fact]
     public void The_app_is_read_from_its_files_its_jobs_its_tool_and_its_migrations()
     {
-        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Adapters/Acme.Desk.Adapters.csproj" /></Solution>""");
         var adapters = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Adapters", "Migrations")).Parent!.FullName;
         File.WriteAllText(Path.Combine(adapters, "Acme.Desk.Adapters.csproj"), "<Project><ItemGroup><PackageReference Include=\"Levee.Oxbow\" /></ItemGroup></Project>");
         File.WriteAllText(Path.Combine(adapters, "Migrations", "20261129000000_Init.cs"), """
@@ -657,5 +659,39 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(("Acme.Desk", true, null, false), (app.Name, app.Jobs, app.Tool, app.DotnetEf));
         var migration = Assert.Single(app.Migrations);
         Assert.Equal(new DevDatabase.Migration("20261129000000_Init", Path.Combine(adapters, "Acme.Desk.Adapters.csproj"), AddsLeveeSchema: true, InstallsJobs: false), migration);
+    }
+
+    [Fact]
+    public void A_project_the_solution_doesnt_list_is_no_part_of_the_app_wherever_it_sits()
+    {
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Adapters/Acme.Desk.Adapters.csproj" /></Solution>""");
+        var adapters = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Adapters")).FullName;
+        File.WriteAllText(Path.Combine(adapters, "Acme.Desk.Adapters.csproj"), "<Project><PropertyGroup><LeveeRole>Adapter</LeveeRole></PropertyGroup></Project>");
+        // A copy of the docs' examples, a vendored sample: its own Tool, jobs and a migration.
+        var vendored = Directory.CreateDirectory(Path.Combine(_dir, "levee-docs", "Examples", "Examples.Tool")).FullName;
+        File.WriteAllText(Path.Combine(vendored, "Examples.Tool.csproj"),
+            "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup><ItemGroup><PackageReference Include=\"Levee.Oxbow\" /></ItemGroup></Project>");
+        File.WriteAllText(Path.Combine(vendored, "Owner.cs"), "[Migration(\"20260101000000_Theirs\")] class M { string S => LeveeSchema.Grants(\"app\"); }");
+        // A project nested in the app's, unlisted: its sources aren't the Adapters'.
+        var nested = Directory.CreateDirectory(Path.Combine(adapters, "Sample")).FullName;
+        File.WriteAllText(Path.Combine(nested, "Sample.csproj"), "<Project />");
+        File.WriteAllText(Path.Combine(nested, "Init.cs"), "[Migration(\"20260101000000_Nested\")] class N { }");
+
+        var app = DevDatabase.Read(_dir);
+
+        Assert.Equal((false, 0, 0, false), (app.Jobs, app.Tools.Count, app.Migrations.Count, app.ToolGrants));
+    }
+
+    [Fact]
+    public void Several_Tools_in_the_solution_are_refused_naming_them_and_none_is_no_Tool()
+    {
+        var several = new DevDatabase.App("Acme.Desk", Jobs: false, ["/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", "/app/tools/Seed/Seed.csproj"], [], DotnetEf: false);
+        var none = several with { Tools = [] };
+
+        var refused = Assert.Throws<CliException>(() => several.Tool);
+
+        Assert.Null(none.Tool);
+        Assert.StartsWith("The app's solution lists 2 Tool projects (Acme.Desk.Tool.csproj, Seed.csproj)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
     }
 }

@@ -3,14 +3,15 @@
 ## Levee decides
 
 Sign-in is composed, not assembled: ASP.NET Core Identity keeps the users and verifies them by the methods the app
-declares, none privileged (passkeys, a code by email or text, passwords, external logins), OpenIddict issues and validates
-the tokens, and `AddLeveeIdentity` puts both into the Host the same way in every app, their tables a store of their own on
-a role of their own, so no connection of the app's reads a password's hash, and an app that declares no password has no
-password field anywhere and stores none. The token says who signed in and nothing of where they belong, the mapping from
-its claims to the app's principal is generated, and an operation sees only that principal; who belongs to which tenant is
-the scope's membership ([Security](security.md#a-subject-in-many-scopes)). It's opt-in: an app that signs no one in (every
-caller anonymous) references no Levee.Identity, declares no roles and marks no `[SignedIn]` record, dev makes it no role
-and no schema, and its operations run as they always did.
+declares, none privileged (passkeys, a code by email or text, passwords, external logins), OpenIddict issues and
+validates the tokens, and `AddLeveeIdentity` puts both into the Host the same way in every app, their tables a store of
+their own on a role of their own, so no connection of the app's reads a password's hash, and an app that declares no
+password asks for none on any page and stores no hash: the store's `PasswordHash` column, the same in every app, is
+null for each account it makes. The token says who signed in and nothing of where they belong, the mapping from its claims to the app's
+principal is generated, and an operation sees only that principal; who belongs to which tenant is the scope's membership
+([Security](security.md#a-subject-in-many-scopes)). It's opt-in: an app that signs no one in (every caller anonymous)
+references no Levee.Identity, declares no roles and marks no `[SignedIn]` record, dev makes it no role and no schema,
+and its operations run as they always did.
 
 ## You write
 
@@ -64,13 +65,14 @@ generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-reco
 <!-- snippet: signed-in-principals -->
 ```csharp
 // Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
-// them generated (LeveeSignIn.Principal).
+// them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
+// and the tests see them (InternalsVisibleTo).
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
-public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
 // A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
 [SignedIn(Caller.Client)]
-public sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
@@ -79,9 +81,16 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 }
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
-public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 <!-- end-snippet -->
+
+Where each goes in the scaffold's shape (`dotnet levee new --composition`): the `[SignedIn]` records, `internal`, in
+Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
+there; `AddLeveeIdentity`, `UseAuthentication`, `UseAuthorization`, `MapLeveeIdentity` and
+`app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
+(`InternalsVisibleTo`). The Host above registers its own operations as well; in the scaffold's shape those lines are
+Composition's. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
 What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, which the
 access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
@@ -89,10 +98,11 @@ and, for guests, the one write that moves what a guest made to the member it bec
 
 <!-- snippet: sign-in-operations -->
 ```csharp
-// A sign-in code's delivery: the app's own, sent by Levee as the system, the code a secret the audit never keeps.
+// A sign-in code's delivery: the app's own, sent by Levee as the system: the address personal, the code a secret the
+// audit never keeps.
 [Operation("sign_in.send_email_code", "sign-in", Summary = "Emails a one-time sign-in code.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendSignInEmail(string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
+public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
 
 // A guest's work kept: sent once, in the guest's own partition, as it becomes a member.
 [Operation("sign_in.keep_guest_work", "sign-in", Summary = "Moves what a guest made to the member it became.", Internal = true,
@@ -318,6 +328,28 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
   who approves it ([below](#a-device)).
 
 Each is made again on every run, its secret the one given, so rotating one is a deploy.
+
+In development the Tool reads them from its own settings, `src/Acme.Billing.Tool/appsettings.Development.json`, which
+`dotnet levee dev` reads as it runs the Tool from its directory ([in development](postgres.md#in-development)). The web's
+client, as the docs' Tool reads it:
+
+```json
+{
+  "Identity": {
+    "Web": {
+      "ClientId": "portal",
+      "Secret": "portal-development-secret",
+      "Redirect": "http://localhost:5101/signin-oidc",
+      "SignedOut": "http://localhost:5101/signout-callback-oidc"
+    }
+  }
+}
+```
+
+The web names the same client and secret as its own `Identity:ClientId` and `Identity:ClientSecret`, and the Host as
+`Identity:Authority` ([Webs](web.md#signing-in)); its redirect is the web's URL, as `dev` lists it, at `/signin-oidc`,
+and its signed-out one at `/signout-callback-oidc`. A client registered by hand (a tenant's server) is a verb of the
+Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
 
 A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential
 wasn't given is refused `access.not_granted`, and a scope's credential runs only in its own scope key, whole, or in no

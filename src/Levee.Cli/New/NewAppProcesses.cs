@@ -151,7 +151,13 @@ internal static partial class NewApp
         if (shape.Tool)
         {
             files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: ["Microsoft.Extensions.Hosting"], exe: true);
+                packages: ["Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
+                  <ItemGroup>
+                    <!-- Beside the Tool wherever it runs from (its content root): dotnet levee dev, a deploy's image, a shell. -->
+                    <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
+                  </ItemGroup>
+                </Project>
+                """, StringComparison.Ordinal);
             files[$"src/{name}.Tool/Program.cs"] = $$"""
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
@@ -159,8 +165,9 @@ internal static partial class NewApp
                 using {{name}}.Adapters;
 
                 // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
-                // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development.
-                var builder = Host.CreateApplicationBuilder(args);
+                // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
+                // root is beside its build, so its appsettings files are read wherever it runs from.
+                var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
                 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);

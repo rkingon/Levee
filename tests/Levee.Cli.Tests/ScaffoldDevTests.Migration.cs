@@ -10,11 +10,14 @@ namespace Levee.Cli.Tests;
 /// </summary>
 public sealed partial class ScaffoldDevTests
 {
-    // dev twice: the first builds the solution cold and starts the Host; the second builds the migration and applies it.
-    internal static Steps MigrationPlan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(12)),
-        ("container removed", TimeSpan.FromMinutes(1)), ("dev again", TimeSpan.FromMinutes(8)));
+    internal const int MigrationTimeout = 40 * 60_000;
 
-    [Fact(Timeout = Timeout)]
+    // dev twice: the first builds the solution cold and starts the Host; the second builds the migration and applies it.
+    // Between them, the Tool by hand as dev runs it, and published.
+    internal static Steps MigrationPlan() => new(MigrationTimeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(12)),
+        ("dev tool", TimeSpan.FromMinutes(2)), ("publish", TimeSpan.FromMinutes(3)), ("container removed", TimeSpan.FromMinutes(1)), ("dev again", TimeSpan.FromMinutes(8)));
+
+    [Fact(Timeout = MigrationTimeout)]
     public async Task The_apps_first_migration_making_Levees_schema_applies_over_what_dev_made_before_it()
     {
         if (Docker() is { } why)
@@ -29,9 +32,46 @@ public sealed partial class ScaffoldDevTests
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
         await RestoreApart(app);
+        // The Tool's own Development settings, which it reads wherever it runs from: what it registers in development lives there.
+        var tool = Path.Combine(app, "src", $"{_name}.Tool");
+        await File.WriteAllTextAsync(Path.Combine(tool, "appsettings.Development.json"), """{ "Probe": "the Tool's own" }""", Ct);
+        await Edit(Path.Combine(tool, "Program.cs"), "await using var owner =", """
+            Console.WriteLine($"probe: {builder.Configuration["Probe"]}");
+            if (args is ["probe", ..])
+            {
+                Console.WriteLine($"given: {string.Join('|', args)}");
+                return;
+            }
+            await using var owner =
+            """);
 
         var first = await DevUntilListening(app, steps.Next("dev"));
         Assert.Matches(@"migrated \(Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted\)", first);
+        // Read under dev, and what it writes shown as it runs.
+        Assert.Contains("Tool | probe: the Tool's own", first, StringComparison.Ordinal);
+        Assert.Contains("Its owner is postgres, password levee; dotnet levee dev tool -- <args> runs", first, StringComparison.Ordinal);
+
+        // By hand, as dev runs it, given what follows --.
+        var byHand = new Said();
+        using (var limit = new CancellationTokenSource(steps.Next("dev tool")))
+        using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct, limit.Token))
+        {
+            Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["dev", "tool", "--", "probe", "a b"], byHand, byHand, app, ct: stop.Token));
+        }
+        Assert.Contains("probe: the Tool's own", byHand.Text, StringComparison.Ordinal);
+        Assert.Contains("given: probe|a b", byHand.Text, StringComparison.Ordinal);
+
+        // Published, and run from anywhere else: its settings are beside it. By its real path, as dev restored it: a restore
+        // through a link (macOS's /var) keys the project apart and drops what its references bring.
+        var published = Path.Combine(_dir, "published");
+        var real = Check.RealPath(tool);
+        var publish = await Processes.DotnetAsync(real, ["publish", real, "-o", published, "-nologo", "-v:q", .. Child.NoBuildServers], steps.Next("publish"), Ct);
+        Assert.True(publish.Code == 0, publish.Output);
+        var run = new System.Diagnostics.ProcessStartInfo("dotnet", [Path.Combine(published, $"{_name}.Tool.dll"), "probe"]) { WorkingDirectory = _dir };
+        run.Environment["DOTNET_ENVIRONMENT"] = "Development";
+        var ran = await Processes.RunAsync(run, TimeSpan.FromMinutes(1), Ct);
+        Assert.True(ran.Code == 0, ran.Output);
+        Assert.Contains("probe: the Tool's own", ran.Output, StringComparison.Ordinal);
 
         var migrations = Directory.CreateDirectory(Path.Combine(app, "src", $"{_name}.Adapters", "Migrations")).FullName;
         await File.WriteAllTextAsync(Path.Combine(migrations, "20261130000000_Notes.cs"), $$"""

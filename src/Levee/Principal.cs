@@ -192,7 +192,7 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
 /// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "A record marked [SignedIn(Caller.Guest)], public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal, in Composition or the Host; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition whose handler grants the member (IMemberships.GrantAsync); a web's page links to /_levee/guest?returnUrl=/<your-path> (MapLeveeSignIn maps it), and tells a guest from a person with User.LeveeCaller().",
+    Shape = "A record marked [SignedIn(Caller.Guest)], internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal, in Composition (public in the Host, where there's none, for its tests); o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition whose handler grants the member (IMemberships.GrantAsync); a web's page links to /_levee/guest?returnUrl=/<your-path> (MapLeveeSignIn maps it), and tells a guest from a person with User.LeveeCaller().",
     Index = "`[SignedIn(Caller.Guest)]`, an `IGuestPrincipal`, `o.SignIn.Guests(...)`",
     Doc = "docs/sign-in.md#Guests")]
 public interface IGuestPrincipal : IScopedPrincipal;

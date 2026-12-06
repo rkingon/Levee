@@ -102,7 +102,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "The app's principal records marked [SignedIn(Caller.Person)] (an IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (an IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)) and [SignedIn(Caller.Guest)] (an IGuestPrincipal, (string Subject, string ScopeKey)), in Composition or the Host; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "The app's principal records marked [SignedIn(Caller.Person)] (an IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (an IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)) and [SignedIn(Caller.Guest)] (an IGuestPrincipal, (string Subject, string ScopeKey)), internal in Composition, or public in the Host where there's none; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn(Caller.Person)]` on the app's principal records, `LeveeSignIn.Principal`",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute

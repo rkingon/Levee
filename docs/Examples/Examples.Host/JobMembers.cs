@@ -1,3 +1,4 @@
+using Examples.Composition;
 using Levee;
 
 namespace Examples.Host;
