@@ -42,7 +42,7 @@ internal static class RazorComponent
                 ns = string.Join(".", new[] { declared.Groups["ns"].Value }.Concat(folders.Skip(depth).Select(Sanitized)));
             }
         }
-        ns ??= string.Join(".", new[] { root }.Concat(folders.Select(Sanitized)).Where(p => p.Length > 0));
+        ns ??= string.Join(".", root.Split('.').Where(p => p.Length > 0).Select(Sanitized).Concat(folders.Select(Sanitized)));
         return (ns, Sanitized(Path.GetFileNameWithoutExtension(path)), chain);
     }
 

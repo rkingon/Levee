@@ -83,7 +83,7 @@ public sealed class ComponentImageTests
         var output = await Web(listing, files: ($"Features/Tickets/{component}.razor", "<p>A ticket</p>"));
 
         var message = Assert.Single(Messages(output), m => m.Contains(says, StringComparison.Ordinal));
-        Assert.Contains("Fix: rename the file so its name makes a member of its own", message, StringComparison.Ordinal);
+        Assert.Contains(component == "Images" ? "Fix: rename the component" : "Fix: rename the file so its name makes a member of its own", message, StringComparison.Ordinal);
         Assert.DoesNotContain(output.Errors, d => d.Id != "LEVEE042");
     }
 
@@ -91,6 +91,7 @@ public sealed class ComponentImageTests
     [InlineData("<img src=\"empty-state.png\" alt=\"No tickets yet\" class=\"w-40\" />", "empty-state.png", "Alt=\"No tickets yet\"")]
     [InlineData("<img class=\"w-40\" src='./empty-state.png?v=2'>", "./empty-state.png?v=2", "Alt=\"<YourAltText>\"")]
     [InlineData("<img src=\"empty-state.png\" alt=\"\">", "empty-state.png", "Alt=\"\"")]
+    [InlineData("<img src=\"empty-state.png\" alt='Say \"hello\"'>", "empty-state.png", "Alt='Say \"hello\"'")]
     public async Task An_img_naming_an_image_beside_its_component_is_told_to_show_its_member(string markup, string written, string alt)
     {
         var output = await Web(Tickets, files: ("Features/Tickets/TicketCard.razor", "<div>\n    " + markup + "\n</div>"));
@@ -102,6 +103,24 @@ public sealed class ComponentImageTests
         Assert.Contains($"Fix: <Picture Image=\"@TicketCard.Images.EmptyState\" {alt} />", message, StringComparison.Ordinal);
         Assert.Equal("/app/App.Web/Features/Tickets/TicketCard.razor", error.Location.GetLineSpan().Path);
         Assert.Equal(1, error.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Fact]
+    public async Task A_generic_components_img_is_told_its_member_with_its_type_arguments()
+    {
+        var output = await Web("Features/Grid/stripe.png|8|8\n", files: ("Features/Grid/Table.razor", "@typeparam TItem\n<img src=\"stripe.png\" alt=\"\" />"));
+
+        Assert.Contains("Fix: <Picture Image=\"@(Table<TItem>.Images.Stripe)\" Alt=\"\" />", Assert.Single(Messages(output)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_root_namespace_no_identifier_takes_is_razors_sanitized()
+    {
+        var output = await FragmentRulesTests.Web(FragmentRulesTests.Files((Listing, Tickets), ("Features/Tickets/TicketCard.razor", "<p>A ticket</p>")),
+            "public static class Program { public static void Main(string[] args) => System.Console.WriteLine(Acme_Ui.Features.Tickets.TicketCard.Images.Logo.Key); }",
+            properties: new Dictionary<string, string> { ["ProjectDir"] = "/app/App.Web/", ["RootNamespace"] = "Acme-Ui" });
+
+        Assert.Empty(output.Errors);
     }
 
     [Theory]

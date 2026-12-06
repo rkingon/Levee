@@ -53,7 +53,10 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
         return problems;
     }
 
-    /// <summary>The image keys the roots and the Web projects they reference, transitively, show.</summary>
+    private static bool Platform(string name) =>
+        name is "mscorlib" or "netstandard" || name.StartsWith("System", StringComparison.Ordinal) || name.StartsWith("Microsoft.", StringComparison.Ordinal);
+
+    /// <summary>The image keys the roots and the assemblies they reference, transitively, show.</summary>
     internal static IEnumerable<string> Keys(IEnumerable<Assembly> roots)
     {
         var pending = new Queue<Assembly>(roots);
@@ -71,7 +74,8 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
             }
             foreach (var name in assembly.GetReferencedAssemblies())
             {
-                if (!seen.Add(name.Name!))
+                // A Web project that only renders another's component references no Levee type, so every app assembly is walked; the platform's aren't the app's.
+                if (Platform(name.Name!) || !seen.Add(name.Name!))
                 {
                     continue;
                 }
@@ -84,10 +88,7 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
                 {
                     continue;
                 }
-                if (referenced.GetReferencedAssemblies().Any(r => r.Name == typeof(ComponentImage).Assembly.GetName().Name))
-                {
-                    pending.Enqueue(referenced);
-                }
+                pending.Enqueue(referenced);
             }
         }
         return keys;

@@ -30,7 +30,7 @@ public sealed class ImageTests : IDisposable
           "App.Web/Components/hero #1.jpg": {
             "width": 1200, "height": 800, "src": "assets/hero-1200-a.jpg", "type": "image/jpeg",
             "sources": [
-              { "type": "image/avif", "srcset": [ { "file": "assets/hero-640-b.avif", "width": 640 }, { "file": "assets/hero-1200-c.avif", "width": 1200 } ] },
+              { "type": "image/avif", "srcset": [ { "file": "assets/hero _1-640-b.avif", "width": 640 }, { "file": "assets/hero-1200-c.avif", "width": 1200 } ] },
               { "type": "image/webp", "srcset": [ { "file": "assets/hero-640-d.webp", "width": 640 }, { "file": "assets/hero-1200-e.webp", "width": 1200 } ] }
             ]
           }
@@ -50,7 +50,7 @@ public sealed class ImageTests : IDisposable
         {
             File.WriteAllText(Path.Combine(dist, ".vite", "images.json"), catalog);
         }
-        foreach (var file in new[] { "hero-1200-a.jpg", "hero-640-b.avif", "hero-1200-c.avif", "hero-640-d.webp", "hero-1200-e.webp" }.Except(missing))
+        foreach (var file in new[] { "hero-1200-a.jpg", "hero _1-640-b.avif", "hero-1200-c.avif", "hero-640-d.webp", "hero-1200-e.webp" }.Except(missing))
         {
             File.WriteAllText(Path.Combine(dist, "assets", file), "");
         }
@@ -75,7 +75,7 @@ public sealed class ImageTests : IDisposable
 
         Assert.Equal(
             "<picture>"
-            + "<source type=\"image/avif\" srcset=\"/dist/assets/hero-640-b.avif 640w, /dist/assets/hero-1200-c.avif 1200w\" sizes=\"(min-width: 40rem) 20rem, 100vw\" />"
+            + "<source type=\"image/avif\" srcset=\"/dist/assets/hero%20_1-640-b.avif 640w, /dist/assets/hero-1200-c.avif 1200w\" sizes=\"(min-width: 40rem) 20rem, 100vw\" />"
             + "<source type=\"image/webp\" srcset=\"/dist/assets/hero-640-d.webp 640w, /dist/assets/hero-1200-e.webp 1200w\" sizes=\"(min-width: 40rem) 20rem, 100vw\" />"
             + "<img class=\"w-80\" src=\"/dist/assets/hero-1200-a.jpg\" width=\"1200\" height=\"800\" alt=\"A hero\" loading=\"lazy\" decoding=\"async\" />"
             + "</picture>", html);

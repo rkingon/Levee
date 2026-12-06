@@ -545,7 +545,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ImageByHand = Rule(
         "LEVEE042", ImageTitle,
-        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"@{3}.Images.{4}\" Alt=\"{5}\" />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
+        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"{4}\" {5} />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
 
     public static readonly DiagnosticDescriptor ImageMadeByHand = Rule(
         "LEVEE042", ImageTitle,
@@ -553,7 +553,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ImageUnnamed = Rule(
         "LEVEE042", ImageTitle,
-        "{0} is beside {1}, but {2}, so {1} gets no member for it and no page can show it. Fix: rename the file so its name makes a member of its own, its words capitalized (<your-image>.png is <YourComponent>.Images.<YourImage>)");
+        "{0} is beside {1}, but {2}, so {1} gets no member for it and no page can show it. Fix: {3}");
 
     public static readonly DiagnosticDescriptor EventKindByName = Rule(
         "LEVEE119", "A product event is declared, never improvised",

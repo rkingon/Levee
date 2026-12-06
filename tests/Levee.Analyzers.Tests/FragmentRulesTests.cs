@@ -31,8 +31,9 @@ public sealed class FragmentRulesTests
 
     /// <param name="razor">C# standing in for what Razor generates from the markup: compiled and analyzed, seen by no generator.</param>
     internal static Task<Probe.Output> Web(IReadOnlyDictionary<string, string>? files = null, string source = Program,
-        IReadOnlyDictionary<string, string>? razor = null, bool levee = true, string role = "Web", params MetadataReference[] more) =>
-        Probe.CompileAsync(new Probe.Settings(role, Exe: true, Properties: Project, AdditionalFiles: files, Razor: razor, WarningsAsErrors: true),
+        IReadOnlyDictionary<string, string>? razor = null, bool levee = true, string role = "Web", IReadOnlyDictionary<string, string>? properties = null,
+        params MetadataReference[] more) =>
+        Probe.CompileAsync(new Probe.Settings(role, Exe: true, Properties: properties ?? Project, AdditionalFiles: files, Razor: razor, WarningsAsErrors: true),
             source, "App.Web", [.. levee ? Stack : Stack.Where(r => !r.Display!.EndsWith("Levee.Web.dll", StringComparison.Ordinal)), .. more]);
 
     internal static Dictionary<string, string> Files(params (string Path, string Text)[] files) =>

@@ -83,14 +83,17 @@ public sealed class Picture : IComponent
             {
                 html.OpenElement(1, "source");
                 html.AddAttribute(2, "type", source.Type);
-                html.AddAttribute(3, "srcset", string.Join(", ", source.Srcset.Select(c => string.Create(CultureInfo.InvariantCulture, $"{ViteLayout.BuildBase}{c.File} {c.Width}w"))));
+                html.AddAttribute(3, "srcset", string.Join(", ", source.Srcset.Select(c => string.Create(CultureInfo.InvariantCulture, $"{Url(c.File)} {c.Width}w"))));
                 html.AddAttribute(4, "sizes", Sizes);
                 html.CloseElement();
             }
-            Img(html, ViteLayout.BuildBase + built.Src);
+            Img(html, Url(built.Src));
         }
         html.CloseElement();
     }
+
+    /// <summary>A built file's URL, each segment escaped: a space in a name would split a srcset candidate from its width.</summary>
+    private static string Url(string file) => ViteLayout.BuildBase + string.Join("/", file.Split('/').Select(Uri.EscapeDataString));
 
     private void Img(RenderTreeBuilder html, string src)
     {

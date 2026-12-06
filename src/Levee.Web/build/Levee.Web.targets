@@ -47,16 +47,19 @@
     added, resized or removed.
   -->
   <Target Name="_LeveeWebImages" BeforeTargets="CoreCompile" DependsOnTargets="$(_LeveeWebRazorInputs)">
+    <PropertyGroup>
+      <_LeveeWebImageListing>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'levee-images.txt'))</_LeveeWebImageListing>
+    </PropertyGroup>
     <ItemGroup>
       <_LeveeWebComponent Include="@(RazorComponent)" Condition="'%(RazorComponent.Filename)' != '_Imports'" />
     </ItemGroup>
     <LeveeWebImageSizes Candidates="@(_LeveeWebImageFile)" Components="@(_LeveeWebComponent)" ProjectDirectory="$(MSBuildProjectDirectory)"
-                        AssemblyName="$(AssemblyName)" Listing="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt">
+                        AssemblyName="$(AssemblyName)" Listing="$(_LeveeWebImageListing)">
       <Output TaskParameter="Images" ItemName="_LeveeWebImage" />
     </LeveeWebImageSizes>
     <ItemGroup>
-      <AdditionalFiles Include="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt" />
-      <FileWrites Include="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt" />
+      <AdditionalFiles Include="$(_LeveeWebImageListing)" />
+      <FileWrites Include="$(_LeveeWebImageListing)" />
     </ItemGroup>
   </Target>
 

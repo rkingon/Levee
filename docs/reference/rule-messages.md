@@ -480,7 +480,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE042: A component's image is shown through its member
 
 ```text wrap
-…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image="@….Images.…" Alt="…" />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
+…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image="…" … />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
 ```
 
 ```text wrap
@@ -488,7 +488,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ```
 
 ```text wrap
-… is beside …, but …, so … gets no member for it and no page can show it. Fix: rename the file so its name makes a member of its own, its words capitalized (<your-image>.png is <YourComponent>.Images.<YourImage>)
+… is beside …, but …, so … gets no member for it and no page can show it. Fix: …
 ```
 
 ## LEVEE101: Every operation has a handler

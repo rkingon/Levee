@@ -219,7 +219,10 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         {
             if (ComponentImages.Unnamed(image, beside, component) is { } why)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageUnnamed, Whole(path), image.File, component, why));
+                var fix = component == "Images"
+                    ? "rename the component, so the class that holds its images can be named Images"
+                    : $"rename the file so its name makes a member of its own, its words capitalized (<your-image>.png is {component}.Images.<YourImage>)";
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageUnnamed, Whole(path), image.File, component, why, fix));
             }
         }
         foreach (Match img in Img.Matches(source))
@@ -239,11 +242,28 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             {
                 continue;
             }
-            var alt = Alt.Match(img.Value) is { Success: true } said ? said.Groups["value"].Value : "<YourAltText>";
             var value = src.Groups["value"];
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageByHand, At(path, text, img.Index + value.Index, value.Length),
-                name, written, image.File, component, image.Member, alt));
+                name, written, image.File, component, Member(component, RazorComponent.TypeParameters(source), image.Member!), AltAttribute(img.Value)));
         }
+    }
+
+    /// <summary>
+    /// The image's member as the component's own markup writes it in an attribute: <c>@TicketCard.Images.EmptyState</c>, or
+    /// <c>@(Table&lt;TItem&gt;.Images.Stripe)</c> for a generic component, whose type arguments an implicit expression can't carry.
+    /// </summary>
+    private static string Member(string component, IReadOnlyList<string> typeParameters, string member) =>
+        typeParameters.Count == 0 ? $"@{component}.Images.{member}" : $"@({component}<{string.Join(", ", typeParameters)}>.Images.{member})";
+
+    /// <summary>The <c>&lt;img&gt;</c>'s alt as <c>&lt;Picture&gt;</c>'s, quoted so it pastes as written; a placeholder where it has none.</summary>
+    private static string AltAttribute(string img)
+    {
+        if (Alt.Match(img) is not { Success: true } said)
+        {
+            return "Alt=\"<YourAltText>\"";
+        }
+        var alt = said.Groups["value"].Value;
+        return alt.IndexOf('"') < 0 ? $"Alt=\"{alt}\"" : $"Alt='{alt}'";
     }
 
     /// <summary>Whether markup at <paramref name="at"/> is inside a <c>&lt;picture&gt;</c>, where an <c>&lt;img&gt;</c> is its sources' fallback.</summary>
