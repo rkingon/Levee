@@ -4,3 +4,5 @@ static Levee.Testing.Outcomes.Failed<T>(Levee.Result<T> result, Levee.ErrorKind 
 Levee.Testing.InboundCallers
 static Levee.Testing.InboundCallers.InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!
 static Levee.Testing.InboundCallers.UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!
+Levee.Testing.LeveeWebSession
+static Levee.Testing.LeveeWebSession.CookieAsync(System.IServiceProvider! web, string! accessToken, params (string! Claim, string! Value)[]! claims) -> System.Threading.Tasks.Task<string!>!

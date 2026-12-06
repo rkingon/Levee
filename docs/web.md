@@ -1169,13 +1169,69 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 
 - **The session's tokens are Levee.Web's to keep.** `AddLeveeSignIn` composes its cookie over OpenID Connect (the code
   flow with PKCE, `offline_access`, the tokens saved, `Identity:Authority`, `Identity:ClientId` and
-  `Identity:ClientSecret`), and as the session goes on refreshes its access token, past `Recheck` (five minutes) or near
-  its expiry, so a long session outlives its first token and ends within `Recheck` of the provider ending it; a refresh
-  the provider refuses ends the session. `MapLeveeSignIn` maps `POST /_levee/sign-out`, its antiforgery token checked:
-  the refresh token revoked at the provider (the session's every token with it), the cookie cleared, the provider's own
-  session ended. A guest's session starts with `await http.SignInAsGuestAsync(returnUrl)`, an endpoint's or a page's:
-  the provider makes the guest with no page ([Sign-in](sign-in.md#guests)), and signing in later promotes it. The web
-  still decides no one: it holds the tokens the provider issued, and the platform makes the caller from each.
+  `Identity:ClientSecret`), answering the provider at `/signin-oidc` and `/signout-callback-oidc`, the two addresses the
+  Tool registers the web with (`LeveeIdentitySetup.WebClientAsync(owner, id, secret, <web>/signin-oidc,
+  <web>/signout-callback-oidc, ct)`). The provider's address is https, or the web doesn't start; in Development alone it
+  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. `MapLeveeSignIn` maps
+  `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
+  token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
+  `returnUrl` it posted (a path of the web's own).
+- **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
+  its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
+  one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of
+  the provider ending it. Requests at once (a page's fragments) share one refresh, and a request sent with the cookie from
+  before it gets the same tokens for thirty seconds after (less for a token that lives less), rather than spending its
+  refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
+  the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
+  for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
+  sessions. A refresh refused again ends the session, and so does a cookie that no longer holds (its session over): that
+  request is answered as signed out before anything of the app's runs, a page sent to sign in again and back, htmx told to
+  reload (401 `unauthenticated`, `HX-Refresh`), anything else 401. It's never sent on to the platform as no one.
+- **A guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
+  provider makes a guest with no page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
+  `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
+  endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
+  it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
+- **Who the session is, a person or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()` is
+  `Caller.Person`, `Caller.Guest`, or null for no one (and for a session signed in before its provider named it, until it
+  signs in again). What the caller may do is still the platform's to decide:
+
+<!-- snippet: web-caller -->
+```razor
+@* Who the session signed in, read from the web's own cookie: no call to the platform to know a guest from a person. *@
+@switch (Http?.User.LeveeCaller())
+{
+    case Caller.Guest:
+        <p class="text-sm text-muted-foreground">You're trying it as a guest: sign in to keep what you've made.</p>
+        break;
+    case null:
+        @* A link starts a guest: the provider makes one with no page, and the browser comes back to the path it names. *@
+        <a href="@LeveeSignIn.GuestPath?returnUrl=/notes" data-no-prefetch class="rounded-control border border-input px-3 py-1">Try it first</a>
+        break;
+}
+```
+<!-- end-snippet -->
+
+- **A web's test** signs in with `Levee.Testing`'s `LeveeWebSession.CookieAsync`: the cookie the web's own sign-in would
+  have set, holding an access token of the test's, so its pages run as that caller and each platform call carries the
+  token, with no provider. `generate web` writes this test for a web whose Host signs people in with Levee.Identity:
+
+<!-- snippet: web-test-session -->
+```csharp
+// Signed in as the web's sign-in signs in, with no provider: the web's own cookie holding the caller's access token, which
+// each platform call the page makes forwards as its bearer.
+public static async Task SignInAsync(HttpRequestMessage request, IServiceProvider web) =>
+    request.Headers.Add("Cookie", await LeveeWebSession.CookieAsync(web, "the-callers-token", ("sub", "ada"), ("levee_caller", "person")));
+```
+<!-- end-snippet -->
+
+- **Adding Levee.Identity to an app whose web already exists:** the web's `Program.cs` registers
+  `AddAuthentication().AddLeveeSignIn(builder.Configuration)` and maps `MapLeveeSignIn()` in every environment, in place of
+  `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn` (Development's stand-in, behind `IsDevelopment()`), and sets
+  `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings. Its test's
+  factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
+  and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
+  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
 - **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
   `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
   the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's

@@ -206,3 +206,57 @@ internal sealed class GuestWriteHandler : IOperationHandler<GuestWrite, string>
     public Task<Result<string>> HandleAsync(GuestWrite operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<string>>(context.Scope.Key!);
 }
+
+/// <summary>A misuse of <see cref="IApiKeys"/>, answered with the refusal it threw, so a test reads exactly which.</summary>
+internal static class Misuse
+{
+    public static async Task<Result<string>> RefusalAsync(Func<Task> misuse)
+    {
+        try
+        {
+            await misuse();
+            return "allowed";
+        }
+        catch (InvalidOperationException refused)
+        {
+            return refused.Message;
+        }
+    }
+}
+
+/// <summary>A scope's read that tries to issue a key, which commits nothing.</summary>
+[Operation("identity.keys_issue_from_read", "keys")]
+public sealed record IssueKeyFromRead(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class IssueKeyFromReadHandler(IApiKeys keys) : IOperationHandler<IssueKeyFromRead, string>
+{
+    public Task<Result<string>> HandleAsync(IssueKeyFromRead operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => keys.IssueAsync(Guid.CreateVersion7(), ["keys"], null, ct));
+}
+
+/// <summary>A write in no scope that tries to issue a key, which is a scope's.</summary>
+[Operation("identity.keys_issue_unscoped", "keys", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record IssueKeyUnscoped : IOperation<string>;
+
+internal sealed class IssueKeyUnscopedHandler(IApiKeys keys) : IOperationHandler<IssueKeyUnscoped, string>
+{
+    public Task<Result<string>> HandleAsync(IssueKeyUnscoped operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => keys.IssueAsync(Guid.CreateVersion7(), ["keys"], null, ct));
+}
+
+/// <summary>A [Cached] read that lists the scope's keys, whose last use no write's generation covers.</summary>
+[Operation("identity.keys_list_cached", "keys")]
+[Cached(Seconds = 60)]
+public sealed record ListKeysCached(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class ListKeysCachedHandler(IApiKeys keys) : IOperationHandler<ListKeysCached, string>
+{
+    public Task<Result<string>> HandleAsync(ListKeysCached operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => keys.ListAsync(ct));
+}

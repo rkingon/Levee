@@ -345,6 +345,14 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unauthenticated, Web = true)]
     public const string CallerChanged = "live.caller_changed";
 
+    /// <summary>The person asked to approve a device's sign-in denied it: the device isn't signed in.</summary>
+    [LeveeCode(ErrorKind.Forbidden, Client = true)]
+    public const string DeviceDenied = "device.denied";
+
+    /// <summary>A device's sign-in code expired before the person answered it: start the sign-in again.</summary>
+    [LeveeCode(ErrorKind.Unauthenticated, Client = true)]
+    public const string DeviceExpired = "device.expired";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
@@ -365,6 +373,12 @@ internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
     /// declaring it and no catalog lists it.
     /// </summary>
     public bool Web { get; init; }
+
+    /// <summary>
+    /// <c>Levee.Client</c> answers it to its own caller (a device signing in), never an operation: it stays out of
+    /// <see cref="LeveeErrors.All"/> as a web's own do.
+    /// </summary>
+    public bool Client { get; init; }
 }
 
 public readonly record struct Unit

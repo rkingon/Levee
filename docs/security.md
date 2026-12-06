@@ -732,8 +732,8 @@ accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 
 ### Who the caller is
 
-No operation is needed to learn who's signed in. A web reads its cookie's user: `sub`, the subject, and whether it's a
-guest or a person ([Webs](web.md#signing-in)). A client with no web (a CLI on the device grant) asks the app's own unscoped
+No operation is needed to learn who's signed in. A web reads its cookie's user: `sub`, the subject, and
+`User.LeveeCaller()`, `Caller.Guest` or `Caller.Person` ([Webs](web.md#signing-in)). A client with no web (a CLI on the device grant) asks the app's own unscoped
 read, answering from `context.Principal` (`context.Principal.Subject`, `context.Principal is IGuestPrincipal`), granted to
 the kinds that may ask. Nobody needs their subject to be added to a tenant: an invitation is by address.
 

@@ -1,4 +1,3 @@
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -21,13 +20,6 @@ namespace Levee.Identity.Areas.Identity.Pages.Account;
 internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, IOpenIddictApplicationManager applications,
     IOptions<IdentityOptions> identity) : PageModel
 {
-    // Per person: a guessed code teaches nothing past a few tries a minute.
-    private static readonly PartitionedRateLimiter<string> Tries = PartitionedRateLimiter.Create<string, string>(person =>
-        RateLimitPartition.GetTokenBucketLimiter(person, _ => new TokenBucketRateLimiterOptions
-        {
-            TokenLimit = 10, TokensPerPeriod = 5, ReplenishmentPeriod = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true,
-        }));
-
     /// <summary>The device's name, once its code is one pending approval.</summary>
     public string? Client { get; private set; }
 
@@ -47,14 +39,14 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             Answered = answered == "allowed" ? "The device is signed in. You can close this page." : "The device wasn't signed in.";
             return Page();
         }
-        var request = HttpContext.GetOpenIddictServerRequest();
-        if (string.IsNullOrEmpty(request?.UserCode))
-        {
-            return Page();
-        }
         if (!Tried())
         {
             Refused = "Too many tries. Wait a minute, then enter the code again.";
+            return Page();
+        }
+        var request = HttpContext.GetOpenIddictServerRequest();
+        if (string.IsNullOrEmpty(request?.UserCode))
+        {
             return Page();
         }
         if (await PendingAsync() is { } pending)
@@ -101,9 +93,6 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         return (await applications.GetLocalizedDisplayNameAsync(application) ?? id, [.. principal.GetScopes()]);
     }
 
-    private bool Tried()
-    {
-        using var lease = Tries.AttemptAcquire(users.GetUserId(User) ?? HttpContext.Connection.RemoteIpAddress?.ToString() ?? "");
-        return lease.IsAcquired;
-    }
+    // Counted before OpenIddict read the code (DeviceCodeTries), so a guess past the limit costs no lookup.
+    private bool Tried() => !DeviceCodeTries.TooMany(HttpContext);
 }

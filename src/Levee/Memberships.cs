@@ -153,6 +153,16 @@ public static class LeveeClaims
         Levee.Caller.Guest => "guest",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
+
+    /// <summary>The <see cref="Levee.Caller"/> a claim's value names, or null for none.</summary>
+    internal static Caller? Parse(string? value) => value switch
+    {
+        "person" => Levee.Caller.Person,
+        "client" => Levee.Caller.Client,
+        "platform" => Levee.Caller.Platform,
+        "guest" => Levee.Caller.Guest,
+        _ => null,
+    };
 }
 
 internal static class MembershipChecks

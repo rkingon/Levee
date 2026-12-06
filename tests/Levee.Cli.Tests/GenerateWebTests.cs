@@ -316,4 +316,33 @@ public sealed class GenerateWebTests : IDisposable
     [InlineData("Ledger", "ledger")]
     [InlineData("Ac2me.Billing", "ac2me")]
     public void The_elements_prefix_is_the_apps_first_name(string app, string prefix) => Assert.Equal(prefix, GenerateWeb.Prefix(app));
+
+    [Fact]
+    public async Task A_web_generated_for_a_host_that_signs_in_with_levee_identity_signs_in_through_it_everywhere()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        var host = Path.Combine(App, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj");
+        var csproj = File.ReadAllText(host);
+        Assert.Contains("<PackageReference Include=\"Levee.AspNetCore\" />", csproj, StringComparison.Ordinal);
+        File.WriteAllText(host, csproj.Replace("<PackageReference Include=\"Levee.AspNetCore\" />",
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />", StringComparison.Ordinal));
+
+        var (code, _, error) = await Run(App, "generate", "web", "Portal");
+        var (publicCode, _, _) = await Run(App, "generate", "web", "Docs", "--public");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(0, publicCode);
+        var program = Read("src", "Acme.Billing.Portal", "Program.cs");
+        Assert.Contains("builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);", program, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeSignIn();", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("DevelopmentSignIn", program, StringComparison.Ordinal);
+        var tests = Read("tests", "Acme.Billing.Tests", "Portal", "PortalPagesTests.cs");
+        Assert.Contains("using Levee.Testing;", tests, StringComparison.Ordinal);
+        Assert.Contains("        web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n", tests, StringComparison.Ordinal);
+        Assert.Contains("await LeveeWebSession.CookieAsync(_web.Services, \"the-callers-token\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))", tests, StringComparison.Ordinal);
+        Assert.DoesNotContain("/_levee/sign-in", tests, StringComparison.Ordinal);
+        // The web written before the Host took Levee.Identity keeps Development's stand-in; a public one signs no one in.
+        Assert.Contains("AddLeveeDevelopmentSignIn", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("AddLeveeSignIn", Read("src", "Acme.Billing.Docs", "Program.cs"), StringComparison.Ordinal);
+    }
 }

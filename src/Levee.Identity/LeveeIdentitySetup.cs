@@ -39,8 +39,8 @@ public static class LeveeIdentitySetup
 
     /// <summary>
     /// A web that signs people in through the provider: the authorization code flow with PKCE, refresh tokens, and signing out,
-    /// redirected to <paramref name="redirect"/> (its <c>/signin-oidc</c>) and <paramref name="signedOut"/>. Made, or brought to
-    /// these values.
+    /// redirected to <paramref name="redirect"/> (its <c>/signin-oidc</c>) and <paramref name="signedOut"/> (its
+    /// <c>/signout-callback-oidc</c>), the paths <c>AddLeveeSignIn</c> answers at. Made, or brought to these values.
     /// </summary>
     public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, CancellationToken ct)
     {

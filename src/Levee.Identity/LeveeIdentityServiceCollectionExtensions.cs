@@ -37,6 +37,9 @@ public static class LeveeIdentityServiceCollectionExtensions
     /// <summary>The resource every access token is issued for, and the only one the Host's validation accepts.</summary>
     internal const string Audience = "levee";
 
+    /// <summary>How long a refresh token is honored again after its first use: a web shares its answer as long.</summary>
+    internal static readonly TimeSpan RefreshTokenReuse = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Registers Identity's users and OpenIddict's server and validation over Levee's own stores, on the identity role
     /// (<c>Postgres:Logins:identity</c>). Answers the authentication builder, for an external login (<c>.AddGoogle()</c>).
@@ -116,8 +119,12 @@ public static class LeveeIdentityServiceCollectionExtensions
                 LeveeIntrospection.Compose(o);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
+                o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
-                o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime);
+                o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
+                    // A refresh token redeemed again this soon (a web's other replica, at the same moment) is honored, not taken for a replay.
+                    .SetRefreshTokenReuseLeeway(RefreshTokenReuse);
                 if (options.Issuer is { } issuer)
                 {
                     o.SetIssuer(issuer);

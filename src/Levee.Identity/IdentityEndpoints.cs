@@ -193,8 +193,9 @@ public static class IdentityEndpoints
         claims.SetScopes(scopes).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
         claims.SetDestinations(c => c.Type switch
         {
-            Claims.Subject => [Destinations.AccessToken, Destinations.IdentityToken],
-            LeveeClaims.Caller or LeveeClaims.Scope => [Destinations.AccessToken],
+            // Which kind of caller, in the identity token too, so a web tells a guest from a person from its own cookie.
+            Claims.Subject or LeveeClaims.Caller => [Destinations.AccessToken, Destinations.IdentityToken],
+            LeveeClaims.Scope => [Destinations.AccessToken],
             _ => [],
         });
         return new ClaimsPrincipal(claims);
@@ -235,14 +236,15 @@ public static class IdentityEndpoints
 
     // Signs out at once only for a client that names who it's signing out (the ID token it was given) and names who's signed in
     // here; anything else (a link another site sent) asks first, on a form of the provider's own.
-    private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods)
+    private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         if (cookie.Principal is { } signedIn)
         {
             var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
             var who = signedIn.FindFirstValue(http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType);
-            if (hint?.GetClaim(Claims.Subject) is not { } named || named != who)
+            // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
+            if ((hint?.GetClaim(Claims.Subject) ?? await EndSessionHint.BoundAsync(http, applications)) is not { } named || named != who)
             {
                 if (!methods.Any)
                 {

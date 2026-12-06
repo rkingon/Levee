@@ -132,6 +132,8 @@ static Levee.Membership.operator !=(Levee.Membership? left, Levee.Membership? ri
 static Levee.Membership.operator ==(Levee.Membership? left, Levee.Membership? right) -> bool
 static Levee.PartitionMember.operator !=(Levee.PartitionMember? left, Levee.PartitionMember? right) -> bool
 static Levee.PartitionMember.operator ==(Levee.PartitionMember? left, Levee.PartitionMember? right) -> bool
+const Levee.LeveeErrors.DeviceDenied = "device.denied" -> string!
+const Levee.LeveeErrors.DeviceExpired = "device.expired" -> string!
 Levee.IInvitations
 Levee.IInvitations.DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.IInvitations.InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!

@@ -6,7 +6,7 @@ from: a trial
 
 # An operation that answers who the caller is: their subject, and whether they're a guest
 
-Held: none of Levee's. A web reads its cookie's user (`sub`, and whether it signed in as a guest or a person); a client with
+Held: none of Levee's. A web reads its cookie's user (`sub`, and `User.LeveeCaller()`, a guest or a person); a client with
 no web asks the app's own unscoped read, answering from `context.Principal`.
 
 **Why:** the trial's `account.me` answered two needs. Its subject was for an owner to grant by, and invitations by address

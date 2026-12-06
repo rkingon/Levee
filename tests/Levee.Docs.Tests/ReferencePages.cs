@@ -203,7 +203,7 @@ internal static partial class ReferencePages
 
     // --- Error codes. ---
 
-    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web);
+    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web, bool Client = false);
 
     public static IReadOnlyList<Code> Codes()
     {
@@ -212,7 +212,7 @@ internal static partial class ReferencePages
         return [.. typeof(LeveeErrors).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral)
             .Select(f => new Code(f.Name, (string)f.GetRawConstantValue()!, f.GetCustomAttribute<LeveeCodeAttribute>()?.Kind,
                 summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null,
-                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true))];
+                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true, f.GetCustomAttribute<LeveeCodeAttribute>()?.Client == true))];
     }
 
     public static string Errors()
@@ -230,7 +230,7 @@ internal static partial class ReferencePages
             |---|---|---|---|---|
 
             """);
-        Rows(text, Codes().Where(c => !c.Web));
+        Rows(text, Codes().Where(c => !c.Web && !c.Client));
         text.Append("""
 
             ## A web's own
@@ -242,6 +242,17 @@ internal static partial class ReferencePages
 
             """);
         Rows(text, Codes().Where(c => c.Web));
+        text.Append("""
+
+            ## A device's sign-in
+
+            What `Levee.Client`'s `LeveeDeviceSignIn` answers the device itself, never an operation: no catalog lists them.
+
+            | Code | Kind | HTTP | Transient | What it means |
+            |---|---|---|---|---|
+
+            """);
+        Rows(text, Codes().Where(c => c.Client));
         return text.ToString();
 
         void Rows(StringBuilder into, IEnumerable<Code> codes)

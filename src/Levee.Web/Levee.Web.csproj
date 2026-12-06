@@ -15,6 +15,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Web.Tests" />
+    <InternalsVisibleTo Include="Levee.Testing" />
     <!-- The reference pages read the startup checks they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
   </ItemGroup>
