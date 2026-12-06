@@ -14,7 +14,7 @@ generated.
   `release: next` until the release that ships it stamps it.
 - Every rule has a test that proves it fires and one that proves it doesn't: `tests/Levee.Analyzers.Tests` for the build,
   `tests/Levee.IntegrationTests` for the database (run as the least-privilege role, never the owner).
-- `tests/Sample` is a consumer in five roles; it must keep building with no suppressions.
+- `tests/Fixtures/Sample` is a consumer in five roles; it must keep building with no suppressions.
 - All packages ship in lockstep at the version their tag names. Every change adds its notes as `.keybump/<slug>.md`
   (`dotnet keybump add`), never an edit to `CHANGELOG.md`; a push without one is refused once a clone runs
   `git config core.hooksPath .githooks`.

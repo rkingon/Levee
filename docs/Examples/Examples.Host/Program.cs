@@ -7,6 +7,7 @@ using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using OpenTelemetry;
@@ -49,6 +50,16 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
     options.Audience = builder.Configuration["Identity:Audience"];
     options.MapInboundClaims = false;
 });
+// end-snippet
+
+// begin-snippet: deploy-key-ring
+// One key ring for every replica, under one application name: what one seals (a credential, a job's input, a cookie) the
+// others open. Its keys are protected at rest as the hosting allows (a KMS key, a certificate).
+var keyRing = builder.Services.AddDataProtection().SetApplicationName("examples");
+if (builder.Configuration["DataProtection:Keys"] is { Length: > 0 } keys)
+{
+    keyRing.PersistKeysToFileSystem(new DirectoryInfo(keys)); // a volume every replica mounts
+}
 // end-snippet
 
 // begin-snippet: host

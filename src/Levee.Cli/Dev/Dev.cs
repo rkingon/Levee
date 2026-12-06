@@ -37,12 +37,15 @@ internal static partial class Dev
             throw new CliException(problem);
         }
         var installs = Installs(chosen, PackageManager.Runs);
+        var jobs = DevDatabase.Read(root).Jobs;
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
-            : DevDatabase.Unset(chosen, DevDatabase.Read(root).Jobs, Environment.GetEnvironmentVariable);
+            : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable);
         if (DevDatabase.Split(chosen, [.. unset.Keys], Environment.GetEnvironmentVariable) is { } split)
         {
             throw new CliException(split);
         }
+        var roles = unset.Count == 0 ? null
+            : DevDatabase.Named(DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable).Keys, jobs, Environment.GetEnvironmentVariable);
         var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First()));
         DevDatabase.Started? database = null;
         if (unset.Count > 0 || args.Flag("reset-database"))
@@ -80,20 +83,20 @@ internal static partial class Dev
             }
         }
         var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
-        if (database is not null && unset.Count > 0)
+        if (database is not null && roles is not null)
         {
             var app = DevDatabase.Read(root);
             var owner = DevDatabase.Connection(names, database.Port);
-            var provisioned = await DevDatabase.ProvisionAsync(app, new DevDatabase.Npgsql(owner), owner, root,
+            var provisioned = await DevDatabase.ProvisionAsync(app, roles, new DevDatabase.Npgsql(owner), owner, root,
                 async (start, token) => await Child.RunAsync(start, Child.Build, token) is var ran ? (ran.Code, ran.Said) : default, stop.Token);
-            output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], app.Jobs));
+            output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles));
             foreach (var (host, settings) in unset)
             {
-                connections[host.Project] = DevDatabase.Variables(settings, names, database.Port);
+                connections[host.Project] = DevDatabase.Variables(settings, roles, names, database.Port);
                 if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable) is { Count: > 0 } others)
                 {
                     output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"Postgres:Logins:{o}"))} {(others.Count == 1 ? "is" : "are")} unset, and dev "
-                        + "provisions only the app's role and the jobs role. Fix: set each login's Username and Password to the role it names, in the Host's "
+                        + "makes only the app's role and the jobs role. Fix: set each login's Username and Password to the role it names, in the Host's "
                         + "appsettings.Development.json or its user secrets.");
                 }
             }

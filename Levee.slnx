@@ -21,9 +21,6 @@
     <Project Path="tests/Levee.IntegrationTests/Levee.IntegrationTests.csproj" />
     <Project Path="tests/Levee.Cli.Tests/Levee.Cli.Tests.csproj" />
     <Project Path="tests/Levee.Docs.Tests/Levee.Docs.Tests.csproj" />
-    <Project Path="tests/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
-    <Project Path="tests/Levee.Web.Sample.Contracts/Levee.Web.Sample.Contracts.csproj" />
-    <Project Path="tests/Levee.Web.Sample/Levee.Web.Sample.csproj" />
     <Project Path="tests/Levee.Web.Tests/Levee.Web.Tests.csproj" />
   </Folder>
   <Folder Name="/docs/Examples/">
@@ -40,11 +37,16 @@
     <Project Path="docs/Examples/Examples.Web/Examples.Web.csproj" />
     <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
   </Folder>
-  <Folder Name="/tests/Sample/">
-    <Project Path="tests/Sample/Sample.Domain/Sample.Domain.csproj" />
-    <Project Path="tests/Sample/Sample.Contracts/Sample.Contracts.csproj" />
-    <Project Path="tests/Sample/Sample.Application/Sample.Application.csproj" />
-    <Project Path="tests/Sample/Sample.Adapters/Sample.Adapters.csproj" />
-    <Project Path="tests/Sample/Sample.Tests/Sample.Tests.csproj" />
+  <Folder Name="/tests/Fixtures/">
+    <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+    <Project Path="tests/Fixtures/Levee.Web.Sample.Contracts/Levee.Web.Sample.Contracts.csproj" />
+    <Project Path="tests/Fixtures/Levee.Web.Sample/Levee.Web.Sample.csproj" />
+  </Folder>
+  <Folder Name="/tests/Fixtures/Sample/">
+    <Project Path="tests/Fixtures/Sample/Sample.Domain/Sample.Domain.csproj" />
+    <Project Path="tests/Fixtures/Sample/Sample.Contracts/Sample.Contracts.csproj" />
+    <Project Path="tests/Fixtures/Sample/Sample.Application/Sample.Application.csproj" />
+    <Project Path="tests/Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
+    <Project Path="tests/Fixtures/Sample/Sample.Tests/Sample.Tests.csproj" />
   </Folder>
 </Solution>

@@ -245,20 +245,36 @@ database up one way:
 - **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
   name, published on `127.0.0.1` alone, on a port from 5433 up remembered in `.levee/dev-ports.json` beside the webs'.
   It's kept running between runs; `dotnet levee dev --reset-database` removes it and its volume first, so it starts empty.
-- **As its owner, every run:** the roles `app` and, with jobs, `jobs`, as `LeveeSchema.Roles` makes them (no superuser,
+- **As its owner, every run:** the app's role and, with jobs, the jobs role, as `LeveeSchema.Roles` makes them (no superuser,
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`Postgres__Logins__owner__Username` and `__Password` set, with the server's) or, without one, by `dotnet ef database update` with the owner's connection, only those
-  not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
+  not yet applied; then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
+- **The roles are the ones the Hosts name.** Dev reads each Host's `Postgres:Logins:app:Username` and
+  `Postgres:Logins:jobs:Username` wherever it reads a Host's settings (its appsettings, user secrets, launch profile or
+  the environment), across every Host it would give its database, not only those a run starts: the database has one of
+  each, and a Host that names none takes it. With none named, they're `app` and `jobs`. Two Hosts that name different
+  ones refuse the run, as does a name Postgres reads as something else or reserves (`public`, `user`, `pg_…`, `select`), the container's
+  owner, or one role for both. A kept database already granted to other roles is refused too, since granting these as
+  well would leave those reaching it: `--reset-database` starts it empty, made for the roles the Hosts name.
+- **The Tool is the owner, and given the same keys.** It runs with the owner's login and the Hosts' (`Postgres__Logins__app__Username`,
+  `Postgres__Logins__jobs__Username` and their passwords), so a Tool that makes or grants the roles names the ones the
+  Hosts connect as, as the docs' own reads them. A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
+  dev's grant steps aside, and once the Tool has run the database must be granted to the roles the Hosts name, Oxbow's
+  grants (`LeveeJobsSchema.Grants`, after Levee's, which reset the role) included, or the run is refused.
+- **A seed is the Tool's.** Dev runs the Tool every run with no verb, so a Tool's run without one is its owner setup:
+  migrating, then, in Development alone (`builder.Environment.IsDevelopment()`), seeding what a developer starts from,
+  each safe to run again. Dev has no seed step of its own ([its decision](decisions/a-seed-is-the-tools.md)); a
+  production deploy runs the same Tool, which seeds nothing there.
 - **The first migration after dev.** A fresh scaffold has no migration, so its first `dev` makes Levee's schema and
   Oxbow's tables itself. The app's first migration still calls `AddLeveeSchema()` (and, if it installs Oxbow's tables,
   `LeveeJobsSchema.Create()`), as it must for production: the next `dev` applies it over what's there, which it keeps
   ([made again](#setup-as-the-owner)), with no `--reset-database`. Oxbow's own migrations from version 0
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
-  `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs`
+  `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
   (`Postgres__Logins__app__Username` and `__Password`), never the owner. A Host with a `Postgres:Host` of its own (its
   appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
   nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
@@ -268,7 +284,7 @@ database up one way:
   `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
   project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
   ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
-  that doesn't exist is told that dev makes `app` and `jobs` alone.
+  that doesn't exist is told which roles dev makes and the settings that name them.
 - **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
   table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
   listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
@@ -410,9 +426,11 @@ The grants are an allow-list:
 - **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
   `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
   is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
-  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's: a kept answer holds what was
-  answered, `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key has no
-  lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
+  Levee's periodic job (`levee_process_keys`, every ten minutes, wherever a process works a queue) removes the expired
+  ones, every scope's, once the owner has upgraded the schema; an app whose processes work no queue runs
+  `LeveeSchema.SweepExpiredKeys()` as the owner, on a schedule of its own. A kept answer holds what was answered,
+  `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key
+  has no lifetime: the same job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
 - **Billed vendor sends:** `select` on `levee_billed_send`, held to the scope (an unscoped operation reads its own, kept
@@ -743,6 +761,8 @@ right shape.
 
 ## Not here
 
+- [A seed step in `dotnet levee dev`](decisions/a-seed-is-the-tools.md): the Tool seeds, in Development, on the run dev
+  already makes of it.
 - [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
   app's.
 - [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):

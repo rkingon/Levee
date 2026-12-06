@@ -108,7 +108,7 @@ internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
 ```
 <!-- end-snippet -->
 
-`tests/Sample` holds a whole one (`Lingo.cs`) with its tests.
+`tests/Fixtures/Sample` holds a whole one (`Lingo.cs`) with its tests.
 
 ## The typed client
 
@@ -840,7 +840,7 @@ authentication, [a credential chosen per call](#which-connection-it-was-made-wit
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
 prints, holds a credential. A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
-keeps in production (`generate adapter --billed` writes it so). `tests/Sample/Sample.Tests/TranslationTests.cs` is a
+keeps in production (`generate adapter --billed` writes it so). `tests/Fixtures/Sample/Sample.Tests/TranslationTests.cs` is a
 test of an adapter.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real

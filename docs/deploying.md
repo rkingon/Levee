@@ -1,0 +1,119 @@
+# Deploying
+
+## Levee decides
+
+An app ships in an image of its own, written as any ASP.NET Core app's is, and Levee generates none: the base image, the
+registry and the orchestrator are the hosting's. What Levee holds is the order and what has to be true of every replica:
+the Tool migrates as the owner before any Host rolls, every connection to the database is verified TLS, and every
+replica shares one key ring.
+
+## You write
+
+The Tool, run as the owner as a release task: an exception it doesn't catch ends it with a non-zero exit, which is the
+rollout's stop.
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is.
+var builder = Host.CreateApplicationBuilder(args);
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+In each Host, the key ring every replica shares:
+
+<!-- snippet: deploy-key-ring -->
+```csharp
+// One key ring for every replica, under one application name: what one seals (a credential, a job's input, a cookie) the
+// others open. Its keys are protected at rest as the hosting allows (a KMS key, a certificate).
+var keyRing = builder.Services.AddDataProtection().SetApplicationName("examples");
+if (builder.Configuration["DataProtection:Keys"] is { Length: > 0 } keys)
+{
+    keyRing.PersistKeysToFileSystem(new DirectoryInfo(keys)); // a volume every replica mounts
+}
+```
+<!-- end-snippet -->
+
+And an image for each process, the Tool's beside the Hosts', for example:
+
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish src/Acme.Billing.Host -c Release -o /out/host \
+ && dotnet publish src/Acme.Billing.Tool -c Release -o /out/tool
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+COPY --from=build /out /app
+# The database's CA, where its certificate doesn't chain to the OS's trust store.
+COPY deploy/database-ca.pem /etc/ssl/certs/database-ca.pem
+ENV Postgres__RootCertificate=/etc/ssl/certs/database-ca.pem \
+    TMPDIR=/tmp
+USER app
+# The content root, where the host reads its published appsettings.json.
+WORKDIR /app/host
+ENTRYPOINT ["dotnet", "Acme.Billing.Host.dll"]
+```
+
+The release task runs the same image from the Tool's directory (`--workdir /app/tool`, `dotnet Acme.Billing.Tool.dll`),
+so it reads its own settings.
+
+## The image
+
+- **Untrimmed.** EF Core, System.Text.Json and Levee reflect over the app's own types (its model, its contracts, the
+  catalog), which trimming and native AOT take out without a build error: publish neither `PublishTrimmed` nor
+  `PublishAot`.
+- **The database's CA in it.** Outside Development every connection is `SSL Mode=VerifyFull`. Where the server's
+  certificate doesn't chain to the OS's trust store (a managed database's own CA, a private one), its bundle goes in the
+  image and `Postgres:RootCertificate` names its path ([TLS to Postgres](postgres.md#tls-to-postgres)).
+- **A writable `TMPDIR` under a read-only root.** .NET writes its temporary files there, and ASP.NET Core a large request
+  body it buffers: mount a writable volume (a `tmpfs`) and point `TMPDIR` at it, and the rest of the filesystem stays
+  read-only.
+- **A web's assets built by its publish.** `dotnet publish` of a web runs its Vite build, installing with the manager
+  its lockfile names, so the build stage has Node and that manager ([the web](web.md)).
+- **Settings from the environment or the secret store.** `Postgres:Host`, each login and every `[Secret]` setting are
+  the deployment's, never a file in the image.
+
+## The release
+
+1. **The Tool, before the Hosts roll.** A one-off task of the release (a job, a pre-deploy hook), run as the owner
+   (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
+   Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
+   again, so a rerun after a failure picks up where the database is.
+2. **Its failure is the rollout's stop.** A non-zero exit fails the release and no Host rolls, but the running Hosts keep
+   serving on whatever the Tool committed before it failed: a migration a release ships has to be one the release before
+   it still runs against (add first, remove a release later), as it has to be for any rollout where old and new run side
+   by side.
+3. **Then the Hosts.** Each checks the database as it starts, as the app's role, and doesn't start on one whose
+   isolation doesn't hold ([its decision](decisions/database-checked-at-the-hosts-start.md)): it doesn't start, and
+   the orchestrator's restart policy retries it.
+
+## Every replica
+
+- **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
+  Protection key ring: every replica that seals or opens one shares it, persisted, under one application name, its keys
+  protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
+  itself opens nothing another sealed.
+- **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
+  expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
+
+## What holds it
+
+- [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
+  refused, so a secret never reaches an image as a file the build copied.
+- The Host's start: no `Postgres:Host` or login, a connection that isn't verified TLS outside Development, a role
+  row-level security doesn't bind, or a sealed credential without a key ring that seals and opens refuses to start,
+  naming the fix ([startup checks](reference/startup-checks.md)).
+- The Tool's own exit code, which the release's task reads.
+
+## Your choice
+
+The base image, the registry, the orchestrator and how the release task runs; where the key ring is kept and what
+protects its keys; where the settings and secrets come from.
+
+## Not here
+
+- [A generated image](decisions/a-generated-image.md): the app writes its own, as above.
+- [`check` scanning what's published](decisions/check-scans-published-output.md): LEVEE037 already refuses a secret
+  setting in any appsettings file, and what else an image copies is the image's.

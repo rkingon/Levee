@@ -273,7 +273,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// row is gone: Oxbow may run a job again in any state it keeps, completed included. Never from a run. Across every scope,
     /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
     /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
-    /// would hide a job from it: the runtime role reads none of the table.
+    /// would hide a job from it: the runtime role reads none of the table. Every key past its lifetime goes with them, once
+    /// the owner has upgraded Levee's schema.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {

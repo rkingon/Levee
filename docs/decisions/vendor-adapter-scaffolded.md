@@ -13,7 +13,7 @@ the port declares, not a guess at it. The setup is a method Levee marks (`[Adapt
 adapter's generated registration calls wherever the app composes.
 
 **Why:** Planned since alpha.2, and taken from the integration [providers.md](../providers.md) documents and
-`tests/Sample` runs (Lingo). What's written builds, and each test holds the port's answer to a value it leaves
+`tests/Fixtures/Sample` runs (Lingo). What's written builds, and each test holds the port's answer to a value it leaves
 unwritten, so it's red until that value is written and the adapter maps the vendor's answer to it: a mapping that merely
 succeeds doesn't pass. It asks up front for the one thing the port can't tell, what an action does at the vendor
 (`--acts`), and scaffolds reads alone: an action that acts is sent only from an External operation's handler, and a test

@@ -112,11 +112,12 @@ public sealed class DevDatabaseTests : IDisposable
     [Fact]
     public async Task A_Tool_granting_to_a_role_dev_didnt_make_is_told_which_roles_dev_makes()
     {
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), new Owner(OwnerState.Empty), Connection, "/app",
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), Defaults, new Owner(OwnerState.Empty), Connection, "/app",
             (_, _) => Task.FromResult((1, "Npgsql.PostgresException (0x80004005): 42704: role \"chassis_app\" does not exist")), Ct));
 
-        Assert.Contains("role \"chassis_app\" does not exist\nchassis_app isn't a role dev makes: it makes app and jobs alone, the logins it gives each Host.\nFix: ",
-            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("role \"chassis_app\" does not exist\nchassis_app isn't a role dev makes: it makes app and jobs alone, the roles the Hosts name as "
+            + "Postgres:Logins:app:Username and Postgres:Logins:jobs:Username (app and jobs where none does). Name it there, in the Hosts' appsettings.Development.json, "
+            + "and dev makes it.\nFix: ", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -142,7 +143,71 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(["app"], DevDatabase.Unset([bare], jobs: false, None)[bare]);
         Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "Postgres__Host" ? "db" : null));
         Assert.Empty(DevDatabase.Unset([bare], jobs: true, v => v == "ASPNETCORE_ENVIRONMENT" ? "Production" : null));
-        Assert.Equal(["app"], DevDatabase.Unset([bare], jobs: true, v => v == "Postgres__Logins__jobs__Username" ? "jobs" : null)[bare]);
+        // A jobs role the Host names is the one dev makes, not one of its own.
+        Assert.Equal(["app", "jobs"], DevDatabase.Unset([bare], jobs: true, v => v == "Postgres__Logins__jobs__Username" ? "desk_jobs" : null)[bare]);
+    }
+
+    [Fact]
+    public void The_roles_are_the_ones_the_Hosts_name_and_a_Host_naming_none_takes_them()
+    {
+        var api = Host(development: """{ "Postgres": { "Logins": { "app": { "Username": " desk_app " }, "jobs": { "Username": "desk_jobs" } } } }""", name: "Api");
+        var worker = Host(name: "Worker", listens: false);
+        string? None(string _) => null;
+
+        Assert.Equal(new DevDatabase.Roles("desk_app", "desk_jobs"), DevDatabase.Named([api, worker], jobs: true, None));
+        Assert.Equal(new DevDatabase.Roles("desk_app", null), DevDatabase.Named([api, worker], jobs: false, None));
+        Assert.Equal(new DevDatabase.Roles("app", "jobs"), DevDatabase.Named([worker], jobs: true, None));
+        Assert.Equal(new DevDatabase.Roles("shell_app", "jobs"), DevDatabase.Named([worker], jobs: true, v => v == "Postgres__Logins__app__Username" ? "shell_app" : null));
+    }
+
+    [Fact]
+    public void A_Hosts_launch_profile_names_its_role_over_the_shells_as_dotnet_watch_runs_it()
+    {
+        var host = Host(profile: """{ "Postgres__Logins__app__Username": "profile_app" }""");
+
+        var roles = DevDatabase.Named([host], jobs: false, v => v == "Postgres__Logins__app__Username" ? "shell_app" : null);
+
+        Assert.Equal("profile_app", roles.App);
+    }
+
+    [Fact]
+    public void Hosts_naming_different_roles_refuse_the_run_with_the_fix()
+    {
+        var api = Host(development: """{ "Postgres": { "Logins": { "app": { "Username": "desk_app" } } } }""", name: "Api");
+        var worker = Host("""{ "Postgres": { "Logins": { "app": { "Username": "desk_worker" } } } }""", name: "Worker", listens: false);
+
+        var refused = Assert.Throws<CliException>(() => DevDatabase.Named([api, worker], jobs: true, _ => null));
+
+        Assert.Equal("The Hosts dotnet levee dev gives its database name different roles as Postgres:Logins:app:Username: Api desk_app (appsettings.Development.json), "
+            + "Worker desk_worker (appsettings.json), and the database has one. Fix: the same Username in each Host's settings, or in one and none in the others, which take it.",
+            refused.Message);
+    }
+
+    [Theory]
+    [InlineData("app", "postgres", "the database's owner")]
+    [InlineData("app", "DeskApp", "lowercase letters, digits and underscores")]
+    [InlineData("app", "user", "a role specification or a reserved role")]
+    [InlineData("jobs", "pg_monitor", "a role specification or a reserved role")]
+    [InlineData("jobs", "all", "a role specification or a reserved role")]
+    [InlineData("app", "select", "a word Postgres reserves")]
+    public void A_role_dev_cant_make_is_refused_before_anything_runs(string login, string name, string why)
+    {
+        var host = Host(development: $$"""{ "Postgres": { "Logins": { "{{login}}": { "Username": "{{name}}" } } } }""");
+
+        var refused = Assert.Throws<CliException>(() => DevDatabase.Named([host], jobs: true, _ => null));
+
+        Assert.StartsWith($"Host's Postgres:Logins:{login}:Username is {name} (appsettings.Development.json)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(why, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: name a role of the app's own there", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_role_named_for_both_the_app_and_the_jobs_is_refused()
+    {
+        var host = Host(development: """{ "Postgres": { "Logins": { "app": { "Username": "desk" }, "jobs": { "Username": "desk" } } } }""");
+
+        Assert.Contains("desk as both the app's role and the jobs role", Assert.Throws<CliException>(() => DevDatabase.Named([host], jobs: true, _ => null)).Message, StringComparison.Ordinal);
+        Assert.Equal(new DevDatabase.Roles("desk", null), DevDatabase.Named([host], jobs: false, _ => null));
     }
 
     [Fact]
@@ -259,6 +324,8 @@ public sealed class DevDatabaseTests : IDisposable
         public Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(unheld);
     }
 
+    private static readonly DevDatabase.Roles Defaults = new("app", "jobs");
+
     private const string Connection = "Host=127.0.0.1;Port=5433;Database=acme_desk;Username=postgres;Password=levee";
 
     private static DevDatabase.App App(string? tool = "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj", bool dotnetEf = false, params DevDatabase.Migration[] migrations) =>
@@ -270,7 +337,7 @@ public sealed class DevDatabaseTests : IDisposable
         var owner = new Owner(OwnerState.Empty);
         var ran = new List<ProcessStartInfo>();
 
-        var provisioned = await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", (start, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", (start, _) =>
         {
             ran.Add(start);
             owner.State = owner.State with { Applied = new HashSet<string>(["20261129000000_Init"]) };
@@ -301,11 +368,11 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var owner = new Owner(OwnerState.Empty);
         Task<(int, string)> Tool(ProcessStartInfo start, CancellationToken ct) => Task.FromResult((0, "Migrated."));
-        await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
+        await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", Tool, Ct);
         var first = owner.Ran.ToList();
         owner.Ran.Clear();
 
-        var again = await DevDatabase.ProvisionAsync(App(), owner, Connection, "/app", Tool, Ct);
+        var again = await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", Tool, Ct);
 
         Assert.Equal(first, owner.Ran);
         Assert.Equal(["Levee's schema up to date", "Oxbow's tables up to date", "no migrations yet", "app and jobs granted"], again.Did);
@@ -318,7 +385,7 @@ public sealed class DevDatabaseTests : IDisposable
         var ran = new List<ProcessStartInfo>();
         var migrations = new[] { new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false), new DevDatabase.Migration("2_Notes", "/app/src/B/B.csproj", false, false) };
 
-        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), owner, Connection, "/app", (start, _) =>
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _) =>
         {
             ran.Add(start);
             return Task.FromResult((0, ""));
@@ -328,7 +395,7 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(["ef", "database", "update", "--project", "/app/src/B/B.csproj", "--startup-project", "/app/src/B/B.csproj", "--connection", Connection, "--no-build"], ef.ArgumentList);
         var none = new List<ProcessStartInfo>();
         owner.State = owner.State with { Applied = new HashSet<string>(["1_Init", "2_Notes"]) };
-        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), owner, Connection, "/app", (start, _) =>
+        await DevDatabase.ProvisionAsync(App(tool: null, dotnetEf: true, migrations), Defaults, owner, Connection, "/app", (start, _) =>
         {
             none.Add(start);
             return Task.FromResult((0, ""));
@@ -341,7 +408,7 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var app = App(tool: null, dotnetEf: false, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", false, false));
 
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, new Owner(OwnerState.Empty), Connection, "/app", (_, _) => Task.FromResult((0, "")), Ct));
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, new Owner(OwnerState.Empty), Connection, "/app", (_, _) => Task.FromResult((0, "")), Ct));
 
         Assert.Contains("1 migration to apply (1_Init)", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: dotnet tool install dotnet-ef --version \"10.*\"", refused.Message, StringComparison.Ordinal);
@@ -353,7 +420,7 @@ public sealed class DevDatabaseTests : IDisposable
         var app = App(tool: null, dotnetEf: true, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", AddsLeveeSchema: true, InstallsJobs: true));
         var owner = new Owner(OwnerState.Empty);
 
-        await DevDatabase.ProvisionAsync(app, owner, Connection, "/app", (_, _) =>
+        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
         {
             owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true, Applied = new HashSet<string>(["1_Init"]) };
             return Task.FromResult((0, ""));
@@ -364,7 +431,7 @@ public sealed class DevDatabaseTests : IDisposable
         // dev made both before the app had a migration: AddLeveeSchema and LeveeJobsSchema.Create make them again harmlessly.
         var made = new Owner(OwnerState.Empty with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true });
         var ran = new List<ProcessStartInfo>();
-        var provisioned = await DevDatabase.ProvisionAsync(app, made, Connection, "/app", (start, _) =>
+        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, made, Connection, "/app", (start, _) =>
         {
             ran.Add(start);
             made.State = made.State with { Applied = new HashSet<string>(["1_Init"]) };
@@ -381,28 +448,119 @@ public sealed class DevDatabaseTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), "<Solution />");
         File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
         File.WriteAllText(Path.Combine(tool, "Owner.cs"), "internal static class Owner { public static string Sql => LeveeSchema.Create() + LeveeJobsSchema.Create(); }");
+        File.WriteAllText(Path.Combine(tool, "Grants.cs"), "internal static class Grants { public static string Sql(string app) => LeveeSchema.Grants(app) + LeveeJobsSchema.Grants(app, \"jobs\"); }");
         var app = DevDatabase.Read(_dir) with { Jobs = true };
         var owner = new Owner(OwnerState.Empty);
 
-        await DevDatabase.ProvisionAsync(app, owner, Connection, _dir, (_, _) =>
+        await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, _dir, (_, _) =>
         {
-            owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true };
+            owner.State = owner.State with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true, Runtime = "app", Worker = "jobs", Enqueues = true };
             return Task.FromResult((0, "Migrated."));
         }, Ct);
 
-        Assert.True(app.ToolMakesLeveeSchema && app.ToolInstallsJobs);
+        Assert.True(app.ToolMakesLeveeSchema && app.ToolInstallsJobs && app.ToolGrants);
         Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
         Assert.Contains("create role jobs", owner.Ran[0], StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_table_no_policy_holds_is_named_with_the_command_for_each_never_a_guess()
+    public async Task The_roles_the_Hosts_name_are_made_granted_and_given_to_the_Tool_with_the_owners_login()
     {
-        var provisioned = await DevDatabase.ProvisionAsync(App(), new Owner(OwnerState.Empty, "notes", "billing.invoices"), Connection, "/app",
+        var owner = new Owner(OwnerState.Empty);
+        ProcessStartInfo? tool = null;
+        var roles = new DevDatabase.Roles("desk_app", "desk_jobs");
+
+        var provisioned = await DevDatabase.ProvisionAsync(App(), roles, owner, Connection, "/app", (start, _) =>
+        {
+            tool = start;
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.Roles("desk_app", "desk_jobs"), owner.Ran[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("create role app", owner.Ran[0], StringComparison.Ordinal);
+        Assert.Contains("select 'desk_app'", owner.Ran[1], StringComparison.Ordinal);
+        Assert.Equal(("postgres", "desk_app", "levee", "desk_jobs", "levee"),
+            (tool!.Environment["Postgres__Logins__owner__Username"], tool.Environment["Postgres__Logins__app__Username"], tool.Environment["Postgres__Logins__app__Password"],
+                tool.Environment["Postgres__Logins__jobs__Username"], tool.Environment["Postgres__Logins__jobs__Password"]));
+        Assert.Equal("desk_app and desk_jobs granted", provisioned.Did[^1]);
+        Assert.Equal(("desk_app", "levee"), (DevDatabase.Variables(["app"], roles, Names, 5433)["Postgres__Logins__app__Username"],
+            DevDatabase.Variables(["app"], roles, Names, 5433)["Postgres__Logins__app__Password"]));
+    }
+
+    [Fact]
+    public async Task A_Tool_that_grants_is_the_one_that_grants_and_dev_s_grant_steps_aside()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var app = App() with { ToolGrants = true };
+
+        var provisioned = await DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
+        {
+            owner.State = owner.State with { Runtime = "app", Worker = "jobs", Enqueues = true };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.DoesNotContain(owner.Ran, sql => sql.Contains("levee_runtime() returns text", StringComparison.Ordinal));
+        Assert.Contains("insert into public.levee_process_job_table", owner.Ran[^1], StringComparison.Ordinal);
+        Assert.Equal("granted by its Tool", provisioned.Did[^1]);
+    }
+
+    [Theory]
+    [InlineData(null, "jobs", true, "app by LeveeSchema.Grants(app)")]
+    [InlineData("app", null, false, "jobs by LeveeJobsSchema.Grants(app, jobs)")]
+    // Levee's grants reset the app's role, Oxbow's with them, whatever an earlier run's policy still names.
+    [InlineData("app", "jobs", false, "jobs by LeveeJobsSchema.Grants(app, jobs)")]
+    public async Task A_Tool_that_grants_and_leaves_a_role_ungranted_is_refused(string? runtime, string? worker, bool enqueues, string missing)
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var app = App() with { ToolGrants = true };
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _) =>
+        {
+            owner.State = owner.State with { Runtime = runtime, Worker = worker, Enqueues = enqueues };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct));
+
+        Assert.StartsWith("The app's Tool grants (it calls LeveeSchema.Grants), so dev doesn't, but once it ran the database wasn't granted to ", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(missing, refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("app", null, "app as the app's role")]
+    [InlineData(null, "jobs", "jobs as the jobs role")]
+    [InlineData("app", "jobs", "app as the app's role and jobs as the jobs role")]
+    public async Task A_kept_database_granted_to_other_roles_is_refused_before_anything_runs_with_reset_as_the_fix(string? runtime, string? worker, string granted)
+    {
+        var owner = new Owner(OwnerState.Empty with { Runtime = runtime, Worker = worker });
+        var ran = 0;
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(), new DevDatabase.Roles("desk_app", "desk_jobs"), owner, Connection, "/app",
+            (_, _) => Task.FromResult((++ran, "")), Ct));
+
+        Assert.StartsWith($"The database dev keeps is granted to {granted}, while the Hosts name ", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: dotnet levee dev --reset-database, which starts it empty and makes the roles the Hosts name", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(owner.Ran);
+        Assert.Equal(0, ran);
+    }
+
+    [Fact]
+    public async Task A_kept_database_granted_to_the_roles_the_Hosts_name_is_provisioned_again()
+    {
+        var owner = new Owner(OwnerState.Empty with { Runtime = "desk_app", Worker = "desk_jobs" });
+
+        var provisioned = await DevDatabase.ProvisionAsync(App(), new DevDatabase.Roles("desk_app", "desk_jobs"), owner, Connection, "/app",
             (_, _) => Task.FromResult((0, "")), Ct);
 
-        var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], jobs: true);
+        Assert.Equal("desk_app and desk_jobs granted", provisioned.Did[^1]);
+    }
+
+    [Fact]
+    public async Task A_table_no_policy_holds_is_named_with_the_command_for_each_never_a_guess()
+    {
+        var provisioned = await DevDatabase.ProvisionAsync(App(), Defaults, new Owner(OwnerState.Empty, "notes", "billing.invoices"), Connection, "/app",
+            (_, _) => Task.FromResult((0, "")), Ct);
+
+        var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], Defaults);
 
         Assert.StartsWith("Postgres: levee-acme-desk-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
             + "Host connects as app, its jobs as jobs.", said, StringComparison.Ordinal);
@@ -417,7 +575,7 @@ public sealed class DevDatabaseTests : IDisposable
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
-        var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["app", "jobs"], Names, 5433) };
+        var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["app", "jobs"], Defaults, Names, 5433) };
 
         var commands = Dev.Commands([host, site], ports, "/app", _ => null, each);
 
