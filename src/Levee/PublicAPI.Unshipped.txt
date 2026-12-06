@@ -134,3 +134,94 @@ static Levee.PartitionMember.operator !=(Levee.PartitionMember? left, Levee.Part
 static Levee.PartitionMember.operator ==(Levee.PartitionMember? left, Levee.PartitionMember? right) -> bool
 const Levee.LeveeErrors.DeviceDenied = "device.denied" -> string!
 const Levee.LeveeErrors.DeviceExpired = "device.expired" -> string!
+Levee.IInvitations
+Levee.IInvitations.DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IInvitations.InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!
+Levee.IInvitations.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!
+Levee.IInvitations.MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!
+Levee.IInvitations.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IVerifiedAddresses
+Levee.IVerifiedAddresses.OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
+Levee.Invitation
+Levee.Invitation.<Clone>$() -> Levee.Invitation!
+Levee.Invitation.Address.get -> string!
+Levee.Invitation.Address.init -> void
+Levee.Invitation.Deconstruct(out System.Guid Id, out string! Address, out string! Role, out string! InvitedBy, out System.DateTimeOffset InvitedAt, out System.DateTimeOffset ExpiresAt, out Levee.InvitationState State, out System.DateTimeOffset? EndedAt) -> void
+Levee.Invitation.EndedAt.get -> System.DateTimeOffset?
+Levee.Invitation.EndedAt.init -> void
+Levee.Invitation.Equals(Levee.Invitation? other) -> bool
+Levee.Invitation.ExpiresAt.get -> System.DateTimeOffset
+Levee.Invitation.ExpiresAt.init -> void
+Levee.Invitation.Id.get -> System.Guid
+Levee.Invitation.Id.init -> void
+Levee.Invitation.Invitation(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, Levee.InvitationState State, System.DateTimeOffset? EndedAt) -> void
+Levee.Invitation.InvitedAt.get -> System.DateTimeOffset
+Levee.Invitation.InvitedAt.init -> void
+Levee.Invitation.InvitedBy.get -> string!
+Levee.Invitation.InvitedBy.init -> void
+Levee.Invitation.Role.get -> string!
+Levee.Invitation.Role.init -> void
+Levee.Invitation.State.get -> Levee.InvitationState
+Levee.Invitation.State.init -> void
+Levee.InvitationDelivery
+Levee.InvitationDelivery.<Clone>$() -> Levee.InvitationDelivery!
+Levee.InvitationDelivery.Address.get -> string!
+Levee.InvitationDelivery.Address.init -> void
+Levee.InvitationDelivery.Deconstruct(out System.Guid Id, out string! Address, out string! Partition, out string! Role, out System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.Equals(Levee.InvitationDelivery? other) -> bool
+Levee.InvitationDelivery.Expires.get -> System.DateTimeOffset
+Levee.InvitationDelivery.Expires.init -> void
+Levee.InvitationDelivery.Id.get -> System.Guid
+Levee.InvitationDelivery.Id.init -> void
+Levee.InvitationDelivery.InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.Partition.get -> string!
+Levee.InvitationDelivery.Partition.init -> void
+Levee.InvitationDelivery.Role.get -> string!
+Levee.InvitationDelivery.Role.init -> void
+Levee.InvitationState
+Levee.InvitationState.Accepted = 1 -> Levee.InvitationState
+Levee.InvitationState.Declined = 2 -> Levee.InvitationState
+Levee.InvitationState.Expired = 4 -> Levee.InvitationState
+Levee.InvitationState.Pending = 0 -> Levee.InvitationState
+Levee.InvitationState.Revoked = 3 -> Levee.InvitationState
+Levee.Join
+Levee.Join.Found = 1 -> Levee.Join
+Levee.Join.Invited = 2 -> Levee.Join
+Levee.Join.None = 0 -> Levee.Join
+Levee.MembershipRoles.Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
+Levee.OperationAttribute.Joins.get -> Levee.Join
+Levee.OperationAttribute.Joins.set -> void
+Levee.OperationDescriptor.Joins.get -> Levee.Join
+Levee.PendingInvitation
+Levee.PendingInvitation.<Clone>$() -> Levee.PendingInvitation!
+Levee.PendingInvitation.Deconstruct(out System.Guid Id, out string! Partition, out string! Role, out System.DateTimeOffset ExpiresAt) -> void
+Levee.PendingInvitation.Equals(Levee.PendingInvitation? other) -> bool
+Levee.PendingInvitation.ExpiresAt.get -> System.DateTimeOffset
+Levee.PendingInvitation.ExpiresAt.init -> void
+Levee.PendingInvitation.Id.get -> System.Guid
+Levee.PendingInvitation.Id.init -> void
+Levee.PendingInvitation.Partition.get -> string!
+Levee.PendingInvitation.Partition.init -> void
+Levee.PendingInvitation.PendingInvitation(System.Guid Id, string! Partition, string! Role, System.DateTimeOffset ExpiresAt) -> void
+Levee.PendingInvitation.Role.get -> string!
+Levee.PendingInvitation.Role.init -> void
+Levee.VerifiedAddressRequest
+Levee.VerifiedAddressRequest.Subject.get -> string!
+const Levee.LeveeErrors.Taken = "scope.taken" -> string!
+const Levee.LeveeErrors.Uninvited = "scope.uninvited" -> string!
+override Levee.Invitation.Equals(object? obj) -> bool
+override Levee.Invitation.GetHashCode() -> int
+override Levee.Invitation.ToString() -> string!
+override Levee.InvitationDelivery.Equals(object? obj) -> bool
+override Levee.InvitationDelivery.GetHashCode() -> int
+override Levee.InvitationDelivery.ToString() -> string!
+override Levee.PendingInvitation.Equals(object? obj) -> bool
+override Levee.PendingInvitation.GetHashCode() -> int
+override Levee.PendingInvitation.ToString() -> string!
+static Levee.Invitation.operator !=(Levee.Invitation? left, Levee.Invitation? right) -> bool
+static Levee.Invitation.operator ==(Levee.Invitation? left, Levee.Invitation? right) -> bool
+static Levee.InvitationDelivery.operator !=(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
+static Levee.InvitationDelivery.operator ==(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
+static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
+static Levee.PendingInvitation.operator !=(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
+static Levee.PendingInvitation.operator ==(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool

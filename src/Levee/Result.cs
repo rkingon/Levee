@@ -181,6 +181,20 @@ public static class LeveeErrors
     public const string LastOwner = "scope.last_owner";
 
     /// <summary>
+    /// A person sent a founding write (<c>Joins = Join.Found</c>) for a partition that has a member already, or in which a write
+    /// was audited: the key is taken. Nothing was read or written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string Taken = "scope.taken";
+
+    /// <summary>
+    /// A person sent a write that accepts an invitation (<c>Joins = Join.Invited</c>) to a partition where no pending invitation
+    /// names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string Uninvited = "scope.uninvited";
+
+    /// <summary>
     /// The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read,
     /// whatever the access policy grants.
     /// </summary>
@@ -341,7 +355,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,

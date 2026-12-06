@@ -194,6 +194,11 @@ internal static class CatalogDiff
                     + "the version the caller saw; an edit not held to one is an operation of its own, beside this one."
                 : "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale, which a client reads by its kind.");
         }
+        if (was.Joins != now.Joins)
+        {
+            Change(true, $"joins its caller to its partition as {CatalogNames.Of(now.Joins)}, was {CatalogNames.Of(was.Joins)}: who may run it, and what it makes of the partition's "
+                + "members, move with it, so a caller is refused, or made a member it wasn't. Fix: an operation of its own for the new join, beside this one.");
+        }
         if (was.Summary != now.Summary)
         {
             Change(false, "its summary changed.");

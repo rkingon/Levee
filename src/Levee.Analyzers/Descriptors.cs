@@ -82,7 +82,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end) or a vendor's delivery (levee_inbound_*, levee.inbound), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound)");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound); a person joins a partition by their own write (Joins = Join.Found or Join.Invited), and memberships and invitations change through IMemberships and IInvitations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -615,6 +615,10 @@ internal static class Descriptors
         "LEVEE124", "A parent's level only reads",
         "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
+    public static readonly DiagnosticDescriptor JoinUnfit = Rule(
+        "LEVEE129", "A partition is joined in its own write",
+        "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3}");
+
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
         "{0} is marked [Credential], but {1}. Fix: {2}");
@@ -676,6 +680,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128",
+        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129",
     ];
 }

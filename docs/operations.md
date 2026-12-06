@@ -50,7 +50,8 @@ The Host composes what the generator wrote:
 <!-- snippet: host -->
 ```csharp
 builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member"))); // who belongs to a tenant, and what each role grants
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
+        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's

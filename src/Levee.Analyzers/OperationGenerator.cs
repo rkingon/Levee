@@ -468,6 +468,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var callerScoped = named.TryGetValue("CallerScoped", out var cs) && cs is true;
         var unscoped = named.TryGetValue("Unscoped", out var un) && un is true;
         var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
+        var joins = named.TryGetValue("Joins", out var jn) && jn is int join ? join : 0;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -544,8 +545,13 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ParentLevelActs, location, name, acts.Why, acts.Fix));
         }
 
+        if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1) is { } unfit)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
+        }
+
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location);
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins };
     }
 
     /// <summary>
@@ -654,7 +660,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
     private sealed record OperationModel(INamedTypeSymbol Type, ITypeSymbol Result, string Name, string Access, string Summary, int Effects,
         int Idempotency, bool Platform, bool Internal, bool Streams, List<string> Metadata, List<string> Errors, bool CallerScoped, bool Unscoped,
-        bool ParentLevel, Location Location);
+        bool ParentLevel, Location Location)
+    {
+        public int Joins { get; init; }
+    }
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>
     private static string Construct(AttributeData attribute)

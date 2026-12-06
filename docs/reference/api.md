@@ -321,6 +321,14 @@ there to write it with.
 - `EventId(Levee.InboundEnvelope! envelope) -> string?`: The vendor's id for the event, read from what its signature covers (a signed header, a member of the raw body), never the bound record: a delivery whose payload doesn't bind still has one. Null when there's none, which keeps the delivery unprocessed, unless the source identifies deliveries by their body (`InboundOptions.IdentifyByBody`).
 - `Verify(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now) -> bool`: Whether the vendor signed `envelope` with the connection's `material`: constant time, its timestamp's skew bounded where the vendor signs one (`InboundSignatures`). Where accounts share material, also whether the account the envelope names is the connection's.
 
+**`Levee.IInvitations`**: Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number) and the role it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared `Joins = Join.Invited`, by a person one of whose verified addresses it names (`IVerifiedAddresses`); who holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
+
+- `DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Declines the invitation `id` to one of the calling person's verified addresses: from an unscoped write a member sends. False when none of theirs is pending by that id.
+- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the caller.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: The partition's invitations, each with its state. From an operation in the partition, never a [Cached] one.
+- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!`: The invitations pending for the calling person's verified addresses, across every partition: from an unscoped read a member (`IMemberPrincipal`) sends, never a [Cached] one.
+- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the partition's invitation `id`: false when it has none of that id still pending. From a partition's write.
+
 **`Levee.IJobPrincipals`**: Who a job runs as: given the `JobPrincipal` stored with it (whoever enqueued it), the app's own principal, looked up as it is now. Without one, jobs run as the `JobPrincipal` itself.
 
 - `RestoreAsync(Levee.JobPrincipal! job, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Levee.Principal!>`
@@ -390,6 +398,10 @@ there to write it with.
 - `SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<TItem>!`
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
+
+**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider registers its own. Levee alone asks, for the calling person.
+
+- `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!`
 
 **`Levee.IVersionedOperation`**: An edit made against the version of an aggregate its caller saw, its precondition: the root it names (`IVersionedOperation.RootId`) loaded at any other version refuses the edit as `LeveeErrors.Stale` before its handler acts on it, and is written only if it's still at that version. Implemented as `IVersionedOperation`, explicitly over positional parameters, as `IScopedOperation` is, on an operation that writes (LEVEE114).
 
@@ -511,6 +523,35 @@ there to write it with.
 - `Refused = 3 -> Levee.InboundState`: Its hook refused it, or its connection no longer binds as it did.
 - `Rejected = 4 -> Levee.InboundState`: Its payload didn't read as its source's record, or named no event.
 
+**`Levee.Invitation`**: An invitation of the partition, as its members see it.
+
+- `Address { get; init; } -> string!`
+- `EndedAt { get; init; } -> System.DateTimeOffset?`
+- `ExpiresAt { get; init; } -> System.DateTimeOffset`
+- `Id { get; init; } -> System.Guid`
+- `Invitation(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, Levee.InvitationState State, System.DateTimeOffset? EndedAt) -> void`
+- `InvitedAt { get; init; } -> System.DateTimeOffset`
+- `InvitedBy { get; init; } -> string!`
+- `Role { get; init; } -> string!`
+- `State { get; init; } -> Levee.InvitationState`
+
+**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`. `InvitationDelivery.Id` is the invitation's, the same for each refresh of it.
+
+- `Address { get; init; } -> string!`
+- `Expires { get; init; } -> System.DateTimeOffset`
+- `Id { get; init; } -> System.Guid`
+- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void`
+- `Partition { get; init; } -> string!`
+- `Role { get; init; } -> string!`
+
+**`Levee.InvitationState`**: Where an invitation is: pending until it's answered, revoked, or past its expiry.
+
+- `Accepted = 1 -> Levee.InvitationState`
+- `Declined = 2 -> Levee.InvitationState`
+- `Expired = 4 -> Levee.InvitationState`
+- `Pending = 0 -> Levee.InvitationState`
+- `Revoked = 3 -> Levee.InvitationState`
+
 **`Levee.IssuedApiKey`**: A key as it's issued: `IssuedApiKey.Key` is answered this once, and kept nowhere but its hash.
 
 - `Id { get; init; } -> System.Guid`: The key's id, the one the issuing write gave.
@@ -554,6 +595,12 @@ there to write it with.
 - `Member { get; init; } -> bool`: Whether whoever enqueued it was a member (`IMemberPrincipal`): restored as the app's member principal, its run is held to their membership as it is now; restored as anything else, it doesn't run.
 - `Scope { get; init; } -> string?`: The scope of the principal that enqueued it, when it carried one: a caller-scoped operation runs there.
 - `System { get; init; } -> bool`: Whether that was the platform itself.
+
+**`Levee.Join`**: How a person joins the partition of a write they aren't yet a member of (`OperationAttribute.Joins`).
+
+- `Found = 1 -> Levee.Join`: The caller becomes the partition's first member, as the top role: refused `LeveeErrors.Taken` where the partition has a member, or any write was audited in it.
+- `Invited = 2 -> Levee.Join`: The caller accepts an invitation to the partition sent to one of their verified addresses (`IInvitations`), becoming a member with its role: refused `LeveeErrors.Uninvited` where no pending invitation names them.
+- `None = 0 -> Levee.Join`: No join: a member of the partition runs it, as their role there grants.
 
 **`Levee.JsonLinesEventDrain`**: The reference drain: each batch a file of its own in `directory`, named by its `EventBatch.Id`, one event per line, its members snake_cased (`event_id`). A retried batch overwrites its file, whole, as an object store's drain overwrites its object: for development and tests, or a shipper that collects the directory.
 
@@ -645,8 +692,10 @@ there to write it with.
 - `const Stale = "store.stale" -> string!`: An update or delete found no row to change: another write changed it first (a concurrency token), or it isn't the operation's scope's (row-level security hides it). Nothing was written; repeating it as it is can't help.
 - `const StoreUnavailable = "store.unavailable" -> string!`: The store couldn't be reached, or timed out: try again.
 - `const Streams = "operation.streams" -> string!`: The operation is a subscription, sent as if it answered once: subscribe to it.
+- `const Taken = "scope.taken" -> string!`: A person sent a founding write (`Joins = Join.Found`) for a partition that has a member already, or in which a write was audited: the key is taken. Nothing was read or written.
 - `const Unauthenticated = "unauthenticated" -> string!`: The call has no caller the platform can confirm: no credentials, or ones it doesn't accept.
 - `const UndeclaredWrite = "effects.undeclared" -> string!`: A write through a read-only unit of work: the contract or the handler is wrong.
+- `const Uninvited = "scope.uninvited" -> string!`: A person sent a write that accepts an invitation (`Joins = Join.Invited`) to a partition where no pending invitation names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read.
 - `const UnknownOperation = "operation.unknown" -> string!`: No operation of that name is in the catalog, or none a client may call.
 - `const Unreachable = "platform.unreachable" -> string!`: A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.
 
@@ -747,6 +796,7 @@ there to write it with.
 
 **`Levee.MembershipRoles`**: The roles a partition's members hold, each with the access words it grants, declared once (`LeveeOptions.Membership`). The first declared is the top role: no change leaves a partition without a holder.
 
+- `Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!`
 - `MembershipRoles() -> void`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
 
@@ -758,6 +808,7 @@ there to write it with.
 - `Errors { get; set; } -> string![]!`: The codes its handler fails with, lowercase and dotted (`notes.too_long`): its contract, shown to every client. Levee's own (`LeveeErrors`) needn't be. A literal code the handler doesn't declare fails the build (LEVEE110).
 - `Idempotency { get; set; } -> Levee.Idempotency`
 - `Internal { get; set; } -> bool`: The platform's own: in the catalog and through the pipeline (authorized, scoped, audited) like any other, but never projected to a client (HTTP, MCP): no client can call it. `dotnet levee catalog`, which reads the catalog offline, lists it, marked internal. For what runs before there's a caller (sign-in) or for the platform alone.
+- `Joins { get; set; } -> Levee.Join`: A person (`IMemberPrincipal`) who isn't yet a member of its partition joins it as its unit of work opens, before its handler runs: `Join.Found` as the top role of a partition no one holds, `Join.Invited` with the role an invitation to one of their verified addresses names. A partition's write only (LEVEE129).
 - `Level { get; set; } -> Levee.ScopeLevel`: `ScopeLevel.Parent`: runs at its caller's parent's level (`IParentScopedPrincipal`), reading the parent's own rows and none of a partition's: a read only, never a subscription or `[Cached]` (LEVEE124), and its scope's one declaration, in place of the four above (LEVEE106).
 - `Name { get; } -> string!`
 - `OperationAttribute(string! name, string! access) -> void`
@@ -798,6 +849,7 @@ there to write it with.
 - `Audited { get; } -> bool`
 - `CallerScoped { get; } -> bool`: Runs in its caller's scope, the principal's, not its input's.
 - `static Create<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!`
+- `static CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!`
 - `static CreateSubscription<TSubscription, TItem>(string! name, string! summary, string! access, bool platform, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, bool callerScoped = false, bool unscoped = false, bool resultNullable = false) -> Levee.OperationDescriptor!`
 - `Declares(string! code) -> bool`
 - `Effects { get; } -> Levee.Effects`
@@ -806,6 +858,7 @@ there to write it with.
 - `Idempotency { get; } -> Levee.Idempotency`
 - `InputType { get; } -> System.Type!`
 - `Internal { get; } -> bool`: The platform's own: never projected to a client.
+- `Joins { get; } -> Levee.Join`: How a person who isn't yet a member joins its partition as its unit of work opens; `Join.None` for most.
 - `Level { get; } -> Levee.ScopeLevel`: The level its scope is at: `ScopeLevel.Parent` runs at its caller's parent's.
 - `Metadata { get; } -> System.Collections.Generic.IReadOnlyList<System.Attribute!>!`: The app's `OperationMetadataAttribute` attributes on the operation.
 - `Name { get; } -> string!`
@@ -847,6 +900,14 @@ there to write it with.
 - `PartitionMember(string! Subject, string! Role) -> void`
 - `Role { get; init; } -> string!`
 - `Subject { get; init; } -> string!`
+
+**`Levee.PendingInvitation`**: An invitation pending for the caller, as the invitee sees it.
+
+- `ExpiresAt { get; init; } -> System.DateTimeOffset`
+- `Id { get; init; } -> System.Guid`
+- `Partition { get; init; } -> string!`
+- `PendingInvitation(System.Guid Id, string! Partition, string! Role, System.DateTimeOffset ExpiresAt) -> void`
+- `Role { get; init; } -> string!`
 
 **`Levee.PersonalAttribute`**: Personal data (a name, an address, an email): the handler and the result see it, but the audit and `IOperationOutcome` keep `[personal]` in its place, since an append-only record can never forget it. Property-only, like `SecretAttribute`: `[property: Personal]` on a positional record.
 
@@ -1074,6 +1135,10 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
+**`Levee.VerifiedAddressRequest`**: Whose verified addresses Levee asks for: the calling person's, made by Levee alone.
+
+- `Subject { get; } -> string!`: The person's subject, the token's `sub`.
+
 **`Levee.VocabularyAttribute`**: The terms that describe this assembly's contract members, by wire name: a static class of `const string`s, each named as a member is (its name camel cased, or its `[JsonPropertyName]`) and saying what every member written under that name is. A member with no `[Description]` of its own is described by its term in `catalog.json` and in every schema; one whose own says otherwise is refused (LEVEE122), so a wire name means one thing across the contract.
 
 - `Required { get; set; } -> bool`: Every contract member's wire name is a term: one with none is refused (LEVEE122), so the vocabulary stays closed.
@@ -1189,7 +1254,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the API keys issued in each scope. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 

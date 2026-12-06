@@ -555,6 +555,42 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
+### Invitation not the persons
+
+```text wrap
+… asked IInvitations to … as ……: a person's own invitations are read and declined by them, before they're in the partition. Fix: send it as the member the Host made from the token (LeveeSignIn.Principal), from an operation declared [Operation(..., Unscoped = true…)].
+```
+
+### Invitation outside handler
+
+```text wrap
+IInvitations was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: invite in the handler of the partition's write, awaited before it returns.
+```
+
+### Invitation outside partition
+
+```text wrap
+… asked IInvitations to … …: an invitation is a partition's. Fix: ….
+```
+
+### Invitations cached
+
+```text wrap
+… asked IInvitations for … from a [Cached] read, and an invitation expires with no write, so a kept answer would outlive it. Fix: take [Cached] off the read.
+```
+
+### Invited role undeclared
+
+```text wrap
+… invited as the role '…', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing. Fix: invite as one of the declared roles (…).
+```
+
+### Invited until past
+
+```text wrap
+… invited until …, which isn't after the operation's time, so no one could accept it. Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).
+```
+
 ### List cached
 
 ```text wrap
@@ -577,6 +613,12 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 
 ```text wrap
 … asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
+```
+
+### No verified addresses
+
+```text wrap
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
 ```
 
 ### Outside handler

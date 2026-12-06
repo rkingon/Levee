@@ -35,7 +35,8 @@ and maps its endpoints after `UseAuthentication` and `UseAuthorization`, the cal
 <!-- snippet: host -->
 ```csharp
 builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member"))); // who belongs to a tenant, and what each role grants
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
+        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
@@ -109,7 +110,7 @@ internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler
 {
     // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
     public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
-        mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes."),
+        mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
             $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
 }
 
@@ -260,6 +261,25 @@ on its sweep, the operation's answer replayed rather than sent again. Its operat
 `IScopedOperation` keyed by the guest's partition. A client address starts ten guests an hour (`GuestsPerAddressPerHour`;
 the address is what the Host sees, so behind a proxy it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30
 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
+
+## An invitation's first sign-in
+
+An owner invites an address to their tenant ([Security](security.md#an-invitation-by-address)), and the person who
+proved that address accepts it. What's proved is the provider's: `AddLeveeIdentity` registers `IVerifiedAddresses`, each
+person's email and phone number as Identity keeps them confirmed, never one given and not proved (a password's
+registration that never confirmed its email matches nothing). The invitation's email links to the app's own invitations
+page, plain, and the first sign-in through it lands the person in the tenant:
+
+- **Someone new** signs in with a code sent to that address, which makes their account with it confirmed, and the page,
+  now theirs, lists the invitations to it (the app's unscoped read, `IInvitations.MineAsync`) and sends the app's
+  accepting write (`Joins = Join.Invited`): they're a member of the tenant, with its role, as it opens.
+- **A guest** verifies with a code to that address, and becomes a person keeping its subject (and its own partition, which
+  `Guests(...)` keeps for it); then the same page, the same accept. A guest can't accept before it verifies: only a person
+  joins a partition.
+- **Someone with an account** signs into it as they always do; if it holds the address confirmed, the invitation is theirs.
+
+An app on [an external provider](#an-external-provider) registers its own `IVerifiedAddresses`, answering only the
+addresses that provider confirmed.
 
 ## The pages
 
@@ -510,7 +530,8 @@ internal static class Authentication
 <!-- end-snippet -->
 
 A person who belongs to several tenants is still a membership, not a claim: the delegate makes an `IMemberPrincipal`
-from `sub`, and the scope's membership decides.
+from `sub`, and the scope's membership decides. Invitations by address are matched against the addresses the provider confirmed: the app registers
+`IVerifiedAddresses` answering them for a subject, `services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>()`.
 
 ## Adopting an existing installation
 

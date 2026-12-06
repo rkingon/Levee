@@ -310,6 +310,46 @@ public enum ScopeLevel
 }
 
 /// <summary>
+/// What a person's joining write joins as: <paramref name="Roles"/> every declared role from the top down, and for an invitation
+/// the canonical forms of the person's verified <paramref name="Addresses"/>.
+/// </summary>
+internal sealed record JoinRequest(Join Kind, string[] Roles, string[] Addresses)
+{
+    public string Top => Roles[0];
+}
+
+/// <summary>How a person's joining write found them: not joining, joined as it opened, or a member already.</summary>
+internal enum Joined
+{
+    None,
+    Joined,
+    AlreadyMember,
+}
+
+/// <summary>How a person joins the partition of a write they aren't yet a member of (<see cref="OperationAttribute.Joins"/>).</summary>
+[Brief("Who may do what",
+    Shape = "The app's founding write, an IScopedOperation whose key the app picks (a fresh id, or a slug), declared [Operation(..., Effects = Effects.Write, Joins = Join.Found)]: the caller (an IMemberPrincipal) becomes the partition's top role as its unit of work opens, in the same transaction as the handler's own write; a partition with a member or any audited write is scope.taken.",
+    Index = "`[Operation(..., Joins = Join.Found)]` on the founding write",
+    Doc = "docs/security.md#A tenant founded by a person")]
+public enum Join
+{
+    /// <summary>No join: a member of the partition runs it, as their role there grants.</summary>
+    None,
+
+    /// <summary>
+    /// The caller becomes the partition's first member, as the top role: refused <see cref="LeveeErrors.Taken"/> where the
+    /// partition has a member, or any write was audited in it.
+    /// </summary>
+    Found,
+
+    /// <summary>
+    /// The caller accepts an invitation to the partition sent to one of their verified addresses (<see cref="IInvitations"/>),
+    /// becoming a member with its role: refused <see cref="LeveeErrors.Uninvited"/> where no pending invitation names them.
+    /// </summary>
+    Invited,
+}
+
+/// <summary>
 /// The app's authorization, asked once per operation before its unit of work opens. Required: without one, resolving the
 /// dispatcher fails, at the first operation. Handlers never check permissions.
 /// </summary>
@@ -534,6 +574,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// </summary>
     string? MemberRole => null;
 
+    /// <summary>How a person's joining write found them as it opened: joined now, or a member already.</summary>
+    Joined Joined => Joined.None;
+
     /// <summary>
     /// Names the root <paramref name="operation"/> is held to, before anything of its call reads, so every read of it is seen
     /// as it's read, tracked or not; nothing is refused until <see cref="Expect"/>.
@@ -673,9 +716,10 @@ internal sealed class TransactionAbortedException(Exception cause)
 internal interface IUnitOfWorkFactory
 {
     /// <summary>
-    /// Opens a transaction for <paramref name="principal"/>, telling <paramref name="witness"/> as it opens and as it ends.
+    /// Opens a transaction for <paramref name="principal"/>, telling <paramref name="witness"/> as it opens and as it ends; for a
+    /// person's joining write, <paramref name="join"/> says what they join as, before anything reads.
     /// </summary>
-    Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct);
+    Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct, JoinRequest? join = null);
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a

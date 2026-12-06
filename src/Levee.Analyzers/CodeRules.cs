@@ -184,7 +184,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         // Public only because the root's generated composition, in another assembly, calls it.
         var generatedRegistration = method.ContainingType.Name.StartsWith("LeveeRegistration_", StringComparison.Ordinal)
             && method.ContainingType.ContainingNamespace?.ToDisplayString() == "Levee.Generated";
-        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateSubscription")
+        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name == "AddLeveePart")
             || generatedRegistration
             || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Offers" or "Offer" or "Bind"))

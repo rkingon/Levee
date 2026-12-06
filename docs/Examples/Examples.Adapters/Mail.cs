@@ -17,12 +17,12 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
         acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
 }
 
-internal sealed record AcmeMessage(string Account, string Subject, string Text);
+internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
     public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
-        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body), key, ct);
+        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
 }
 // end-snippet
 

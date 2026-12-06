@@ -229,6 +229,12 @@ since) is checked by its first operation, which fails with the same message.
 … acts outside the platform (Effects.External) and declares Idempotency.…, but what it did there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's idempotency key taken from this operation's input (LEVEE105).
 ```
 
+### Join unfit
+
+```text wrap
+… joins its caller to a partition (Joins = Join.…) and …. Fix: … (LEVEE129).
+```
+
 ### Json attribute
 
 ```text wrap
@@ -675,6 +681,30 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 
 ```text wrap
 …, named by o.SignIn.…, …, so the audit would keep every code it sends. Fix: carry the code in one member marked secret, public sealed record …(string To, [property: Secret] string Code), and put it nowhere else.
+```
+
+### Delivery misdeclared
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to whoever invites.
+```
+
+### Delivery unknown
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
+```
+
+### Delivery unmarked
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+```
+
+### Delivery without jobs
+
+```text wrap
+… declares … to deliver each invitation, and no jobs are registered to enqueue it with the invitation. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take Invitations(...) out and let invitees find theirs (IInvitations.MineAsync).
 ```
 
 ### External without scheme
