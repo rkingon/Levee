@@ -72,6 +72,12 @@ test('every decision says its status, release, where it came from and why', () =
 	assert.deepEqual(decisionProblems(), []);
 });
 
+test("a decision's release is a version, or next until a release stamps it", () => {
+	const decision = (release) => ({ file: 'x.md', slug: 'x', title: 'X', body: '**Why:** A reason.', status: 'built', release, from: 'a trial' });
+	assert.deepEqual(decisionProblems([decision('0.7.0'), decision('next')]), []);
+	assert.deepEqual(decisionProblems([decision('soon')]), [`docs/decisions/x.md: release "soon" isn't a version, or next.`]);
+});
+
 test("the start pages and the README show only compiled C#", () => {
 	assert.deepEqual(startPages().flatMap((file) => uncompiled(read(file)).map((line) => `${file}:${line}`)), []);
 });

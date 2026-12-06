@@ -10,8 +10,38 @@ permissions:
   contents: read
 
 jobs:
+  # A tag is on the commit that released its version: on any other, its packages ship code its notes don't describe.
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A release's commit is told from the changelog's whole history.
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet tool restore
+      - run: |
+          latest=$(dotnet keybump latest)
+          if [ "$latest" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::$GITHUB_REF_NAME isn't CHANGELOG.md's newest release, $latest. Fix: tag the commit that released it, v$latest."
+            exit 1
+          fi
+          # Its release is read from the tagged commit's own history, so it must be main's too.
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is on a commit that isn't on main. Fix: tag the release's squash commit on main."
+            exit 1
+          fi
+          released=$(dotnet keybump latest --commit)
+          if [ "$released" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$GITHUB_REF_NAME isn't on the commit that released it. Fix: git tag -f $GITHUB_REF_NAME $released, and push it."
+            exit 1
+          fi
+
   # What CI runs on main, every suite, before anything is pushed.
   test:
+    needs: tag
     uses: ./.github/workflows/test.yml
 
   publish:

@@ -349,6 +349,8 @@ public sealed class BriefTests
         var words = new Regex(@"partshub|work[ _]?orders?|\bshops?\b|\bmechanics?\b|\bvins?\b|repair shop|/status/|MapStatusPage|\bastra\b", RegexOptions.IgnoreCase);
         // The tests too: they're as public as the docs, and an example in one is copied as readily.
         var shipped = new[] { Path.Combine(Repo, "README.md"), Path.Combine(Repo, "CHANGELOG.md") }
+            // A change's notes, before a release merges them into the changelog.
+            .Concat(Directory.GetFiles(Path.Combine(Repo, ".keybump"), "*.md"))
             .Concat(Directory.GetFiles(Path.Combine(Repo, "tests"), "*.cs", SearchOption.AllDirectories))
             // The decisions too: each names where it came from neutrally (a trial), never the trial's scenario.
             .Concat(Directory.GetFiles(Path.Combine(Repo, "docs"), "*.md", SearchOption.AllDirectories))

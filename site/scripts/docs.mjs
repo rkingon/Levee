@@ -147,9 +147,11 @@ export function brokenLinks(file, markdown = read(file), pagesAnchors = siteAnch
 	return broken;
 }
 
-/** Every file a reader follows links in: the pages the site publishes, the rules, the decisions and the README. */
+/** Every file a reader follows links in: the pages the site publishes, the rules, the decisions, the README and the changelog. */
 export function linkedFiles() {
-	return ['README.md', ...pages().map((p) => p.source), 'docs/rules.md', ...decisions().map((d) => `docs/decisions/${d.file}`)];
+	const archive = path.join(root, 'docs/changelog');
+	const archived = fs.existsSync(archive) ? fs.readdirSync(archive).filter((f) => f.endsWith('.md')).map((f) => `docs/changelog/${f}`) : [];
+	return ['README.md', ...pages().map((p) => p.source), 'docs/rules.md', ...decisions().map((d) => `docs/decisions/${d.file}`), 'CHANGELOG.md', ...archived];
 }
 
 // --- Decisions. ---
@@ -162,7 +164,8 @@ export function decisionProblems(list = decisions()) {
 	for (const d of list) {
 		const at = `docs/decisions/${d.file}`;
 		if (!statuses.includes(d.status)) problems.push(`${at}: status "${d.status}" isn't one of ${statuses.join(', ')}.`);
-		if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(d.release ?? '')) problems.push(`${at}: release "${d.release}" isn't a version.`);
+		// `next` until the release that ships it stamps its version (.keybump/config.json).
+		if (d.release !== 'next' && !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(d.release ?? '')) problems.push(`${at}: release "${d.release}" isn't a version, or next.`);
 		if (!sources.includes(d.from)) problems.push(`${at}: from "${d.from}" isn't one of ${sources.join(', ')}.`);
 		if (d.supersedes && !slugs.has(d.supersedes)) problems.push(`${at}: supersedes ${d.supersedes}, which isn't a decision.`);
 		if (!/^\*\*Why:\*\* /m.test(d.body)) problems.push(`${at}: says no **Why:**.`);

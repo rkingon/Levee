@@ -147,7 +147,7 @@ One file per decision in `docs/decisions/`, named for it:
 ```markdown
 ---
 status: held
-release: 0.0.1-alpha.2
+release: next
 from: app-a
 ---
 
@@ -161,4 +161,29 @@ What Levee does: the answer, one short paragraph.
 `status` is `built`, `held` (Levee keeps its shape; the consumer changes its side), `declined` (not Levee's to hold) or
 `open`. `from` is neutral: `app-a`, `app-b`, `app-c`, `apps`, `a consumer`, `a trial`, `an audit`, `the maintainer` or
 `a fork`; never a trial's scenario or its words. `supersedes: <file>` names a decision this one replaced. A guide's
-"Not here" links its area's held and declined decisions.
+"Not here" links its area's held and declined decisions. `release` is `next` until the release that ships it, which
+stamps its version there.
+
+## A change's notes
+
+Each change adds its own file, `dotnet keybump add <slug> --bump <bump>` (after `dotnet tool restore`, once per clone),
+rather than editing `CHANGELOG.md`; a release merges them ([RELEASING.md](../RELEASING.md)). It's written as the release
+will read: a `## Upgrading` for what an app has to do, a `## <Package>` for each package it changes
+(`dotnet keybump packages` lists them), `## Levee.Analyzers`, `## Docs` or `## Repository`, each a list led in bold:
+
+```markdown
+---
+bump: major
+---
+
+## Upgrading
+- **A send whose sealed credential doesn't open answers `provider.credential_unreadable`**, where it answered `internal`.
+
+## Levee.Http
+- **`ProviderCredential.Basic(sealed, c => c.Username, c => c.Password)`:** HTTP Basic (RFC 7617), encoded as it's sent.
+```
+
+`bump` is `major` for a change an app has to act on, `minor` for something new, `patch` for a fix; before 1.0 a major
+moves the version as a minor does, and 1.0.0 comes only when it's named. Links are relative to `CHANGELOG.md`, and
+`dotnet keybump check` fails one that leads nowhere. A follow-up to a change not yet released edits its file.
+`git config core.hooksPath .githooks`, once per clone, refuses a push without one, as CI does.
