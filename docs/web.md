@@ -282,7 +282,8 @@ a web references Kernel, Contracts, Client and other Web projects, and only a te
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). The first web `generate web` writes also writes it,
 `src/<App>.Web`: the theme, the handler, the page-wide elements in a component (`<PageWide />`), and an element more than
 one web shows, in its own `ui/src/elements`. Each web's Vite loads the shared project's elements by tag beside its own and
-holds them to the same rules, and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
+holds them to the same rules, builds the images beside its components ([A component's images](#a-components-images)),
+and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
 web shows is refused where it's defined
 ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). An element one web shows
 stays that web's.
@@ -677,6 +678,51 @@ A component's styles are Tailwind's classes in its markup; what a class can't sa
 (`Component.razor.css`) is refused, since Tailwind never sees it
 ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). An element is inline, as the browser
 makes it, until its tag or `main.css` says otherwise (`<x-ago class="block">`).
+
+## A component's images
+
+An image a component shows lives beside it: `Features/Tickets/empty-state.png` next to `TicketCard.razor`. The build
+gives every component in that folder a member for it, `TicketCard.Images.EmptyState`, carrying its key and its intrinsic
+size, and `<Picture>` renders it:
+
+<!-- snippet: web-picture -->
+```razor
+@* empty-notebook.png is beside this file, so the build writes NoNotes.Images.EmptyNotebook, carrying its size. *@
+<div class="flex flex-col items-center gap-2 p-8 text-muted-foreground">
+    <Picture Image="@NoNotes.Images.EmptyNotebook" Alt="An empty notebook" Sizes="(min-width: 40rem) 20rem, 100vw" class="h-auto w-80" />
+    <p>No notes yet.</p>
+</div>
+```
+<!-- end-snippet -->
+
+What the page gets is a `<picture>`: AVIF and WebP at each of 320, 640, 960, 1280, 1920 and 2560 pixels wide up to the
+image's own width, the browser choosing by `Sizes` (the page's width unless it says otherwise), and an `<img>` in the
+image's own format with its `width` and `height`, so nothing shifts as it loads. It loads as it nears the view, or first
+with `Priority` (a hero). `Alt` says what it shows; `Alt=""` is an image that only decorates. Its other attributes
+(`class`) go on the `<img>`; those it writes itself are refused as it renders.
+
+- **Named by the build.** The member's name is the file's, its words capitalized (`empty-state.png` is `EmptyState`).
+  Renamed or removed, the member goes, and the build fails wherever it was used. Two files that would make the same name
+  (`logo.png` and `logo.svg`), or a file whose name makes none, are refused on the component
+  ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)).
+- **Built by the web's Vite.** `vite build` (so `dotnet publish`) encodes each image with sharp, a dev dependency of each
+  web whose components have images (`pnpm add -D sharp` in its `ui/`; the build says so when it's missing), into files
+  named for their content under `/dist/assets/`, served cached for good, and lists them in `.vite/images.json` beside
+  Vite's manifest. An SVG, a GIF and an animated WebP are copied as they are. A JPEG is turned as its EXIF says, and its
+  size is the turned one. In Development, Vite serves each file as it is, at the same size, and sharp isn't needed.
+- **Its size is read from its file.** The build reads each image's header (PNG, JPEG, WebP, GIF, SVG) as it compiles;
+  an SVG's is its `width` and `height` in pixels, else its `viewBox`'s. A file in a component's folder whose size can't
+  be read fails the build. A resize under a running `dotnet watch` shows at once and takes its new size on the next build.
+- **Only through its member.** An `<img src="empty-state.png">` in the component's markup names the file by hand, and
+  the file itself is never served; a relative path in an `<img>` naming a file beside its component is that image, and
+  refused ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)). So is a `ComponentImage` made
+  in code. An image a page loads as it is (a favicon, a file a vendor's script asks for) goes in `wwwroot`, named from
+  the root.
+- **A shared Web project's images reach every web,** as its elements do: a component of `src/<App>.Web` shows the images
+  beside it, and each web that references it, directly or through another Web project, builds them into its own
+  `dist`.
+- **At start**, outside Development, a web starts only with every image its components show built, and each of its files
+  deployed ([startup checks](reference/startup-checks.md#webs)).
 
 ## Menus, tooltips and disclosures
 
@@ -1304,13 +1350,15 @@ export default class XEditor extends LeveeElement {
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
   [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
   `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
-  [the decision](decisions/web-fragments-load-first.md)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
+  [the decision](decisions/web-fragments-load-first.md)), a component's image shown only through its member
+  ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
   the web's TypeScript, `tsc` against the events the build wrote, above; `dotnet publish` checks its TypeScript again
   before `vite build`. In Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts'
   rules again, and a page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
-  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development
+  Vite's manifest with every file it links, and every component image its pages show
+  ([startup checks](reference/startup-checks.md#webs)); and no Development
   sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The

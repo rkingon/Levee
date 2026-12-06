@@ -1,1 +1,21 @@
 #nullable enable
+Levee.Web.ComponentImage
+Levee.Web.ComponentImage.Height.get -> int
+Levee.Web.ComponentImage.Key.get -> string!
+Levee.Web.ComponentImage.Width.get -> int
+Levee.Web.Picture
+Levee.Web.Picture.AdditionalAttributes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?
+Levee.Web.Picture.AdditionalAttributes.set -> void
+Levee.Web.Picture.Alt.get -> string!
+Levee.Web.Picture.Alt.set -> void
+Levee.Web.Picture.Attach(Microsoft.AspNetCore.Components.RenderHandle renderHandle) -> void
+Levee.Web.Picture.Image.get -> Levee.Web.ComponentImage!
+Levee.Web.Picture.Image.set -> void
+Levee.Web.Picture.Picture() -> void
+Levee.Web.Picture.Priority.get -> bool
+Levee.Web.Picture.Priority.set -> void
+Levee.Web.Picture.SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!
+Levee.Web.Picture.Sizes.get -> string!
+Levee.Web.Picture.Sizes.set -> void
+override Levee.Web.ComponentImage.ToString() -> string!
+static Levee.Web.ComponentImage.FromBuild(string! key, int width, int height) -> Levee.Web.ComponentImage!

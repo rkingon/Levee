@@ -477,6 +477,20 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller
 ```
 
+## LEVEE042: A component's image is shown through its member
+
+```text wrap
+…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image="…" … />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
+```
+
+```text wrap
+… makes a component image by hand (ComponentImage.FromBuild), where nothing holds its key to a file the web's Vite builds or its size to the file's. Fix: name the image by its component's member, <YourComponent>.Images.<YourImage>, which the build writes for each image beside the component's .razor file, and show it with <Picture Image="@<YourComponent>.Images.<YourImage>" Alt="<YourAltText>" />
+```
+
+```text wrap
+… is beside …, but …, so … gets no member for it and no page can show it. Fix: …
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap

@@ -8,9 +8,11 @@
 //
 // It sets where the web's entries are and where they're built and served (the host reads the same places), aliases
 // 'levee' to the runtime, loads the elements of the app's shared Web projects the web references (as its build lists them
-// in .levee/shared.json), and holds the web's scripts and theirs to Levee's rules, each failing with its LEVEE id and its Fix.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+// in .levee/shared.json), holds the web's scripts and theirs to Levee's rules, each failing with its LEVEE id and its Fix,
+// and builds the images beside their components (.levee/images.json) into the variants <Picture> renders.
+import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { normalizePath, searchForWorkspaceRoot } from 'vite';
@@ -145,7 +147,131 @@ export default function levee(options = {}) {
     },
   };
 
-  return [config, sharing, rules, size];
+  /** @type {{ key: string, width: number, height: number, src: string, type: string, sources: { type: string, srcset: { ref: string, width: number }[] }[] }[]} */
+  let encoded = [];
+
+  /** @type {import('vite').Plugin} */
+  const images = {
+    name: 'levee:images',
+    configureServer(server) {
+      // Before Vite's own middleware, which would strip its base: the host forwards /_vite/@levee/images/<key> as it is.
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? '').split('?')[0];
+        const prefix = [`${layout.devBase}${imagePath}`, `/${imagePath}`].find((p) => path.startsWith(p));
+        if (prefix === undefined) return next();
+        let key;
+        try {
+          key = path.slice(prefix.length).split('/').map(decodeURIComponent).join('/');
+        } catch {
+          key = null;
+        }
+        const image = key === null ? undefined : componentImages(root).find((i) => i.key === key);
+        if (image === undefined || !existsSync(image.file)) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        res.setHeader('Content-Type', mediaTypes[extname(image.file).toLowerCase()] ?? 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        createReadStream(image.file).pipe(res);
+      });
+    },
+    async buildStart() {
+      encoded = [];
+      if (!build) return;
+      const listed = componentImages(root);
+      if (listed.length === 0) return;
+      const sharp = encoder(root, listed);
+      for (const image of listed) encoded.push(await encode(this, sharp, image));
+    },
+    generateBundle() {
+      if (!build || encoded.length === 0) return;
+      const catalog = Object.fromEntries(encoded.map((image) => [image.key, {
+        width: image.width,
+        height: image.height,
+        src: this.getFileName(image.src),
+        type: image.type,
+        sources: image.sources.map((source) => ({ type: source.type, srcset: source.srcset.map((c) => ({ file: this.getFileName(c.ref), width: c.width })) })),
+      }]));
+      this.emitFile({ type: 'asset', fileName: '.vite/images.json', source: `${JSON.stringify(catalog, null, 2)}\n` });
+    },
+  };
+
+  return [config, sharing, rules, size, images];
+}
+
+/** Where the host asks Vite for a component image in development, under its base: the key's segments, each URI-encoded. */
+const imagePath = '@levee/images/';
+
+const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml' };
+
+/** The widths a raster image is built at, up to its own; its own is the last, at most the ladder's largest. */
+const ladder = [320, 640, 960, 1280, 1920, 2560];
+
+/** The component images the web's build listed: its own and its shared Web projects', each file relative to .levee. */
+function componentImages(root) {
+  const listed = join(root, '.levee', 'images.json');
+  if (!existsSync(listed)) return [];
+  const { images } = JSON.parse(readFileSync(listed, 'utf8'));
+  return Array.isArray(images) ? images.map((image) => ({ ...image, file: resolve(root, '.levee', image.file) })) : [];
+}
+
+/** sharp, from the web's own packages, once the web declares it: a copy hoisted from elsewhere in the workspace is no web's. */
+function encoder(root, listed) {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const fix = `Fix: add it to ui/package.json's devDependencies (${manager(root)} add -D sharp in ui/) and commit the lockfile.`;
+  const shown = listed.slice(0, 3).map((image) => image.key).join(', ') + (listed.length > 3 ? ', and more' : '');
+  if (manifest.dependencies?.sharp === undefined && manifest.devDependencies?.sharp === undefined) {
+    throw new Error(`This web shows images beside its components (${shown}), which its Vite build encodes with sharp, but ui/package.json doesn't list it. ${fix}`);
+  }
+  try {
+    return createRequire(join(root, 'package.json'))('sharp');
+  } catch (error) {
+    throw new Error(`This web's ui/package.json lists sharp, which its Vite build encodes the images beside its components with, but it doesn't load (${String(error?.message ?? error).split('\n')[0]}). ${fix}`);
+  }
+}
+
+/** The package manager whose lockfile is nearest from ui/ up, for a Fix to name. */
+function manager(root) {
+  for (let dir = root; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'pnpm-lock.yaml')) || existsSync(join(dir, 'pnpm-workspace.yaml'))) return 'pnpm';
+    if (existsSync(join(dir, 'package-lock.json'))) return 'npm';
+    if (existsSync(join(dir, 'yarn.lock'))) return 'yarn';
+    if (dirname(dir) === dir) return 'pnpm';
+  }
+}
+
+/**
+ * An image's files, each emitted as an asset Vite names for its content: a raster one in AVIF and WebP at each width of the
+ * ladder up to its own, and in its own format at its largest; an SVG, a GIF or an animated WebP as it is.
+ */
+async function encode(context, sharp, image) {
+  const extension = extname(image.file).toLowerCase();
+  const name = basename(image.file, extname(image.file));
+  const source = readFileSync(image.file);
+  const emit = (file, buffer) => context.emitFile({ type: 'asset', name: file, source: buffer });
+  const whole = { key: image.key, width: image.width, height: image.height, type: mediaTypes[extension] };
+  if (extension === '.svg' || extension === '.gif') return { ...whole, src: emit(`${name}${extension}`, source), sources: [] };
+  const metadata = await sharp(source).metadata();
+  if ((metadata.pages ?? 1) > 1) return { ...whole, src: emit(`${name}${extension}`, source), sources: [] };
+  const turned = (metadata.orientation ?? 1) >= 5;
+  const [width, height] = turned ? [metadata.height, metadata.width] : [metadata.width, metadata.height];
+  if (width !== image.width || height !== image.height) {
+    context.error(`${image.key} is ${width} by ${height} as Vite reads it, but the web's build listed it ${image.width} by ${image.height}: the build that wrote ui/.levee/images.json read another file. Fix: build the web again (dotnet build), then run its Vite build.`);
+  }
+  const largest = Math.min(width, ladder[ladder.length - 1]);
+  const widths = [...new Set([...ladder.filter((w) => w < largest), largest])];
+  const sized = (w) => sharp(source).rotate().resize({ width: w });
+  const sources = [];
+  for (const [type, format, options] of [['image/avif', 'avif', { quality: 50 }], ['image/webp', 'webp', { quality: 75 }]]) {
+    const srcset = [];
+    for (const w of widths) srcset.push({ ref: emit(`${name}-${w}.${format}`, await sized(w)[format](options).toBuffer()), width: w });
+    sources.push({ type, srcset });
+  }
+  const fallback = extension === '.png' ? sized(largest).png({ compressionLevel: 9 })
+    : extension === '.webp' ? sized(largest).webp({ quality: 80 })
+    : sized(largest).jpeg({ quality: 80, mozjpeg: true });
+  return { ...whole, src: emit(`${name}-${largest}${extension === '.jpeg' ? '.jpg' : extension}`, await fallback.toBuffer()), sources };
 }
 
 const tagOf = (file) => file.replace(/^.*[\\/]|\.ts$/g, '');

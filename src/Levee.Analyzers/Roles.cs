@@ -139,7 +139,8 @@ internal static class Known
     /// <summary>Levee's own generated output, by where the generator puts it: everything else generated is held to the rules.</summary>
     public static bool IsLeveeGenerated(SyntaxTree? tree) =>
         tree?.FilePath.Replace('\\', '/') is { } path
-        && (path.Contains("Levee.Analyzers.OperationGenerator/") || path.Contains("Levee.Analyzers.FragmentGenerator/") || path.Contains("Levee.Analyzers.EventGenerator/"));
+        && (path.Contains("Levee.Analyzers.OperationGenerator/") || path.Contains("Levee.Analyzers.FragmentGenerator/") || path.Contains("Levee.Analyzers.EventGenerator/")
+            || path.Contains("Levee.Analyzers.ComponentImageGenerator/"));
 
     // .NET's own source generators, each assembly with its generator types. Their output silences warnings wholesale (the
     // regex generator's is a bare #pragma warning disable) and holds none of the app's code.

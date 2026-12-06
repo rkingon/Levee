@@ -915,6 +915,20 @@ public sealed class MessageTests
         Assert.Contains("never a flag of the app's own", fix, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_img_naming_a_components_image_is_told_the_picture_the_docs_web_compiles()
+    {
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(
+            ("obj/Debug/net10.0/levee-images.txt", "Components/Notes/empty-notebook.png|960|640\n"),
+            ("Components/Notes/NoNotes.razor", "<img src=\"empty-notebook.png\" alt=\"An empty notebook\" />")));
+
+        var message = Assert.Single(refused.Errors, d => d.Id == "LEVEE042").GetMessage(CultureInfo.InvariantCulture);
+        var pasted = Regex.Match(message, "Fix: (<Picture [^>]*) />").Groups[1].Value;
+        // What it pastes is what the docs' web, an SDK Razor project the solution builds, renders the same image with.
+        Assert.Equal("<Picture Image=\"@NoNotes.Images.EmptyNotebook\" Alt=\"An empty notebook\"", pasted);
+        Assert.Contains(pasted, File.ReadAllText(Path.Combine(Root(), "docs", "Examples", "Examples.Web", "Components", "Notes", "NoNotes.razor")), StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

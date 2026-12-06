@@ -1402,6 +1402,13 @@ there to write it with.
 
 ## Levee.Web
 
+**`Levee.Web.ComponentImage`**: An image beside a component, as the build names it: `TicketCard.Images.EmptyState`, its key and its intrinsic size. The web's Vite builds it (a few widths in AVIF and WebP, hashed); `Picture` renders it.
+
+- `static FromBuild(string! key, int width, int height) -> Levee.Web.ComponentImage!`: The image the build lists at `key`: what the generated member of a component's `Images` is made of. Written by hand, it's refused (LEVEE042): use the component's member.
+- `Height { get; } -> int`: Its intrinsic height, in CSS pixels.
+- `Key { get; } -> string!`: Its project's assembly name and its path in the project: `Acme.Web/Features/Tickets/empty-state.png`.
+- `Width { get; } -> int`: Its intrinsic width, in CSS pixels.
+
 **`Levee.Web.DevelopmentSignInField`**: One value Development's sign-in asks for, the app's to name: `DevelopmentSignInField.Name` is the claim the Host's mapping reads, as the identity provider's token carries it (`sub`, `tenant`, `org`), and the form's field.
 
 - `DevelopmentSignInField(string! name, string? label = null, string? value = null) -> void`
@@ -1616,6 +1623,17 @@ there to write it with.
 - `static Html(Levee.Web.SseEvent event, string! html) -> Levee.Web.LiveEvent`: HTML made as the stream goes (a reply as it's written), added to the end of the `HxFeed` following `event`.
 - `LiveEvent() -> void`
 - `static Push(Levee.Web.SseEvent event, Levee.Web.FragmentUrl fragment) -> Levee.Web.LiveEvent`: `fragment`, a fragment a region fetches (`NoteList.For(tenant)`), rendered on the server as the page's caller each time something changes and sent as `event`'s HTML, which the region following it (`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`) morphs in: no fetch of its own.
+
+**`Levee.Web.Picture`**: A component's image, as its `<picture>`: AVIF and WebP at the widths the build made, the browser choosing by `Picture.Sizes`, and an `<img>` in its own format with its intrinsic `width` and `height`, so the page keeps its place as it loads. In Development, Vite serves the file as it is, at the same size.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The `<img>`'s other attributes (`class`, `id`); never those it writes itself.
+- `Alt { get; set; } -> string!`: What it shows, said for a reader who can't see it; `""` for an image that only decorates.
+- `Attach(Microsoft.AspNetCore.Components.RenderHandle renderHandle) -> void`
+- `Image { get; set; } -> Levee.Web.ComponentImage!`: The image: its component's generated member, `TicketCard.Images.EmptyState`.
+- `Picture() -> void`
+- `Priority { get; set; } -> bool`: Loaded first, as the page's largest paint (a hero): fetched eagerly, at high priority. Otherwise it loads as it nears the view.
+- `SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!`
+- `Sizes { get; set; } -> string!`: How wide it shows, as `sizes` says it (`(min-width: 40rem) 20rem, 100vw`): the page's width unless it says otherwise.
 
 **`Levee.Web.Prefetch`**: How early a page's links are fetched before they're followed, as Speculation Rules' eagerness says it.
 

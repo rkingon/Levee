@@ -1549,6 +1549,41 @@ internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler
 ```
 <!-- end-snippet -->
 
+## LEVEE042: A component's image is shown through its member
+
+An image beside a component (`empty-state.png` next to `TicketCard.razor`) is the component's: the web's Vite builds it
+into AVIF and WebP at a few widths, under names it hashes, and the build gives every component in the folder a member
+for it, `TicketCard.Images.EmptyState`, which `<Picture>` renders with its `width` and `height`. The file itself is
+never served, so markup that names it by hand shows nothing, and renaming or removing the file still builds; a member
+used where the file is gone doesn't.
+
+So the build refuses, in a component's markup, an `<img>` whose `src` is a relative path naming an image beside it
+(`empty-state.png`, `./empty-state.png?v=2`): that spelling is the image, reserved. An `<img>` inside a `<picture>` of
+the markup's own, a path from the root (`/images/x.png`, which `wwwroot` serves), a URL and an expression aren't held. It
+refuses a `ComponentImage` made in code (`ComponentImage.FromBuild`), whose key and size nothing checks against a file,
+and an image no member can name: two files that would make one name (`logo.png` and `logo.svg`), a name with no letter
+or digit, `images.png` (its class is `Images`), or any image beside a component named `Images`.
+
+```razor
+@* Wrong: in Features/Tickets/TicketCard.razor, beside empty-state.png *@
+<img src="empty-state.png" alt="No tickets yet" class="h-auto w-80" />
+```
+
+Right: the member the build writes, which a rename or a removal takes with it.
+
+<!-- snippet: web-picture -->
+```razor
+@* empty-notebook.png is beside this file, so the build writes NoNotes.Images.EmptyNotebook, carrying its size. *@
+<div class="flex flex-col items-center gap-2 p-8 text-muted-foreground">
+    <Picture Image="@NoNotes.Images.EmptyNotebook" Alt="An empty notebook" Sizes="(min-width: 40rem) 20rem, 100vw" class="h-auto w-80" />
+    <p>No notes yet.</p>
+</div>
+```
+<!-- end-snippet -->
+
+An image the page loads as it is (a favicon, a file a vendor's script asks for) goes in `wwwroot` and is named from the
+root.
+
 ## LEVEE101: Every operation has a handler
 
 ```csharp
