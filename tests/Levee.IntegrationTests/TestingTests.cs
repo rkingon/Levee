@@ -217,7 +217,7 @@ public sealed class TestingTests
     [Fact]
     public async Task Shared_starts_take_one_server_each_with_a_database_of_its_own_and_its_logins_on_it()
     {
-        var first = await LeveePostgres.StartAsync(SharedOptions("insert into notes values (gen_random_uuid(), 'acme');"), Ct);
+        await using var first = await LeveePostgres.StartAsync(SharedOptions("insert into notes values (gen_random_uuid(), 'acme');"), Ct);
         await using var second = await LeveePostgres.StartAsync(SharedOptions(), Ct);
 
         Assert.Equal(first.Settings["Postgres:Port"], second.Settings["Postgres:Port"]);

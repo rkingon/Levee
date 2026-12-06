@@ -19,7 +19,7 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck SharedNamedDatabase = new(Area,
         "Shared gives each start a database of its own, named by Levee.Testing, and Database names it \"{0}\". Fix: where the app's "
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "
-        + "the database as current_database(): do $$ begin execute format('grant connect on database %I to <role>', current_database()); end $$.");
+        + "the database as current_database(): do $$ begin execute format('grant connect on database %I to {1}', current_database()); end $$.");
 
     internal static readonly RunTimeCheck WireUnanswered = new(Area,
         "{0}'s wire was sent {1} with no answer left for it: a test answers each send it means, and a retry is a send. "

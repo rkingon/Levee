@@ -145,9 +145,9 @@ internal static class SharedServers
     }
 
     private static Task AdminAsync(PostgresServer server, string sql, CancellationToken ct) =>
-        // Unpooled, so no idle session is left behind, and a command of its own: neither create nor drop database runs in a
-        // transaction block.
-        OwnerSetup.ExecuteAsync(new NpgsqlConnectionStringBuilder(server.Owner) { Pooling = false }.ConnectionString, sql, ct);
+        // Unpooled, so no idle session is left behind, and never enlisted in a caller's TransactionScope: neither create nor
+        // drop database runs in a transaction block.
+        OwnerSetup.ExecuteAsync(new NpgsqlConnectionStringBuilder(server.Owner) { Pooling = false, Enlist = false }.ConnectionString, sql, ct);
 
     private static void Stop()
     {
@@ -157,8 +157,15 @@ internal static class SharedServers
             servers = [.. Servers.Select(s => s.Server).OfType<PostgresServer>()];
             Servers.Clear();
         }
-        // Ryuk reaps them where it runs; this is for where it doesn't, bounded so a stuck Docker doesn't hold the exit.
-        Task.WhenAll(servers.Select(s => s.DisposeAsync().AsTask())).Wait(TimeSpan.FromSeconds(30));
+        // Ryuk reaps them where it runs; this is for where it doesn't, bounded so a stuck Docker doesn't hold the exit, and
+        // never thrown, so a Docker gone first doesn't fail a run that passed.
+        try
+        {
+            Task.WhenAll(servers.Select(s => s.DisposeAsync().AsTask())).Wait(TimeSpan.FromSeconds(30));
+        }
+        catch (AggregateException)
+        {
+        }
     }
 
     internal sealed class Entry(string image)

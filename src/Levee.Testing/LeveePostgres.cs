@@ -130,7 +130,7 @@ public sealed class LeveePostgres : IAsyncDisposable
         options ??= new LeveePostgresOptions();
         if (options.Shared && options.Database != new LeveePostgresOptions().Database)
         {
-            throw new InvalidOperationException(TestingChecks.SharedNamedDatabase.Format(options.Database));
+            throw new InvalidOperationException(TestingChecks.SharedNamedDatabase.Format(options.Database, options.Role));
         }
         var claim = options.Shared ? await SharedServers.ClaimAsync(options.Image, ct).ConfigureAwait(false) : null;
         var server = claim?.Server ?? await PostgresServer.StartAsync(options.Image, options.Database, ct).ConfigureAwait(false);
