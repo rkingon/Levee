@@ -545,6 +545,7 @@ there to write it with.
 - `LeveeAssertedAttribute(string! operation, string! type, string! code) -> void`
 - `Operation { get; } -> string!`
 - `Type { get; } -> string!`
+
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `client` or `platform`.
