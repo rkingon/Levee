@@ -16,4 +16,7 @@ public sealed class LeveeIdentityOptions
 
     /// <summary>Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.</summary>
     public Action<IdentityOptions>? Identity { get; set; }
+
+    /// <summary>How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.</summary>
+    public SignInMethods SignIn { get; } = new();
 }

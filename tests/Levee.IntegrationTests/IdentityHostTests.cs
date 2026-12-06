@@ -55,7 +55,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         }
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
         await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", ["signed-in"], Ct);
-        await LeveeIdentitySetup.WebClientAsync(source, "web", "web-secret", new Uri(Web), new Uri("https://web.test/"), Ct);
+        await LeveeIdentitySetup.WebClientAsync(source, "web", "web-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), Ct);
         // A rerun leaves one of each, its secret the latest.
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
         return new(name, owner);
@@ -73,7 +73,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
     }
 
     /// <summary>A Host as an app composes it outside Development: its role, the identity role, certificates of its own.</summary>
-    private async Task<WebApplication> HostAsync(Database db)
+    private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -104,8 +104,18 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment).AddLeveeApiKeys();
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        {
+            (methods ?? (m => m.Passwords()))(o.SignIn);
+            identity?.Invoke(o);
+        }).AddLeveeApiKeys();
         var app = builder.Build();
+        // The test server's requests come from nowhere; a browser's come from an address, which sign-in's quotas count.
+        app.Use((http, next) =>
+        {
+            http.Connection.RemoteIpAddress ??= IPAddress.Loopback;
+            return next(http);
+        });
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapLeveeIdentity();
@@ -191,7 +201,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
     {
         using var scope = app.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-        var user = new IdentityUser { UserName = email, Email = email };
+        var user = new IdentityUser { UserName = email };
         Assert.True((await users.CreateAsync(user, password)).Succeeded);
         return user.Id;
     }
@@ -209,11 +219,11 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         var login = new Uri(new Uri("https://localhost/"), first.Headers.Location!);
         Assert.Equal("/Identity/Account/Login", login.AbsolutePath);
         var page = await http.GetStringAsync(login, Ct);
-        using var signedIn = await http.PostAsync(login, new FormUrlEncodedContent(new Dictionary<string, string>
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["Input.Email"] = email,
-            ["Input.Password"] = password,
-            ["Input.RememberMe"] = "false",
+            ["Name"] = email,
+            ["Password"] = password,
+            ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!,
             ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
         }), Ct);
         Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);

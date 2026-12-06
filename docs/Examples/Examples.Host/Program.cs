@@ -1,5 +1,6 @@
 using Examples.Adapters;
 using Examples.Composition;
+using Examples.Contracts;
 using Examples.Host;
 using Examples.Projection;
 using Levee;
@@ -45,8 +46,13 @@ builder.Services.AddLeveeOpenApi("public");
 
 // begin-snippet: identity-host
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
-// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
+// methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, and guests who keep
+// what they made once they verify.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .Passkeys()
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
     .AddLeveeApiKeys();
 // end-snippet
 

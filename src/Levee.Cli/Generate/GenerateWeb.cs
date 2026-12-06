@@ -641,13 +641,18 @@ internal static partial class GenerateWeb
                     // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
-                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password) until the app's own takes its place
-                    // (a cookie with OpenID Connect, its tokens saved); it refuses to start outside Development. Its fields are the claims
-                    // the Host's Authentication.Principal reads, as the identity provider's token carries them: change both together.
+                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password), which refuses to start outside
+                    // Development, its fields the claims the Host's Authentication.Principal reads, as the identity provider's token
+                    // carries them: change both together. Everywhere else, the app's identity provider (Identity:Authority, ClientId,
+                    // ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
                     var authentication = builder.Services.AddAuthentication();
                     if (builder.Environment.IsDevelopment())
                     {
                         authentication.AddLeveeDevelopmentSignIn(new("sub", "Subject", "ada"), new("tenant", "Tenant", "acme"));
+                    }
+                    else
+                    {
+                        authentication.AddLeveeSignIn(builder.Configuration);
                     }
                     builder.Services.AddAuthorization();
                     """;
@@ -658,6 +663,10 @@ internal static partial class GenerateWeb
                 if (app.Environment.IsDevelopment())
                 {
                     app.MapLeveeDevelopmentSignIn();
+                }
+                else
+                {
+                    app.MapLeveeSignIn();
                 }
                 """;
             return $$"""

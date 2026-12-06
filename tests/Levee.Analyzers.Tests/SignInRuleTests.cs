@@ -83,6 +83,7 @@ public sealed class SignInRuleTests
         [SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
         [SignedIn(Caller.Client)] public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
         [SignedIn(Caller.Platform)] internal sealed record Staff(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
+        [SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
         """;
 
     [Fact]
@@ -96,6 +97,8 @@ public sealed class SignInRuleTests
         Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
         Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && Access(user) is { } access => new global::App.Integration(Subject: subject, ScopeKey: scope, Access: access),", mapping, StringComparison.Ordinal);
         Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Access(user) is { } access => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
+        // A guest's scope is its own subject, or the token is no one's; a guest is no credential's, so it carries no access words.
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
     }
 
@@ -130,6 +133,8 @@ public sealed class SignInRuleTests
         "Staff is marked [SignedIn(Caller.Platform)], but so is Admin, and a token is made one principal of each kind")]
     [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Integration(string Tenant, string Subject, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal { public string ScopeKey => Tenant; }",
         "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject, the scope key and the access words")]
+    [InlineData("Composition", "[SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;",
+        "Visitor is marked [SignedIn(Caller.Guest)], but it isn't an IGuestPrincipal. Fix: public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;")]
     [InlineData("Composition", "[SignedIn(Caller.Person)] public record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
         "Member is marked [SignedIn(Caller.Person)], but it isn't a principal the mapping can make")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)

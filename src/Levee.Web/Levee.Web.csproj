@@ -11,6 +11,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
+    <!-- The session's sign-in, over the app's identity provider: ASP.NET Core's own. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Web.Tests" />
     <!-- The reference pages read the startup checks they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />

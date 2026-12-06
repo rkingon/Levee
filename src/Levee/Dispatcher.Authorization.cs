@@ -283,7 +283,10 @@ public sealed partial class Dispatcher
                         // never reaches every partition's rows at once.
                         : principal is IMemberPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
                             ? Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} runs across every scope, and its caller is a member of partitions.")
-                            : scoped;
+                            // A guest reaches its own partition and what's in no one's, whatever the policy grants it.
+                            : Guests.Confined(principal) && scoped is { IsSuccess: true, Value: { Unscoped: false } at } && at.Partition != principal.Subject
+                                ? Error.Forbidden(LeveeErrors.GuestElsewhere, $"{descriptor.Name} runs {(at.Platform ? "across every scope" : "in another partition")}, and its caller is a guest, held to its own.")
+                                : scoped;
         }
         catch (Exception e)
         {

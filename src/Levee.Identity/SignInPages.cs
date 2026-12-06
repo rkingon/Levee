@@ -1,0 +1,51 @@
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// The sign-in pages, each routed only when a declared method needs it: a method left out has no page and no handler to post
+/// to. An app restyles a page with one of its own at the same path (<c>Areas/Identity/Pages/Account/Login.cshtml</c>), which
+/// is held to the same: an undeclared page of the app's is unrouted too.
+/// </summary>
+internal static class SignInPages
+{
+    public const string Area = "Identity";
+
+    public const string Login = "/Identity/Account/Login";
+    public const string Code = "/Identity/Account/Code";
+    public const string Register = "/Identity/Account/Register";
+    public const string Passkeys = "/Identity/Account/Passkeys";
+    public const string Password = "/Identity/Account/Password";
+    public const string External = "/Identity/Account/ExternalLogin";
+    public const string Logout = "/Identity/Account/Logout";
+    public const string Lockout = "/Identity/Account/Lockout";
+    public const string AccessDenied = "/Identity/Account/AccessDenied";
+
+    /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
+    public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
+    [
+        ("/Account/Login", m => m.Any),
+        ("/Account/Code", m => m.Codes),
+        ("/Account/Register", m => m.PasswordsDeclared || m.PasskeysDeclared),
+        ("/Account/Passkeys", m => m.PasskeysDeclared),
+        ("/Account/Password", m => m.PasswordsDeclared),
+        ("/Account/ExternalLogin", m => m.ExternalDeclared),
+        ("/Account/Logout", m => m.Any),
+        ("/Account/Lockout", m => m.Any),
+        ("/Account/AccessDenied", m => m.Any),
+    ];
+
+    public static void Compose(RazorPagesOptions options, SignInMethods methods)
+    {
+        foreach (var (page, routed) in All)
+        {
+            if (!routed(methods))
+            {
+                options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
+            }
+        }
+        options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");
+        options.Conventions.AuthorizeAreaPage(Area, "/Account/Password");
+    }
+}

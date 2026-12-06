@@ -13,6 +13,8 @@ internal static partial class LeveeCookies
 
     public const string DevelopmentSignIn = "DevelopmentSignIn";
 
+    public const string SignIn = "SignIn";
+
     /// <summary>ASP.NET's own antiforgery cookie, named for the key ring rather than the web.</summary>
     private const string AspNetAntiforgery = ".AspNetCore.Antiforgery.";
 

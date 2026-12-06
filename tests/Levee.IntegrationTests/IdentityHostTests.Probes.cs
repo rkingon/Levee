@@ -35,7 +35,10 @@ internal sealed class IdentityAccess : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
-            ("signed-in", Person or Integration or Backoffice) when request.Scope.Unscoped => null,
+            ("signed-in", Person or Integration or Backoffice or Visitor) when request.Scope.Unscoped => null,
+            ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null,
+            // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
+            ("guest", Visitor or JobPrincipal) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,
             // Whatever the scope: what holds a credential's caller to its own scope key is then Levee's alone.
             ("anywhere", Integration or Backoffice) => null,
@@ -117,5 +120,89 @@ public sealed record AnyRead(string Scope) : IOperation<string>, IScopedOperatio
 internal sealed class AnyReadHandler : IOperationHandler<AnyRead, string>
 {
     public Task<Result<string>> HandleAsync(AnyRead operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<string>>(context.Scope.Key!);
+}
+/// <summary>A guest the provider started: held to its own partition, its subject.</summary>
+[SignedIn(Caller.Guest)]
+public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+
+/// <summary>What the probes' senders were handed: each address's codes, in the order sent, and each promotion sent.</summary>
+internal static class Outbox
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<string>> Codes = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Promotions = new();
+
+    /// <summary>Addresses whose send the vendor refuses.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Refusing = new();
+
+    public static string Last(string address) => Codes.TryGetValue(address, out var sent) && sent.LastOrDefault() is { } code ? code : "";
+}
+
+[Operation("identity.send_email_code", "sign-in", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent,
+    Errors = ["probe.refused"])]
+public sealed record SendEmailCode(string To, [property: Secret] string Code) : IOperation<Unit>;
+
+internal sealed class SendEmailCodeHandler : IOperationHandler<SendEmailCode, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SendEmailCode operation, OperationContext context, CancellationToken ct)
+    {
+        if (Outbox.Refusing.ContainsKey(operation.To))
+        {
+            return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.refused", "The vendor refused it."));
+        }
+        Outbox.Codes.GetOrAdd(operation.To, _ => new()).Enqueue(operation.Code);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+[Operation("identity.send_text_code", "sign-in", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendTextCode(string To, [property: Secret] string Code) : IOperation<Unit>;
+
+internal sealed class SendTextCodeHandler : IOperationHandler<SendTextCode, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SendTextCode operation, OperationContext context, CancellationToken ct)
+    {
+        Outbox.Codes.GetOrAdd(operation.To, _ => new()).Enqueue(operation.Code);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>A sender that writes the code where the audit keeps it whole: refused as the Host starts.</summary>
+[Operation("identity.send_code_openly", "sign-in", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendCodeOpenly(string To, [property: Secret] string Code, string Body) : IOperation<Unit>;
+
+internal sealed class SendCodeOpenlyHandler : IOperationHandler<SendCodeOpenly, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SendCodeOpenly operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>A guest's work kept: the member made its partition's owner, in the same write.</summary>
+[Operation("identity.keep_guest_work", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepGuestWork(string Partition, string Member) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+
+internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperationHandler<KeepGuestWork, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Member, "owner", ct);
+        Outbox.Promotions.AddOrUpdate($"{operation.Partition}->{operation.Member}", 1, (_, n) => n + 1);
+        return Unit.Value;
+    }
+}
+
+/// <summary>A guest's write in a partition the input names: refused anywhere but its own, whatever the policy grants.</summary>
+[Operation("identity.guest_write", "guest", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GuestWrite(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class GuestWriteHandler : IOperationHandler<GuestWrite, string>
+{
+    public Task<Result<string>> HandleAsync(GuestWrite operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<string>>(context.Scope.Key!);
 }

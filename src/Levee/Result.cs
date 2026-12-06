@@ -162,6 +162,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string NotAMember = "scope.member";
 
+    /// <summary>
+    /// A guest (<see cref="IGuestPrincipal"/>) sent work to a partition that isn't its own, or across every scope: nothing was
+    /// read. A guest reaches its own partition and what's in no one's, whatever the access policy grants.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string GuestElsewhere = "scope.guest";
+
     /// <summary>A member's role in the partition doesn't grant the operation's access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string RoleRefused = "scope.role";
@@ -326,7 +333,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, RoleRefused, LastOwner, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,

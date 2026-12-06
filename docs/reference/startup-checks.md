@@ -671,10 +671,46 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's; in Development, leave both certificates unset and a development pair is made and kept for the app.
 ```
 
+### Code unsealed
+
+```text wrap
+…, named by o.SignIn.…, …, so the audit would keep every code it sends. Fix: carry the code in one member marked secret, public sealed record …(string To, [property: Secret] string Code), and put it nowhere else.
+```
+
+### External without scheme
+
+```text wrap
+AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.
+```
+
+### Guests unverifiable
+
+```text wrap
+AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
+```
+
+### Operation misdeclared
+
+```text wrap
+…, named by o.SignIn.…, isn't declared as sign-in sends it. Fix: declare it …, and grant it to the system principal "levee.identity" in the access policy.
+```
+
+### Operation unknown
+
+```text wrap
+…, named by o.SignIn.…, isn't an operation of the catalog with a handler, so sign-in has nothing to send. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true)], …, and its handler in Application.
+```
+
 ### Outside development
 
 ```text wrap
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
+```
+
+### Second factor without code
+
+```text wrap
+AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
 ## Settings

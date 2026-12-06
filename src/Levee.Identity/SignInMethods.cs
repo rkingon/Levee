@@ -1,0 +1,119 @@
+namespace Levee.Identity;
+
+/// <summary>
+/// How the app's people sign in, each method declared, none assumed: Levee composes only what's declared (its pages, its
+/// token providers, what it writes), so a method left out has no page, no endpoint and nothing stored. An app that declares
+/// no password stores no password's hash.
+/// </summary>
+public sealed class SignInMethods
+{
+    internal SignInMethods()
+    {
+    }
+
+    internal bool PasskeysDeclared { get; private set; }
+
+    internal bool PasswordsDeclared { get; private set; }
+
+    internal bool SecondFactor { get; private set; }
+
+    internal bool ExternalDeclared { get; private set; }
+
+    internal CodeDelivery? Email { get; private set; }
+
+    internal CodeDelivery? Sms { get; private set; }
+
+    internal GuestPromoter? Guest { get; private set; }
+
+    /// <summary>
+    /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
+    /// made is the app's to keep or sweep.
+    /// </summary>
+    public TimeSpan GuestLifetime { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>How many guests one client address may start in an hour.</summary>
+    public int GuestsPerAddressPerHour { get; set; } = 10;
+
+    /// <summary>How many codes one address (an email, a phone) is sent in an hour; past it, the page answers the same and sends none.</summary>
+    public int CodesPerAddressPerHour { get; set; } = 5;
+
+    /// <summary>How many codes one client address may ask for in an hour, whatever addresses it names.</summary>
+    public int CodesPerClientPerHour { get; set; } = 20;
+
+    internal bool Any => PasskeysDeclared || PasswordsDeclared || ExternalDeclared || Email is not null || Sms is not null;
+
+    internal bool Codes => Email is not null || Sms is not null;
+
+    /// <summary>Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.</summary>
+    public SignInMethods Passkeys()
+    {
+        PasskeysDeclared = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Passwords, hashed by Identity and every wrong one counted towards lockout. With <paramref name="secondFactor"/>, a
+    /// correct password is followed by a code the app's declared code method sends, so a password is never the only factor.
+    /// A forgotten password is a code's sign-in and a new password set: there's no reset link.
+    /// </summary>
+    public SignInMethods Passwords(bool secondFactor = false)
+    {
+        PasswordsDeclared = true;
+        SecondFactor = secondFactor;
+        return this;
+    }
+
+    /// <summary>The external logins (<c>.AddGoogle()</c> on what <c>AddLeveeIdentity</c> answers), each offered on the sign-in page.</summary>
+    public SignInMethods ExternalLogins()
+    {
+        ExternalDeclared = true;
+        return this;
+    }
+
+    /// <summary>
+    /// A code sent by email, single use, short-lived and rate-limited, delivered by the app's own operation:
+    /// <paramref name="send"/> makes it from the code (an internal, unscoped operation, its code a <c>[property: Secret]</c>),
+    /// and Levee sends it as the system, so the app's port reaches its vendor.
+    /// </summary>
+    public SignInMethods EmailCodes<TOperation>(Func<SignInCode, TOperation> send) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        Email = new(typeof(TOperation), code => send(code));
+        return this;
+    }
+
+    /// <summary>A code sent by text message, as <see cref="EmailCodes{TOperation}"/> is, to a phone number.</summary>
+    public SignInMethods SmsCodes<TOperation>(Func<SignInCode, TOperation> send) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        Sms = new(typeof(TOperation), code => send(code));
+        return this;
+    }
+
+    /// <summary>
+    /// Guests: a visitor a web starts with no page (<c>levee_guest</c> on its sign-in), its token the app's
+    /// <c>[SignedIn(Caller.Guest)]</c> record, held to a partition of its own. Verifying (a declared code or a passkey) makes
+    /// it a person, and <paramref name="promote"/> makes the app's internal operation, sent once in the guest's partition as
+    /// the system, that moves what it made to the member (<c>IMemberships.GrantAsync(promotion.Member, ...)</c>).
+    /// </summary>
+    public SignInMethods Guests<TOperation>(Func<GuestPromotion, TOperation> promote) where TOperation : IOperation<Unit>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(promote);
+        Guest = new(typeof(TOperation), promotion => promote(promotion));
+        return this;
+    }
+
+    internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+
+    internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
+}
+
+/// <summary>A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.</summary>
+public sealed record SignInCode(string Address, string Code, DateTimeOffset Expires);
+
+/// <summary>
+/// A guest becoming a member: <see cref="Partition"/> is the guest's own (its subject), where the operation runs;
+/// <see cref="Member"/> the subject who now keeps what it made (the guest itself, promoted in place, or the account the
+/// verified address or credential already belonged to).
+/// </summary>
+public sealed record GuestPromotion(string Partition, string Member);
