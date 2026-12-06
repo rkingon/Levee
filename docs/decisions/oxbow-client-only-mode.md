@@ -1,6 +1,6 @@
 ---
 status: declined
-release: next
+release: 0.8.0
 from: app-b
 ---
 

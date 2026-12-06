@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.8.0
 from: a consumer
 supersedes: client-credentials-token-endpoint
 ---

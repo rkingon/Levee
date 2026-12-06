@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.8.0
 from: apps
 supersedes: production-sign-in-through-an-identity-provider
 ---
