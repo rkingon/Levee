@@ -1,1 +1,3 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!

@@ -1583,6 +1583,113 @@ Right: the member the build writes, which a rename or a removal takes with it.
 
 An image the page loads as it is (a favicon, a file a vendor's script asks for) goes in `wwwroot` and is named from the
 root.
+## LEVEE043: Sign-in is the Host's
+
+ASP.NET Core Identity and OpenIddict keep the users, their passwords' hashes, their tokens and the provider's clients, and
+`AddLeveeIdentity` composes them into the Host ([Sign-in](sign-in.md)). A handler or an adapter that holds their managers
+or stores (`UserManager`, `SignInManager`, `RoleManager`, an `IUserStore`, OpenIddict's application, authorization, token or
+scope manager) decides who someone is past the token the Host verified, and keeps a second answer to who belongs where: a
+tenant claim on the user, a role in Identity's tables, beside the scope's membership the database holds every partition's
+operation to. Its store commits on its own, outside the operation's transaction, so what it changed survives the
+operation's rollback, and the audit never names it.
+
+An operation sees only its caller: `context.Principal` (or `context.PrincipalAs<T>()`), and, for a member, its role
+in the partition, `context.Role`. Adding someone to a tenant, changing their role or removing them is `IMemberships` in the
+partition's write, which commits with it ([Security](security.md#a-subject-in-many-scopes)). Making a user, resetting a
+password, locking an account are Identity's own pages, which the Host serves.
+
+Held in Kernel, Contracts, Domain, Application, Adapter, Projection and Infrastructure projects: one held there (a
+parameter, a field, a property, a local, a lambda's), made there, named by `typeof`, resolved from a container by its type,
+or reached through what another type holds. What composes (Composition, a Host, a Tool) registers sign-in and sets up its
+store, and a web signs in over the provider's protocol.
+
+Wrong: an adapter that makes the user and tags their tenant.
+
+<!-- snippet: levee043-wrong -->
+```csharp
+// An invite that makes the user and tags their tenant: a second answer to who belongs where, beside the scope's.
+internal sealed class IdentityTeamInvites(UserManager<IdentityUser> users)
+{
+    public async Task InviteAsync(string email, string tenant, CancellationToken ct)
+    {
+        var user = new IdentityUser { UserName = email, Email = email };
+        await users.CreateAsync(user);
+        await users.AddClaimAsync(user, new System.Security.Claims.Claim("tenant", tenant));
+    }
+}
+```
+<!-- end-snippet -->
+
+Right: the invite a write of the tenant's, the membership Levee's.
+
+<!-- snippet: membership-handler -->
+```csharp
+internal sealed class InviteMemberHandler(IMemberships memberships) : IOperationHandler<InviteMember, Unit>
+{
+    // In the invite's own transaction: the membership commits with it, or not at all.
+    public async Task<Result<Unit>> HandleAsync(InviteMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHandler<MyTenants, IReadOnlyList<MyTenant>>
+{
+    // Only the caller's own: Levee reads their subject's memberships, never another's.
+    public async Task<Result<IReadOnlyList<MyTenant>>> HandleAsync(MyTenants operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE044: A signed-in caller is one record of each kind, where the app composes
+
+A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, a client registered for a
+scope key, the platform's own) and nothing else, and the mapping from its claims to the app's principal is generated
+(`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]` and
+`[SignedIn(Caller.Platform)]`. It's refused, and nothing mapped for it, where the mapping couldn't make the record or
+couldn't choose one:
+
+- **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
+  memberships, never a claim the token carries; a client is an `IScopedPrincipal` made from `(string Subject, string
+  ScopeKey)`, the scope key it was registered for, mode and all; the platform's is made from `(string Subject)`.
+- **Two of a kind:** a token is made one principal, so a kind has one record.
+- **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
+  a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
+
+A token of a kind the app marks no record for, or whose claims don't make one, is no one's: the mapping answers null, and
+the request 401.
+
+Wrong: a person whose tenant the token carries.
+
+<!-- snippet: levee044-wrong -->
+```csharp
+// A person whose tenant the token carries: one tenant forever, and the database can't hold them to it.
+[SignedIn(Caller.Person)]
+public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+```
+<!-- end-snippet -->
+
+Right: one record of each kind, the mapping generated.
+
+<!-- snippet: signed-in-principals -->
+```csharp
+// Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
+// them generated (LeveeSignIn.Principal).
+[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
+public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+
+[SignedIn(Caller.Client)] // a tenant's server, its client registered for one scope key, one mode of the tenant
+public sealed record TenantClient(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;
+
+[SignedIn(Caller.Platform)] // the platform's own back office
+internal sealed record BackOffice(string Subject) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+```
+<!-- end-snippet -->
 
 ## LEVEE101: Every operation has a handler
 

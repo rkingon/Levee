@@ -112,6 +112,60 @@ public static class LeveeOwner
         return await claim.ExecuteScalarAsync(ct) is not null;
     }
 
+    /// <summary>
+    /// Makes <paramref name="subject"/> a member of <paramref name="partition"/> as <paramref name="role"/>, in the owner's own
+    /// transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to grant
+    /// it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its partition's
+    /// kept reads are dropped as it commits. A Tool's alone (LEVEE018).
+    /// </summary>
+    /// <returns>Whether it made the membership.</returns>
+    public static Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, string role, CancellationToken ct) =>
+        GrantMembershipAsync(transaction, partition, subject, role, "public", ct);
+
+    /// <summary>As <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, string role, string schema,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentNullException.ThrowIfNull(schema);
+        LeveeSchema.Identifier(schema, nameof(schema));
+        if (partition.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"A membership is a partition's, what's before a scope key's first '{WorkScope.PartitionSeparator}': '{partition}' isn't one.", nameof(partition));
+        }
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: grant in an open one.");
+        // The partition's turn first, as every change of an operation's takes it.
+        await using (var turn = connection.CreateCommand())
+        {
+            turn.Transaction = transaction;
+            turn.CommandText = $"select {schema}.levee_membership_turn($1)::text";
+            var parameter = turn.CreateParameter();
+            parameter.Value = partition;
+            turn.Parameters.Add(parameter);
+            await turn.ExecuteScalarAsync(ct);
+        }
+        await using var grant = connection.CreateCommand();
+        grant.Transaction = transaction;
+        grant.CommandText = $"""
+            with made as (
+              insert into {schema}.{LeveeSchema.MembershipTable} (partition, subject, role) values ($1, $2, $3)
+              on conflict do nothing returning partition
+            )
+            select {schema}.levee_read_generation_count(made.partition)::text from made
+            """;
+        foreach (var value in new object[] { partition, subject, role })
+        {
+            var parameter = grant.CreateParameter();
+            parameter.Value = value;
+            grant.Parameters.Add(parameter);
+        }
+        return await grant.ExecuteScalarAsync(ct) is not null;
+    }
+
     private static async Task<bool> PlatformAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
     {
         await using var platform = transaction.Connection!.CreateCommand();

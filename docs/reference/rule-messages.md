@@ -182,7 +182,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-LeveeOwner.… steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
+… steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
 ```
 
 ## LEVEE019: Aggregate roots live in Domain
@@ -489,6 +489,18 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 
 ```text wrap
 … is beside …, but …, so … gets no member for it and no page can show it. Fix: …
+```
+
+## LEVEE043: Sign-in is the Host's
+
+```text wrap
+… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read who's calling from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), with IMemberships taken by the handler; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+```
+
+## LEVEE044: A signed-in caller is one record of each kind, where the app composes
+
+```text wrap
+… is marked [SignedIn(Caller.…)], but …. Fix: …
 ```
 
 ## LEVEE101: Every operation has a handler

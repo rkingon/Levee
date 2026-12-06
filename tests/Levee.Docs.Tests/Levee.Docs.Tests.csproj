@@ -4,6 +4,7 @@
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
+    <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />

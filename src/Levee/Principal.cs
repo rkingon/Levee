@@ -108,6 +108,12 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 {
     public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
 
+    /// <summary>
+    /// Whether whoever enqueued it was a member (<see cref="IMemberPrincipal"/>): restored as the app's member principal, its
+    /// run is held to their membership as it is now; restored as anything else, it doesn't run.
+    /// </summary>
+    public bool Member { get; init; }
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 
@@ -140,6 +146,18 @@ public interface IParentScopedPrincipal
     /// <summary>The parent, as the database's parent column reads as text (an organization's id).</summary>
     string ParentKey { get; }
 }
+
+/// <summary>
+/// A person signed in through the identity provider, whose scopes are their memberships: who belongs where is the scope's
+/// (<see cref="IMemberships"/>), never a claim the token carries. A partition's operation runs only for a member of that
+/// partition whose role grants its access (<c>LeveeOptions.Membership</c>), which the database holds as the unit of work
+/// opens; the scope is the input's (<see cref="IScopedOperation"/>), as for any caller.
+/// </summary>
+[Brief("Who may do what",
+    Shape = "A principal that is an IMemberPrincipal (the token's sub alone), roles declared once with LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")), and IMemberships.GrantAsync in the write that adds someone: the partition's operations admit only its members whose role grants their access, held by the database, with no IAdmission of the app's.",
+    Index = "an `IMemberPrincipal`, `LeveeOptions.Membership`, `IMemberships`",
+    Doc = "docs/security.md#A subject in many scopes")]
+public interface IMemberPrincipal;
 
 /// <summary>
 /// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row

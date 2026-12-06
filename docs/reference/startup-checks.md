@@ -665,6 +665,12 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 
 ## Security
 
+### Certificate unset
+
+```text wrap
+AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's; in Development, leave both certificates unset and a development pair is made and kept for the app.
+```
+
 ### Outside development
 
 ```text wrap

@@ -107,6 +107,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_membership_pin()') is not null then
+                execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
+              end if;
               -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
@@ -381,6 +385,79 @@ public static partial class LeveeSchema
                   using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run the drain''s grants again.';
               end if;
             {Beyond(role, "the drain's grants")}
+            end $levee$;
+            """;
+    }
+}
+
+public static partial class LeveeSchema
+{
+    /// <summary>
+    /// What a separate context's role may reach (a library's store: sign-in's users and tokens), run by the owner after the
+    /// library's migrations: every table and sequence in <paramref name="store"/> but <paramref name="ownerOnly"/> (its
+    /// migrations' history), and nothing else. Like <see cref="Grants(string, string)"/> it resets the role to that list and
+    /// refuses one that would still reach more, so it's run again every deploy; a role of its own, never the app's runtime
+    /// role nor the jobs role, so no connection of the app's reads the store, and the store's reads none of the app's.
+    /// </summary>
+    internal static string StoreGrants(string role, string store, IReadOnlyList<string> ownerOnly, string what, string schema = "public")
+    {
+        Identifier(role, nameof(role));
+        Identifier(store, nameof(store));
+        Identifier(schema, nameof(schema));
+        foreach (var table in ownerOnly)
+        {
+            Identifier(table, nameof(ownerOnly));
+        }
+        var kept = ownerOnly.Count == 0 ? "''" : string.Join(", ", ownerOnly.Select(t => $"'{t}'"));
+        return $"""
+            do $levee$
+            declare r record;
+            declare residue text;
+            declare reached text;
+            declare belongs text;
+            begin
+              if to_regprocedure('{schema}.levee_runtime()') is not null then
+                if {schema}.levee_runtime() = '{role}' then
+                  raise exception '{role} is the app''s runtime role, and {what} is a store no connection of the app''s reads'
+                    using hint = 'Fix: a role of its own for the store (create role {store} login ...), its login the Host''s Postgres:Logins:{store}.';
+                end if;
+              end if;
+              if exists (select 1 from pg_policy p join pg_trigger t on t.tgrelid = p.polrelid and t.tgname = 'levee_oxbow_enqueue'
+                         where p.polname = 'levee_oxbow_worker' and '{role}'::regrole = any(p.polroles)) then
+                raise exception '{role} is the jobs role, which works the queue alone, and {what} is a store of its own'
+                  using hint = 'Fix: a role of its own for the store (create role {store} login ...), its login the Host''s Postgres:Logins:{store}.';
+              end if;
+            {Reset(role, $"the store's role holds {what}", $"the grants of {what}")}
+              execute 'grant usage on schema {store} to {role}';
+              for r in select c.oid::regclass::text as name, c.relkind from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                       where n.nspname = '{store}' and c.relkind in ('r', 'p', 'S') and c.relname not in ({kept}) loop
+                if r.relkind = 'S' then
+                  execute format('grant usage, select on sequence %s to {role}', r.name);
+                else
+                  execute format('grant select, insert, update, delete on %s to {role}', r.name);
+                end if;
+              end loop;
+              with held as (
+                select c.oid, x.grantee, x.privilege_type from pg_class c cross join lateral aclexplode(c.relacl) x where c.relacl is not null
+                union all
+                select a.attrelid, x.grantee, x.privilege_type from pg_attribute a cross join lateral aclexplode(a.attacl) x where a.attacl is not null
+              )
+              select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
+              join pg_namespace s on s.oid = c.relnamespace
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+                and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
+                and (pg_has_role('{role}', c.relowner, 'member')
+                  or exists (select 1 from held h
+                    where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
+                      and h.privilege_type <> all (case
+                        when s.nspname = '{store}' and c.relname not in ({kept}) and c.relkind = 'S' then array['USAGE', 'SELECT']
+                        when s.nspname = '{store}' and c.relname not in ({kept}) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
+                        else array[]::text[] end)));
+              if reached is not null then
+                raise exception '{role} reaches more than {what} allows: %', reached
+                  using hint = 'Fix: it reaches them through PUBLIC: as the owner of each, revoke the grant from PUBLIC, and grant what needs it to its role alone. Then run these grants again.';
+              end if;
+            {Beyond(role, $"the grants of {what}")}
             end $levee$;
             """;
     }

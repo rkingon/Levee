@@ -28,6 +28,7 @@ public sealed partial class Dispatcher
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, with the scope it authorized: what a job stores to run in.</summary>
     internal async Task<Result<WorkScope>> AuthorizeScopeAsync(IOperation operation, Principal principal, CancellationToken ct)
     {
+        var enqueuing = AmbientOperation.Current as OperationContext;
         using var alone = AmbientOperation.Suspend();
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
@@ -43,7 +44,30 @@ public sealed partial class Dispatcher
         {
             return scope.Error;
         }
-        return await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) is { } denied ? denied : scope.Value;
+        if (await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) is { } denied)
+        {
+            return denied;
+        }
+        return Enqueues(descriptor, principal, scope.Value, enqueuing) is { } unentitled ? unentitled : scope.Value;
+    }
+
+    /// <summary>
+    /// A member's job in a partition, judged as it's enqueued by the membership its own unit of work pinned: only in that
+    /// partition, and only where its role there grants the job's access. Its run is pinned again, as whoever the app restores.
+    /// </summary>
+    private Error? Enqueues(OperationDescriptor descriptor, Principal principal, WorkScope scope, OperationContext? enqueuing)
+    {
+        if (principal is not IMemberPrincipal || scope.Key is null)
+        {
+            return null;
+        }
+        if (enqueuing is not { Role: { } role } || enqueuing.Principal != principal || enqueuing.Scope.Partition != scope.Partition)
+        {
+            return Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} is enqueued by a member into a partition its own operation's membership doesn't hold.");
+        }
+        return options.Roles.Grants(role, descriptor.Access)
+            ? null
+            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
     }
 
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, by name and JSON, for a client.</summary>
@@ -134,8 +158,8 @@ public sealed partial class Dispatcher
     {
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
-        // A caller held to a parent is held to it as a unit of work opens, so one opens to ask, admissions or not.
-        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal && scope.Key is not null))
+        // A caller held to a parent, or a member, is held as a unit of work opens, so one opens to ask, admissions or not.
+        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal or IMemberPrincipal && scope.Key is not null))
         {
             return null;
         }
@@ -144,7 +168,11 @@ public sealed partial class Dispatcher
         {
             var reading = scope with { ReadOnly = true };
             await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
-            var context = new OperationContext(principal, descriptor, reading, Now());
+            if (RoleRefuses(descriptor, principal, reading, unit) is { } unentitled)
+            {
+                return unentitled;
+            }
+            var context = new OperationContext(principal, descriptor, reading, Now()) { Role = unit.MemberRole };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
             {
@@ -160,6 +188,30 @@ public sealed partial class Dispatcher
         {
             return error;
         }
+    }
+
+    /// <summary>
+    /// For a member in a partition, whether the role its unit of work pinned grants the operation's access: the membership
+    /// itself the unit of work held as it opened (<see cref="LeveeErrors.NotAMember"/>), so no admission of the app's asks.
+    /// </summary>
+    private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, IUnitOfWork unit)
+    {
+        if (principal is not IMemberPrincipal || scope.Key is null)
+        {
+            return null;
+        }
+        if (options.Roles.Top is null)
+        {
+            throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
+        }
+        var refused = unit.MemberRole is not { } role ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
+            : options.Roles.Grants(role, descriptor.Access) ? null
+            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
+        if (refused is not null)
+        {
+            LogDenied(log, descriptor.Name, refused.Code);
+        }
+        return refused;
     }
 
     /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
@@ -225,7 +277,11 @@ public sealed partial class Dispatcher
                     // each partition's work to that parent: so it never reaches every partition's rows at once.
                     : principal is IParentScopedPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
                         ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs across every scope, and its caller is held to a parent.")
-                        : scoped;
+                        // A member's reach is the partitions it belongs to, so a policy granting it by kind (LEVEE113 credits that)
+                        // never reaches every partition's rows at once.
+                        : principal is IMemberPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
+                            ? Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} runs across every scope, and its caller is a member of partitions.")
+                            : scoped;
         }
         catch (Exception e)
         {

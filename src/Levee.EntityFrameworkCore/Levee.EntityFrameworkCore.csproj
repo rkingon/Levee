@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.Cli" />
+    <InternalsVisibleTo Include="Levee.Identity" />
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The reference pages read the registries they are generated from. -->

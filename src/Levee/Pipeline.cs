@@ -27,6 +27,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public OperationDescriptor Descriptor { get; } = descriptor;
     public WorkScope Scope { get; } = scope;
 
+    /// <summary>
+    /// The caller's role in the partition, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found it
+    /// opening; null for every other caller and scope.
+    /// </summary>
+    public string? Role { get; internal init; }
+
     /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
     internal IUnitOfWork? Unit { get; set; }
 
@@ -100,6 +106,21 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     }
 
     private bool _readsBeyond;
+
+    /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
+    internal OperationContext? SentBy { get; init; }
+
+    /// <summary>
+    /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
+    /// however many sends up, keeps its result.
+    /// </summary>
+    internal void ReadsBeyondEveryPartition()
+    {
+        for (var context = this; context is not null; context = context.SentBy)
+        {
+            context.ReadsBeyondItsPartition = true;
+        }
+    }
 
     /// <summary>The caller as the app's own principal type.</summary>
     public TPrincipal PrincipalAs<TPrincipal>()
@@ -506,6 +527,12 @@ internal abstract record IdempotencyClaim
 internal interface IUnitOfWork : IAsyncDisposable
 {
     WorkScope Scope { get; }
+
+    /// <summary>
+    /// A member's role in the partition, as the unit of work pinned it opening (<see cref="IMemberPrincipal"/>); null for
+    /// every other caller and scope.
+    /// </summary>
+    string? MemberRole => null;
 
     /// <summary>
     /// Names the root <paramref name="operation"/> is held to, before anything of its call reads, so every read of it is seen
