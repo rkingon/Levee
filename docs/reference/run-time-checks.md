@@ -283,6 +283,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
 ```
 
+### Guest unrestored
+
+```text wrap
+A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
+```
+
 ### Member unrestored
 
 ```text wrap
@@ -595,6 +601,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 … asked IApiKeys to … …: a key is a scope's. Fix: ….
+```
+
+### Password undeclared
+
+```text wrap
+A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
 ```
 
 ### Undeclared

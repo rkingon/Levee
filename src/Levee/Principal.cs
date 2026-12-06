@@ -197,7 +197,10 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
     Doc = "docs/sign-in.md#Guests")]
 public interface IGuestPrincipal : IScopedPrincipal;
 
-/// <summary>Who is held to its own partition whatever the policy grants: a guest, and the work a guest enqueued.</summary>
+/// <summary>
+/// Who is held to its own partition, its subject, whatever the policy grants: a guest, and the work a guest enqueued or
+/// started (a process's steps run in the scope it was started in, a subscope of the partition included).
+/// </summary>
 internal static class Guests
 {
     public static bool Confined(Principal principal) => principal is IGuestPrincipal or JobPrincipal { Guest: true };

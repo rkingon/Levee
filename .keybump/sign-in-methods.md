@@ -21,5 +21,5 @@ bump: minor
   ([held: authenticator apps](docs/decisions/authenticator-app-codes-held.md)).
 - **A confirmed address names one account:** an address is kept only once a code confirms it, and the database holds one
   account to each.
-- **A revoked token is refused at once:** the Host checks each token and its session against the store; revoking a
-  session's refresh token revokes the session.
+- **Revoking a session's refresh token revokes the session**, every refresh token under it; a guest's token is refused at
+  once once the guest is promoted or merged.

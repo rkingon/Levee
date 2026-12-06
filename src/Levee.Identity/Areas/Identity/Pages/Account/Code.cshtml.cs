@@ -12,6 +12,8 @@ namespace Levee.Identity.Pages.Account;
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, SignInCodeStore codes,
     CodeDeliveries deliveries) : PageModel
 {
+    private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
+
     public CodeFlow? Flow { get; private set; }
 
     public string? Error { get; private set; }
@@ -53,9 +55,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             await deliveries.SendAsync(via, issued.Code, ct);
         }
-        // The same flow whether a code went or not: what the page shows says nothing of the address.
-        new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), CodeFlow.Read(HttpContext)?.Pending)
-            .Keep(HttpContext);
+        // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
+        // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
+        var registering = CodeFlow.Read(HttpContext) is { Purpose: CodePurpose.SignIn, Pending: { } pending } kept && kept.Channel == via && kept.Address == address
+            ? pending : null;
+        new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
         return RedirectToPage("Code");
     }
 
@@ -72,6 +76,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
+        // A guest registering with a password: its stamp moved as the password was set, so its cookie is gone, and the flow,
+        // which only this browser holds, is what still says which guest it is.
+        if (guest is null && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await guests.FindAsync(registrant, ct) is { Live: true, Member: null })
+        {
+            guest = await users.FindByIdAsync(registrant);
+        }
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
@@ -81,9 +91,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             CodeFlow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
         }
+        // Locked out or not, an address answers as any other: whether it has an account is never the page's to say.
         if (holder is not null && users.SupportsUserLockout && await users.IsLockedOutAsync(holder))
         {
-            return RedirectToPage("Lockout");
+            Error = NoCode;
+            return Page();
         }
         switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct))
         {
@@ -92,15 +104,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 if (holder is not null && users.SupportsUserLockout)
                 {
                     await users.AccessFailedAsync(holder);
-                    if (await users.IsLockedOutAsync(holder))
-                    {
-                        return RedirectToPage("Lockout");
-                    }
                 }
                 Error = "That code isn't right.";
                 return Page();
             case Redeemed.NoLiveCode:
-                Error = "That code has expired or was used. Send a new one.";
+                Error = NoCode;
                 return Page();
         }
         CodeFlow.End(HttpContext);
@@ -147,7 +155,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             case SignedIn.Yes:
                 return LocalRedirect(flow.ReturnUrl);
             case SignedIn.LockedOut:
-                return RedirectToPage("Lockout");
+                Error = NoCode;
+                return Page();
             case SignedIn.Unpromoted:
                 Error = "What you made couldn't be kept just now, so you weren't signed in. Send a new code to try again.";
                 return Page();

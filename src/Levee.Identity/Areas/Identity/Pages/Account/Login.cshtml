@@ -44,7 +44,7 @@
 {
     <form method="post" asp-page-handler="Password">
         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
-        <label for="name">@(Model.Methods.Email is not null ? "Email or username" : "Username")</label>
+        <label for="name">@(Model.Methods.Email is not null ? "Email or username" : Model.Methods.Sms is not null ? "Phone number or username" : "Username")</label>
         <input id="name" name="Name" autocomplete="username" required />
         <label for="password">Password</label>
         <input id="password" name="Password" type="password" autocomplete="current-password" required />

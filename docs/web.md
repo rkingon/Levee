@@ -1170,7 +1170,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 - **The session's tokens are Levee.Web's to keep.** `AddLeveeSignIn` composes its cookie over OpenID Connect (the code
   flow with PKCE, `offline_access`, the tokens saved, `Identity:Authority`, `Identity:ClientId` and
   `Identity:ClientSecret`), and as the session goes on refreshes its access token, past `Recheck` (five minutes) or near
-  its expiry, so a long session outlives its first token and ends within minutes of the provider ending it; a refresh
+  its expiry, so a long session outlives its first token and ends within `Recheck` of the provider ending it; a refresh
   the provider refuses ends the session. `MapLeveeSignIn` maps `POST /_levee/sign-out`, its antiforgery token checked:
   the refresh token revoked at the provider (the session's every token with it), the cookie cleared, the provider's own
   session ended. A guest's session starts with `await http.SignInAsGuestAsync(returnUrl)`, an endpoint's or a page's:

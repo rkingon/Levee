@@ -178,11 +178,11 @@ internal static class SignInChecks
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
-        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(...).AddGoogle(o => <YourGoogleOptions>), or take ExternalLogins() out.");
+        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
 
     public static readonly StartupCheck OperationUnknown = new(Area,
         "{0}, named by o.SignIn.{1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "
-        + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, ...)], {2}, and its handler in Application.");
+        + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true)], {2}, and its handler in Application.");
 
     public static readonly StartupCheck OperationMisdeclared = new(Area,
         "{0}, named by o.SignIn.{1}, isn't declared as sign-in sends it. Fix: declare it {2}, and grant it to the system principal "

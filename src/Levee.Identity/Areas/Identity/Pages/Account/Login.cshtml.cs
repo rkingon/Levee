@@ -42,7 +42,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
         var user = Name is { Length: > 0 } name
-            ? await accounts.HolderAsync(CodeChannel.Email, name.Trim(), ct) ?? await users.FindByNameAsync(name.Trim())
+            ? (Addresses.Normalize(CodeChannel.Email, name) is { } mailbox ? await accounts.HolderAsync(CodeChannel.Email, mailbox, ct) : null)
+                ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
+                ?? await users.FindByNameAsync(name.Trim())
             : null;
         if (user is null || Password is not { Length: > 0 } password)
         {

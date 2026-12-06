@@ -19,8 +19,13 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 <!-- snippet: identity-host -->
 ```csharp
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
-// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
+// methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, and guests who keep
+// what they made once they verify.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .Passkeys()
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
     .AddLeveeApiKeys();
 ```
 <!-- end-snippet -->
@@ -404,11 +409,14 @@ removed, or its secret rotated, gets no new token from then on.
 What a token carries lives out its lifetime at the Host, which validates it locally, with no store read per request:
 
 - **A refresh token** (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is refused
-  at its next use, and so is the session or the device it kept going; so is every refresh once the person's security stamp
-  moves (a password changed, signed out everywhere) or they're locked out.
+  at its next use, and so is the session or the device it kept going, every refresh token of that session with it; so is
+  every refresh once the person's security stamp moves (a password changed, signed out everywhere, a guest promoted) or
+  they're locked out.
 - **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
   (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
+- **A guest's token** is the exception, read against its guest as it's used: once the guest is promoted or merged away, a
+  token still claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
 
 ## In development
 

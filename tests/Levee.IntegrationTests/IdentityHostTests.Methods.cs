@@ -70,8 +70,8 @@ public sealed partial class IdentityHostTests
         using var again = await VerifyAsync(http, address, code);
 
         Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
-        Assert.Contains("expired or was used", await expired.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        Assert.Contains("expired or was used", await again.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("didn't sign you in", WebUtility.HtmlDecode(await expired.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        Assert.Contains("didn't sign you in", WebUtility.HtmlDecode(await again.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -89,16 +89,21 @@ public sealed partial class IdentityHostTests
         var right = Outbox.Last(address);
         var wrong = right == "000000" ? "111111" : "000000";
 
-        var answers = new List<HttpStatusCode>();
+        var answers = new List<string>();
         for (var i = 0; i < 5; i++)
         {
             using var tried = await VerifyAsync(http, address, wrong);
-            answers.Add(tried.StatusCode);
+            answers.Add(WebUtility.HtmlDecode(await tried.Content.ReadAsStringAsync(Ct)).Contains("That code isn't right.", StringComparison.Ordinal) ? "wrong" : "other");
         }
         using var locked = await VerifyAsync(http, address, right);
+        using var scope = app.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
 
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Redirect], answers);
-        Assert.Equal("/Identity/Account/Lockout", At(locked).AbsolutePath);
+        // Answered as any address's wrong code would be, so the page says nothing of an account; the account is locked all the same.
+        Assert.Equal(["wrong", "wrong", "wrong", "wrong", "wrong"], answers);
+        Assert.Equal(HttpStatusCode.OK, locked.StatusCode);
+        Assert.Contains("didn't sign you in", WebUtility.HtmlDecode(await locked.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
+        Assert.True(await users.IsLockedOutAsync((await scope.ServiceProvider.GetRequiredService<Levee.Identity.Accounts>().HolderAsync(CodeChannel.Email, address, Ct))!));
     }
 
     [Fact]
@@ -122,7 +127,8 @@ public sealed partial class IdentityHostTests
         var sent = new List<HttpStatusCode>();
         for (var i = 0; i < 7; i++)
         {
-            using var again = await SendCodeAsync(http, capped);
+            // However it's typed, one mailbox has one hour's codes.
+            using var again = await SendCodeAsync(http, i % 2 == 0 ? capped : capped.ToUpperInvariant());
             sent.Add(again.StatusCode);
         }
 
@@ -183,6 +189,34 @@ public sealed partial class IdentityHostTests
         Assert.Contains("That code isn't right.", WebUtility.HtmlDecode(await signInCode.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, secondFactor.StatusCode);
         Assert.True((await RedeemAsync(http, authorization, after)).TryGetProperty("access_token", out _));
+    }
+
+    [Fact]
+    public async Task A_second_factors_pending_sign_in_never_becomes_another_addresss()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords(secondFactor: true)));
+        using var http = Client(app);
+        var (victim, attacker) = (Address(), Address());
+        string id;
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            var made = new IdentityUser { UserName = "eve-target", Email = victim, EmailConfirmed = true };
+            Assert.True((await users.CreateAsync(made, "Correct-horse-6")).Succeeded);
+            id = made.Id;
+        }
+
+        await PostAsync(http, "Identity/Account/Login", "Password", ("Name", victim), ("Password", "Correct-horse-6"), ("ReturnUrl", "/"));
+        await SendCodeAsync(http, attacker);
+        using var verified = await VerifyAsync(http, attacker);
+
+        // The attacker's code signs in the attacker's own address, never the account the password named.
+        var target = await FindAsync(app, id);
+        using var looking = app.Services.CreateScope();
+        var holder = await looking.ServiceProvider.GetRequiredService<Levee.Identity.Accounts>().HolderAsync(CodeChannel.Email, attacker, Ct);
+        Assert.Equal((victim, true), (target!.Email, target.EmailConfirmed));
+        Assert.NotEqual(id, holder?.Id);
     }
 
     [Fact]

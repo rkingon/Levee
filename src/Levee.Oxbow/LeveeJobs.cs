@@ -634,8 +634,8 @@ internal static class Run
         {
             throw new JobCancelException($"Restored as another subject than the one who {asked} it.");
         }
-        // A guest's work is held to the guest's own partition, so restored as anything else it would run unheld.
-        if (guest && !(scope == subject && Guests.Confined(principal) && ((IScopedPrincipal)principal).ScopeKey == scope))
+        // A guest's work is held to the guest's own partition, its subject, so restored as anything else it would run unheld.
+        if (guest && !Guests.Confined(principal))
         {
             throw new JobCancelException(JobChecks.GuestUnrestored.Format(asked, principal.GetType().Name));
         }

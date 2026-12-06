@@ -84,8 +84,11 @@ public static class IdentityEndpoints
         // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's.
         if (cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user)
         {
-            var guest = await guests.FindAsync(user.Id, ct) is { Live: true, Member: null };
-            if (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user))
+            var row = await guests.FindAsync(user.Id, ct);
+            var guest = row is { Live: true, Member: null };
+            // A guest whose promotion is decided and not finished is no one's yet: neither a guest's token nor a member's.
+            var promoting = row is { Live: true, Member: not null };
+            if (!promoting && (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user)))
             {
                 return await CallerAsync(users, identity.Value, options, user, guest, request.GetScopes());
             }
@@ -146,9 +149,11 @@ public static class IdentityEndpoints
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            // A guest is no confirmed account, and is one only while it's a guest.
-            var guest = await guests.FindAsync(subject, http.RequestAborted) is { Live: true, Member: null };
-            if (guest != (issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)) || !guest && !await signIn.CanSignInAsync(user))
+            // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
+            var row = await guests.FindAsync(subject, http.RequestAborted);
+            var guest = row is { Live: true, Member: null };
+            if (row is { Live: true, Member: not null } || guest != (issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest))
+                || !guest && !await signIn.CanSignInAsync(user))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }

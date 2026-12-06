@@ -116,7 +116,12 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, started.StatusCode);
         Assert.NotEqual(first, second);
         Assert.Equal("Visitor", who.Body.GetProperty("kind").GetString());
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(api, "identity.whoami", new { }, second)).Status);
+        // The session's authorization is revoked at the provider, so no refresh of it holds; its access token lives out its lifetime.
+        var subject = who.Body.GetProperty("subject").GetString();
+        await using var owner = new Npgsql.NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        await using var valid = new Npgsql.NpgsqlCommand($"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" = 'valid'", owner);
+        Assert.Equal(0L, await valid.ExecuteScalarAsync(Ct));
         Assert.NotEqual("https://web.test/me", after.RequestMessage!.RequestUri!.ToString());
     }
 

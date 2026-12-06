@@ -71,8 +71,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
         // Whatever the guest held before it proved who it is ends: its refresh, its access token, its cookie elsewhere.
         Assert.Equal("invalid_grant", (await RefreshAsync(http, guest)).GetProperty("error").GetString());
-        // Refused as no one's token: anyone, whom the policy grants nothing signed-in.
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Status);
     }
 
     [Fact]
@@ -96,7 +95,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(existing, (await SendAsync(http, "identity.whoami", new { }, Access(member))).Body.GetProperty("subject").GetString());
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{existing}"]);
         Assert.Null(await FindAsync(app, subject));
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Status);
     }
 
     [Fact]
@@ -116,12 +115,36 @@ public sealed partial class IdentityHostTests
             Assert.True(await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
         }
         await OwnerAsync(db, $"update identity.levee_guests set decided_at = now() - interval '10 minutes' where subject = '{subject}'");
+        // Decided and not finished: the browser's guest cookie makes no token, a guest's or a member's.
+        var authorization = Authorization.New();
+        using var meanwhile = await http.GetAsync(authorization.Url, Ct);
+        Assert.Equal("/Identity/Account/Login", At(meanwhile).AbsolutePath);
+        Assert.Equal("invalid_grant", (await RefreshAsync(http, guest)).GetProperty("error").GetString());
 
         await SweepAsync(app);
         await SweepAsync(app);
 
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
         Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+    }
+
+    [Fact]
+    public async Task A_guest_registering_with_a_password_becomes_that_member()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()));
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
+        var address = Address();
+
+        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
+        using var verified = await VerifyAsync(http, address);
+
+        Assert.Equal("/", verified.Headers.Location?.ToString());
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        var member = await FindAsync(app, subject);
+        Assert.Equal((address, true, true), (member!.Email, member.EmailConfirmed, member.PasswordHash is not null));
     }
 
     [Fact]

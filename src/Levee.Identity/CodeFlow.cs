@@ -59,7 +59,8 @@ internal static class Addresses
         var text = typed?.Trim() ?? "";
         if (channel == CodeChannel.Email)
         {
-            return text.Length is > 3 and <= 254 && MailAddress.TryCreate(text, out var address) && address.Address == text ? text : null;
+            // One form per mailbox, so its quota, its live code and a promotion's reservation are one, however it's typed.
+            return text.Length is > 3 and <= 254 && MailAddress.TryCreate(text, out var address) && address.Address == text ? text.ToLowerInvariant() : null;
         }
         var digits = new string([.. text.Where(char.IsAsciiDigit)]);
         return text.StartsWith('+') && digits.Length is >= 8 and <= 15 ? "+" + digits : null;

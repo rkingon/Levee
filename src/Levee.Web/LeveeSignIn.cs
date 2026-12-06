@@ -49,6 +49,9 @@ public static partial class LeveeSignIn
 
     private const string Refreshed = "levee.refreshed";
 
+    /// <summary>When the session ends, set as it signs in: a refresh renews the cookie, never this.</summary>
+    private const string Ends = "levee.session_ends";
+
     private static readonly object KeptThisRequest = new();
 
     /// <summary>
@@ -102,7 +105,9 @@ public static partial class LeveeSignIn
             };
             o.Events.OnTicketReceived = context =>
             {
-                context.Properties!.Items[Refreshed] = Now(context.HttpContext).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+                var now = Now(context.HttpContext);
+                context.Properties!.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+                context.Properties.Items[Ends] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
                 return Task.CompletedTask;
             };
         });
@@ -179,6 +184,12 @@ public static partial class LeveeSignIn
         var expires = properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e)
             ? e : DateTimeOffset.MinValue;
         var refreshed = properties.Items.TryGetValue(Refreshed, out var r) && long.TryParse(r, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue;
+        var ends = properties.Items.TryGetValue(Ends, out var d) && long.TryParse(d, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue;
+        if (now >= ends)
+        {
+            await EndAsync(context);
+            return;
+        }
         if (expires - now > TimeSpan.FromMinutes(1) && now - refreshed < options.Recheck)
         {
             return;
@@ -219,6 +230,8 @@ public static partial class LeveeSignIn
         }
         properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
         properties.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        // Renewed from now to the session's end, not for its whole lifetime again.
+        (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
         context.ShouldRenew = true;
         context.HttpContext.Items[KeptThisRequest] = properties;
     }

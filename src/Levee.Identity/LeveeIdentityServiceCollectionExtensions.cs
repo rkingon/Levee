@@ -145,6 +145,8 @@ public static class LeveeIdentityServiceCollectionExtensions
             o.DefaultAuthenticateScheme = Scheme;
             o.DefaultChallengeScheme = Scheme;
             o.DefaultForbidScheme = Scheme;
+            // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
+            o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
         authentication.AddIdentityCookies(cookies =>
         {
