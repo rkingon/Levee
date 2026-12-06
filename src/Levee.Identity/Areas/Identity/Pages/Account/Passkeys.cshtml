@@ -1,0 +1,40 @@
+@page
+@model PasskeysModel
+@{
+    ViewData["Title"] = "Passkeys";
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.Add)
+{
+    <p>Make a passkey for this account: next time, sign in with it.</p>
+}
+<form method="post" asp-page-handler="Add" data-passkey="create" data-options="@Url.Page("Passkeys", "Options")">
+    <input type="hidden" name="Credential" />
+    <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+    <button type="submit">Add a passkey</button>
+    <p role="alert" aria-live="polite"></p>
+</form>
+@if (Model.Passkeys.Count > 0)
+{
+    <h2>Yours</h2>
+    <ul>
+        @foreach (var passkey in Model.Passkeys)
+        {
+            <li>
+                @(passkey.Name ?? "A passkey"), made @passkey.CreatedAt.ToString("d", System.Globalization.CultureInfo.InvariantCulture)
+                <form method="post" asp-page-handler="Remove">
+                    <input type="hidden" name="Id" value="@Convert.ToBase64String(passkey.CredentialId)" />
+                    <button type="submit" aria-label="Remove @(passkey.Name ?? "this passkey")">Remove</button>
+                </form>
+            </li>
+        }
+    </ul>
+}
+@if (Model.Add && Model.ReturnUrl != "/")
+{
+    <p><a href="@Model.ReturnUrl">Not now</a></p>
+}
+<partial name="_Passkey" />

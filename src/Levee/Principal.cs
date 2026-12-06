@@ -120,6 +120,12 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
     /// </summary>
     public IReadOnlySet<string>? Access { get; init; }
 
+    /// <summary>
+    /// Whether whoever enqueued it was a guest (<see cref="IGuestPrincipal"/>): its run is held to the guest's own partition, as
+    /// the guest was, whoever the guest has become since.
+    /// </summary>
+    public bool Guest { get; init; }
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 
@@ -178,4 +184,21 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
         IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey),
         _ => new(principal.Subject, false, null),
     };
+}
+
+/// <summary>
+/// A guest signed in by the identity provider before it verified who it is: held to a partition of its own, its subject
+/// (<see cref="IScopedPrincipal.ScopeKey"/>). The dispatcher refuses it any other partition and every scope at once
+/// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
+/// </summary>
+[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+    Shape = "A record marked [SignedIn(Caller.Guest)], public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal, in Composition or the Host; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition whose handler grants the member (IMemberships.GrantAsync); the web starts one with http.SignInAsGuestAsync(returnUrl).",
+    Index = "`[SignedIn(Caller.Guest)]`, an `IGuestPrincipal`, `o.SignIn.Guests(...)`",
+    Doc = "docs/sign-in.md#Guests")]
+public interface IGuestPrincipal : IScopedPrincipal;
+
+/// <summary>Who is held to its own partition whatever the policy grants: a guest, and the work a guest enqueued.</summary>
+internal static class Guests
+{
+    public static bool Confined(Principal principal) => principal is IGuestPrincipal or JobPrincipal { Guest: true };
 }

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -54,21 +55,49 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 
-        services.AddDefaultIdentity<IdentityUser>(o =>
+        var methods = options.SignIn;
+        services.AddSingleton(options);
+        services.AddSingleton(methods);
+        services.TryAddSingleton(TimeProvider.System);
+        var identity = services.AddIdentityCore<IdentityUser>(o =>
             {
                 o.Lockout.AllowedForNewUsers = true;
+                o.User.RequireUniqueEmail = false;
                 options.Identity?.Invoke(o);
                 o.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
             })
             .AddEntityFrameworkStores<LeveeUsersDb>()
             .AddSignInManager<LockingSignInManager>();
-        // Its own partial (the empty _LoginPartial Identity's layout asks for) beside Identity's pages, wherever the Host's parts come from.
-        services.AddRazorPages().ConfigureApplicationPartManager(parts =>
+        if (methods.PasswordsDeclared)
+        {
+            // A reset is a token Identity issues and checks itself, after a fresh code proved who asks.
+            identity.AddTokenProvider<DataProtectorTokenProvider<IdentityUser>>(TokenOptions.DefaultProvider);
+        }
+        else
+        {
+            // No password is declared, so none is hashed, stored, or checked: not by a page, not by a call of the app's.
+            services.Replace(ServiceDescriptor.Scoped<IPasswordHasher<IdentityUser>, RefusingPasswordHasher>());
+        }
+        // Every request of the provider's own pages is checked against the account's stamp, so a cookie an account change
+        // ended (a guest promoted, a password reset) ends on its next page, not half an hour later.
+        services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.Zero);
+        services.AddScoped<SignInCodeStore>();
+        services.AddScoped<GuestStore>();
+        services.AddScoped<CodeDeliveries>();
+        services.AddScoped<GuestPromotions>();
+        services.AddScoped<Accounts>();
+        services.AddHostedService<IdentitySweep>();
+        services.AddHostedService<SignInMethodsAtStart>();
+        services.AddRazorPages(o => SignInPages.Compose(o, methods)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
             {
                 parts.ApplicationParts.Add(new Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart(own));
+            }
+            if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart>().Any(p => p.Assembly == own))
+            {
+                parts.ApplicationParts.Add(new Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart(own));
             }
         });
 
@@ -84,6 +113,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                     .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
                 LeveeIntrospection.Compose(o);
+                // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
+                o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime);
                 if (options.Issuer is { } issuer)
@@ -102,17 +133,27 @@ public static class LeveeIdentityServiceCollectionExtensions
             {
                 o.UseLocalServer();
                 o.AddAudiences(Audience);
+                // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
+                o.AddEventHandler(GuestTokens.Descriptor);
                 o.UseAspNetCore();
             });
 
-        // AddDefaultIdentity makes its cookie every request's; set after it, so the bearer token is an operation's caller and
-        // the cookie Identity's own pages' alone.
+        // The bearer token is an operation's caller; Identity's cookies are its own pages' alone.
         var authentication = services.AddAuthentication(o =>
         {
             o.DefaultScheme = Scheme;
             o.DefaultAuthenticateScheme = Scheme;
             o.DefaultChallengeScheme = Scheme;
             o.DefaultForbidScheme = Scheme;
+        });
+        authentication.AddIdentityCookies(cookies =>
+        {
+            cookies.ApplicationCookie?.Configure(o =>
+            {
+                o.LoginPath = SignInPages.Login;
+                o.LogoutPath = SignInPages.Logout;
+                o.AccessDeniedPath = SignInPages.AccessDenied;
+            });
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
@@ -173,8 +214,26 @@ internal sealed class LockingSignInManager(UserManager<IdentityUser> users, IHtt
         base.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
 }
 
+/// <summary>
+/// The hasher where no password is declared: it hashes none and verifies none, so no password's hash is stored, and one
+/// stored before (an installation adopted) never signs anyone in.
+/// </summary>
+internal sealed class RefusingPasswordHasher : IPasswordHasher<IdentityUser>
+{
+    public string HashPassword(IdentityUser user, string password) =>
+        throw new InvalidOperationException(IdentityChecks.PasswordUndeclared.Format());
+
+    public PasswordVerificationResult VerifyHashedPassword(IdentityUser user, string hashedPassword, string providedPassword) =>
+        PasswordVerificationResult.Failed;
+}
+
 internal static class IdentityChecks
 {
+    public static readonly RunTimeCheck PasswordUndeclared = new("Security",
+        "A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. "
+        + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
+        + "the ways it declares (a passkey, a code).");
+
     public static readonly StartupCheck CertificateUnset = new("Security",
         "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
         + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's; "

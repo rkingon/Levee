@@ -82,7 +82,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "The app's principal records marked [SignedIn(Caller.Person)] (an IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (an IScopedPrincipal, (string Subject, string ScopeKey)) and [SignedIn(Caller.Platform)] ((string Subject)), in Composition or the Host; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "The app's principal records marked [SignedIn(Caller.Person)] (an IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (an IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)) and [SignedIn(Caller.Guest)] (an IGuestPrincipal, (string Subject, string ScopeKey)), in Composition or the Host; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn(Caller.Person)]` on the app's principal records, `LeveeSignIn.Principal`",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute
@@ -101,6 +101,12 @@ public enum Caller
 
     /// <summary>The platform's own client (a back-office server), registered as the platform's.</summary>
     Platform,
+
+    /// <summary>
+    /// A visitor who hasn't verified who they are, held to a partition of its own (its subject): an
+    /// <see cref="IGuestPrincipal"/>. Verifying makes it a person, and what it made moves to them in the operation the app declares.
+    /// </summary>
+    Guest,
 }
 
 /// <summary>The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.</summary>
@@ -109,10 +115,10 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>client</c> or <c>platform</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>client</c>, <c>platform</c> or <c>guest</c>.</summary>
     public const string Caller = "levee_caller";
 
-    /// <summary>A client's scope key, the one it was registered for.</summary>
+    /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
     public const string Scope = "levee_scope";
 
     /// <summary>An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.</summary>
@@ -124,6 +130,7 @@ public static class LeveeClaims
         Levee.Caller.Person => "person",
         Levee.Caller.Client => "client",
         Levee.Caller.Platform => "platform",
+        Levee.Caller.Guest => "guest",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
 }

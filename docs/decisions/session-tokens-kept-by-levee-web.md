@@ -1,0 +1,19 @@
+---
+status: built
+release: next
+from: apps
+---
+
+# A web's session that outlives its first access token, and ends when it signs out
+
+Built: `AddAuthentication().AddLeveeSignIn(configuration)` composes a web's cookie over OpenID Connect (code with PKCE,
+`offline_access`, the tokens saved) and refreshes the access token as the session goes on: past `Recheck` (five minutes) or
+near its expiry, once per request however often it's authenticated, a refused refresh ending the session.
+`MapLeveeSignIn()` maps `POST /_levee/sign-out`, antiforgery checked: the refresh token revoked (Levee.Identity revokes the
+whole session with it), the cookie cleared, the provider's session ended. The Host checks each token against the store, so
+a revoked one is refused at once. The web keeps no state of its own for it: a renewed cookie that arrives after a sign-out
+carries tokens already refused, and is ended at its next refresh.
+
+**Why:** every web wrote the same cookie and OpenID Connect snippet, and none refreshed, so a session died with its first
+fifteen-minute token; none revoked, so signing out of the web left the provider's tokens live. A web still decides no one
+([a web is a driving adapter](a-web-is-a-driving-adapter.md)): it holds what the provider issued.

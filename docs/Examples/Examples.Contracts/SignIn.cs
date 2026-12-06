@@ -1,0 +1,18 @@
+using Levee;
+
+namespace Examples.Contracts;
+
+// begin-snippet: sign-in-operations
+// A sign-in code's delivery: the app's own, sent by Levee as the system, the code a secret the audit never keeps.
+[Operation("sign_in.send_email_code", "sign-in", Summary = "Emails a one-time sign-in code.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendSignInEmail(string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
+
+// A guest's work kept: sent once, in the guest's own partition, as it becomes a member.
+[Operation("sign_in.keep_guest_work", "sign-in", Summary = "Moves what a guest made to the member it became.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepGuestWork(string Partition, string Member) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+// end-snippet

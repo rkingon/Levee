@@ -1,0 +1,39 @@
+@* WebAuthn's ceremony in the browser: options fetched from the page's handler (antiforgery in the header), the credential
+   handed back in the form's hidden field, so the form posts it as any other. *@
+<script>
+    (() => {
+        const b64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+        const creation = (o) => PublicKeyCredential.parseCreationOptionsFromJSON ? PublicKeyCredential.parseCreationOptionsFromJSON(o)
+            : { ...o, challenge: bytes(o.challenge), user: { ...o.user, id: bytes(o.user.id) }, excludeCredentials: (o.excludeCredentials ?? []).map((c) => ({ ...c, id: bytes(c.id) })) };
+        const request = (o) => PublicKeyCredential.parseRequestOptionsFromJSON ? PublicKeyCredential.parseRequestOptionsFromJSON(o)
+            : { ...o, challenge: bytes(o.challenge), allowCredentials: (o.allowCredentials ?? []).map((c) => ({ ...c, id: bytes(c.id) })) };
+        const json = (c) => c.toJSON ? c.toJSON() : {
+            id: c.id, rawId: b64(c.rawId), type: c.type, clientExtensionResults: c.getClientExtensionResults(), authenticatorAttachment: c.authenticatorAttachment,
+            response: Object.fromEntries(['clientDataJSON', 'attestationObject', 'authenticatorData', 'signature', 'userHandle']
+                .filter((k) => c.response[k]).map((k) => [k, b64(c.response[k])]).concat(c.response.getTransports ? [['transports', c.response.getTransports()]] : [])),
+        };
+        for (const form of document.querySelectorAll('form[data-passkey]')) {
+            form.addEventListener('submit', async (event) => {
+                if (form.dataset.ready) return;
+                event.preventDefault();
+                const alert = form.querySelector('[role="alert"]');
+                try {
+                    const token = form.querySelector('input[name="__RequestVerificationToken"]').value;
+                    const body = new FormData(form);
+                    const answer = await fetch(form.dataset.options, { method: 'POST', body, headers: { RequestVerificationToken: token } });
+                    if (!answer.ok) throw new Error(await answer.text() || 'The passkey couldn\'t be started.');
+                    const options = await answer.json();
+                    const credential = form.dataset.passkey === 'create'
+                        ? await navigator.credentials.create({ publicKey: creation(options) })
+                        : await navigator.credentials.get({ publicKey: request(options) });
+                    form.querySelector('input[name="Credential"]').value = JSON.stringify(json(credential));
+                    form.dataset.ready = '1';
+                    form.requestSubmit();
+                } catch (error) {
+                    if (alert) alert.textContent = error.name === 'NotAllowedError' ? 'The passkey was cancelled.' : error.message;
+                }
+            });
+        }
+    })();
+</script>

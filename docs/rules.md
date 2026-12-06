@@ -1646,10 +1646,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, a client registered for a
-scope key, the platform's own) and nothing else, and the mapping from its claims to the app's principal is generated
-(`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]` and
-`[SignedIn(Caller.Platform)]`. It's refused, and nothing mapped for it, where the mapping couldn't make the record or
-couldn't choose one:
+scope key, the platform's own, a guest) and nothing else, and the mapping from its claims to the app's principal is
+generated (`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]`,
+`[SignedIn(Caller.Platform)]` and `[SignedIn(Caller.Guest)]`. It's refused, and nothing mapped for it, where the mapping
+couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
   memberships, never a claim the token carries; a client (a registered client's token, or an API key) is an
@@ -1657,7 +1657,9 @@ couldn't choose one:
   registered or issued for, mode and all, and the access words it was given; the platform's is made from `(string Subject,
   IReadOnlySet<string> Access)`. A credential's record is an `IAccessLimitedPrincipal`, and its `Access` is the positional
   parameter's own property, never one the record declares or implements itself, so the dispatcher holds the caller to the
-  words its credential carried and nothing a record could widen.
+  words its credential carried and nothing a record could widen. A guest is an `IGuestPrincipal` made from `(string
+  Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
+  no credential's, so it carries no access words.
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1693,6 +1695,9 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 <!-- end-snippet -->
 

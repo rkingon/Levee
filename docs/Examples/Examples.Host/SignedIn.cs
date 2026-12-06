@@ -17,4 +17,7 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 // end-snippet

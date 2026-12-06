@@ -67,6 +67,8 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
+            ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
             // in that household's tenant, and nothing else a member may do.
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleForecasts => null,
@@ -80,7 +82,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient) or ("member" or "owner", Person) or ("platform-admin", Operator or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events", ConnectionInScope) or ("system", SystemPrincipal) or ("anyone", _) => true,
+            ("member", Member or TenantClient) or ("member" or "owner", Person) or ("platform-admin", Operator or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
 }
@@ -564,6 +566,9 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
   there.
 - **Jobs.** A member's job or process runs as the member the app's `IJobPrincipals` restores (`job.Member`), held to their
   membership as it is when it runs; restored as anything else, it's cancelled.
+- **A guest.** A visitor before it verifies is no member: an `IGuestPrincipal`, held to a partition of its own by the
+  dispatcher whatever the policy grants (`scope.guest`), its jobs too. Verifying makes it one: the app's operation grants
+  the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
 Writes at a parent's level stay a partition's or the platform's
 ([settled by membership](decisions/a-scope-at-the-parent-level.md)): inviting someone to an organization is membership,

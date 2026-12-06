@@ -1,0 +1,71 @@
+using System.Net.Mail;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// A code on its way: which channel and address, what it proves, the challenge it's bound to, the account a password
+/// already proved (a second factor) or a registration holds, and where to go after. Kept in a cookie of the browser that
+/// asked, protected and short-lived, so the code is redeemed only where it was asked for.
+/// </summary>
+internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose Purpose, Guid Challenge, string ReturnUrl,
+    string? Pending = null, string? Stamp = null)
+{
+    private const string Cookie = ".Levee.Identity.Code";
+
+    private static ITimeLimitedDataProtector Protector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.CodeFlow").ToTimeLimitedDataProtector();
+
+    public void Keep(HttpContext http)
+    {
+        var sealedFlow = Protector(http).Protect(JsonSerializer.Serialize(this), SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
+        http.Response.Cookies.Append(Cookie, sealedFlow, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = http.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/Identity",
+            MaxAge = SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5),
+        });
+    }
+
+    public static CodeFlow? Read(HttpContext http)
+    {
+        if (!http.Request.Cookies.TryGetValue(Cookie, out var kept) || string.IsNullOrEmpty(kept))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<CodeFlow>(Protector(http).Unprotect(kept));
+        }
+        catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static void End(HttpContext http) => http.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/Identity" });
+}
+
+/// <summary>An address as a person types it, made the one form Levee keeps it in, or null when it isn't one.</summary>
+internal static class Addresses
+{
+    public static string? Normalize(CodeChannel channel, string? typed)
+    {
+        var text = typed?.Trim() ?? "";
+        if (channel == CodeChannel.Email)
+        {
+            return text.Length is > 3 and <= 254 && MailAddress.TryCreate(text, out var address) && address.Address == text ? text : null;
+        }
+        var digits = new string([.. text.Where(char.IsAsciiDigit)]);
+        return text.StartsWith('+') && digits.Length is >= 8 and <= 15 ? "+" + digits : null;
+    }
+
+    /// <summary>A local return URL, or the root: never another site's.</summary>
+    public static string Local(string? returnUrl) =>
+        returnUrl is { Length: > 0 } url && url[0] == '/' && (url.Length == 1 || url[1] is not ('/' or '\\')) ? url : "/";
+}

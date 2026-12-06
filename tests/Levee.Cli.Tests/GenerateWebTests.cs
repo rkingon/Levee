@@ -61,6 +61,9 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\", \"ada\"), new(\"tenant\", \"Tenant\", \"acme\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("http.User.FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        // Outside Development, the identity provider, the session's tokens kept.
+        Assert.Contains("authentication.AddLeveeSignIn(builder.Configuration);", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         // Only a caller who signed in has a token to send: asking with no sign-in registered (published, before the identity
         // provider is wired) throws.
         Assert.Contains("accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
@@ -198,6 +201,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Equal((0, ""), (code, error));
         var program = Read("src", "Acme.Billing.Site", "Program.cs");
         Assert.DoesNotContain("AddLeveeDevelopmentSignIn", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddLeveeSignIn", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
         Assert.DoesNotContain("/_levee/sign-in", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
     }

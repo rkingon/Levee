@@ -49,6 +49,7 @@ builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```csharp
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapLeveeSignIn(); // POST /_levee/sign-out: the session's tokens revoked, then the provider's session ended
 app.MapNotes();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
@@ -1141,32 +1142,16 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
   for `sub` alone.
 - **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
   anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
-  is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
-  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it, with
-  `MapInboundClaims = false` so its claims keep the names the mapping reads. Both packages
-  (`Microsoft.AspNetCore.Authentication.OpenIdConnect` in the web, `Microsoft.AspNetCore.Authentication.JwtBearer` in
-  the Host) are ASP.NET Core's, and so is what they bring, so a web takes them without `<LeveeAllowedReferences>`
-  (LEVEE008):
+  is. Outside Development the same places hold the app's own: the web's `AddLeveeSignIn` (below, the same
+  `ForwardCredentials` forwarding its access token) and, for an external provider, the Host's `JwtBearer` validating it,
+  with `MapInboundClaims = false` so its claims keep the names the mapping reads (`Microsoft.AspNetCore.Authentication.JwtBearer`,
+  ASP.NET Core's own):
 
 <!-- snippet: web-sign-in -->
 ```csharp
-// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
-builder.Services.AddAuthentication(options =>
-    {
-        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
-    })
-    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
-    .AddOpenIdConnect(options =>
-    {
-        options.Authority = builder.Configuration["Identity:Authority"];
-        options.ClientId = builder.Configuration["Identity:ClientId"];
-        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
-        options.ResponseType = "code";
-        options.SaveTokens = true;
-        options.MapInboundClaims = false;
-        options.UseTokenLifetime = true;
-    });
+// The session is the web's: its cookie over the identity provider (Identity:Authority, ClientId, ClientSecret), its access
+// token refreshed as it goes on and revoked as it signs out, which ForwardAccessToken sends.
+builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
 ```
 <!-- end-snippet -->
 
@@ -1182,6 +1167,15 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```
 <!-- end-snippet -->
 
+- **The session's tokens are Levee.Web's to keep.** `AddLeveeSignIn` composes its cookie over OpenID Connect (the code
+  flow with PKCE, `offline_access`, the tokens saved, `Identity:Authority`, `Identity:ClientId` and
+  `Identity:ClientSecret`), and as the session goes on refreshes its access token, past `Recheck` (five minutes) or near
+  its expiry, so a long session outlives its first token and ends within minutes of the provider ending it; a refresh
+  the provider refuses ends the session. `MapLeveeSignIn` maps `POST /_levee/sign-out`, its antiforgery token checked:
+  the refresh token revoked at the provider (the session's every token with it), the cookie cleared, the provider's own
+  session ended. A guest's session starts with `await http.SignInAsGuestAsync(returnUrl)`, an endpoint's or a page's:
+  the provider makes the guest with no page ([Sign-in](sign-in.md#guests)), and signing in later promotes it. The web
+  still decides no one: it holds the tokens the provider issued, and the platform makes the caller from each.
 - **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
   `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
   the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's

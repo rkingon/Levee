@@ -1,0 +1,73 @@
+@page
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+@if (Model.Guest)
+{
+    <p>Sign in, or create an account, to keep what you've made.</p>
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.Methods.PasskeysDeclared)
+{
+    <form method="post" asp-page-handler="Passkey" data-passkey="get" data-options="@Url.Page("Login", "PasskeyOptions")">
+        <input type="hidden" name="Credential" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <button type="submit">Sign in with a passkey</button>
+        <p role="alert" aria-live="polite"></p>
+    </form>
+}
+@if (Model.Methods.Email is not null)
+{
+    <form method="post" asp-page="Code" asp-page-handler="Send">
+        <input type="hidden" name="Via" value="email" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <label for="email">Email</label>
+        <input id="email" name="Address" type="email" autocomplete="email" required />
+        <button type="submit">Email me a code</button>
+    </form>
+}
+@if (Model.Methods.Sms is not null)
+{
+    <form method="post" asp-page="Code" asp-page-handler="Send">
+        <input type="hidden" name="Via" value="sms" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <label for="phone">Phone number, with its country code</label>
+        <input id="phone" name="Address" type="tel" autocomplete="tel" placeholder="+1 555 010 0100" required />
+        <button type="submit">Text me a code</button>
+    </form>
+}
+@if (Model.Methods.PasswordsDeclared)
+{
+    <form method="post" asp-page-handler="Password">
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <label for="name">@(Model.Methods.Email is not null ? "Email or username" : "Username")</label>
+        <input id="name" name="Name" autocomplete="username" required />
+        <label for="password">Password</label>
+        <input id="password" name="Password" type="password" autocomplete="current-password" required />
+        <button type="submit">Sign in</button>
+    </form>
+    @if (Model.Methods.Codes)
+    {
+        <p>Forgot your password? Sign in with a code above, then set a new one.</p>
+    }
+}
+@foreach (var scheme in Model.External)
+{
+    <form method="post" asp-page="ExternalLogin">
+        <input type="hidden" name="Provider" value="@scheme.Name" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <button type="submit">Continue with @(scheme.DisplayName ?? scheme.Name)</button>
+    </form>
+}
+@if (Model.Methods.PasswordsDeclared || Model.Methods.PasskeysDeclared)
+{
+    <p><a asp-page="Register" asp-route-returnUrl="@Model.ReturnUrl">Create an account</a></p>
+}
+@if (Model.Methods.PasskeysDeclared)
+{
+    <partial name="_Passkey" />
+}

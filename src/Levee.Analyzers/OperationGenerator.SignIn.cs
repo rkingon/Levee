@@ -17,7 +17,8 @@ public sealed partial class OperationGenerator
 
     /// <summary>
     /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
-    /// shape. A credential's kinds carry the access words it was issued, in the record's own positional Access.
+    /// shape. A credential's kinds carry the access words it was issued, in the record's own positional Access; a guest is no
+    /// credential's, so it carries none.
     /// </summary>
     private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string Shape)[] Callers =
     [
@@ -26,6 +27,8 @@ public sealed partial class OperationGenerator
             "public sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
         (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited],
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
+        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"],
+            "public sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
     ];
 
     /// <summary>
@@ -127,7 +130,9 @@ public sealed partial class OperationGenerator
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var made = string.Join(", ", caller.Parameters.Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", _ => "Access: access" }));
-            var held = caller.Parameters.Contains("ScopeKey")
+            // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
+            var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
+                : caller.Parameters.Contains("ScopeKey")
                 ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";

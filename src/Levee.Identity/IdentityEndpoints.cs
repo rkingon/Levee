@@ -65,31 +65,69 @@ public static class IdentityEndpoints
         return endpoints;
     }
 
-    // Who Identity's cookie says signed in, as recently as the client asks, becomes a person's token; anyone else signs in
-    // first, unless the client asked that no one be asked.
-    private static async Task<IResult> AuthorizeAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn)
+    /// <summary>The authorization request's parameter a web sets to start a guest (<c>levee_guest=1</c>), with no page.</summary>
+    internal const string GuestParameter = "levee_guest";
+
+    // Who Identity's cookie says signed in, as recently as the client asks and as the account still is, becomes the caller's
+    // token; a web asking for a guest, with no one signed in, starts one; anyone else signs in first, unless the client asked
+    // that no one be asked.
+    private static async Task<IResult> AuthorizeAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
+        SignInMethods methods, GuestStore guests, Accounts accounts, LeveeIdentityOptions options, IOptions<IdentityOptions> identity, TimeProvider time)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
+        var ct = http.RequestAborted;
+        var wantsGuest = methods.Guest is not null && (string?)request[GuestParameter] == "1";
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var proved = Accounts.Proved(cookie);
         var recent = !request.HasPromptValue(PromptValues.Login)
-            && (request.MaxAge is not { } maxAge || cookie.Properties?.IssuedUtc is { } issued && DateTimeOffset.UtcNow - issued <= TimeSpan.FromSeconds(maxAge));
-        if (cookie.Principal is { } signedIn && recent && await users.GetUserAsync(signedIn) is { } user && await signIn.CanSignInAsync(user))
+            && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
+        // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's.
+        if (cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user)
         {
-            return await PersonAsync(users, http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value, user, request.GetScopes());
+            var guest = await guests.FindAsync(user.Id, ct) is { Live: true, Member: null };
+            if (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user))
+            {
+                return await CallerAsync(users, identity.Value, options, user, guest, request.GetScopes());
+            }
         }
-        if (request.HasPromptValue(PromptValues.None))
+        else if (wantsGuest && !request.HasPromptValue(PromptValues.Login))
+        {
+            return await GuestAsync(http, users, guests, accounts, options, identity.Value, request);
+        }
+        if (request.HasPromptValue(PromptValues.None) || !methods.Any)
         {
             return Refused(Errors.LoginRequired, "No one is signed in, and the client asked that no one be asked.");
         }
         // Back here once signed in, with every parameter it came with (a form's too) but the prompt to sign in again, now answered.
         var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => p.Key != Parameters.Prompt);
+            .Where(p => p.Key is not (Parameters.Prompt or GuestParameter));
         return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
             [IdentityConstants.ApplicationScheme]);
     }
 
+    // A guest, started for a web that asked for one: an account of nothing, a few an hour per client address, signed in on this
+    // browser (so verifying later promotes it) for as long as a guest lasts unused.
+    private static async Task<IResult> GuestAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, Accounts accounts,
+        LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request)
+    {
+        var methods = options.SignIn;
+        var ct = http.RequestAborted;
+        var user = new IdentityUser();
+        user.UserName = user.Id;
+        if (!await guests.StartAsync(user.Id, http.Connection.RemoteIpAddress?.ToString(), methods.GuestsPerAddressPerHour, ct))
+        {
+            return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address; try again later.");
+        }
+        if (!(await users.CreateAsync(user)).Succeeded)
+        {
+            return Refused(Errors.ServerError, "The guest couldn't be started.");
+        }
+        await accounts.GuestCookieAsync(http, user, methods.GuestLifetime);
+        return await CallerAsync(users, identity, options, user, guest: true, request.GetScopes());
+    }
+
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-        IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity)
+        IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, LeveeIdentityOptions options)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         if (request.IsClientCredentialsGrantType())
@@ -99,31 +137,49 @@ public static class IdentityEndpoints
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
             // The code or refresh token's own claims, as they were issued: whoever they name must still be able to sign in, and
-            // still be who they were (a password changed or a sign-out everywhere since moves the security stamp).
+            // still be who they were (a password changed, a sign-out everywhere or a guest's promotion since moves the stamp).
             var issued = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
             if (issued?.GetClaim(Claims.Subject) is not { } subject
                 || await users.FindByIdAsync(subject) is not { } user
-                || !await signIn.CanSignInAsync(user)
                 || (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
                 || (users.SupportsUserSecurityStamp && issued.GetClaim(identity.Value.ClaimsIdentity.SecurityStampClaimType) != await users.GetSecurityStampAsync(user)))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            return await PersonAsync(users, identity.Value, user, issued.GetScopes());
+            // A guest is no confirmed account, and is one only while it's a guest.
+            var guest = await guests.FindAsync(subject, http.RequestAborted) is { Live: true, Member: null };
+            if (guest != (issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)) || !guest && !await signIn.CanSignInAsync(user))
+            {
+                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+            }
+            return await CallerAsync(users, identity.Value, options, user, guest, issued.GetScopes());
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }
 
-    private static async Task<IResult> PersonAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user, IEnumerable<string> scopes) =>
-        Results.SignIn(await PersonPrincipalAsync(users, identity, user, scopes), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
+        bool guest, IEnumerable<string> scopes) =>
+        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, guest ? options.SignIn.GuestLifetime : null),
+            authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 
     /// <summary>A person's token's claims: who they are, and that they're a person; where they belong is their memberships.</summary>
-    internal static async Task<ClaimsPrincipal> PersonPrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes)
+    internal static Task<ClaimsPrincipal> PersonPrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
+        IEnumerable<string> scopes) => PrincipalAsync(users, identity, user, scopes, guestLifetime: null);
+
+    // A guest's, given how long it lasts unused, is held to its own partition, its subject.
+    private static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
+        IEnumerable<string> scopes, TimeSpan? guestLifetime)
     {
+        var subject = await users.GetUserIdAsync(user);
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
-            .SetClaim(Claims.Subject, await users.GetUserIdAsync(user))
-            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Person));
+            .SetClaim(Claims.Subject, subject)
+            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(guestLifetime is null ? Caller.Person : Caller.Guest));
+        if (guestLifetime is { } lifetime)
+        {
+            // Its own partition, its subject: the generated mapping honors no other.
+            claims.SetClaim(LeveeClaims.Scope, subject);
+            claims.SetRefreshTokenLifetime(lifetime);
+        }
         if (users.SupportsUserSecurityStamp)
         {
             // Kept in the code and refresh token alone, never an access token: what a refresh is checked against.
@@ -133,7 +189,7 @@ public static class IdentityEndpoints
         claims.SetDestinations(c => c.Type switch
         {
             Claims.Subject => [Destinations.AccessToken, Destinations.IdentityToken],
-            LeveeClaims.Caller => [Destinations.AccessToken],
+            LeveeClaims.Caller or LeveeClaims.Scope => [Destinations.AccessToken],
             _ => [],
         });
         return new ClaimsPrincipal(claims);
@@ -172,9 +228,27 @@ public static class IdentityEndpoints
         return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    private static async Task<IResult> EndSessionAsync(HttpContext http)
+    // Signs out at once only for a client that names who it's signing out (the ID token it was given) and names who's signed in
+    // here; anything else (a link another site sent) asks first, on a form of the provider's own.
+    private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods)
     {
-        await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        if (cookie.Principal is { } signedIn)
+        {
+            var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
+            var who = signedIn.FindFirstValue(http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType);
+            if (hint?.GetClaim(Claims.Subject) is not { } named || named != who)
+            {
+                if (!methods.Any)
+                {
+                    return Refused(Errors.InvalidRequest, "Signing out here names who's signing out.");
+                }
+                var back = http.Request.PathBase + http.Request.Path + (http.Request.HasFormContentType
+                    ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
+                return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
+            }
+            await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+        }
         return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 

@@ -1,0 +1,194 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Levee.Identity;
+
+/// <summary>Who Levee's sign-in sends the app's operations as: the system, so the access policy grants it by name.</summary>
+internal static class SignInCaller
+{
+    public const string Subject = "levee.identity";
+
+    public static SystemPrincipal Principal { get; } = new(Subject);
+}
+
+/// <summary>
+/// Sends a code through the app's own operation, as the system: never with the code anywhere the audit keeps it whole. A send
+/// that fails is logged and answered as one that didn't, so the page says the same either way.
+/// </summary>
+internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher dispatcher, ILogger<CodeDeliveries> log)
+{
+    public async Task SendAsync(CodeChannel channel, SignInCode code, CancellationToken ct)
+    {
+        var delivery = (channel == CodeChannel.Email ? methods.Email : methods.Sms) ?? throw new InvalidOperationException($"No {channel} code is declared.");
+        var operation = delivery.Make(code);
+        if (SignInMethodsAtStart.Leaks(delivery, code.Address, code.Expires, operation) is { } why)
+        {
+            LogUnsent(log, delivery.Operation.Name, why);
+            return;
+        }
+        var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
+        if (!sent.IsSuccess)
+        {
+            LogFailed(log, delivery.Operation.Name, sent.Error.Code, sent.Error.Message);
+        }
+    }
+
+    [LoggerMessage(LogLevel.Error, "A sign-in code wasn't sent: {Operation} {Why}.")]
+    private static partial void LogUnsent(ILogger logger, string operation, string why);
+
+    [LoggerMessage(LogLevel.Warning, "A sign-in code's send failed: {Operation} answered {Code}: {Message}")]
+    private static partial void LogFailed(ILogger logger, string operation, string code, string message);
+}
+
+/// <summary>
+/// A guest's promotion: the app's operation sent once in the guest's partition, as the system, under one idempotency key per
+/// guest, so a second send inside the dispatcher's replay window answers the first. Past that window it's never sent again:
+/// whether the first committed can't be known, and sending it again could undo what the member has changed since.
+/// </summary>
+internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher dispatcher, LeveeOptions levee, TimeProvider time, ILogger<GuestPromotions> log)
+{
+    public static string Key(string guest) => "levee.guest:" + guest;
+
+    /// <summary>Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay.</summary>
+    public async Task<bool> SendAsync(GuestRow decided, CancellationToken ct)
+    {
+        if (methods.Guest is not { } promoter || decided.Member is not { } member || decided.DecidedAt is not { } at)
+        {
+            return false;
+        }
+        if (time.GetUtcNow() - at > levee.IdempotencyKeyLifetime - TimeSpan.FromMinutes(5))
+        {
+            LogStranded(log, decided.Subject, member);
+            return false;
+        }
+        var operation = promoter.Make(new GuestPromotion(decided.Subject, member));
+        if (operation.GetType() != promoter.Operation || ((IScopedOperation)operation).ScopeKey != decided.Subject)
+        {
+            LogMisplaced(log, promoter.Operation.Name, decided.Subject);
+            return false;
+        }
+        var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, Key(decided.Subject), ct);
+        if (!sent.IsSuccess)
+        {
+            LogFailed(log, promoter.Operation.Name, decided.Subject, sent.Error.Code, sent.Error.Message);
+        }
+        return sent.IsSuccess;
+    }
+
+    [LoggerMessage(LogLevel.Error, "Guest {Guest}'s promotion to {Member} was decided longer ago than the dispatcher keeps its answer, so it isn't sent again: "
+        + "whether it committed is for an operator to see (the guest's partition's members).")]
+    private static partial void LogStranded(ILogger logger, string guest, string member);
+
+    [LoggerMessage(LogLevel.Error, "{Operation}, made for guest {Guest}'s promotion, isn't the declared operation in the guest's own partition, so it isn't sent.")]
+    private static partial void LogMisplaced(ILogger logger, string operation, string guest);
+
+    [LoggerMessage(LogLevel.Warning, "{Operation} for guest {Guest} answered {Code}: {Message}")]
+    private static partial void LogFailed(ILogger logger, string operation, string guest, string code, string message);
+}
+
+/// <summary>
+/// The operations sign-in sends, held as the Host starts: each in the catalog, the platform's own, handled, of the scope it's
+/// sent in; a code's send never carrying the code where the audit keeps it whole.
+/// </summary>
+internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IAuthenticationSchemeProvider schemes) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (methods.SecondFactor && !methods.Codes)
+        {
+            throw new InvalidOperationException(SignInChecks.SecondFactorWithoutCode.Format());
+        }
+        if (methods.Guest is not null && !methods.Codes && !methods.PasskeysDeclared)
+        {
+            throw new InvalidOperationException(SignInChecks.GuestsUnverifiable.Format());
+        }
+        if (methods.ExternalDeclared && !(await schemes.GetAllSchemesAsync()).Any(s => !string.IsNullOrEmpty(s.DisplayName)))
+        {
+            throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
+        }
+        var catalog = services.GetService<OperationCatalog>();
+        var known = services.GetService<IServiceProviderIsService>();
+        foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
+        {
+            if (delivery is null)
+            {
+                continue;
+            }
+            Held(catalog, known, delivery.Operation, channel, "an internal operation of no one's scope, Unscoped = true", d => d.Unscoped && !d.Platform);
+            if (Leaks(delivery, "someone@example.test", DateTimeOffset.UnixEpoch, delivery.Make(new("someone@example.test", "000000", DateTimeOffset.UnixEpoch))) is { } why)
+            {
+                throw new InvalidOperationException(SignInChecks.CodeUnsealed.Format(delivery.Operation.Name, channel, why));
+            }
+        }
+        if (methods.Guest is { } promoter)
+        {
+            Held(catalog, known, promoter.Operation, "Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+                d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private static void Held(OperationCatalog? catalog, IServiceProviderIsService? known, Type operation, string method, string shape, Func<OperationDescriptor, bool> fits)
+    {
+        var descriptor = catalog?.Find(operation);
+        var handled = known is null || known.IsService(typeof(IOperationHandler<,>).MakeGenericType(operation, typeof(Unit)));
+        if (descriptor is null || !handled)
+        {
+            throw new InvalidOperationException(SignInChecks.OperationUnknown.Format(operation.Name, method, shape));
+        }
+        if (!descriptor.Internal || !fits(descriptor))
+        {
+            throw new InvalidOperationException(SignInChecks.OperationMisdeclared.Format(operation.Name, method, shape));
+        }
+    }
+
+    /// <summary>
+    /// Why <paramref name="operation"/> would keep its code where the audit keeps it whole, or null: made again for the same
+    /// address with another code, it must read the same to the audit, so the code is in a <c>[Secret]</c> member alone.
+    /// </summary>
+    public static string? Leaks(SignInMethods.CodeDelivery delivery, string address, DateTimeOffset expires, IOperation<Unit> operation)
+    {
+        if (operation.GetType() != delivery.Operation)
+        {
+            return $"is made as {operation.GetType().Name}, not the declared {delivery.Operation.Name}";
+        }
+        var other = delivery.Make(new SignInCode(address, "999999", expires));
+        var probe = delivery.Make(new SignInCode(address, "000000", expires));
+        return LeveeJson.Redact(probe, delivery.Operation) == LeveeJson.Redact(other, delivery.Operation)
+            && LeveeJson.Redact(operation, delivery.Operation) == LeveeJson.Redact(probe, delivery.Operation)
+            ? null
+            : "keeps the code in a member the audit records whole";
+    }
+}
+
+internal static class SignInChecks
+{
+    private const string Area = "Security";
+
+    public static readonly StartupCheck SecondFactorWithoutCode = new(Area,
+        "AddLeveeIdentity declares a password's second factor and no code to send for it. "
+        + "Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).");
+
+    public static readonly StartupCheck GuestsUnverifiable = new(Area,
+        "AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. "
+        + "Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).");
+
+    public static readonly StartupCheck ExternalWithoutScheme = new(Area,
+        "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
+        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(...).AddGoogle(o => <YourGoogleOptions>), or take ExternalLogins() out.");
+
+    public static readonly StartupCheck OperationUnknown = new(Area,
+        "{0}, named by o.SignIn.{1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "
+        + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, ...)], {2}, and its handler in Application.");
+
+    public static readonly StartupCheck OperationMisdeclared = new(Area,
+        "{0}, named by o.SignIn.{1}, isn't declared as sign-in sends it. Fix: declare it {2}, and grant it to the system principal "
+        + "\"levee.identity\" in the access policy.");
+
+    public static readonly StartupCheck CodeUnsealed = new(Area,
+        "{0}, named by o.SignIn.{1}, {2}, so the audit would keep every code it sends. "
+        + "Fix: carry the code in one member marked secret, public sealed record {0}(string To, [property: Secret] string Code), and put it nowhere else.");
+}
