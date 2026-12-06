@@ -51,8 +51,13 @@ COPY deploy/database-ca.pem /etc/ssl/certs/database-ca.pem
 ENV Postgres__RootCertificate=/etc/ssl/certs/database-ca.pem \
     TMPDIR=/tmp
 USER app
-ENTRYPOINT ["dotnet", "/app/host/Acme.Billing.Host.dll"]
+# The content root, where the host reads its published appsettings.json.
+WORKDIR /app/host
+ENTRYPOINT ["dotnet", "Acme.Billing.Host.dll"]
 ```
+
+The release task runs the same image from the Tool's directory (`--workdir /app/tool`, `dotnet Acme.Billing.Tool.dll`),
+so it reads its own settings.
 
 ## The image
 
@@ -76,8 +81,10 @@ ENTRYPOINT ["dotnet", "/app/host/Acme.Billing.Host.dll"]
    (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
    Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
    again, so a rerun after a failure picks up where the database is.
-2. **Its failure is the rollout's stop.** A non-zero exit fails the release, and the running Hosts keep serving on the
-   schema they started with. Nothing rolls on a database the new release's Tool didn't finish.
+2. **Its failure is the rollout's stop.** A non-zero exit fails the release and no Host rolls, but the running Hosts keep
+   serving on whatever the Tool committed before it failed: a migration a release ships has to be one the release before
+   it still runs against (add first, remove a release later), as it has to be for any rollout where old and new run side
+   by side.
 3. **Then the Hosts.** Each checks the database as it starts, as the app's role, and doesn't start on one whose
    isolation doesn't hold ([its decision](decisions/database-checked-at-the-hosts-start.md)): it doesn't start, and
    the orchestrator's restart policy retries it.

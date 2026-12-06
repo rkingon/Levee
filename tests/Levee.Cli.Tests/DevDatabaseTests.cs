@@ -189,6 +189,7 @@ public sealed class DevDatabaseTests : IDisposable
     [InlineData("app", "user", "a role specification or a reserved role")]
     [InlineData("jobs", "pg_monitor", "a role specification or a reserved role")]
     [InlineData("jobs", "all", "a role specification or a reserved role")]
+    [InlineData("app", "select", "a word Postgres reserves")]
     public void A_role_dev_cant_make_is_refused_before_anything_runs(string login, string name, string why)
     {
         var host = Host(development: $$"""{ "Postgres": { "Logins": { "{{login}}": { "Username": "{{name}}" } } } }""");

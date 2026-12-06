@@ -256,7 +256,7 @@ database up one way:
   `Postgres:Logins:jobs:Username` wherever it reads a Host's settings (its appsettings, user secrets, launch profile or
   the environment), across every Host it would give its database, not only those a run starts: the database has one of
   each, and a Host that names none takes it. With none named, they're `app` and `jobs`. Two Hosts that name different
-  ones refuse the run, as does a name Postgres reads as something else (`public`, `user`, `pg_…`), the container's
+  ones refuse the run, as does a name Postgres reads as something else or reserves (`public`, `user`, `pg_…`, `select`), the container's
   owner, or one role for both. A kept database already granted to other roles is refused too, since granting these as
   well would leave those reaching it: `--reset-database` starts it empty, made for the roles the Hosts name.
 - **The Tool is the owner, and given the same keys.** It runs with the owner's login and the Hosts' (`Postgres__Logins__app__Username`,
@@ -761,6 +761,8 @@ right shape.
 
 ## Not here
 
+- [A seed step in `dotnet levee dev`](decisions/a-seed-is-the-tools.md): the Tool seeds, in Development, on the run dev
+  already makes of it.
 - [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
   app's.
 - [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):

@@ -164,7 +164,20 @@ internal static partial class DevDatabase
         name == Owner ? "it's the database's owner, which the app never connects as"
         : !RoleName().IsMatch(name) ? "Levee's roles are lowercase letters, digits and underscores"
         : name.StartsWith("pg_", StringComparison.Ordinal) || OxbowSql.Specifications.Contains(name, StringComparer.Ordinal)
-            ? "Postgres reads that name as something else, a role specification or a reserved role" : null;
+            ? "Postgres reads that name as something else, a role specification or a reserved role"
+        : Reserved.Contains(name, StringComparer.Ordinal) ? "it's a word Postgres reserves, which Levee's SQL can't name a role by" : null;
+
+    // Postgres's reserved keywords, which its grammar takes nowhere a role is named unquoted, as Levee's SQL names them.
+    private static readonly string[] Reserved =
+    [
+        "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "both", "case", "cast", "check", "collate",
+        "column", "constraint", "create", "current_catalog", "current_date", "current_role", "current_time", "current_timestamp",
+        "current_user", "default", "deferrable", "desc", "distinct", "do", "else", "end", "except", "false", "fetch", "for",
+        "foreign", "from", "grant", "group", "having", "in", "initially", "intersect", "into", "lateral", "leading", "limit",
+        "localtime", "localtimestamp", "not", "null", "offset", "on", "only", "or", "order", "placing", "primary", "references",
+        "returning", "select", "session_user", "some", "symmetric", "system_user", "table", "then", "to", "trailing", "true",
+        "union", "unique", "user", "using", "variadic", "when", "where", "window", "with",
+    ];
 
     [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
     private static partial Regex RoleName();
