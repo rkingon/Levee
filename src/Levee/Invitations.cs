@@ -19,7 +19,7 @@ public interface IInvitations
     /// <paramref name="expiresAt"/>: from a partition's write. An address already invited and not yet answered is invited again,
     /// the same invitation refreshed. Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or
     /// phone number, and <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what its caller doesn't hold (a member,
-    /// by its role here; a credential, by its access; one bound to a mode, at all). With a delivery declared, its operation is
+    /// by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is
     /// enqueued with it, as the caller.
     /// </summary>
     Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct);

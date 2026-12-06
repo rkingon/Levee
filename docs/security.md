@@ -683,9 +683,9 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
 - **Invited in the tenant's write.** `IInvitations.InviteAsync(address, role, expiresAt)`, from the handler of a partition's
   write: the address as given and its canonical form (an email trimmed and upper-cased, a phone number its `+` and digits),
   `[property: Personal]` on the contract. Inviting an address again while it's pending refreshes the same invitation. An
-  invitation can't grant more than its inviter holds: a role granting an access word a member's own role here doesn't, or a
-  credential wasn't issued, is `access.beyond_issuer`, and a credential bound to one mode (`acme:test`) invites no one,
-  since a membership reaches every mode. Levee never looks up who holds the address, so inviting one no one holds answers
+  invitation can't grant more than its inviter holds: a role granting an access word a member's own role here doesn't is
+  `access.beyond_issuer`, and so is any invitation by a credential bound to a scope key (an API key, a registered client),
+  since a membership reaches every mode of the partition and the credential only its own key. Levee never looks up who holds the address, so inviting one no one holds answers
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
   opens, after the partition's turn, the pending invitation to one of the caller's verified addresses (`IVerifiedAddresses`,
@@ -720,7 +720,7 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
     // The vendor's key is the invitation's and its expiry's: a refreshed invitation is sent again, a retried send isn't.
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
-                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}."),
+                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
             $"invitation:{operation.Invitation}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
 }
 ```

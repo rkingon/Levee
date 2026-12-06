@@ -153,6 +153,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var resent = await Dispatcher.SendAsync(new SendInvitationEmail(invited.Value.Id, "eve@example.test", tenant, "member", expires), ada, Ct);
 
         Assert.True(resent.IsSuccess, resent.Error?.Message);
+        // Addressed to whom it invites: the vendor is handed the address the invitation names.
+        Assert.Contains("\"to\":\"eve-", pipeline.Mail.Sent.Single(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true
+            && s.Key != $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}").Body, StringComparison.Ordinal);
         Assert.Contains(pipeline.Mail.Sent, s => s.Key == $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}");
     }
 

@@ -351,7 +351,7 @@ public sealed class OperationCatalog
     private static void RefuseUnfitJoins(IEnumerable<OperationDescriptor> operations)
     {
         var refused = operations.Where(o => o.Joins != Join.None)
-            .Select(o => (o.Name, o.Joins, Why: JoinFit.Refusal(o.Streams, !o.ReadOnly,
+            .Select(o => (o.Name, o.Joins, Why: JoinFit.Refusal(o.Streams, o.Effects.HasFlag(Effects.Write),
                 typeof(IScopedOperation).IsAssignableFrom(o.InputType) && !o.Platform && !o.Unscoped && !o.CallerScoped && o.Level == ScopeLevel.Partition)))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)

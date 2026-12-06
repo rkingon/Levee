@@ -260,10 +260,11 @@ public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<Postg
         var malformed = await Task.WhenAll(new[] { "a@", "not an address", "+12" }.Select(a =>
             dispatcher.SendAsync(new InviteByAddress(Acme, a, "reader"), new Person("ada"), Ct)));
 
-        Assert.Equal([LeveeErrors.AccessBeyondIssuer, null, LeveeErrors.AccessBeyondIssuer, null, LeveeErrors.AccessBeyondIssuer, null],
+        // A key bound to the partition's bare key is bound all the same: it reaches none of the partition's modes.
+        Assert.Equal([LeveeErrors.AccessBeyondIssuer, null, LeveeErrors.AccessBeyondIssuer, LeveeErrors.AccessBeyondIssuer, LeveeErrors.AccessBeyondIssuer, null],
             new[] { asOwner, asReader, keyAsWriter, keyAsReader, modeKey, personInMode }.Select(r => r.Error?.Code));
         Assert.All(malformed, r => Assert.Equal(LeveeErrors.InvalidInput, r.Error?.Code));
-        Assert.Equal(3L, await OwnerScalarAsync(db, "select count(*) from levee_invitation"));
+        Assert.Equal(2L, await OwnerScalarAsync(db, "select count(*) from levee_invitation"));
     }
 
     [Fact]

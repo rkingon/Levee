@@ -14,7 +14,8 @@ public interface INoteViews
     Task<NoteView?> FindAsync(Guid id, CancellationToken ct);
 }
 
-public sealed record Mail(string Tenant, string Subject, string Body);
+/// <summary>A message: to <paramref name="To"/> when it's a person's (a code, an invitation), else to the tenant's own account.</summary>
+public sealed record Mail(string Tenant, string Subject, string Body, string? To = null);
 
 [Port]
 public interface IMailer

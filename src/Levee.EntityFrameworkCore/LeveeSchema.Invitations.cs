@@ -121,7 +121,7 @@ public static partial class LeveeSchema
                   raise exception 'The partition would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
                 update {{schema}}.{{InvitationTable}} i set state = 'accepted', ended_at = clock_timestamp(), ended_by = v_subject
-                  where i.partition = v_partition and i.canonical = any (p_addresses) and i.state = 'pending';
+                  where i.partition = v_partition and i.canonical = any (p_addresses) and i.state = 'pending' and i.expires_at > clock_timestamp();
                 perform set_config('levee.member', '{{PinnedMember}}' || v_partition, true);
                 return query select v_invited, true;
               end $$;
@@ -147,7 +147,9 @@ public static partial class LeveeSchema
               declare v_id uuid;
               begin
                 perform pg_advisory_xact_lock(hashtextextended('{{InvitationTable}}:' || v_partition || ':' || coalesce(p_canonical, ''), 0));
-                select i.id into v_id from {{schema}}.{{InvitationTable}} i where i.partition = v_partition and i.canonical = p_canonical and i.state = 'pending';
+                -- Held until the transaction ends, so no accept, revoke or decline ends it before it's refreshed.
+                select i.id into v_id from {{schema}}.{{InvitationTable}} i where i.partition = v_partition and i.canonical = p_canonical and i.state = 'pending'
+                  for update;
                 return v_id;
               end $$;
             -- p_address invited to the transaction's partition as p_role, the pending invitation to it refreshed if there's one, by

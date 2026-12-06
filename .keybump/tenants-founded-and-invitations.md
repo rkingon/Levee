@@ -37,3 +37,5 @@ bump: minor
   ([built](docs/decisions/a-person-founds-a-tenant.md)), **[an invitation by address](docs/security.md#an-invitation-by-address)**
   ([built](docs/decisions/an-invitation-by-address.md)); [who the caller is](docs/security.md#who-the-caller-is)
   ([held](docs/decisions/who-the-caller-is.md)).
+- **The docs' mail names its recipient:** a sign-in code's and an invitation's email are sent to the address they carry
+  ([Sign-in](docs/sign-in.md#you-write)).

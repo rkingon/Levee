@@ -32,10 +32,10 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         {
             return Error.Validation(LeveeErrors.InvalidInput, "The address is neither an email address nor a phone number (+ and 8 to 15 digits).");
         }
-        // A membership reaches every mode of its partition, so a credential bound to one mode grants none of it.
-        if (CredentialLimits.BoundTo(context.Principal).Any(key => key != context.Scope.Partition))
+        // A membership reaches every mode of its partition, which a credential bound to one scope key, even the bare partition's, doesn't.
+        if (CredentialLimits.BoundTo(context.Principal).Any())
         {
-            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one mode of the partition, and a membership reaches every mode.");
+            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one scope key, and a membership reaches every mode of the partition.");
         }
         if (CredentialLimits.HeldBy(context, catalog, options) is { } held && options.Roles.GrantsOf(role).FirstOrDefault(w => !held.Contains(w)) is { } beyond)
         {

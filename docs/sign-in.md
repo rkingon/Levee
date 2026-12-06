@@ -110,7 +110,7 @@ internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler
 {
     // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
     public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
-        mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes."),
+        mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
             $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
 }
 
