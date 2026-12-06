@@ -275,10 +275,12 @@ internal static partial class GenerateOperation
                         Assert.True(result.IsSuccess, result.Error?.Message);
                     }
                 """;
-        var failures = string.Concat(errors.Select(code => $$"""
+        // Named for its code, numbered where two codes read alike (orders.closed, orders_closed).
+        var named = errors.Select(code => "Fails_" + string.Concat(code.Split('.', '_').Where(w => w.Length > 0).Select(w => char.ToUpper(w[0], CultureInfo.InvariantCulture) + w[1..]))).ToList();
+        var failures = string.Concat(errors.Select((code, i) => $$"""
 
                     [Fact]
-                    public async Task Fails_{{string.Concat(code.Split('.', '_').Select(w => char.ToUpper(w[0], CultureInfo.InvariantCulture) + w[1..]))}}()
+                    public async Task {{named[i] + (named.Take(i).Contains(named[i]) ? $"_{i + 1}" : "")}}()
                     {
                         var result = await Dispatcher.{{send}}(new {{type}}({{arguments}}), {{principal}}, Ct);
 

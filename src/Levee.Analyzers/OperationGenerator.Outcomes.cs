@@ -88,6 +88,10 @@ public sealed partial class OperationGenerator
                         statuses.Add(equal);
                     }
                     break;
+                case IPropertySubpatternOperation { Member: IPropertyReferenceOperation { Property: { Name: "Status", ContainingType: var replyType } }, Pattern: var subpattern }
+                    when replyType.ToDisplayString() == ProviderReplyType:
+                    Compared(subpattern, statuses);
+                    break;
                 case IInvocationOperation { TargetMethod: var target }:
                     Read(target, statuses, compilation, readers);
                     break;
@@ -152,7 +156,8 @@ public sealed partial class OperationGenerator
     private static void Outcomes(SourceProductionContext context, Compilation compilation, bool secondary, StringBuilder source)
     {
         var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) is not (Role.None or Role.Test or Role.TestSupport)).ToList();
-        // Only what the project references as handled counts, by its symbol: a test's own operation of the same name is none of the app's.
+        // Only what the project references as handled counts, by its symbol: a test's own operation, or another app's, of the
+        // same name is none of this one's.
         var declared = referenced.SelectMany(a => a.GetAttributes())
             .Where(a => a.AttributeClass?.ToDisplayString() == Known.HandlesAttribute)
             .Select(a => a.ConstructorArguments.FirstOrDefault().Value as INamedTypeSymbol)
@@ -161,17 +166,20 @@ public sealed partial class OperationGenerator
             .Select(t => Operation(t, context: null, compilation: null))
             .OfType<OperationModel>()
             .OrderBy(o => o.Name, StringComparer.Ordinal)
+            .ThenBy(o => o.Type.ToDisplayString(), StringComparer.Ordinal)
             .ToList();
-        var held = new HashSet<ITypeSymbol>(declared.Select(o => o.Type), SymbolEqualityComparer.Default);
-        var asserted = Asserted(context, compilation, held);
-        var types = declared.GroupBy(o => o.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Type.ToDisplayString(), StringComparer.Ordinal);
-        foreach (var name in asserted.Sent.OrderBy(n => n, StringComparer.Ordinal))
+        var asserted = Asserted(context, compilation, new HashSet<ITypeSymbol>(declared.Select(o => o.Type), SymbolEqualityComparer.Default));
+        foreach (var op in declared.Where(o => asserted.Sent.Contains(o.Type)))
         {
-            source.AppendLine($"[assembly: global::Levee.LeveeSent({Literal(name)}, {Literal(types[name])})]");
+            source.AppendLine($"[assembly: global::Levee.LeveeSent({Literal(op.Name)}, {Literal(op.Type.ToDisplayString())})]");
         }
-        foreach (var (operation, code) in asserted.Codes.OrderBy(c => c.Operation, StringComparer.Ordinal).ThenBy(c => c.Code, StringComparer.Ordinal))
+        foreach (var op in declared)
         {
-            source.AppendLine($"[assembly: global::Levee.LeveeAsserted({Literal(operation)}, {Literal(types[operation])}, {Literal(code)})]");
+            foreach (var code in asserted.Codes.Where(c => SymbolEqualityComparer.Default.Equals(c.Operation, op.Type)).Select(c => c.Code).Distinct(StringComparer.Ordinal)
+                .OrderBy(c => c, StringComparer.Ordinal))
+            {
+                source.AppendLine($"[assembly: global::Levee.LeveeAsserted({Literal(op.Name)}, {Literal(op.Type.ToDisplayString())}, {Literal(code)})]");
+            }
         }
         foreach (var (provider, status) in asserted.Answered.OrderBy(a => a.Provider, StringComparer.Ordinal).ThenBy(a => a.Status))
         {
@@ -183,11 +191,11 @@ public sealed partial class OperationGenerator
         }
         foreach (var op in declared)
         {
-            if (!asserted.Sent.Contains(op.Name))
+            if (!asserted.Sent.Contains(op.Type))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.OutcomeUnsent, Location.None, op.Name, op.Type.Name, op.Streams ? "SubscribeAsync" : "SendAsync"));
             }
-            foreach (var code in op.Errors.Distinct(StringComparer.Ordinal).Where(c => !asserted.Codes.Contains((op.Name, c))))
+            foreach (var code in op.Errors.Distinct(StringComparer.Ordinal).Where(c => !asserted.Codes.Contains((op.Type, c))))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.OutcomeUnasserted, Location.None, op.Name, code, op.Type.Name));
             }
@@ -209,17 +217,20 @@ public sealed partial class OperationGenerator
         }
     }
 
-    private sealed record Assertions(HashSet<string> Sent, HashSet<(string Operation, string Code)> Codes, HashSet<(string Provider, int Status)> Answered);
+    /// <summary>What the tests assert, each operation by its symbol.</summary>
+    private sealed record Assertions(HashSet<ITypeSymbol> Sent, HashSet<(ITypeSymbol Operation, string Code)> Codes, HashSet<(string Provider, int Status)> Answered);
 
     /// <summary>
-    /// What the project's tests send, assert and answer: only what a test method runs (its body, and the project's own methods
-    /// it calls, at any depth), so a helper a deleted test left behind counts for nothing. Where a wire is kept is read from
-    /// anywhere (a fixture keeps it), and an <c>Outcomes.Failed</c> that can't count is reported wherever it is.
+    /// What the project's tests send, assert and answer: only what a test method runs (its body, the project's own methods it
+    /// calls at any depth, a local function it calls, a lambda it hands a call), so a helper or a delegate a deleted test left
+    /// behind counts for nothing. Where a wire is kept is read from anywhere (a fixture keeps it), and an
+    /// <c>Outcomes.Failed</c> that can't count is reported wherever it is.
     /// </summary>
     private static Assertions Asserted(SourceProductionContext context, Compilation compilation, HashSet<ITypeSymbol> held)
     {
-        var result = new Assertions(new(StringComparer.Ordinal), [], []);
+        var result = new Assertions(new(SymbolEqualityComparer.Default), new(new OperationCodeComparer()), []);
         var wires = new Dictionary<ISymbol, HashSet<string>>(SymbolEqualityComparer.Default);
+        void Keep(ISymbol symbol, string provider) => (wires.TryGetValue(symbol, out var providers) ? providers : wires[symbol] = new(StringComparer.Ordinal)).Add(provider);
         var tests = new List<IMethodSymbol>();
         foreach (var tree in compilation.SyntaxTrees.Where(t => !Known.IsLeveeGenerated(t)))
         {
@@ -229,30 +240,35 @@ public sealed partial class OperationGenerator
                 if (node is MethodDeclarationSyntax method && model.GetDeclaredSymbol(method) is IMethodSymbol declared && IsTest(declared))
                 {
                     tests.Add(declared);
+                    continue;
                 }
-                else if (node is AssignmentExpressionSyntax && model.GetOperation(node) is IDeconstructionAssignmentOperation deconstructed)
+                if (node is not (AssignmentExpressionSyntax or VariableDeclaratorSyntax or EqualsValueClauseSyntax or ArgumentSyntax or InvocationExpressionSyntax)
+                    || model.GetOperation(node) is not { } operation)
                 {
-                    foreach (var target in deconstructed.Target.DescendantsAndSelf().Select(Stored).OfType<ISymbol>())
-                    {
-                        (wires.TryGetValue(target, out var providers) ? providers : wires[target] = new(StringComparer.Ordinal)).Add("");
-                    }
+                    continue;
                 }
-                else if (node is AssignmentExpressionSyntax or VariableDeclaratorSyntax or PropertyDeclarationSyntax
-                    && Kept(model.GetOperation(node)) is var (keeper, value)
-                    && keeper.Type is INamedTypeSymbol { Name: "VendorWire", ContainingNamespace: var wireNamespace } && wireNamespace.ToDisplayString() == "Levee.Testing"
-                    // A field's null! before its setup assigns it is no other wire.
-                    && Unwrapped(value) is not ILiteralOperation and not IDefaultValueOperation)
+                switch (operation)
                 {
                     // Any write the build can't read as a wire's making leaves where it's kept unknown, so it credits nothing.
-                    var provider = Unwrapped(value) is IInvocationOperation made && WireProvider(made) is { } named ? named : "";
-                    (wires.TryGetValue(keeper.Symbol, out var providers) ? providers : wires[keeper.Symbol] = new(StringComparer.Ordinal)).Add(provider);
-                }
-                else if (node is InvocationExpressionSyntax && model.GetOperation(node) is IInvocationOperation invocation)
-                {
-                    if (invocation.TargetMethod is { Name: "Failed", ContainingType: var outcomes } && outcomes.ToDisplayString() == "Levee.Testing.Outcomes")
-                    {
+                    case IDeconstructionAssignmentOperation deconstructed:
+                        foreach (var target in deconstructed.Target.DescendantsAndSelf().Select(Stored).OfType<ISymbol>())
+                        {
+                            Keep(target, "");
+                        }
+                        break;
+                    case IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Value: var passed } when IsWire(passed.Type) && Stored(Unwrapped(passed)!) is { } target:
+                        Keep(target, "");
+                        break;
+                    case IInvocationOperation invocation when invocation.TargetMethod is { Name: "Failed", ContainingType: var outcomes } && outcomes.ToDisplayString() == "Levee.Testing.Outcomes":
                         Failed(context, invocation, model);
-                    }
+                        break;
+                    default:
+                        // A field's null! before its setup assigns it is no other wire.
+                        if (Kept(operation) is var (keeper, value) && IsWire(keeper.Type) && Unwrapped(value) is not ILiteralOperation and not IDefaultValueOperation)
+                        {
+                            Keep(keeper.Symbol, Unwrapped(value) is IInvocationOperation made && WireProvider(made) is { } named ? named : "");
+                        }
+                        break;
                 }
             }
         }
@@ -260,10 +276,9 @@ public sealed partial class OperationGenerator
         var pending = new Queue<IMethodSymbol>(tests);
         while (pending.Count > 0)
         {
-            var method = pending.Dequeue();
-            foreach (var body in Bodies(compilation, method))
+            foreach (var body in Bodies(compilation, pending.Dequeue()))
             {
-                foreach (var operation in body.DescendantsAndSelf())
+                foreach (var operation in Run(body))
                 {
                     IMethodSymbol? called = operation switch
                     {
@@ -272,7 +287,7 @@ public sealed partial class OperationGenerator
                         IPropertyReferenceOperation { Property.GetMethod: { } getter } => getter,
                         _ => null,
                     };
-                    if (called is { MethodKind: not MethodKind.LocalFunction } && !called.DeclaringSyntaxReferences.IsEmpty && reached.Add(called.OriginalDefinition))
+                    if (called is not null && !called.DeclaringSyntaxReferences.IsEmpty && reached.Add(called.OriginalDefinition))
                     {
                         pending.Enqueue(called.OriginalDefinition);
                     }
@@ -284,6 +299,49 @@ public sealed partial class OperationGenerator
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// What running <paramref name="body"/> runs: every operation in it but a local function's body (run when it's called,
+    /// as a method is) and a lambda's that isn't handed straight to a call (kept in a variable, it may never run).
+    /// </summary>
+    private static IEnumerable<IOperation> Run(IOperation body)
+    {
+        var pending = new Stack<IOperation>([body]);
+        while (pending.Count > 0)
+        {
+            var at = pending.Pop();
+            yield return at;
+            foreach (var child in at.ChildOperations)
+            {
+                if (child is ILocalFunctionOperation && child != body || child is IAnonymousFunctionOperation lambda && !Handed(lambda))
+                {
+                    continue;
+                }
+                pending.Push(child);
+            }
+        }
+    }
+
+    private static bool Handed(IAnonymousFunctionOperation lambda)
+    {
+        var at = lambda.Parent;
+        while (at is IDelegateCreationOperation or IConversionOperation)
+        {
+            at = at.Parent;
+        }
+        return at is IArgumentOperation;
+    }
+
+    private static bool IsWire(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { Name: "VendorWire", ContainingNamespace: var wireNamespace } && wireNamespace.ToDisplayString() == "Levee.Testing";
+
+    private sealed class OperationCodeComparer : IEqualityComparer<(ITypeSymbol Operation, string Code)>
+    {
+        public bool Equals((ITypeSymbol Operation, string Code) x, (ITypeSymbol Operation, string Code) y) =>
+            SymbolEqualityComparer.Default.Equals(x.Operation, y.Operation) && string.Equals(x.Code, y.Code, StringComparison.Ordinal);
+
+        public int GetHashCode((ITypeSymbol Operation, string Code) obj) => SymbolEqualityComparer.Default.GetHashCode(obj.Operation) ^ StringComparer.Ordinal.GetHashCode(obj.Code);
     }
 
     private static readonly HashSet<string> TestMarks =
@@ -322,14 +380,14 @@ public sealed partial class OperationGenerator
         var type = method.ContainingType?.ToDisplayString();
         if (type == "Levee.Dispatcher" && method.Name is "SendAsync" or "SubscribeAsync" && Sent(invocation) is { } sent && held.Contains(sent.Type))
         {
-            result.Sent.Add(sent.Name);
+            result.Sent.Add(sent.Type);
         }
         else if (type == "Levee.Testing.Outcomes" && method.Name == "Failed"
             && invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "code")?.Value.ConstantValue is { HasValue: true, Value: string code }
             && invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "result")?.Value is { } value && Traced(value, model) is { } traced
             && held.Contains(traced.Type))
         {
-            result.Codes.Add((traced.Name, code));
+            result.Codes.Add((traced.Type, code));
         }
         else if (type == "Levee.Testing.VendorWire" && method.Name is "Answers" or "AnswersJson"
             && invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "status")?.Value.ConstantValue is { HasValue: true, Value: int status }
@@ -441,30 +499,26 @@ public sealed partial class OperationGenerator
             : null;
     }
 
-    /// <summary>Whether anything in the local's method writes it after its declaration: an assignment, a deconstruction, or a ref or out argument.</summary>
+    /// <summary>
+    /// Whether anything in the local's method writes it after its declaration: an assignment (parenthesized or not), a
+    /// deconstruction, an increment, or a ref or out argument. A method the build can't read is taken as writing it.
+    /// </summary>
     private static bool Reassigned(ILocalSymbol local, VariableDeclaratorSyntax declarator, SemanticModel model)
     {
         var scope = declarator.Ancestors().FirstOrDefault(a => a is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax
-            or AccessorDeclarationSyntax) ?? declarator.Parent!;
-        foreach (var name in scope.DescendantNodes().OfType<IdentifierNameSyntax>().Where(n => n.Identifier.ValueText == local.Name))
+            or AccessorDeclarationSyntax);
+        if (scope is null || model.GetOperation(scope) is not { } body)
         {
-            if (!SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name).Symbol, local))
-            {
-                continue;
-            }
-            var written = name.Parent switch
-            {
-                AssignmentExpressionSyntax assignment => assignment.Left == name,
-                ArgumentSyntax argument => !argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) && !argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.InKeyword),
-                PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax => true,
-                _ => name.Ancestors().TakeWhile(a => a is ArgumentSyntax or TupleExpressionSyntax).LastOrDefault()?.Parent is AssignmentExpressionSyntax deconstructed
-                    && deconstructed.Left.Span.Contains(name.Span),
-            };
-            if (written)
-            {
-                return true;
-            }
+            return true;
         }
-        return false;
+        bool Is(IOperation? target) => Unwrapped(target) is ILocalReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Local, local);
+        return body.DescendantsAndSelf().Any(o => o switch
+        {
+            IDeconstructionAssignmentOperation deconstruction => deconstruction.Target.DescendantsAndSelf().Any(Is),
+            IAssignmentOperation assignment => Is(assignment.Target),
+            IIncrementOrDecrementOperation step => Is(step.Target),
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => Is(argument.Value),
+            _ => false,
+        });
     }
 }

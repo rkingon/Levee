@@ -632,13 +632,13 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0} is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. "
-        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await dispatcher.{2}(new {1}(<YourArguments>), <YourPrincipal>, ct);",
+        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUnasserted = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0} declares it fails with {1}, and no test here asserts it by its kind and code, so a client branching on {1} is held to nothing. "
-        + "Fix: send {2} as it fails, and assert the code on what that send answered: Outcomes.Failed(await dispatcher.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, ct), ErrorKind.<YourKind>, \"{1}\");",
+        + "Fix: send {2} as it fails, and assert the code on what that send answered: Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
@@ -650,12 +650,12 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
         "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send here answered, so it counts for no operation's code. "
-        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await dispatcher.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, ct); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
+        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
 
     public static readonly DiagnosticDescriptor OutcomeCodeNotConstant = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
         "Outcomes.Failed asserts a code that isn't a constant, so the build can't read which of an operation's codes it holds. "
-        + "Fix: write the code as a literal or a const: Outcomes.Failed(result, ErrorKind.<YourKind>, \"<YourCode>\");");
+        + "Fix: write the code as a literal or a const: Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =

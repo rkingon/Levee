@@ -101,20 +101,21 @@ internal static partial class CatalogCommand
     private static async Task<List<string>> TestProjectsAsync(string project, CancellationToken ct)
     {
         project = Path.GetFullPath(project);
-        var projects = SolutionProjects(project);
-        var reached = Closure(project);
-        var composing = reached.Where(p => File.ReadAllText(p) is var text
-                && (text.Contains("<LeveeRole>Application</LeveeRole>", StringComparison.Ordinal) || text.Contains("<LeveeRole>Composition</LeveeRole>", StringComparison.Ordinal)))
-            .Append(project)
-            .ToHashSet(StringComparer.Ordinal);
-        var candidates = projects.Where(p => p != project && Closure(p).Overlaps(composing)).ToList();
-        var roles = await Task.WhenAll(candidates.Select(async p =>
-        {
-            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", p, .. Child.NoNodeReuse, "-getProperty:LeveeRole", "-nologo"]), Child.Evaluate, ct);
-            return ran.Code == 0 ? ran.Output.Trim() : throw new CliException($"Reading {Path.GetFileName(p)}'s role failed:{Environment.NewLine}{ran.Said}".TrimEnd());
-        }));
+        var reached = Closure(project).Where(p => p != project).ToList();
+        var reachedRoles = await RolesAsync(reached, ct);
+        // Roles as the projects evaluate them: one an import or a property sets is the same role.
+        var composing = reached.Where((_, i) => reachedRoles[i] is "Application" or "Composition").Append(project).ToHashSet(StringComparer.Ordinal);
+        var candidates = SolutionProjects(project).Where(p => p != project && Closure(p).Overlaps(composing)).ToList();
+        var roles = await RolesAsync(candidates, ct);
         return [.. candidates.Where((_, i) => roles[i] == "Test").Order(StringComparer.Ordinal)];
     }
+
+    /// <summary>Each project's evaluated <c>LeveeRole</c>, in order.</summary>
+    private static Task<string[]> RolesAsync(IEnumerable<string> projects, CancellationToken ct) => Task.WhenAll(projects.Select(async p =>
+    {
+        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", p, .. Child.NoNodeReuse, "-getProperty:LeveeRole", "-nologo"]), Child.Evaluate, ct);
+        return ran.Code == 0 ? ran.Output.Trim() : throw new CliException($"Reading {Path.GetFileName(p)}'s role failed:{Environment.NewLine}{ran.Said}".TrimEnd());
+    }));
 
     /// <summary>The projects of the nearest solution at or above <paramref name="project"/>; with none, every project under its directory.</summary>
     private static List<string> SolutionProjects(string project)
