@@ -38,7 +38,8 @@ internal static partial class DevDatabase
     /// <summary>Its Tool's: the owner's.</summary>
     public const string OwnerLogin = "owner";
 
-    private const string Owner = "postgres";
+    /// <summary>The container's owner, its password <see cref="OwnerSetup.Password"/>: what the Tool runs as under dev.</summary>
+    internal const string Owner = "postgres";
 
     private const string Schema = "public";
 
@@ -60,28 +61,39 @@ internal static partial class DevDatabase
     internal sealed record Migration(string Id, string Project, bool AddsLeveeSchema, bool InstallsJobs);
 
     /// <summary>
-    /// What provisioning reads of the app: whether it runs jobs, its Tool, its migrations, whether dotnet ef is its tool, and
-    /// what of dev's own steps its Tool's owner work does itself (LeveeSchema.Create, LeveeJobsSchema.Create).
+    /// What provisioning reads of the app: whether it runs jobs, its Tools (one, to be run), its migrations, whether dotnet ef
+    /// is its tool, and what of dev's own steps its Tool's owner work does itself (LeveeSchema.Create, LeveeJobsSchema.Create).
     /// </summary>
-    internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf,
+    internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false);
+        bool ToolGrantsIdentity = false)
+    {
+        /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
+        public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
+    }
 
+    internal static string SeveralTools(IReadOnlyList<string> tools) =>
+        $"The app's solution lists {tools.Count} Tool projects ({string.Join(", ", tools.Select(Path.GetFileName))}), and dev runs one as the database's owner. "
+        + "Fix: keep the owner's work in one Tool, listed in the solution; a project outside it isn't the app's.";
+
+    /// <summary>
+    /// The app as its solution lists it: a project it doesn't list (a vendored sample, docs' examples, a submodule) is no part
+    /// of it, nor are its sources, wherever they sit.
+    /// </summary>
     internal static App Read(string root)
     {
-        var name = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).Select(Path.GetFileNameWithoutExtension).First()!;
-        var projects = Sources(root, "*.csproj").ToList();
+        var solution = Files.Solution(root);
+        var projects = Files.SolutionProjects(solution);
         var tools = Files.ProjectsOf(root, "Tool");
-        var tool = tools.Count > 0 ? tools[0] : null;
         var manifest = Path.Combine(root, ".config", "dotnet-tools.json");
-        var owned = tool is null ? "" : string.Concat(Sources(Path.GetDirectoryName(tool)!, "*.cs").Select(File.ReadAllText));
-        return new(name,
+        var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
+        return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
-            tool,
-            [.. Sources(root, "*.cs").Select(f => (File: f, Text: File.ReadAllText(f))).Select(f => (f.File, f.Text, Id: MigrationId().Match(f.Text)))
+            tools,
+            [.. projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f))))
+                .Select(f => (f.Project, f.Text, Id: MigrationId().Match(f.Text)))
                 .Where(f => f.Id.Success)
-                .Select(f => new Migration(f.Id.Groups[1].Value, ProjectOf(f.File, root),
-                    f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), InstallsJobs(f.Text)))
+                .Select(f => new Migration(f.Id.Groups[1].Value, f.Project, f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), InstallsJobs(f.Text)))
                 .OrderBy(m => m.Id, StringComparer.Ordinal)],
             DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase),
             ToolMakesLeveeSchema: owned.Contains("LeveeSchema.Create(", StringComparison.Ordinal),
@@ -94,20 +106,28 @@ internal static partial class DevDatabase
     private static bool InstallsJobs(string code) =>
         code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);
 
-    private static IEnumerable<string> Sources(string root, string pattern) =>
-        Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
-            .Where(f => !Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules" or ".git"));
-
-    private static string ProjectOf(string file, string root)
+    /// <summary>
+    /// A project's own sources: each .cs under its directory whose nearest project is it, so a project nested in it (listed
+    /// or not) keeps its own, and build output and packages are skipped.
+    /// </summary>
+    private static IEnumerable<string> Owned(string project)
     {
-        for (var dir = Path.GetDirectoryName(file); dir is not null && dir.Length >= root.Length; dir = Path.GetDirectoryName(dir))
+        var dir = Path.GetDirectoryName(project)!;
+        return Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !Path.GetRelativePath(dir, f).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules" or ".git"))
+            .Where(f => string.Equals(Nearest(f, dir), project, StringComparison.Ordinal));
+    }
+
+    private static string? Nearest(string file, string top)
+    {
+        for (var dir = Path.GetDirectoryName(file); dir is not null && dir.Length >= top.Length; dir = Path.GetDirectoryName(dir))
         {
-            if (Directory.GetFiles(dir, "*.csproj").FirstOrDefault() is { } project)
+            if (Directory.GetFiles(dir, "*.csproj").Order(StringComparer.Ordinal).FirstOrDefault() is { } project)
             {
-                return project;
+                return Path.GetFullPath(project);
             }
         }
-        throw new CliException($"{file} is a migration in no project. Fix: keep a migration in the project its context is in.");
+        return null;
     }
 
     [GeneratedRegex(@"\[Migration\(""([^""]+)""\)\]")]
@@ -431,6 +451,42 @@ internal static partial class DevDatabase
         return new(chosen, reset ? "made afresh" : "made");
     }
 
+    /// <summary>
+    /// The app's container as dev left it, running: started when it's stopped (made again on another port, its volume kept,
+    /// when its own is taken), and never made, since a database dev hasn't made has nothing for the Tool to run against.
+    /// </summary>
+    internal static async Task<Started> StartKeptAsync(IDocker docker, Names names, Func<int?, int> port, CancellationToken ct)
+    {
+        var (info, said) = await docker.RunAsync(["info", "--format", "{{.ServerVersion}}"], ct);
+        if (info != 0)
+        {
+            throw new CliException(DockerDown(said));
+        }
+        var inspected = await docker.RunAsync(["container", "inspect", names.Container], ct);
+        return Inspected(inspected.Code, inspected.Said) is null
+            ? throw new CliException($"There's no {names.Container}: dotnet levee dev hasn't made the app's database yet. Fix: run dotnet levee dev first, which makes it and runs the Tool's owner setup.")
+            : await StartAsync(docker, names, reset: false, port, ct);
+    }
+
+    /// <summary>
+    /// Refuses a kept database the Tool can't be run against as dev runs it: one dev hasn't set up (Levee's schema missing,
+    /// as --reset-database leaves it), or whose app and jobs roles aren't the ones the Hosts name, granted.
+    /// </summary>
+    internal static async Task KeptAsync(IOwner owner, Roles roles, Names names, CancellationToken ct)
+    {
+        await owner.ReadyAsync(ct);
+        var state = await owner.StateAsync(ct);
+        if (GrantedElsewhere(state, roles) is { } elsewhere)
+        {
+            throw new CliException(elsewhere);
+        }
+        if (!state.LeveeSchema || Ungranted(state, roles) is not null)
+        {
+            throw new CliException($"{names.Container} isn't set up for the roles the Hosts name ({string.Join(", ", new[] { roles.App, roles.Jobs }.OfType<string>())}): "
+                + (state.LeveeSchema ? "they aren't granted it" : "Levee's schema isn't there") + ". Fix: run dotnet levee dev first, which sets it up as the owner and grants them.");
+        }
+    }
+
     private static async Task RunAsync(IDocker docker, Names names, int port, CancellationToken ct)
     {
         var (code, said) = await docker.RunAsync(Create(names, port), ct);
@@ -571,7 +627,28 @@ internal static partial class DevDatabase
     }
 
     /// <summary>Runs a process to its end: its exit code, and what it said.</summary>
-    internal delegate Task<(int Code, string Said)> Runs(ProcessStartInfo start, CancellationToken ct);
+    /// <param name="said">Each line it writes, as it writes it, where it's shown.</param>
+    internal delegate Task<(int Code, string Said)> Runs(ProcessStartInfo start, Action<string>? said, CancellationToken ct);
+
+    /// <summary>
+    /// The Tool's run as the database's owner, in Development: the owner's login and the Hosts' (so a Tool that makes or grants
+    /// the roles names the ones the Hosts connect as), from its own directory, its content root, so its appsettings and
+    /// appsettings.Development.json are read as a Host's are under dotnet watch.
+    /// </summary>
+    /// <param name="args">What it's run with, after its own: none for its owner setup.</param>
+    internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build)
+    {
+        var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
+        foreach (var login in new[] { AppLogin, roles.Jobs is null ? null : JobsLogin, roles.Identity is null ? null : IdentityLogin }.OfType<string>())
+        {
+            foreach (var (key, value) in Settings(login, OwnerSetup.As(connection, roles.Of(login))))
+            {
+                given.TryAdd(key, value);
+            }
+        }
+        return Child.Dotnet(["run", "--project", tool, .. build ? Array.Empty<string>() : ["--no-build"], "--no-launch-profile", .. args.Count > 0 ? ["--", .. args] : Array.Empty<string>()],
+            Path.GetDirectoryName(tool), given);
+    }
 
     /// <summary>What provisioning did, for the one line dev says, and the tables it found no policy on.</summary>
     internal sealed record Provisioned(IReadOnlyList<string> Did, IReadOnlyList<string> Unheld);
@@ -583,7 +660,9 @@ internal static partial class DevDatabase
     /// every run brings the database up to the app's code: what's made is kept, what's missing is made, a pending migration
     /// is applied. A kept database granted to other roles is refused: granting these too would leave those reaching it.
     /// </summary>
-    internal static async Task<Provisioned> ProvisionAsync(App app, Roles roles, IOwner owner, string connection, string root, Runs run, CancellationToken ct)
+    /// <param name="toolSaid">Each line the Tool writes, shown as it runs: what it registered, or why it failed.</param>
+    internal static async Task<Provisioned> ProvisionAsync(App app, Roles roles, IOwner owner, string connection, string root, Runs run, CancellationToken ct,
+        Action<string>? toolSaid = null)
     {
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
@@ -618,20 +697,11 @@ internal static partial class DevDatabase
         }
         if (app.Tool is { } tool)
         {
-            // The Hosts' logins too, so a Tool that makes or grants the roles reads the names the Hosts connect as.
-            var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
-            foreach (var login in new[] { AppLogin, roles.Jobs is null ? null : JobsLogin, roles.Identity is null ? null : IdentityLogin }.OfType<string>())
-            {
-                foreach (var (key, value) in Settings(login, OwnerSetup.As(connection, roles.Of(login))))
-                {
-                    given.TryAdd(key, value);
-                }
-            }
-            var ran = await run(Child.Dotnet(["run", "--project", tool, "--no-build", "--no-launch-profile"], root, given), ct);
+            var ran = await run(ToolStart(tool, connection, roles, [], build: false), toolSaid, ct);
             if (ran.Code != 0)
             {
-                throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n"
-                    + $"{ran.Said.TrimEnd()}\n{Missing(ran.Said, roles)}Fix: correct what it says, then run dotnet levee dev again.");
+                throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)})"
+                    + (toolSaid is null ? $":\n{ran.Said.TrimEnd()}\n" : ": what it said is above.\n") + $"{Missing(ran.Said, roles)}Fix: correct what it says, then run dotnet levee dev again.");
             }
         }
         else if (pending.Count > 0)
@@ -644,7 +714,7 @@ internal static partial class DevDatabase
             }
             foreach (var project in pending.Select(m => m.Project).Distinct(StringComparer.Ordinal))
             {
-                var ran = await run(Child.Dotnet(["ef", "database", "update", "--project", project, "--startup-project", project, "--connection", connection, "--no-build"], root), ct);
+                var ran = await run(Child.Dotnet(["ef", "database", "update", "--project", project, "--startup-project", project, "--connection", connection, "--no-build"], root), null, ct);
                 if (ran.Code != 0)
                 {
                     throw new CliException($"dotnet ef database update, run as the database's owner for {Path.GetFileNameWithoutExtension(project)}, failed "
@@ -772,10 +842,12 @@ internal static partial class DevDatabase
     }
 
     /// <summary>The one line dev says of the database, and what it found no policy on.</summary>
-    internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles)
+    /// <param name="tool">The Tool dev ran as the owner, if the app has one: <c>dev tool</c> runs it the same way.</param>
+    internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles, string? tool = null)
     {
         var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
             + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}. "
+            + $"Its owner is {Owner}, password {OwnerSetup.Password}{(tool is null ? "" : $"; dotnet levee dev tool -- <args> runs {Path.GetFileNameWithoutExtension(tool)} as it")}. "
             + "dotnet levee dev --reset-database starts it empty.";
         if (provisioned.Unheld.Count == 0)
         {

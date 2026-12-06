@@ -21,8 +21,8 @@ internal static partial class CatalogCommand
 
     public static async Task RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
-        var (target, project) = await TargetAsync(args, workingDirectory, ct);
-        var catalog = project is null ? Read(target) : await TestedAsync(project, target, args.Flag("no-build"), ct);
+        var (target, project, solution) = await TargetAsync(args, workingDirectory, ct);
+        var catalog = project is null ? Read(target) : await TestedAsync(project, target, args.Flag("no-build"), ct, solution: solution);
         if (args.Flag("write"))
         {
             var path = CatalogFile.Beside(project ?? throw new CliException(
@@ -92,12 +92,14 @@ internal static partial class CatalogCommand
     /// default the app's one Host, a .csproj, or a directory holding one project, each read as its build's assembly; else an
     /// assembly, or a build's directory.
     /// </summary>
-    private static async Task<(Build Target, string? Project)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
+    /// <returns>The app's solution too, when the project is its one Host, found in it.</returns>
+    private static async Task<(Build Target, string? Project, string? Solution)> TargetAsync(Args args, string workingDirectory, CancellationToken ct)
     {
         var target = args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the host"), workingDirectory) : null;
+        var solution = target is null ? Files.Solution(Files.AppRoot(workingDirectory)) : null;
         var project = target switch
         {
-            null => Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host"),
+            null => Files.OneProjectOf(Path.GetDirectoryName(solution)!, "Host", "name the one to read: dotnet levee catalog <its .csproj>"),
             _ when target.EndsWith(".csproj", StringComparison.Ordinal) => target,
             _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var only] => only,
             _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
@@ -107,7 +109,7 @@ internal static partial class CatalogCommand
         var read = project is not null ? await BuildAsync(project, args.Flag("no-build"), ct)
             : Directory.Exists(target) || File.Exists(target) ? new Build(target!, null)
             : throw new CliException($"{target} isn't a project, an assembly or a directory.");
-        return (read, project);
+        return (read, project, solution);
     }
 
     /// <summary>What to read, and where restore put its packages: a project's own folders, as its restore resolved them, when it's known.</summary>

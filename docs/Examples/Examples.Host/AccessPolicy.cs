@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Examples.Composition;
 using Examples.Contracts;
 using Levee;
 

@@ -171,7 +171,7 @@ internal static class NewAppWizard
         var webs = given.Webs ?? Webs(Ask(input, output, "Webs it serves, each a process of pages (Site, Admin), or none", "--web", "none",
             a => Webs(a) is not null ? a : null, "none, or PascalCase names, as Site, Admin"))!;
         var where = given.Output ?? Ask(input, output, "Where", "--output", $".{Path.DirectorySeparatorChar}{name}",
-            a => NewApp.Free(Path.GetFullPath(a, workingDirectory)) ? a : null, "a new or empty directory");
+            a => !File.Exists(Path.GetFullPath(a, workingDirectory)) ? a : null, "a directory: a new one, or one whose files the app's don't collide with");
         var source = given.PackageSource ?? Ask(input, output, "A package source beside nuget.org (a local feed), or none", "--package-source", "none",
             a => a, null);
         var build = given.Build ?? YesNo(input, output, "Restore the pinned tool and build it now?", "--no-build skips", true);

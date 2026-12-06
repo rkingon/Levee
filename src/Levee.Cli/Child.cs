@@ -60,8 +60,10 @@ internal static class Child
     /// </summary>
     /// <param name="output">Each line it writes to standard output, as it writes it.</param>
     /// <param name="error">Each line it writes to standard error, as it writes it.</param>
+    /// <param name="keep">Whether what it says is kept for <see cref="Ran"/>: not for a process that runs as long as it likes.</param>
+    /// <param name="shown">How a failure names it, where its arguments aren't to be repeated (a secret given to the app's Tool).</param>
     public static async Task<Ran> RunAsync(ProcessStartInfo start, TimeSpan timeout, CancellationToken ct,
-        Action<string>? output = null, Action<string>? error = null, Action<int>? started = null)
+        Action<string>? output = null, Action<string>? error = null, Action<int>? started = null, bool keep = true, string? shown = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         start.RedirectStandardOutput = true;
@@ -74,12 +76,15 @@ internal static class Child
             {
                 return;
             }
-            lock (said)
+            if (keep)
             {
-                said.AppendLine(line);
-                if (isOutput)
+                lock (said)
                 {
-                    stdout.AppendLine(line);
+                    said.AppendLine(line);
+                    if (isOutput)
+                    {
+                        stdout.AppendLine(line);
+                    }
                 }
             }
             (isOutput ? output : error)?.Invoke(line);
@@ -123,7 +128,7 @@ internal static class Child
                 heard = said.ToString();
             }
             var why = exited ? "it exited, but something it started held its output open" : "it was still running";
-            var command = $"{start.FileName} {string.Join(' ', start.ArgumentList)}";
+            var command = shown ?? $"{start.FileName} {string.Join(' ', start.ArgumentList)}";
             if (ct.IsCancellationRequested)
             {
                 throw new OperationCanceledException($"{command} was cancelled ({why}), and was killed. What it said:\n{heard}", ct);

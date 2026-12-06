@@ -54,10 +54,9 @@ public sealed class NewAppTests : IDisposable
     [Fact]
     public async Task A_flag_given_is_never_asked_and_ask_asks_the_rest_though_the_name_was_given()
     {
-        Directory.CreateDirectory(Path.Combine(_dir, "Ledger"));
-        await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger", "keep.txt"), "mine", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger"), "mine", TestContext.Current.CancellationToken);
 
-        // The default directory is in use, so it's asked again.
+        // The default is a file, no directory at all, so it's asked again.
         var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "Elsewhere", "", "n") + "\n"),
             "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
@@ -65,7 +64,7 @@ public sealed class NewAppTests : IDisposable
         Assert.DoesNotContain("<Name>", output, StringComparison.Ordinal);
         Assert.DoesNotContain("(--surface)", output, StringComparison.Ordinal);
         Assert.DoesNotContain("(--tool)", output, StringComparison.Ordinal);
-        Assert.Contains("Expected a new or empty directory.", output, StringComparison.Ordinal);
+        Assert.Contains("Expected a directory: a new one, or one whose files the app's don't collide with.", output, StringComparison.Ordinal);
         Assert.Contains($"dotnet tool exec Levee.Cli@{Version} new Ledger --surface mcp --tool --output Elsewhere --no-build", output, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(_dir, "Elsewhere", "Ledger.slnx")));
     }
@@ -134,6 +133,12 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("`src/Full.Composition/AccessPolicy.cs`", Read("Full", "AGENTS.md"), StringComparison.Ordinal);
         Assert.Contains("<LeveeRole>Tool</LeveeRole>", Read("Full", "src", "Full.Tool", "Full.Tool.csproj"), StringComparison.Ordinal);
         Assert.Contains("db.Database.MigrateAsync()", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+        // Its settings beside it, its content root, wherever it runs from: dev, a deploy, a shell.
+        Assert.Contains("ContentRootPath = AppContext.BaseDirectory", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("""<None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />""", Read("Full", "src", "Full.Tool", "Full.Tool.csproj"), StringComparison.Ordinal);
+        // dotnet ef's design package, pinned to the EF Core Levee is on: unpinned, it resolved one net10.0 can't run.
+        Assert.Contains("""<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />""", Read("Full", "src", "Full.Adapters", "Full.Adapters.csproj"), StringComparison.Ordinal);
+        Assert.Contains("""<PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />""", Read("Full", "Directory.Packages.props"), StringComparison.Ordinal);
         Assert.DoesNotContain("Jobs = true", Read("Full", "tests", "Full.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
         var solution = Read("Full", "Full.slnx");
         Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);

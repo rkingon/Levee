@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using Examples.Composition;
 using Examples.Contracts;
 using Examples.Host;
 using Levee;
@@ -27,7 +29,9 @@ public sealed class SignInTests(PipelineFixture pipeline)
         var byPerson = await Dispatcher.SendAsync(new SendSignInEmail("ada@example.test", "123456", expires), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
         Assert.True(sent.IsSuccess, sent.Error?.Message);
-        Assert.Contains(pipeline.Mail.Sent, s => s.Key == key);
+        // To the address the code was asked for, not the platform's account alone.
+        var mail = Assert.Single(pipeline.Mail.Sent, s => s.Key == key);
+        Assert.Equal("ada@example.test", JsonDocument.Parse(mail.Body).RootElement.GetProperty("to").GetString());
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
 

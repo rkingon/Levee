@@ -1,3 +1,4 @@
+using Examples.Composition;
 using Examples.Contracts;
 using Examples.Host;
 using Levee;

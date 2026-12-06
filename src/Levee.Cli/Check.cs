@@ -32,28 +32,10 @@ internal static partial class Check
 
     private const string CatalogRule = "catalog";
 
-    public static List<string> ProjectsOf(string solution)
-    {
-        var dir = Path.GetDirectoryName(solution)!;
-        var text = File.ReadAllText(solution);
-        var paths = solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
-            ? System.Xml.Linq.XDocument.Parse(text).Descendants("Project").Select(p => (string?)p.Attribute("Path"))
-            : SlnProject().Matches(text).Select(m => (string?)m.Groups["path"].Value);
-        return [.. paths.OfType<string>()
-            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            .Select(p => Path.GetFullPath(Path.Combine(dir, p.Replace('\\', Path.DirectorySeparatorChar))))
-            .Where(File.Exists)
-            .Distinct()];
-    }
-
-    [GeneratedRegex(@"^Project\(""[^""]*""\)\s*=\s*""[^""]*"",\s*""(?<path>[^""]+)""", RegexOptions.Multiline)]
-    private static partial Regex SlnProject();
-
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var root = RealPath(args.Count > 0 ? Path.GetFullPath(args.Positional(0, "the app"), workingDirectory) : Files.AppRoot(workingDirectory));
-        var solution = Directory.EnumerateFiles(root, "*.slnx").Concat(Directory.EnumerateFiles(root, "*.sln")).FirstOrDefault()
-            ?? throw new CliException($"No solution in {root}.");
+        var solution = Files.Solution(root);
 
         // This pass alone builds without the rules; the token, in the property and the environment both, says it's check's.
         var token = Guid.NewGuid().ToString("N");
@@ -70,7 +52,7 @@ internal static partial class Check
         }
 
         // The solution's projects, the ones it compiled: a template or a sample beside them isn't the app.
-        var projects = ProjectsOf(solution);
+        var projects = Files.SolutionProjects(solution);
         // The compiler's error log is the one record of what a suppression silenced: the build output omits it.
         var logs = Directory.CreateTempSubdirectory("levee-check-");
         var unfinished = new ConcurrentDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
@@ -106,7 +88,7 @@ internal static partial class Check
             logs.Delete(recursive: true);
         }
 
-        var published = await PublishedAsync(projects, compiled, ct);
+        var published = await PublishedAsync(projects, solution, compiled, ct);
         var unrecorded = published.Where(p => p.Changes.Count > 0).ToList();
         var uncompared = published.Where(p => p.Uncompared is not null).ToList();
         var distinct = findings.Distinct().OrderBy(f => f.Rule, StringComparer.Ordinal).ThenBy(f => f.Project, StringComparer.Ordinal)
@@ -299,7 +281,7 @@ internal static partial class Check
     /// Every project of the solution that publishes its catalog, against what its build serves: read from the outputs the
     /// pass without analyzers just wrote, so only once that compiled.
     /// </summary>
-    private static async Task<List<Published>> PublishedAsync(List<string> projects, bool compiled, CancellationToken ct)
+    private static async Task<List<Published>> PublishedAsync(IReadOnlyList<string> projects, string solution, bool compiled, CancellationToken ct)
     {
         var published = new List<Published>();
         foreach (var project in projects.Where(p => File.Exists(CatalogFile.Beside(p))).Order(StringComparer.Ordinal))
@@ -313,7 +295,7 @@ internal static partial class Check
             // One catalog that can't be read (edited by hand, built by another Levee) is named, not the end of every finding.
             try
             {
-                var built = await CatalogCommand.ReadProjectAsync(project, noBuild: true, ct, Apart);
+                var built = await CatalogCommand.ReadProjectAsync(project, noBuild: true, ct, Apart, solution);
                 published.Add(new(project, catalog, CatalogDiff.Of(await File.ReadAllTextAsync(catalog, ct), catalog, built)));
             }
             catch (CliException e)

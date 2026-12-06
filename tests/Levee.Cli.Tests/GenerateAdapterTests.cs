@@ -41,10 +41,17 @@ public sealed class GenerateAdapterTests : IDisposable
 
     private string Read(string path) => File.ReadAllText(Path.Combine(_dir, path));
 
+    /// <summary>A file of the app's; a project, listed in its solution too, as the app's projects are.</summary>
     private void Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_dir, path))!);
         File.WriteAllText(Path.Combine(_dir, path), text);
+        var solution = Path.Combine(_dir, "App.slnx");
+        if (path.EndsWith(".csproj", StringComparison.Ordinal) && File.Exists(solution))
+        {
+            var listed = File.ReadAllText(solution).Replace("<Solution />", "<Solution></Solution>", StringComparison.Ordinal);
+            File.WriteAllText(solution, listed.Replace("</Solution>", $"<Project Path=\"{path}\" /></Solution>", StringComparison.Ordinal));
+        }
     }
 
     private static string Project(string role, params string[] references) => $"""

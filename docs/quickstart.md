@@ -31,7 +31,7 @@ What the app is made of beyond a project per role is a flag each:
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
 | `--tool` | A Tool project: the process that migrates as the database's owner. |
 | `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build. |
-| `--output DIR` | Where, if not `./<Name>`. A directory in use is refused before anything is written. |
+| `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` gains the app's lines and its `nuget.config` the app's source, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
 | `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
 | `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |
@@ -105,6 +105,9 @@ When you need them:
   pushing it as the subscription says it changed, the page and its test, in the app's web
   ([Live pages](web.md#live-pages)).
 
+The app is its solution, the `.slnx` `new` writes: each command finds it at or above the directory it runs in and reads
+the app's projects from what it lists (its Host, its Tool, its webs, its tests), so a project beside them it doesn't
+list (a vendored sample, a copy of these docs' examples, a submodule) is no part of it, and `dev` never runs one.
 [The CLI reference](reference/cli.md) has every command and option.
 
 ### The brief

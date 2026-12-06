@@ -20,14 +20,26 @@ internal static partial class NewApp
             ? NewAppWizard.Ask(given, terminal!, output, workingDirectory)
             : given.WithDefaults();
         var root = Root(choices, workingDirectory);
-        var files = Templates(choices.Name!, Cli.Version, choices.PackageSource, choices.Shape)
-            .ToDictionary(f => Path.Combine(root, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
-        Files.WriteNew(files, output);
         var webs = choices.Webs ?? [];
-        foreach (var web in webs)
+        // Written whole somewhere empty first, by the same code that writes it anywhere: what it would write is then known
+        // to the file, so a directory already in use (a repository's README, .gitignore, nuget.config) is checked against
+        // all of it before anything there changes.
+        var staged = Directory.CreateTempSubdirectory("levee-new-").FullName;
+        try
         {
-            // A Host that serves no HTTP makes no members from a request, so a web would sign in as no one it knows.
-            GenerateWeb.Write(WebApp.Find(root, web), web, isPublic: !choices.Shape.Http, output);
+            var files = Templates(choices.Name!, Cli.Version, choices.PackageSource, choices.Shape)
+                .ToDictionary(f => Path.Combine(staged, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
+            Files.WriteNew(files, TextWriter.Null);
+            foreach (var web in webs)
+            {
+                // A Host that serves no HTTP makes no members from a request, so a web would sign in as no one it knows.
+                GenerateWeb.Write(WebApp.Find(staged, web), web, isPublic: !choices.Shape.Http, TextWriter.Null);
+            }
+            Place(staged, root, output);
+        }
+        finally
+        {
+            Directory.Delete(staged, recursive: true);
         }
 
         var cd = Shell.Quote(Path.GetRelativePath(workingDirectory, root));
@@ -54,25 +66,160 @@ internal static partial class NewApp
         return 0;
     }
 
-    /// <summary>Where the app goes: refused before anything is written if something's already there.</summary>
+    /// <summary>Where the app goes: a new directory, or one in use whose files the app's don't collide with (<see cref="Place"/>).</summary>
     private static string Root(NewAppChoices choices, string workingDirectory)
     {
         if (!AppName().IsMatch(choices.Name!))
         {
             throw new CliException($"'{choices.Name}' isn't an app name. Fix: PascalCase, dotted if you like (Acme.Billing).");
         }
-        var root = Path.GetFullPath(choices.Output ?? choices.Name!, workingDirectory);
-        if (!Free(root))
-        {
-            throw new CliException($"{root} isn't empty; nothing was written. Fix: name another app, or pass --output with a new or empty directory.");
-        }
-        return root;
+        return Path.GetFullPath(choices.Output ?? choices.Name!, workingDirectory);
     }
 
     internal static bool IsAppName(string name) => AppName().IsMatch(name);
 
-    internal static bool Free(string directory) =>
-        !File.Exists(directory) && (!Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any());
+    /// <summary>The files a repository starts with that the app's own add to rather than replace.</summary>
+    private static readonly string[] Merged = [".gitignore", "nuget.config"];
+
+    /// <summary>
+    /// What stops the app <paramref name="staged"/> being written into <paramref name="root"/>, by its path there: a file or
+    /// directory where the app writes one, a file where it needs a directory, another solution beside its own (the app is
+    /// the projects its solution lists, so two would leave which unclear), a nuget.config it can't add a source to.
+    /// </summary>
+    internal static IReadOnlyList<string> Collisions(string staged, string root)
+    {
+        if (File.Exists(root))
+        {
+            return [root];
+        }
+        var collisions = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(staged, file);
+            var there = Path.Combine(root, relative);
+            for (var dir = Path.GetDirectoryName(there); dir is not null && dir.Length > root.Length; dir = Path.GetDirectoryName(dir))
+            {
+                if (File.Exists(dir))
+                {
+                    collisions.Add(Path.GetRelativePath(root, dir));
+                }
+            }
+            if (Merged.Contains(relative, StringComparer.Ordinal) ? Directory.Exists(there) || (relative == "nuget.config" && File.Exists(there) && !NuGetConfig(there))
+                : File.Exists(there) || Directory.Exists(there))
+            {
+                collisions.Add(relative);
+            }
+        }
+        if (Directory.Exists(root))
+        {
+            foreach (var solution in Directory.EnumerateFiles(root, "*.sln*").Where(f => Path.GetExtension(f) is ".sln" or ".slnx"))
+            {
+                collisions.Add(Path.GetRelativePath(root, solution));
+            }
+        }
+        return [.. collisions];
+    }
+
+    private static bool NuGetConfig(string path)
+    {
+        try
+        {
+            return XDocument.Load(path).Root?.Name.LocalName == "configuration";
+        }
+        catch (System.Xml.XmlException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The staged app written into <paramref name="root"/>, refused whole, before anything is written, on any of its
+    /// <see cref="Collisions"/>: a .gitignore there gains the app's lines it lacks, a nuget.config the app's package source,
+    /// beside its own.
+    /// </summary>
+    private static void Place(string staged, string root, TextWriter output)
+    {
+        if (Collisions(staged, root) is { Count: > 0 } collisions)
+        {
+            throw new CliException($"{root} already has {string.Join(", ", collisions)}, where the app writes its own; nothing was written. "
+                + "Fix: move them aside, or pass --output with a new directory.");
+        }
+        foreach (var file in Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var relative = Path.GetRelativePath(staged, file);
+            var there = Path.Combine(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(there)!);
+            if (!File.Exists(there))
+            {
+                File.Copy(file, there);
+                output.WriteLine($"  create  {relative.Replace('\\', '/')}");
+                continue;
+            }
+            var before = File.ReadAllText(there);
+            var after = relative == "nuget.config" ? WithSources(before, File.ReadAllText(file)) : WithLines(before, File.ReadAllText(file));
+            if (after != before)
+            {
+                File.WriteAllText(there, after);
+                output.WriteLine($"  update  {relative.Replace('\\', '/')}");
+            }
+        }
+    }
+
+    /// <summary>A .gitignore with each of the app's lines it doesn't have, after its own.</summary>
+    internal static string WithLines(string existing, string app)
+    {
+        var have = existing.Split('\n').Select(l => l.Trim()).ToHashSet(StringComparer.Ordinal);
+        var missing = app.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !have.Contains(l)).ToList();
+        return missing.Count == 0 ? existing
+            : existing + (existing.Length == 0 || existing.EndsWith('\n') ? "" : "\n") + string.Concat(missing.Select(l => l + "\n"));
+    }
+
+    /// <summary>A nuget.config with each package source of the app's it doesn't have (by its URL or path), its own kept.</summary>
+    internal static string WithSources(string existing, string app)
+    {
+        var config = XDocument.Parse(existing, LoadOptions.PreserveWhitespace);
+        var sources = config.Root!.Element("packageSources");
+        if (sources is null)
+        {
+            config.Root.Add(sources = new XElement("packageSources"));
+        }
+        var added = false;
+        foreach (var source in XDocument.Parse(app).Root!.Element("packageSources")?.Elements("add") ?? [])
+        {
+            var value = (string?)source.Attribute("value");
+            if (sources.Elements("add").Any(a => (string?)a.Attribute("value") == value))
+            {
+                continue;
+            }
+            var key = (string)source.Attribute("key")!;
+            var unique = key;
+            for (var n = 2; sources.Elements("add").Any(a => (string?)a.Attribute("key") == unique); n++)
+            {
+                unique = $"{key}-{n}";
+            }
+            var add = new XElement("add", new XAttribute("key", unique), new XAttribute("value", value!));
+            if (sources.Elements().LastOrDefault() is { } last)
+            {
+                last.AddAfterSelf(new XText((last.PreviousNode as XText)?.Value ?? "\n    "), add);
+            }
+            else
+            {
+                sources.Add(add);
+            }
+            added = true;
+        }
+        if (!added)
+        {
+            return existing;
+        }
+        // Written back as UTF-8, whatever it was read as, so its declaration says so.
+        if (config.Declaration is { } declaration)
+        {
+            declaration.Encoding = "utf-8";
+        }
+        var declared = existing.TrimStart().StartsWith("<?xml", StringComparison.Ordinal) ? config.Declaration?.ToString() + "\n" : "";
+        return declared + config.Root + "\n";
+    }
 
     /// <summary>The pinned tool restored and the app built, as its first <c>cd</c> would; a failure leaves the scaffold for its rerun.</summary>
     private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error, CancellationToken ct)
@@ -161,6 +308,8 @@ internal static partial class NewApp
                     <PackageVersion Include="Levee.Mcp" Version="{{version}}" />
                     <PackageVersion Include="Levee.Testing" Version="{{version}}" />
                     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+                    <!-- dotnet ef's, at the EF Core Levee is built on: unpinned, it resolves a release net10.0 can't run. -->
+                    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
                     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
                     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
@@ -286,7 +435,7 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Adapters/{name}.Adapters.csproj"] = Project("Adapter", references: [$"../{name}.Application/{name}.Application.csproj"],
-                packages: ["Levee.EntityFrameworkCore"]),
+                packages: ["Levee.EntityFrameworkCore"], tools: ["Microsoft.EntityFrameworkCore.Design"]),
             [$"src/{name}.Adapters/AppDbContext.cs"] = $$"""
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
@@ -565,11 +714,13 @@ internal static partial class NewApp
         """)]
     private static partial Regex PingType();
 
+    /// <param name="tools">Packages a tool builds with (dotnet ef's design package), which flow to no project referencing this one.</param>
     private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false,
-        string[]? visibleTo = null)
+        string[]? visibleTo = null, string[]? tools = null)
     {
         var items = (references ?? []).Select(r => $"""    <ProjectReference Include="{r}" />""")
             .Concat((packages ?? []).Select(p => $"""    <PackageReference Include="{p}" />"""))
+            .Concat((tools ?? []).Select(p => $"""    <PackageReference Include="{p}" PrivateAssets="all" />"""))
             .Concat((visibleTo ?? []).Select(v => $"""    <InternalsVisibleTo Include="{v}" />"""))
             .ToList();
         var properties = test || exe ? $"""

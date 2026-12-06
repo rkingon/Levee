@@ -118,6 +118,8 @@ public sealed class SignInRuleTests
     [InlineData("Application", "[SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
         "Member is marked [SignedIn(Caller.Person)], but it's in a Application project")]
     [InlineData("Composition", "[SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject);",
+        "Member is marked [SignedIn(Caller.Person)], but it isn't an IMemberPrincipal. Fix: internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;")]
+    [InlineData("Host", "[SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject);",
         "Member is marked [SignedIn(Caller.Person)], but it isn't an IMemberPrincipal. Fix: public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;")]
     [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Integration(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal { public string ScopeKey => \"\"; }",
         "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject, the scope key and the access words")]
@@ -134,7 +136,7 @@ public sealed class SignInRuleTests
     [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Integration(string Tenant, string Subject, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal { public string ScopeKey => Tenant; }",
         "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject, the scope key and the access words")]
     [InlineData("Composition", "[SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;",
-        "Visitor is marked [SignedIn(Caller.Guest)], but it isn't an IGuestPrincipal. Fix: public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;")]
+        "Visitor is marked [SignedIn(Caller.Guest)], but it isn't an IGuestPrincipal. Fix: internal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;")]
     [InlineData("Composition", "[SignedIn(Caller.Person)] public record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
         "Member is marked [SignedIn(Caller.Person)], but it isn't a principal the mapping can make")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)

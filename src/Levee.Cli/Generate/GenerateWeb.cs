@@ -102,6 +102,11 @@ internal static partial class GenerateWeb
         {
             plan.Create(Path.Combine(app.Root, path), content);
         }
+        if (!app.Solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliException($"{Path.GetFileName(app.Solution)} is a .sln, and a web is added to the app's .slnx; nothing was written. "
+                + $"Fix: dotnet sln {Path.GetFileName(app.Solution)} migrate, which writes its .slnx, then remove the .sln.");
+        }
         plan.Edit(app.Solution, text => AddToSolution(text, [.. writesShared ? [$"src/{app.Name}.{Shared}/{app.Name}.{Shared}.csproj"] : Array.Empty<string>(),
             $"src/{app.Name}.{name}/{app.Name}.{name}.csproj"]));
         if (central is not null)
@@ -919,10 +924,14 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         {
             throw new CliException($"src/{app.Name}.Web is the app's shared Web project, which its webs reference. Fix: name the web for what it serves: Site, Admin, Portal.");
         }
-        if (Directory.Exists(Path.Combine(app.Root, "src", $"{app.Name}.{web}"))
-            || Files.ProjectsOf(app.Root, "Web").Any(p => Path.GetFileNameWithoutExtension(p) == $"{app.Name}.{web}"))
+        if (Directory.Exists(Path.Combine(app.Root, "src", $"{app.Name}.{web}")))
         {
             throw new CliException($"src/{app.Name}.{web} is already there; nothing was written. Fix: name another web (dotnet levee generate web Admin), or move src/{app.Name}.{web} aside first.");
+        }
+        if (Files.SolutionProjects(app.Solution).FirstOrDefault(p => Path.GetFileNameWithoutExtension(p) == $"{app.Name}.{web}") is { } project)
+        {
+            throw new CliException($"{app.Name}.{web} is already a project of the app ({Path.GetRelativePath(app.Root, project).Replace('\\', '/')}); nothing was written. "
+                + "Fix: name the web for what it serves: Site, Admin, Portal.");
         }
         return app;
     }
@@ -938,22 +947,18 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
                 root = dir.FullName;
             }
         }
-        var solutions = root is null ? [] : Directory.GetFiles(root, "*.slnx");
         var contracts = root is null ? [] : Files.ProjectsOf(root, "Contracts");
-        if (root is null || solutions.Length == 0 || contracts.Count == 0)
+        if (root is null || contracts.Count == 0)
         {
-            throw new CliException($"{workingDirectory} isn't inside a Levee app: no .slnx with a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
+            throw new CliException($"{workingDirectory} isn't inside a Levee app: no solution listing a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
                 + $"Fix: run it in the app's directory, {otherwise}.");
         }
-        if (solutions.Length > 1)
-        {
-            throw new CliException($"{root} has {solutions.Length} solutions ({string.Join(", ", solutions.Select(Path.GetFileName))}), so which the web joins isn't clear. Fix: keep the app's one .slnx there.");
-        }
-        var name = Path.GetFileNameWithoutExtension(solutions[0]);
+        var solution = Files.Solution(root);
+        var name = Path.GetFileNameWithoutExtension(solution);
         var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
             ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
         var tests = Files.ProjectsOf(root, "Test");
-        return new(root, name, solutions[0], contract,
+        return new(root, name, solution, contract,
             tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
     }
 
