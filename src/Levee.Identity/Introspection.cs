@@ -30,6 +30,7 @@ internal static class LeveeIntrospection
         server.RemoveEventHandler(Introspection.ValidateAuthorizedParty.Descriptor);
         server.RemoveEventHandler(Introspection.AttachApplicationClaims.Descriptor);
         server.AddEventHandler(OnlyResourceServers.Descriptor);
+        server.AddEventHandler(OnlyAccessTokensRead.Descriptor);
         server.AddEventHandler(OnlyAccessTokens.Descriptor);
         server.AddEventHandler(LeveeClaimsTold.Descriptor);
         server.AddEventHandler(InactiveAlike.Descriptor);
@@ -74,6 +75,29 @@ internal static class LeveeIntrospection
             {
                 context.Reject(Errors.TemporarilyUnavailable, "Too many checks: slow down.");
             }
+        }
+    }
+
+    /// <summary>
+    /// An access token is the only kind read here, before its entry is: a code or a refresh token presented to introspection
+    /// would otherwise be processed as one redeemed again, and revoke what it was issued with.
+    /// </summary>
+    private sealed class OnlyAccessTokensRead : IOpenIddictServerHandler<ValidateTokenContext>
+    {
+        public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor.CreateBuilder<ValidateTokenContext>()
+            .UseSingletonHandler<OnlyAccessTokensRead>()
+            .SetOrder(int.MinValue + 1_000)
+            .SetType(OpenIddictServerHandlerType.Custom)
+            .Build();
+
+        public ValueTask HandleAsync(ValidateTokenContext context)
+        {
+            if (context.EndpointType == OpenIddictServerEndpointType.Introspection)
+            {
+                context.ValidTokenTypes.Clear();
+                context.ValidTokenTypes.Add(TokenTypeIdentifiers.AccessToken);
+            }
+            return ValueTask.CompletedTask;
         }
     }
 

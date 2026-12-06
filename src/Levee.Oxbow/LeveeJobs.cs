@@ -656,7 +656,7 @@ internal static class Run
                 // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a
                 // later run's confinement replace this one's.
                 var principal = await RestoreAsync(services, subject, system, scope, "started", ct, member, access) with { };
-                CredentialLimits.Keep(principal, CredentialLimits.Read(access));
+                CredentialLimits.Keep(principal, CredentialLimits.Read(access), scope);
                 // Established as whoever started it was, whatever it's restored as.
                 Dispatcher.Credit(principal, credential);
                 Dispatcher.RecordAs(principal, kind);
@@ -772,7 +772,7 @@ internal static class Run
             // A copy of its own, established as whoever enqueued it was, whatever it's restored as: one IJobPrincipals hands
             // several runs alike can't carry another's.
             var principal = await RestoreAsync(services, job.Subject, job.System, job.Scope, "enqueued", ct, job.Member, job.Access) with { };
-            CredentialLimits.Keep(principal, CredentialLimits.Read(job.Access));
+            CredentialLimits.Keep(principal, CredentialLimits.Read(job.Access), job.Scope);
             Dispatcher.Credit(principal, job.Credential);
             Dispatcher.RecordAs(principal, job.Kind);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.

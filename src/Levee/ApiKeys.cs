@@ -57,14 +57,17 @@ public interface IAccessLimitedPrincipal
 /// </summary>
 internal static class CredentialLimits
 {
-    // A job's or a process's run, kept from whoever enqueued it, on the copy it runs as: whatever the app restores it as.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, IReadOnlySet<string>> Kept = [];
+    // A job's or a process's run, kept from whoever enqueued it, on the copy it runs as: whatever the app restores it as, it's
+    // held to the words and the scope key its enqueuer's credential was.
+    private sealed record Held(IReadOnlySet<string> Access, string? Scope);
 
-    public static void Keep(Principal principal, IReadOnlySet<string>? access)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Held> Kept = [];
+
+    public static void Keep(Principal principal, IReadOnlySet<string>? access, string? scope)
     {
         if (access is not null)
         {
-            Kept.AddOrUpdate(principal, access.ToFrozenSet(StringComparer.Ordinal));
+            Kept.AddOrUpdate(principal, new Held(access.ToFrozenSet(StringComparer.Ordinal), string.IsNullOrWhiteSpace(scope) ? null : scope));
         }
     }
 
@@ -75,7 +78,7 @@ internal static class CredentialLimits
         {
             limit = Intersect(limit, carried);
         }
-        return Kept.TryGetValue(principal, out var kept) ? Intersect(limit, kept) : limit;
+        return Kept.TryGetValue(principal, out var kept) ? Intersect(limit, kept.Access) : limit;
     }
 
     /// <summary>What a job or a process keeps of its caller's limit, in one order; null when nothing limits it.</summary>
@@ -101,11 +104,10 @@ internal static class CredentialLimits
             return Error.Forbidden(LeveeErrors.AccessNotGranted, $"The caller's credential wasn't issued '{descriptor.Access}'.");
         }
         // A scope's credential is that scope key's, whole: another key, another mode, a parent's level and every scope are refused.
-        if (principal is IScopedPrincipal { ScopeKey: { Length: > 0 } own } && !scope.Unscoped && scope.Key != own)
-        {
-            return Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the caller's credential is bound to.");
-        }
-        return null;
+        string?[] own = [(principal as IScopedPrincipal)?.ScopeKey, Kept.TryGetValue(principal, out var kept) ? kept.Scope : null];
+        return !scope.Unscoped && own.Any(key => !string.IsNullOrEmpty(key) && scope.Key != key)
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the caller's credential is bound to.")
+            : null;
     }
 }
 

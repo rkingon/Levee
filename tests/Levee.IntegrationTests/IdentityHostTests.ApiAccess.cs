@@ -89,6 +89,9 @@ public sealed partial class IdentityHostTests
         // The owner's role here doesn't grant "member.admin", so no key it issues does.
         Assert.Equal(LeveeErrors.AccessBeyondIssuer, (await IssueAsync(app, ada, "acme:live", "member.admin")).Error?.Code);
         Assert.Equal(LeveeErrors.AccessUnknown, (await IssueAsync(app, ada, "acme:live", "no-such-access")).Error?.Code);
+        // A wire's array carrying a null its type says it can't.
+        var blank = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { null, "integration" } }, issuer.Key);
+        Assert.Equal(LeveeErrors.AccessUnknown, Code(blank.Body));
         // A key that may issue keys issues only what it holds itself.
         var beyond = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { "anywhere" } }, issuer.Key);
         var within = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { "integration" } }, issuer.Key);
@@ -229,11 +232,14 @@ public sealed partial class IdentityHostTests
         Assert.Equal("person", personal.Body.GetProperty("levee_caller").GetString());
         Assert.DoesNotContain(personal.Body.EnumerateObject(), p => p.Name.Contains("SecurityStamp", StringComparison.Ordinal));
 
-        // A refresh token, a token that doesn't verify, or a revoked one: active: false, and nothing else.
-        foreach (var inactive in new[] { person.GetProperty("refresh_token").GetString()!, "not-a-token", token[..^4] + "AAAA" })
+        // A refresh token (one rolled over too), a token that doesn't verify, or a revoked one: active: false, and nothing else;
+        // and introspecting a refresh token redeems nothing, so its session goes on.
+        var rolled = await RefreshAsync(http, person);
+        foreach (var inactive in new[] { person.GetProperty("refresh_token").GetString()!, rolled.GetProperty("refresh_token").GetString()!, "not-a-token", token[..^4] + "AAAA" })
         {
             Inactive(await IntrospectAsync(http, resource, "rs-secret", inactive));
         }
+        Assert.True((await RefreshAsync(http, rolled)).TryGetProperty("access_token", out _));
         using (var revoke = await http.PostAsync("connect/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
                {
                    ["client_id"] = "acme-live", ["client_secret"] = "acme-live-secret", ["token"] = token, ["token_type_hint"] = "access_token",
@@ -316,6 +322,13 @@ public sealed partial class IdentityHostTests
 
         var asked = await DeviceAsync(device, cli);
         var userCode = asked.GetProperty("user_code").GetString()!;
+        var resource = $"rs-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.ResourceServerAsync(source, resource, "rs-secret", Ct);
+        }
+        // A device code isn't a token a resource server is shown, pending or not.
+        Inactive(await IntrospectAsync(device, resource, "rs-secret", asked.GetProperty("device_code").GetString()!));
         Assert.EndsWith("/Identity/Account/Device", asked.GetProperty("verification_uri").GetString(), StringComparison.Ordinal);
         Assert.Equal("authorization_pending", (await PollAsync(device, cli, asked)).GetProperty("error").GetString());
         // No one signed in is sent to sign in, however the app signs people in, and back.

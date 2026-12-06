@@ -16,6 +16,11 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
     {
         ArgumentNullException.ThrowIfNull(access);
         var context = InScope("issue an API key", write: true);
+        // A wire's array can carry a null its type says it can't.
+        if (access.Any(string.IsNullOrWhiteSpace))
+        {
+            return Error.Validation(LeveeErrors.AccessUnknown, "An access word is blank.");
+        }
         var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var declared = catalog.All.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
         var unknown = words.FirstOrDefault(w => !declared.Contains(w));

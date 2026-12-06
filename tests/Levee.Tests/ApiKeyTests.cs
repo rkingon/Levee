@@ -222,14 +222,17 @@ public sealed class ApiKeyTests
         await using var services = Dispatching();
         var dispatcher = services.GetRequiredService<Dispatcher>();
         var restored = new Member("ada", "acme");
-        CredentialLimits.Keep(restored, Member);
+        CredentialLimits.Keep(restored, Member, "acme");
 
         var granted = await dispatcher.SendAsync(new WhoAmI("acme"), restored, Ct);
+        // Restored as a principal with no scope of its own, it's still held to its enqueuer's credential's.
+        var elsewhere = await dispatcher.SendAsync(new WhoAmI("globex"), restored, Ct);
         var ungranted = await dispatcher.SendAsync(new Hello(), restored, Ct);
         var job = await dispatcher.SendAsync(new Hello(), new JobPrincipal("ada", false) { Access = Member }, Ct);
 
         Assert.True(granted.IsSuccess, granted.Error?.Message);
         Outcomes(ungranted, ErrorKind.Forbidden, LeveeErrors.AccessNotGranted);
+        Outcomes(elsewhere, ErrorKind.Forbidden, LeveeErrors.ScopeViolation);
         Outcomes(job, ErrorKind.Forbidden, LeveeErrors.AccessNotGranted);
     }
 

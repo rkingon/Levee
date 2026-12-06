@@ -75,7 +75,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             Refused = "That code isn't one waiting for approval. Check it, or start again on the device.";
             return Page();
         }
-        var properties = new AuthenticationProperties { RedirectUri = "/" + IdentityEndpoints.Verify + "?answered=" + (approve == "yes" ? "allowed" : "denied") };
+        var properties = new AuthenticationProperties { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (approve == "yes" ? "allowed" : "denied") };
         if (approve != "yes")
         {
             return Forbid(properties, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
