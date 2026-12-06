@@ -592,7 +592,7 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   before its operation is sent.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build. No rule can tell an operation that verifies a credential from one that reads a row
-  ([the decision, a rule for 0.9.0](decisions/link-route-in-the-host.md), has why), so this page and the brief are what point an agent
+  ([the decision, a rule for 0.9.0](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
   at the provider.
 
 ## Your choice
