@@ -1,5 +1,4 @@
 using Levee.EntityFrameworkCore;
-using Testcontainers.PostgreSql;
 
 namespace Levee.Testing;
 
@@ -14,6 +13,17 @@ public sealed record LeveePostgresOptions
 
     /// <summary>The database, by the name the app's own owner SQL uses for it (<c>grant connect on database app</c>).</summary>
     public string Database { get; init; } = "postgres";
+
+    /// <summary>
+    /// Whether the database is one of its own, named by Levee.Testing, on a server the run's other shared starts of the same
+    /// <see cref="Image"/> share, rather than on a container of the fixture's own: a container started once, not once a
+    /// fixture. Roles are the server's, so what a start does to one (made, granted a role, its settings, and Levee's grants
+    /// taking back what it held on any database but connecting) every database on that server sees: a fixture whose roles
+    /// must be its own leaves it off. The database is made from <c>template1</c>, so an image that installs what the app
+    /// needs only into its own database (<c>POSTGRES_DB</c>) leaves it off too. Owner SQL names the database as
+    /// <c>current_database()</c>, and <see cref="Database"/> is left as it is.
+    /// </summary>
+    public bool Shared { get; init; }
 
     /// <summary>
     /// Whether Levee's schema is run before <see cref="Migrate"/>, as <c>dotnet levee db schema</c> prints it. Off when the
@@ -68,14 +78,17 @@ public sealed record LeveePostgresOptions
     Doc = "docs/testing.md")]
 public sealed class LeveePostgres : IAsyncDisposable
 {
-    private readonly PostgreSqlContainer _container;
+    private readonly PostgresServer _server;
 
-    private readonly PostgresTls _tls;
+    private readonly SharedServers.Claim? _claim;
 
-    private LeveePostgres(PostgreSqlContainer container, PostgresTls tls, string app, string? jobs, string? drain, IReadOnlyDictionary<string, string?> settings)
+    private int _disposed;
+
+    private LeveePostgres(PostgresServer server, SharedServers.Claim? claim, string owner, string app, string? jobs, string? drain, IReadOnlyDictionary<string, string?> settings)
     {
-        _container = container;
-        _tls = tls;
+        _server = server;
+        _claim = claim;
+        Owner = owner;
         App = app;
         Jobs = jobs;
         Drain = drain;
@@ -86,10 +99,10 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// The owner's connection string: schema, seeds, and reading past row-level security. Every connection string here is
     /// verified TLS, as production's is: the container serves a certificate its own CA (<see cref="RootCertificate"/>) signed.
     /// </summary>
-    public string Owner => _tls.Verified(_container.GetConnectionString());
+    public string Owner { get; }
 
     /// <summary>The path of the CA the container's certificate is signed by: each connection string's Root Certificate.</summary>
-    public string RootCertificate => _tls.RootCertificate;
+    public string RootCertificate => _server.Tls.RootCertificate;
 
     /// <summary>
     /// The settings <c>LeveeDataSource.Create</c> reads, for every login here: <c>Postgres:Host</c>, <c>Postgres:Port</c>,
@@ -115,12 +128,15 @@ public sealed class LeveePostgres : IAsyncDisposable
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
     {
         options ??= new LeveePostgresOptions();
-        var tls = PostgresTls.Make();
-        var container = tls.Serve(new PostgreSqlBuilder(options.Image).WithDatabase(options.Database)).Build();
+        if (options.Shared && options.Database != new LeveePostgresOptions().Database)
+        {
+            throw new InvalidOperationException(TestingChecks.SharedNamedDatabase.Format(options.Database, options.Role));
+        }
+        var claim = options.Shared ? await SharedServers.ClaimAsync(options.Image, ct).ConfigureAwait(false) : null;
+        var server = claim?.Server ?? await PostgresServer.StartAsync(options.Image, options.Database, ct).ConfigureAwait(false);
+        var owner = claim?.Owner ?? server.Owner;
         try
         {
-            await container.StartAsync(ct).ConfigureAwait(false);
-            var owner = tls.Verified(container.GetConnectionString());
             var role = options.Role;
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
@@ -150,13 +166,20 @@ public sealed class LeveePostgres : IAsyncDisposable
                     """, ct).ConfigureAwait(false);
                 drain = OwnerSetup.As(owner, drainRole);
             }
-            return new LeveePostgres(container, tls, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
-                Configured(owner, tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", options.DrainRole)));
+            claim?.Set();
+            return new LeveePostgres(server, claim, owner, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
+                Configured(owner, server.Tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", options.DrainRole)));
         }
         catch
         {
-            await container.DisposeAsync().ConfigureAwait(false);
-            tls.Dispose();
+            if (claim is not null)
+            {
+                await claim.FailedAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+            }
             throw;
         }
     }
@@ -186,10 +209,21 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// <summary>Runs <paramref name="sql"/> as the owner.</summary>
     public Task ExecuteAsync(string sql, CancellationToken ct = default) => ExecuteAsync(Owner, sql, ct);
 
+    /// <summary>A shared start's database dropped, its server left to the run; a fixture's own container stopped.</summary>
     public async ValueTask DisposeAsync()
     {
-        await _container.DisposeAsync().ConfigureAwait(false);
-        _tls.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+        if (_claim is not null)
+        {
+            await _claim.DisposeAsync(App, Jobs, Drain).ConfigureAwait(false);
+        }
+        else
+        {
+            await _server.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private static Task ExecuteAsync(string connectionString, string sql, CancellationToken ct) => OwnerSetup.ExecuteAsync(connectionString, sql, ct);

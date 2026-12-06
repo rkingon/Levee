@@ -84,3 +84,5 @@ Levee.Testing.LeveePostgres.RootCertificate.get -> string!
 Levee.Testing.LeveePostgres.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string?>!
 Levee.Testing.LeveeStandardWebhook
 static Levee.Testing.LeveeStandardWebhook.Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!
+Levee.Testing.LeveePostgresOptions.Shared.get -> bool
+Levee.Testing.LeveePostgresOptions.Shared.init -> void

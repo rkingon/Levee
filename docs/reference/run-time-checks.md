@@ -595,6 +595,12 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+### Shared named database
+
+```text wrap
+Shared gives each start a database of its own, named by Levee.Testing, and Database names it "…". Fix: where the app's owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name the database as current_database(): do $$ begin execute format('grant connect on database %I to …', current_database()); end $$.
+```
+
 ### Wire after every time
 
 ```text wrap
