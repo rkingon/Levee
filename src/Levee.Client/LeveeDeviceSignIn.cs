@@ -21,8 +21,8 @@ public sealed record DeviceTokens(string AccessToken, string? RefreshToken, Date
 /// person's, sent as the bearer of a <see cref="LeveeClient"/>.
 /// </summary>
 [Brief("Another service, a CLI or a web calling the platform",
-    Shape = "var device = new LeveeDeviceSignIn(http, \"<your-device-client>\") with http.BaseAddress the Host; var code = await device.StartAsync(ct); show code.Value.UserCode and code.Value.VerificationUri; var tokens = await device.WaitAsync(code.Value, ct); then a LeveeClient whose HttpClient sends tokens.Value.AccessToken as its bearer, and RefreshAsync(tokens.Value.RefreshToken) before it expires. It asks for offline_access.",
-    Index = "`LeveeDeviceSignIn`: start, show the code, wait, refresh",
+    Shape = "new LeveeDeviceSignIn(http, \"<your-device-client>\") (http.BaseAddress the Host): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire.",
+    Index = "`LeveeDeviceSignIn` on a device",
     Doc = "docs/sign-in.md#A device")]
 public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
 {

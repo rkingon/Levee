@@ -15,10 +15,6 @@ namespace Levee.Testing;
 /// holding an access token of the test's as the session's. Sent as the request's <c>Cookie</c> header, the
 /// web's pages run as that caller, and every platform call carries it as the bearer, with no provider.
 /// </summary>
-[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "request.Headers.Add(\"Cookie\", await LeveeWebSession.CookieAsync(web.Services, \"<your-access-token>\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))): the web's own cookie, holding that access token for an hour, which each platform call forwards as its bearer; assert what the stubbed platform was sent.",
-    Index = "`LeveeWebSession.CookieAsync(...)` in a web's test",
-    Doc = "docs/web.md#Signing in")]
 public static class LeveeWebSession
 {
     /// <summary>

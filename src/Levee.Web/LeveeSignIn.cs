@@ -39,7 +39,7 @@ public sealed class LeveeSignInOptions
 /// out. The web keeps the session; the platform still decides who it is, from the token each call carries.
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, Identity:ClientId, Identity:ClientSecret; http allowed in Development alone) and app.MapLeveeSignIn() (POST /_levee/sign-out, GET /_levee/guest?returnUrl=/ starts a guest, a page links it); User.LeveeCaller() tells a guest from a person; each platform call forwards await http.GetTokenAsync(\"access_token\"); a web's test signs in with Levee.Testing's LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret) and app.MapLeveeSignIn() (POST /_levee/sign-out; GET /_levee/guest?returnUrl= starts a guest); User.LeveeCaller() is Guest or Person; a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn` and `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#Signing in")]
 public static partial class LeveeSignIn
