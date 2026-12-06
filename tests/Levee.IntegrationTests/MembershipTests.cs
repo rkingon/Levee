@@ -284,6 +284,6 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         }
 
         Assert.Equal(["last owner", "removed"], outcomes.Order(StringComparer.Ordinal));
-        Assert.Matches("^(b1|c1):owner,bo:reader$", await MembersAsync(db, Acme));
+        Assert.Contains(await MembersAsync(db, Acme), new[] { "b1:owner,bo:reader", "bo:reader,c1:owner" });
     }
 }
