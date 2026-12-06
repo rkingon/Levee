@@ -186,11 +186,22 @@ Each item ships in a 0.8.x patch release of its own, once it's built.
 - **Sign-in composed, not assembled.** ASP.NET Core Identity and OpenIddict keep the crypto and the protocol (hashing
   and rehash, lockout, 2FA, passkeys, external logins, the token endpoints, client credentials); Levee composes them
   into the Host the same way every time, as `[Cached]` composes HybridCache. Their tables live in their own context and
-  role, so a handler's connection can't read a password hash. A tenant's membership (user, tenant, role) is Levee's
-  table under row-level security, since Identity's users are global. The claims-to-`IScopedPrincipal` mapping is
-  generated. `UserManager` or `SignInManager` in a handler or adapter is refused with a LEVEE id and its `Fix:`: sign-in
-  is the Host's, and an operation sees only a principal. Reopens
+  role, so a handler's connection can't read a password hash. The claims-to-`IScopedPrincipal` mapping is generated.
+  `UserManager` or `SignInManager` in a handler or adapter is refused with a LEVEE id and its `Fix:`: sign-in is the
+  Host's, and an operation sees only a principal. Reopens
   [the held decision](decisions/production-sign-in-through-an-identity-provider.md), whose page didn't hold the shape.
+- **A subject in many scopes.** A user in several workspaces or teams: every app with tenants
+  writes a membership table, a mirror of it for the policies, and an admission that checks it, each able to disagree
+  with the others. Membership (subject, scope, role) is Levee's table, declared once, and both row-level security and
+  the dispatcher read it, so a scope's operation admits only its members with no admission of the app's, and the
+  membership commits with the write that grants it. Identity's users are global; who belongs where is the scope's.
+  Settles [writes at a parent's level](decisions/a-scope-at-the-parent-level.md), which reaches the same keys.
+- **A guest who becomes a member.** Every sign-up funnel starts before sign-in: a visitor builds something, then
+  verifies and keeps it. The guest is a real principal from the identity provider, scoped to what it made; verifying
+  promotes it through the provider, and what it made moves to the member in one platform operation the app declares.
+  `Levee.Web` keeps the session's tokens, refreshing and revoking them, so a long session outlives its first access
+  token and a web still never decides who anyone is
+  ([a web is a driving adapter](decisions/a-web-is-a-driving-adapter.md)).
 - **API keys built.** ASP.NET has no key store or key handler, so every app writes its own. A conventional key table
   (prefix, SHA-256 hash, tenant, scopes, `expires_at`, `revoked_at`, `last_used_at`); issuing returns the key once as a
   `[Secret]` result; an authentication scheme in the Host resolves it by prefix through an internal operation into an
@@ -238,3 +249,86 @@ From a consumer that runs everything in containers.
 - **The repository's sample apps under `tests/Fixtures`.** `tests/Sample`, the sample web and the identity stand-in move
   out from among the test suites; the brief and the guides that point an agent at `tests/Sample` follow it.
 
+## 0.9.0
+
+What every app still writes by hand. Each item ships in a 0.9.x patch release of its own, once it's built.
+
+### Pipeline
+
+- **A quota declared on its operation.** Lookups per hour, sign-ups per address, invitations per day: every app limits
+  something, and what it writes compiles wrong, a count then an insert that two calls pass at once, or a quota reserved
+  in an admission, which decides and doesn't act (LEVEE117). An operation declares its quota (a name, what it counts by:
+  the subject or the scope, a limit and a window), and the unit of work reserves it atomically with the write, refusing
+  past it with a code every client reads. Whether an unreachable count lets a call through is the app's, declared.
+- **A recompute held to the inputs it read.** [A value derived from an aggregate](derived.md) is right for the inputs
+  it was computed from, not for every write of its root: a root's version moves on a change the value never read, and
+  every app writes the same loop (refused `store.stale`, read again, compare its inputs, publish again). The derived
+  value names the root's members it depends on, Levee keeps their fingerprint, and a recompute is stale only when they
+  moved. The root keeps one version; [the decision against a second one](decisions/a-write-held-to-a-root-it-only-reads.md)
+  stands.
+
+### Postgres
+
+- **A table only the platform reaches.** Secrets, staff and their reasons, a phone's challenge before anyone exists,
+  unpublished administration: every app has tables no tenant may read, and `Shared` reads `using (true)`. An app writes
+  its own forced policy, which Levee's start check can't vouch for. `EnablePlatformOnly(table)` holds it to platform
+  operations alone, read and write, and the start check takes it as it takes the others.
+
+### Vendors
+
+- **An action with no idempotency key.** An SMS, an enrollment, a vendor that never took a key: such an action can't be
+  declared, since each kind Levee has would be untrue ([its decision](decisions/vendor-without-a-header-idempotency-key.md)).
+  `Acts.Once` sends it once, a marker recorded before the send, and names a read that answers whether it landed, which
+  Levee runs before any send again after a lost answer.
+- **A paid public read kept for everyone.** A market rate, a search: an unscoped read that bills a vendor answers every
+  tenant the same, and every app persists it by hand. `[Cached]` keeps it across scopes, and the billed send it saved is
+  in the record, so the cost it didn't pay shows.
+- **An answer read only so far.** Every provider's answer is read from its stream up to a cap, set per registration,
+  where it's read whole today; past it, the send is `provider.unexpected_response`. An unbounded read is a bug against
+  any vendor, trusted or not.
+
+### A tenant's endpoint
+
+Outbound to a destination the tenant controls, the mirror of [inbound from a connection](inbound.md#from-a-connection):
+the app's contract served at a tenant's URL, or an action the app lets a tenant bring. Which capabilities a tenant may
+point elsewhere, the action and envelope a custom one is sent as, and what's done with an endpoint that keeps failing
+are the app's; Levee holds where the call may go and what it carries.
+
+- **The endpoint, a value on the connection.** A provider's origin is fixed where it's registered
+  (`SealedSentOffItsOrigin`); a tenant's is a value on the app's connection aggregate, as `Sealed<T>` is, never a string
+  a handler passes, so a handler sends only where the connection it loaded points. Checked as it's saved, by its syntax
+  alone: https, no user info or fragment, an IP literal in a blocked range refused, no DNS. Its origin is kept in the
+  clear; its path and query may be sealed, since a catch-hook's URL is itself a credential. Records, logs and spans name
+  the origin, never the path.
+- **The credential held to the endpoint.** A sealed credential on the connection is bound to the endpoint's origin as
+  it's sealed, in its associated data beside the row it's bound to: a changed URL, by the app or by hand in the
+  database, leaves the credential unopenable until the tenant supplies it again, so whoever can edit the endpoint can't
+  send its secret to their own host.
+- **No private destination.** Each connection's resolved address is checked as it connects, so DNS rebinding can't
+  pass it: loopback, private, link-local, CGNAT (`100.64/10`), `240/4`, multicast, unspecified, the cloud metadata
+  addresses (`169.254.169.254`, `fd00:ec2::254`), unique-local (`fc00::/7`), and IPv6 forms of IPv4 (mapped,
+  `64:ff9b::/96`, `2002::/16`) refused. Redirects stay refused, as for every provider. A proxy is refused for a tenant's
+  registration, since it would connect for it. Localhost only in Development, refused at start anywhere else, Testing
+  included; `Levee.Testing` gives a resolver seam beside the fake vendor wire.
+- **A send signed by the tenant's secret.** `ProviderCredential.Signed(sealed, ...)`: Standard Webhooks
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`), the outbound twin of `InboundSignatures.StandardWebhooks`,
+  computed at the last handler for each attempt, so the secret never opens in the app's code. Every live slot of a
+  rotation signs, as inbound verifies two. A write's `webhook-id` is its `Acts.ByKey` key, which the app makes where it
+  decides to send, stable across retries and reruns; a read's is minted by the credential, never a key. Deduplicating on
+  it is the tenant's to do, which the app's published contract says.
+
+### Jobs
+
+- **A process that gives up, recorded.** A job's end is recorded once, with its discard
+  ([its decision](decisions/a-jobs-end-recorded-once-with-its-discard.md)); a process's isn't, so an app guesses from a
+  deadline of its own and writes a reconciler. `IDiscardedAs<TDiscard>` on a process, sent once as it ends unfinished.
+
+### Product events
+
+- **A request host's observations drained.** A Host that serves requests and works no queue
+  (`AddLeveeOxbow(jobs: null)`) still observes reads, refusals and a stream's opening; they reach the drains on the
+  drain's role, not the jobs role, so a worker of its own costs no coverage.
+- **A member's unit in the catalog.** Dollars, months, a rate: a warehouse reads a value by its unit, and a description
+  isn't data. A declared event's member carries its unit, published with the catalog and held by `levee diff` as its
+  type is.
+- **A drain into object storage:** [its decision](decisions/an-s3-drain.md), decided.
