@@ -862,3 +862,11 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 ```text wrap
 … …'s record, send …, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.
 ```
+
+## Webs
+
+### Image not built
+
+```text wrap
+<Picture> is given …, which isn't in the web's built images (…), so it has no file to show. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references, and deploy wwwroot/dist whole; an image is named only by its component's generated member (<YourComponent>.Images.<YourImage>), never made by hand.
+```

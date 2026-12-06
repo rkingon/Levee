@@ -11,7 +11,8 @@ namespace Levee.Cli.Tests;
 /// form on that page sending a write of what a reader types, LEVEE027 holding a shared element a web shows, and the webs'
 /// page tests passing against a stubbed platform, a push, a stale version and a refused form among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
 /// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked, and a listener
-/// misspelling what its event carries failing the build and the publish.
+/// misspelling what its event carries failing the build and the publish, and an image beside a shared component built into
+/// the web's variants.
 /// </summary>
 public sealed class ScaffoldWebTests : IDisposable
 {
@@ -69,6 +70,15 @@ public sealed class ScaffoldWebTests : IDisposable
             }
             """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
+        // An image beside a shared component: its member compiles in the shared project, and each web's Vite builds it, with
+        // the sharp the web lists.
+        var marks = Directory.CreateDirectory(Path.Combine(app, "src", "Acme.Billing.Web", "Marks")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(marks, "logo-mark.png"), Convert.FromBase64String(LogoMark), Ct);
+        await File.WriteAllTextAsync(Path.Combine(marks, "Logo.razor"), """
+            @using Levee.Web
+            <Picture Image="@Logo.Images.LogoMark" Alt="Acme" class="h-8 w-auto" />
+            """, Ct);
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Admin", "ui", "package.json"), "\"devDependencies\": {", "\"devDependencies\": {\n    \"sharp\": \"0.35.6\",");
         Assert.Contains("  - src/Acme.Billing.Web/ui\n", await File.ReadAllTextAsync(Path.Combine(app, "pnpm-workspace.yaml"), Ct), StringComparison.Ordinal);
         // A live page over a subscription the app adds after its webs, as generate operation writes it, with the list it loads:
         // one scoped by its route's tenant, its items' members shown; one that takes nothing, its item only an instant.
@@ -164,6 +174,9 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(vite.Code == 0, vite.Output);
         var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
         Assert.Contains("Acme.Billing.Web/ui/src/elements/acme-time.ts", manifest, StringComparison.Ordinal);
+        var images = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "images.json"), Ct);
+        Assert.Contains("\"Acme.Billing.Web/Marks/logo-mark.png\"", images, StringComparison.Ordinal);
+        Assert.Contains("\"type\": \"image/avif\"", images, StringComparison.Ordinal);
 
         // An event the web raises, and an element's listener misspelling what it carries: the trial's toast showed "undefined".
         await File.WriteAllTextAsync(Path.Combine(admin, "AdminEvents.cs"), """
@@ -191,6 +204,10 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.Contains("error TS2551: Property 'titel' does not exist", unshipped.Output, StringComparison.Ordinal);
         Assert.Contains("This web's TypeScript has the errors above, so its Vite build didn't run.", unshipped.Output, StringComparison.Ordinal);
     }
+
+    /// <summary>A 64 by 32 PNG.</summary>
+    private const string LogoMark =
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAYElEQVRYhe2SQQkAQRDDqiWeanJVnoh7hIFCBKSh4fU00Q3YgOoV2YV6l+gGbED1iuxCvUt0AzagekV2od4lugEbUL0iu1DvEt2ADahekV2od4luwAZUr8gu1LtEN/jJB2J7CIjK4qrLAAAAAElFTkSuQmCC";
 
     private static ProcessStartInfo Command(IReadOnlyList<string> command, string directory)
     {

@@ -52,11 +52,16 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     private static readonly Regex BlazorScript = new(@"blazor\.(web|server|webassembly)\.js", RegexOptions.Compiled);
     private static readonly Regex StreamRendering = new(@"@attribute\s*\[[^\]]*?\bStreamRendering(?:Attribute)?\b(?!\s*\(\s*false\s*\))", RegexOptions.Compiled);
     private static readonly Regex Tag = new(@"<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=[\s/>])", RegexOptions.Compiled);
+    private static readonly Regex Img = new(@"<img\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Src = new(@"\ssrc\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)')", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Alt = new(@"\salt\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)')", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PictureOpens = new(@"<picture\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex PictureCloses = new(@"</picture\s*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused,
             Descriptors.HtmxByHand, Descriptors.HtmxGetByHand, Descriptors.HtmxFormByHand, Descriptors.HtmxButtonByHand, Descriptors.HtmxPostByHand,
-            Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent);
+            Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent, Descriptors.ImageByHand, Descriptors.ImageUnnamed);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -181,6 +186,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             var (rule, args) = Wired(context.Compilation, $"A string in {name}", quoted.Value, quoted.Value.Trim('"', '\'', ' '), null, null, null);
             context.ReportDiagnostic(Diagnostic.Create(rule, At(path, text, quoted), args));
         }
+        Images(context, path, name, text, source, web);
         foreach (Match found in Tag.Matches(source))
         {
             var tag = found.Groups[1].Value;
@@ -190,6 +196,63 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebTagWithoutElement, At(path, text, found), tag, prefix, ClassName(tag)));
             }
         }
+    }
+
+    /// <summary>
+    /// LEVEE042 in a component's markup: an <c>&lt;img&gt;</c> of its own (not a <c>&lt;picture&gt;</c>'s fallback) whose
+    /// <c>src</c> is a relative path naming an image beside it, and each image beside it it gets no member for.
+    /// </summary>
+    private static void Images(AdditionalFileAnalysisContext context, string path, string name, SourceText text, string source, Markup web)
+    {
+        if (web.Images.Count == 0 || name.Equals("_Imports.razor", StringComparison.OrdinalIgnoreCase) || web.Relative(path) is not { } relative)
+        {
+            return;
+        }
+        var folder = RazorComponent.Folder(relative);
+        var beside = web.Images.Where(i => i.Folder == folder).ToList();
+        if (beside.Count == 0)
+        {
+            return;
+        }
+        var component = RazorComponent.Sanitized(Path.GetFileNameWithoutExtension(name));
+        foreach (var image in beside)
+        {
+            if (ComponentImages.Unnamed(image, beside, component) is { } why)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageUnnamed, Whole(path), image.File, component, why));
+            }
+        }
+        foreach (Match img in Img.Matches(source))
+        {
+            if (InPicture(source, img.Index) || Src.Match(img.Value) is not { Success: true } src)
+            {
+                continue;
+            }
+            var written = src.Groups["value"].Value;
+            var file = written.Split('?', '#')[0].Trim();
+            if (file.StartsWith("./", StringComparison.Ordinal))
+            {
+                file = file.Substring(2);
+            }
+            if (file.Length == 0 || file.IndexOfAny(['/', '\\', ':', '@']) >= 0
+                || beside.FirstOrDefault(i => i.File == file) is not { } image || ComponentImages.Unnamed(image, beside, component) is not null)
+            {
+                continue;
+            }
+            var alt = Alt.Match(img.Value) is { Success: true } said ? said.Groups["value"].Value : "<YourAltText>";
+            var value = src.Groups["value"];
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageByHand, At(path, text, img.Index + value.Index, value.Length),
+                name, written, image.File, component, image.Member, alt));
+        }
+    }
+
+    /// <summary>Whether markup at <paramref name="at"/> is inside a <c>&lt;picture&gt;</c>, where an <c>&lt;img&gt;</c> is its sources' fallback.</summary>
+    private static bool InPicture(string source, int at)
+    {
+        var before = source.Substring(0, at);
+        var opened = PictureOpens.Matches(before).Cast<Match>().LastOrDefault()?.Index ?? -1;
+        var closed = PictureCloses.Matches(before).Cast<Match>().LastOrDefault()?.Index ?? -1;
+        return opened > closed;
     }
 
     /// <summary>LEVEE035's fragment, its route and its URL's values, where what was written by hand names none.</summary>
@@ -330,8 +393,18 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>The web's element files (its own and its shared projects'), and the tags its markup shows, read once for a compilation.</summary>
-    private sealed class Markup(ImmutableHashSet<string> elements, ImmutableHashSet<string> prefixes, ImmutableHashSet<string> shown, string? project)
+    private sealed class Markup(ImmutableHashSet<string> elements, ImmutableHashSet<string> prefixes, ImmutableHashSet<string> shown, string? project,
+        IReadOnlyList<ComponentImages.Image> images)
     {
+        /// <summary>The images beside the project's components, as its build listed them, each by its path in the project.</summary>
+        public IReadOnlyList<ComponentImages.Image> Images { get; } = images;
+
+        /// <summary>A file's path in the project, or null where it's not the project's or the project's directory isn't known.</summary>
+        public string? Relative(string path) =>
+            project is not null && Normalized(path) is var normalized && normalized.StartsWith(project, StringComparison.OrdinalIgnoreCase)
+                ? normalized.Substring(project.Length)
+                : null;
+
         public ImmutableHashSet<string> Elements { get; } = elements;
 
         public ImmutableHashSet<string> Prefixes { get; } = prefixes;
@@ -369,7 +442,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
             var project = options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(ProjectDirProperty, out var dir) && dir.Trim().Length > 0
                 ? Normalized(dir.Trim()).TrimEnd('/') + "/"
                 : null;
-            return new Markup(elements.Union(LeveeTags), prefixes, shown, project);
+            var listing = options.AdditionalFiles.FirstOrDefault(f => ComponentImages.IsListing(f.Path))?.GetText(ct)?.ToString();
+            return new Markup(elements.Union(LeveeTags), prefixes, shown, project, listing is null ? [] : ComponentImages.Read(listing));
         }
     }
 }

@@ -4,8 +4,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <Description>$(LeveeTagline) A web's plumbing: Razor components rendered on the server, htmx with idiomorph, Vite run by dotnet watch and built by dotnet publish, a theme the server emits, live pages over a subscription, and scripts as light-DOM elements, held by rules in the build and in Vite.</Description>
-    <!-- ui/ is the runtime and Vite plugin a web copies in (ui/.levee), packed as files, never compiled here. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>
+    <!-- ui/ is the runtime and Vite plugin a web copies in (ui/.levee), and build/ what a web's build imports and compiles as its tasks: packed as files, never compiled here. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);ui/**;build/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -19,6 +19,7 @@
     <None Include="build/Levee.Web.props" Pack="true" PackagePath="buildTransitive/Levee.Web.props" />
     <None Include="build/Levee.Web.targets" Pack="true" PackagePath="buildTransitive/Levee.Web.targets" />
     <None Include="build/Levee.Web.Install.proj" Pack="true" PackagePath="buildTransitive/Levee.Web.Install.proj" />
+    <None Include="build/LeveeWebImageSizes.cs" Pack="true" PackagePath="buildTransitive/LeveeWebImageSizes.cs" />
     <!-- What a web's build copies into its ui/.levee (the plugin, its rules, the theme and the runtime) and packages.js and types.js, which the build and publish run where they are; never the plugin's tests. -->
     <None Include="ui/vite.js;ui/vite.d.ts;ui/check.js;ui/checks.js;ui/packages.js;ui/types.js;ui/rules.json;ui/theme.css;ui/tsconfig.base.json" Pack="true" PackagePath="ui/" Visible="false" />
     <None Include="ui/runtime/**/*.ts" Pack="true" PackagePath="ui/runtime/" Visible="false" />

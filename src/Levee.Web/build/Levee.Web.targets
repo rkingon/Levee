@@ -6,6 +6,8 @@
       A web is a project whose ui/ is a Vite project (its vite.config): a shared Web project's ui/ may hold a package.json of
       its own, for its elements' packages, and is still no web.
     -->
+    <!-- The components Razor compiles, as it resolves them: what a folder's images belong to. -->
+    <_LeveeWebRazorInputs Condition="'$(UsingMicrosoftNETSdkRazor)' == 'true'">ResolveRazorComponentInputs</_LeveeWebRazorInputs>
     <_LeveeWebIsWeb Condition="Exists('$(LeveeWebUi)/vite.config.ts') or Exists('$(LeveeWebUi)/vite.config.mts') or Exists('$(LeveeWebUi)/vite.config.js') or Exists('$(LeveeWebUi)/vite.config.mjs')">true</_LeveeWebIsWeb>
   </PropertyGroup>
 
@@ -16,17 +18,71 @@
   </ItemGroup>
 
   <!--
+    A component's images: an image in a folder with a .razor component is the component's, built by the web's Vite
+    (variants, hashed) and named by a member the generator writes (TicketCard.Images.EmptyState). Watched and checked for
+    up-to-date as sources are, so adding, editing or removing one builds again.
+  -->
+  <ItemGroup>
+    <_LeveeWebImageFile Include="**/*.png;**/*.jpg;**/*.jpeg;**/*.webp;**/*.gif;**/*.svg"
+                        Exclude="$(DefaultItemExcludes);bin/**;obj/**;ui/**;wwwroot/**;**/node_modules/**;**/.*/**" />
+    <Watch Include="@(_LeveeWebImageFile)" />
+    <UpToDateCheckInput Include="@(_LeveeWebImageFile)" />
+  </ItemGroup>
+
+  <UsingTask TaskName="LeveeWebImageSizes" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)LeveeWebImageSizes.cs" />
+    </Task>
+  </UsingTask>
+
+  <UsingTask TaskName="LeveeWebImagesJson" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)LeveeWebImageSizes.cs" />
+    </Task>
+  </UsingTask>
+
+  <!--
+    The project's component images and their sizes, listed in obj for the generator (and the analyzers, which refuse an
+    <img src> naming one): run by every build, which reads only their headers, so the listing follows each image as it's
+    added, resized or removed.
+  -->
+  <Target Name="_LeveeWebImages" BeforeTargets="CoreCompile" DependsOnTargets="$(_LeveeWebRazorInputs)">
+    <ItemGroup>
+      <_LeveeWebComponent Include="@(RazorComponent)" Condition="'%(RazorComponent.Filename)' != '_Imports'" />
+    </ItemGroup>
+    <LeveeWebImageSizes Candidates="@(_LeveeWebImageFile)" Components="@(_LeveeWebComponent)" ProjectDirectory="$(MSBuildProjectDirectory)"
+                        AssemblyName="$(AssemblyName)" Listing="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt">
+      <Output TaskParameter="Images" ItemName="_LeveeWebImage" />
+    </LeveeWebImageSizes>
+    <ItemGroup>
+      <AdditionalFiles Include="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt" />
+      <FileWrites Include="$(ProjectDir)$(IntermediateOutputPath)levee-images.txt" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    A project's component images for a web that references it, with those of the Web projects it references in turn, so a
+    component a web renders from any of them has its image in the web's build.
+  -->
+  <Target Name="LeveeWebImages" DependsOnTargets="_LeveeWebImages" Returns="@(_LeveeWebImage);@(_LeveeWebImageReferenced)">
+    <MSBuild Projects="@(ProjectReference)" Targets="LeveeWebImages" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_LeveeWebImageReferenced" />
+    </MSBuild>
+  </Target>
+
+  <!--
     Levee's runtime, Vite plugin and theme, copied into the web's ui/.levee before anything runs Vite (a build, so dotnet watch
     has them before the host starts Vite; a publish). Nothing ships to npm: the web's vite.config.ts imports levee() from
     ./.levee/vite.js, which aliases 'levee' to the runtime. The folder ignores itself, so it's never committed.
   -->
-  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" DependsOnTargets="_LeveeWebShared" Condition="'$(_LeveeWebIsWeb)' == 'true'">
+  <Target Name="LeveeWebUi" BeforeTargets="BeforeBuild" DependsOnTargets="_LeveeWebShared;LeveeWebImages" Condition="'$(_LeveeWebIsWeb)' == 'true'">
     <ItemGroup>
       <_LeveeWebFile Include="$(_LeveeWebPackageUi)vite.js;$(_LeveeWebPackageUi)vite.d.ts;$(_LeveeWebPackageUi)check.js;$(_LeveeWebPackageUi)checks.js;$(_LeveeWebPackageUi)rules.json;$(_LeveeWebPackageUi)theme.css;$(_LeveeWebPackageUi)tsconfig.base.json" />
       <_LeveeWebRuntime Include="$(_LeveeWebPackageUi)runtime/**/*.ts" />
       <_LeveeWebCopied Include="@(_LeveeWebFile->'$(_LeveeWebLevee)%(Filename)%(Extension)')" />
       <_LeveeWebCopied Include="@(_LeveeWebRuntime->'$(_LeveeWebLevee)runtime/%(RecursiveDir)%(Filename)%(Extension)')" />
-      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css;$(_LeveeWebLevee)events.d.ts;$(_LeveeWebLevee)elements.d.ts" />
+      <_LeveeWebStale Include="$(_LeveeWebLevee)**/*" Exclude="@(_LeveeWebCopied);$(_LeveeWebLevee).gitignore;$(_LeveeWebLevee)shared.json;$(_LeveeWebLevee)shared.css;$(_LeveeWebLevee)events.d.ts;$(_LeveeWebLevee)elements.d.ts;$(_LeveeWebLevee)images.json" />
       <_LeveeWebSharedSource Include="@(_LeveeWebSharedProject)" Condition="'@(_LeveeWebSharedProject)' != ''">
         <FromLevee>$([MSBuild]::MakeRelative('$(_LeveeWebLevee)', '%(Identity)').Replace('\', '/'))</FromLevee>
         <Absolute>$([System.String]::Copy('%(Identity)').Replace('\', '/'))</Absolute>
@@ -55,6 +111,8 @@
     <WriteLinesToFile File="$(_LeveeWebLevee)shared.css" Lines="/* The app's shared Web projects this web references: their markup, C# class lists and elements. */;$(_LeveeWebSharedCss)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />
     <LeveeWebElements Elements="@(_LeveeWebElement)" Declarations="$(_LeveeWebLevee)elements.d.ts" />
+    <!-- The component images levee() builds: the web's own first, then its shared Web projects'. -->
+    <LeveeWebImagesJson Images="@(_LeveeWebImage);@(_LeveeWebImageReferenced)" Json="$(_LeveeWebLevee)images.json" />
   </Target>
 
   <!--

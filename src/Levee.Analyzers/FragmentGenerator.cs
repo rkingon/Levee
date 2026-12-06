@@ -30,9 +30,7 @@ public sealed class FragmentGenerator : IIncrementalGenerator
         @"^[ \t]*@attribute\s+\[\s*(?:global::)?(?:Levee\.Web\.)?Fragment(?:Attribute)?\s*\(\s*(?:route\s*:\s*)?""(?<route>[^""\\]*)""(?<rest>[^\]]*)\)\s*\]",
         RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex Post = new(@"\bMethod\s*=\s*(?:global::)?(?:Levee\.Web\.)?FragmentMethod\s*\.\s*Post\b", RegexOptions.Compiled);
-    private static readonly Regex Namespace = new(@"^[ \t]*@namespace\s+(?<ns>[\w.]+)", RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex Using = new(@"^[ \t]*@using\s+(?!\()(?<using>[^\r\n;]+?)\s*;?[ \t]*$", RegexOptions.Multiline | RegexOptions.Compiled);
-    private static readonly Regex TypeParameter = new(@"^[ \t]*@typeparam\b", RegexOptions.Multiline | RegexOptions.Compiled);
     private static readonly Regex Property = new(
         @"(?<attributes>(?:\[[^\[\]]*\]\s*)+)public\s+(?:(?:required|virtual|override|new|sealed)\s+)*(?<type>[A-Za-z_][\w.:]*(?:\s*<[^;{}()=]*?>)?(?:\[\])*\??)\s+(?<name>[A-Za-z_]\w*)\s*\{\s*get\b",
         RegexOptions.Compiled);
@@ -74,7 +72,7 @@ public sealed class FragmentGenerator : IIncrementalGenerator
         ImmutableArray<CodeBehind> partials)
     {
         var imports = files.Where(f => Path.GetFileName(f.Path).Equals("_Imports.razor", StringComparison.OrdinalIgnoreCase))
-            .ToDictionary(f => Directory(f.Path), f => Comments.Replace(f.Text, ""), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(f => RazorComponent.Folder(f.Path), f => Comments.Replace(f.Text, ""), StringComparer.OrdinalIgnoreCase);
         var components = files.Where(f => !Path.GetFileName(f.Path).Equals("_Imports.razor", StringComparison.OrdinalIgnoreCase))
             .Select(f => Component.Read(f, imports, root.Length > 0 ? root : assembly, dir))
             .GroupBy(c => c.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -155,23 +153,6 @@ public sealed class FragmentGenerator : IIncrementalGenerator
 
     private static string Normalized(string path) => path.Replace('\\', '/');
 
-    private static string Directory(string path) => path.Substring(0, Math.Max(0, path.LastIndexOf('/')));
-
-    /// <summary>What Razor makes a name out of a file's or a folder's: every character no identifier takes becomes <c>_</c>.</summary>
-    private static string Sanitized(string name)
-    {
-        var builder = new StringBuilder(name.Length + 1);
-        foreach (var c in name)
-        {
-            builder.Append(SyntaxFacts.IsIdentifierPartCharacter(c) ? c : '_');
-        }
-        if (builder.Length == 0 || !SyntaxFacts.IsIdentifierStartCharacter(builder[0]))
-        {
-            builder.Insert(0, '_');
-        }
-        return builder.ToString();
-    }
-
     private sealed record RazorFile(string Path, string Text);
 
     /// <summary>A .razor component as its markup says: its full name, as Razor makes it, its fragment and its own [Parameter]s.</summary>
@@ -181,32 +162,7 @@ public sealed class FragmentGenerator : IIncrementalGenerator
         public static Component Read(RazorFile file, Dictionary<string, string> imports, string root, string project)
         {
             var text = Comments.Replace(file.Text, "");
-            var directory = Directory(file.Path);
-            var relative = project.Length > 0 && directory.StartsWith(project, StringComparison.OrdinalIgnoreCase)
-                ? directory.Substring(project.Length).Trim('/')
-                : "";
-            // _Imports apply from the project's root down to the file's own folder, the nearest @namespace with the folders below it.
-            var chain = new List<string>();
-            var folders = relative.Length == 0 ? [] : relative.Split('/');
-            for (var depth = 0; depth <= folders.Length; depth++)
-            {
-                var at = depth == 0 ? project : project + "/" + string.Join("/", folders.Take(depth));
-                if (imports.TryGetValue(at, out var import))
-                {
-                    chain.Add(import);
-                }
-            }
-            string? ns = Namespace.Match(text) is { Success: true } own ? own.Groups["ns"].Value : null;
-            for (var depth = folders.Length; ns is null && depth >= 0; depth--)
-            {
-                var at = depth == 0 ? project : project + "/" + string.Join("/", folders.Take(depth));
-                if (imports.TryGetValue(at, out var import) && Namespace.Match(import) is { Success: true } declared)
-                {
-                    ns = string.Join(".", new[] { declared.Groups["ns"].Value }.Concat(folders.Skip(depth).Select(Sanitized)));
-                }
-            }
-            ns ??= string.Join(".", new[] { root }.Concat(folders.Select(Sanitized)).Where(p => p.Length > 0));
-            var name = Sanitized(Path.GetFileNameWithoutExtension(file.Path));
+            var (ns, name, chain) = RazorComponent.Name(file.Path, text, imports, root, project);
             var usings = RazorUsings.Concat(chain.Concat([text]).SelectMany(t => Using.Matches(t).Cast<Match>().Select(m => m.Groups["using"].Value.Trim())))
                 .Distinct(StringComparer.Ordinal).ToList();
             (string, bool)? fragment = Marked.Match(text) is { Success: true } marked
@@ -216,7 +172,7 @@ public sealed class FragmentGenerator : IIncrementalGenerator
                 .Where(m => Parameter.IsMatch(m.Groups["attributes"].Value))
                 .Select(m => (m.Groups["name"].Value, Regex.Replace(m.Groups["type"].Value, @"\s+", " ")))
                 .ToList();
-            return new Component(ns.Length == 0 ? name : ns + "." + name, fragment, TypeParameter.IsMatch(text), parameters, usings);
+            return new Component(ns.Length == 0 ? name : ns + "." + name, fragment, RazorComponent.TypeParameters(text).Count > 0, parameters, usings);
         }
     }
 

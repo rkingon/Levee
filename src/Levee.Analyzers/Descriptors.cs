@@ -541,6 +541,20 @@ internal static class Descriptors
         "LEVEE036", "A component loads what it shows before it renders",
         "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized");
 
+    private const string ImageTitle = "A component's image is shown through its member";
+
+    public static readonly DiagnosticDescriptor ImageByHand = Rule(
+        "LEVEE042", ImageTitle,
+        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"@{3}.Images.{4}\" Alt=\"{5}\" />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
+
+    public static readonly DiagnosticDescriptor ImageMadeByHand = Rule(
+        "LEVEE042", ImageTitle,
+        "{0} makes a component image by hand (ComponentImage.FromBuild), where nothing holds its key to a file the web's Vite builds or its size to the file's. Fix: name the image by its component's member, <YourComponent>.Images.<YourImage>, which the build writes for each image beside the component's .razor file, and show it with <Picture Image=\"@<YourComponent>.Images.<YourImage>\" Alt=\"<YourAltText>\" />");
+
+    public static readonly DiagnosticDescriptor ImageUnnamed = Rule(
+        "LEVEE042", ImageTitle,
+        "{0} is beside {1}, but {2}, so {1} gets no member for it and no page can show it. Fix: rename the file so its name makes a member of its own, its words capitalized (<your-image>.png is <YourComponent>.Images.<YourImage>)");
+
     public static readonly DiagnosticDescriptor EventKindByName = Rule(
         "LEVEE119", "A product event is declared, never improvised",
         "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
@@ -622,6 +636,7 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
         "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
+        "LEVEE042",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",

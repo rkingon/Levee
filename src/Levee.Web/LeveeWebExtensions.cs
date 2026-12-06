@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")], @inherits Fragment<TData>) loading what it shows through the LeveeClient before it renders, wired by <HxRegion>, <HxForm> and <HxButton>. No handler, DbContext, HttpClient or vendor of its own.",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) with the browser's credentials forwarded by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are Razor components rendered on the server; what changes after the first paint is a fragment (a component marked [Fragment(\"/route\")], @inherits Fragment<TData>) loading what it shows through the LeveeClient before it renders, wired by <HxRegion>, <HxForm> and <HxButton>. An image a component shows sits beside its .razor file (Features/Tickets/empty-state.png): the build writes TicketCard.Images.EmptyState, which <Picture Image=\"@TicketCard.Images.EmptyState\" Alt=\"No tickets yet\" /> renders in AVIF and WebP at a few widths with its width and height (the web's ui/package.json lists sharp, which its Vite build encodes with); never an <img src> naming the file (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
     Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
@@ -45,6 +45,7 @@ public static class LeveeWebServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.AddScoped<Fragments>();
         services.AddSingleton<ViteManifest>();
+        services.AddSingleton<ViteImages>();
         services.AddSingleton<ViteEndpoint>();
         services.AddHostedService<ManifestAtStart>();
         services.AddHostedService<ViteDevServer>();
@@ -69,6 +70,7 @@ public static class LeveeWebApplicationExtensions
         ArgumentNullException.ThrowIfNull(app);
         var environment = app.Services.GetRequiredService<IWebHostEnvironment>();
         app.Services.GetRequiredService<ViteAssetsFirst>().Mapped = true;
+        app.Services.GetRequiredService<ViteImages>().App = typeof(TApp).Assembly;
         app.UseAntiforgery();
         app.Use(LeveeAntiforgery.Validate);
         // Each platform call a page or fragment makes says which web, page and element it came from (product events' ui).

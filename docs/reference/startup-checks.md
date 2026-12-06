@@ -786,6 +786,12 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 … is a fragment ([Fragment("…")]) whose route names {…}, but the component …, so MapLeveeWeb can't render it. Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>): [Parameter] public string Team { get; set; } = ""; LEVEE035 refuses this in the build.
 ```
 
+### Image missing
+
+```text wrap
+A component this web renders shows …, an image beside it, which isn't in the web's built images (…): a page showing it would fail. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references; a deploy that builds elsewhere builds from the same commit and copies wwwroot/dist whole, its .vite/images.json included.
+```
+
 ### Install failed
 
 ```text wrap
