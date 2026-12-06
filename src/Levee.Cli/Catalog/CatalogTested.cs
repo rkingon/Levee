@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Levee.Cli;
@@ -98,8 +97,9 @@ internal static partial class CatalogCommand
 
     /// <summary>
     /// The app's Test projects that reach <paramref name="project"/>'s operations: among the solution's projects (the app's,
-    /// where the project was found in it; else the nearest solution's, else every project under the project's directory), each whose project references reach the
-    /// project, or an Application or Composition project it reaches, and whose evaluated <c>LeveeRole</c> is Test.
+    /// where the project was found in it; else the nearest solution's, else every project under the project's directory),
+    /// each whose project references reach the project, or an Application or Composition project it reaches, and whose
+    /// evaluated <c>LeveeRole</c> is Test.
     /// </summary>
     private static async Task<List<string>> TestProjectsAsync(string project, string? solution, CancellationToken ct)
     {
