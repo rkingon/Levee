@@ -1,11 +1,12 @@
 ---
-status: open
-release: 0.0.1-alpha.3
+status: held
+release: next
 from: the maintainer
 ---
 
 # Reserving the `Levee.` package prefix on nuget.org
 
-Not yet.
+Held: an account action for the maintainer, not a release item. The `Levee.` prefix isn't reserved on nuget.org
+yet; reserving it is a request the account owner makes, outside any release.
 
 **Why:** It's the account owner's to request, so that no one else publishes under it.

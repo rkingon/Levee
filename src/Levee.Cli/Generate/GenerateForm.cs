@@ -12,7 +12,7 @@ namespace Levee.Cli;
 /// refusal and its keys.
 /// </summary>
 [Brief("A form whose input may be refused",
-    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), sending the operation as the page's caller, its input from the page's route, --set and a field per member the reader types (read as its member's type, refused beside it when it doesn't read), each field named by the key the platform names that member by; refused (the web's check, or the platform's validation failure) it answers its form again, 422, what was typed kept, each error beside its field (aria-invalid, aria-describedby, so <levee-focus> moves to the first); done, it raises NewNoteEvents.Sent (an HxEvent<NewNoteSent> an element listens for) and a toast, and answers the form fresh. <NewNoteForm Tenant=\"@Tenant\" /> goes on the page.",
+    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), sending the operation as the page's caller, its input from the page's route, --set and a field per member the reader types (read as the member's type, refused beside it if it doesn't parse), each field named by the platform's key for that member; refused (by the web's check or the platform) it answers its form again, 422, input kept, each error beside its field (aria-invalid, aria-describedby; <levee-focus> on the first); done, it raises NewNoteEvents.Sent (an HxEvent<NewNoteSent> for an element) and a toast, and answers a fresh form. The page holds <NewNoteForm Tenant=\"@Tenant\" />.",
     Doc = "docs/web.md#Failures and 422")]
 internal static partial class GenerateForm
 {

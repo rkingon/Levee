@@ -4,9 +4,12 @@ using Examples.Contracts;
 using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Oxbow;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Oxbow;
 
-namespace Examples.Host;
+namespace Examples.Composition;
 
 // begin-snippet: event-drains
 internal static class Drains

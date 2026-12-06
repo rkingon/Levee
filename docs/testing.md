@@ -79,7 +79,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
-        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
+        // Set on the options Composition registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
     }
 
@@ -395,5 +395,5 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
-- [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open;
-  such an action is sent only from an External operation, so its test is a pipeline test.
+- [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open, for 0.9.0;
+  until then the action is declared by hand, its test entering `AdapterOperation.Enter()` (above).

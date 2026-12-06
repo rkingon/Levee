@@ -1,5 +1,5 @@
 using Examples.Contracts;
-using Examples.Host;
+using Examples.Composition;
 using Levee;
 using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;

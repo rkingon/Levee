@@ -182,7 +182,16 @@ public static RouteGroupBuilder MapNotesWebhook(this IEndpointRouteBuilder endpo
 ```
 <!-- end-snippet -->
 
-Its caller is the delegate, where the app composes: it reads the body with `Request.LeveeRawBodyAsync(maxBytes, ct)`,
+Its caller is a principal of the app's, where it composes:
+
+<!-- snippet: webhook-principal -->
+```csharp
+// A vendor's connection, the caller its webhook runs as: what it writes is recorded as the connection, in its tenant.
+internal sealed record WebhookConnection(string Id, string Tenant) : Principal($"connection/{Id}");
+```
+<!-- end-snippet -->
+
+made by a delegate in the Host: it reads the body with `Request.LeveeRawBodyAsync(maxBytes, ct)`,
 looks up the connection's secret, verifies the vendor's signature over those bytes (an HMAC compared in constant time,
 or ed25519 over the timestamp and payload with the vendor's public key), and makes a principal for that connection, or
 null for a 401. The body is read once and kept for the request, so the route's `LeveeBody<T>` binds the same bytes,
@@ -190,9 +199,6 @@ strictly, as any route's:
 
 <!-- snippet: webhook-caller -->
 ```csharp
-// A vendor's connection, the caller its webhook runs as: what it writes is recorded as the connection, in its tenant.
-internal sealed record WebhookConnection(string Id, string Tenant) : Principal($"connection/{Id}");
-
 // Where the app keeps each connection's secret, the one the vendor was given when it was connected.
 internal interface IWebhookConnections
 {
@@ -329,7 +335,7 @@ A type is named as the wire sees it:
   `default` being required, and its `description`, [below](#field-descriptions)) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
   scalar, format and pattern;
 - `?` where the wire takes null: a member and the result by their annotation; a list's items and a map's values of a
-  reference type always ([open](decisions/nullability-inside-result-collections.md)); a generic record's member typed by
+  reference type always ([for 0.9.0](decisions/nullability-inside-result-collections.md)); a generic record's member typed by
   its parameter unless the parameter is constrained `class` or `notnull` and the member isn't `T?`; a value type when it's
   `Nullable`.
 
@@ -496,7 +502,7 @@ platform from refusing it.
 
 A record only a process keeps (its input, a step's result) is held by LEVEE115 as it's declared, but the catalog doesn't
 publish it, so a retirement dropped there is a change nothing compares
-([open](decisions/retired-names-in-what-a-process-keeps.md)). Keep its retirements as an operation's are kept.
+([for 0.9.0](decisions/retired-names-in-what-a-process-keeps.md)). Keep its retirements as an operation's are kept.
 
 ### What it can't see
 

@@ -1,4 +1,4 @@
-using Examples.Host;
+using Examples.Composition;
 using Levee;
 
 namespace Examples.Tests;

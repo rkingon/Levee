@@ -1,12 +1,12 @@
 ---
-status: open
-release: 0.0.1-alpha.6.1
+status: held
+release: next
 from: the maintainer
 ---
 
 # OAuth's authorization-code and refresh-token grants: a user's consent, and a connection's grant kept and refreshed
 
-Open: Levee makes OAuth 2.0's [client-credentials grant](provider-client-credentials.md) alone. A vendor that acts for
+Held: Levee makes OAuth 2.0's [client-credentials grant](provider-client-credentials.md) alone. A vendor that acts for
 each of the app's users, by their consent (an authorization code exchanged for a refresh token, refreshed on every node),
 is the adapter's until then: its token sent per call as a [`ProviderCredential`](per-call-credentials.md), and the
 grant kept where the app keeps it. A registration for it would be named for its grant (`AddLeveeAuthorizationCode`, say),
@@ -36,4 +36,4 @@ as client credentials' is for theirs. A first build of it, and three reviews of 
 **Why:** a grant kept between nodes is a state machine across two systems, the vendor's and the store's, and each
 transition a review found missing (a reconnect, a lost answer, a lost write, a second callback) is a grant revoked or a
 write sent to the wrong account. Client credentials have none of it, since another token is one exchange away, so they
-shipped first and alone.
+shipped first and alone. Reopened by an app whose vendor acts for each of its users.

@@ -1,7 +1,6 @@
-using Examples.Composition;
 using Levee;
 
-namespace Examples.Host;
+namespace Examples.Composition;
 
 /// <summary>
 /// A member's job, or a process a member started, runs as that member in the tenant it was enqueued in, so the access policy

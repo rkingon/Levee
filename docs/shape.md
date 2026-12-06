@@ -34,7 +34,7 @@ scoped, so nothing registers Application's classes by hand. A package that is pu
 
 Hexagonal, by construction. What the application needs from outside it (data, a vendor, a store) is a port, declared in
 Application; handlers depend on ports, and nothing in Contracts, Domain or Application does I/O of its own (LEVEE012).
-Adapters implement ports in Adapter projects and register themselves: the Host's generated composition binds every
+Adapters implement ports in Adapter projects and register themselves: the app's generated composition binds every
 port, or the build fails (LEVEE107–108). What an adapter needs beyond its ports (a provider's typed client, its options,
 a vendor's SDK) is an internal static method of its project marked `[AdapterSetup]`, which that registration calls
 wherever the app composes, a Host that composes itself included (LEVEE118).
@@ -136,5 +136,5 @@ composes with (its `Program`, a method taking a builder or the service collectio
 
 ## An operation, end to end
 
-A contract in Contracts, its handler in Application, and the Host composing what the generator wrote: [Operations & the
+A contract in Contracts, its handler in Application, and the registration where the app composes taking what the generator wrote: [Operations & the
 pipeline](operations.md#you-write) has the three, and what the pipeline does with them.

@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// the vendor's wire. What's left is what only the vendor's documentation or the product knows.
 /// </summary>
 [Brief("A vendor's API over HTTP",
-    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a fake of the vendor's wire, red until the vendor's answer is mapped; previewed until `--write`, and never over an edit.",
+    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a faked vendor wire, red until the answer is mapped; previewed until `--write`, never over an edit.",
     Doc = "docs/providers.md#Scaffolding an adapter")]
 internal static partial class GenerateAdapter
 {

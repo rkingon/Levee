@@ -9,20 +9,27 @@ the guarantees are against mistakes, not code that means harm ([Footholds](#foot
 
 ## You write
 
-Who the caller is, made where the Host authenticates and never from what the caller sends: an app's own principals, and
-the delegate `MapLeveeOperations` takes ([the Host](operations.md#you-write)).
+Who the caller is, made where the Host authenticates and never from what the caller sends: an app's own principals,
+where it composes,
 
 <!-- snippet: principals -->
 ```csharp
-// Public, as a principal the Host's tests send as is.
-public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+// The callers the Host's own delegate makes (Authentication.Principal): internal, as Composition exposes only its
+// registration (LEVEE014), and the Host and the tests see them (InternalsVisibleTo).
+internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
 internal sealed record Operator(string Subject) : Principal(Subject)
 {
     // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+```
+<!-- end-snippet -->
 
+and the delegate `MapLeveeOperations` takes, in the Host ([an external provider's](sign-in.md#an-external-provider)):
+
+<!-- snippet: authentication -->
+```csharp
 internal static class Authentication
 {
     // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
@@ -192,7 +199,7 @@ Three limits, each the same trust the rest of this page rests on:
 
 Postgres grants no privilege on a channel, so the app's role could notify Oxbow's (`oxbow_control` cancels, pauses and
 resumes jobs); SQL of the app's that does fails the build (LEVEE022), and Oxbow acting only on what its tables hold is
-[open](decisions/oxbow-control-messages-held-to-the-queue.md). Separating tenants against hostile code is the database's roles (a role per tenant, a
+[Oxbow's to change](decisions/oxbow-control-messages-held-to-the-queue.md). Separating tenants against hostile code is the database's roles (a role per tenant, a
 database per service), not Levee's.
 
 The audit is the dispatcher's record of each write operation, not a log of the database: a write inside an operation
@@ -505,7 +512,7 @@ Membership (subject, partition, role) is Levee's table, read by the dispatcher a
 operation admits only its members, by what their role grants, with no admission of the app's, and a membership commits
 with the write that grants it. The roles are declared once, where the app composes, each with the access words it grants,
 the first the top one, which no change leaves a tenant without: `o.Membership(m => m.Role("owner", "owner",
-"member").Role("member", "member"))` in the options `AddLeveeOperations` takes ([the Host](sign-in.md#you-write)).
+"member").Role("member", "member"))` in the options `AddLeveeOperations` takes ([where the app composes](operations.md#you-write)).
 
 The caller is an `IMemberPrincipal`, made from the token's subject alone
 ([Sign-in](sign-in.md)). The scope is the input's, as for any caller (`IScopedOperation`): the dispatcher and the database
@@ -821,7 +828,7 @@ How each decision is enforced (once, before the handler; isolation by the databa
   made from its claims by generated code ([Sign-in](sign-in.md)).
 - [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-through-the-identity-provider.md):
   OpenIddict's, a client registered for one scope key.
-- Open: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
+- Open, for 0.9.0: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
   token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.

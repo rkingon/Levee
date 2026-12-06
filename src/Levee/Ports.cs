@@ -72,7 +72,7 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("An adapter's own setup (a provider's typed client, its options, a vendor's SDK)",
-    Shape = "An internal static method in its Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so no Host or Composition registers the adapter's needs by hand.",
+    Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so nothing registers the adapter's needs by hand.",
     Index = "an internal static `[AdapterSetup]` method in the Adapter project",
     Doc = "LEVEE118")]
 public sealed class AdapterSetupAttribute : Attribute;
@@ -82,7 +82,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
 [Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
-    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name: never a service locator. Where a deployment offers only some (a vendor it has no account with), [Port(Many = true, OfferedBy = \"Texting:Offered\")] and that setting lists them (sandbox, acme): one not offered isn't registered and its [Settings(Adapter = ...)] record isn't asked for, so never a dummy key or a nullable setting to get past the start.",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name: never a service locator. Where a deployment offers only some (no account with a vendor), [Port(Many = true, OfferedBy = \"Texting:Offered\")] and that setting lists them (sandbox, acme): one not offered isn't registered nor its [Settings(Adapter = ...)] record asked for, so never a dummy key or nullable setting to get started.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
     Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>

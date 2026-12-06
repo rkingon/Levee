@@ -663,4 +663,5 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   the root.
 - [A child's changes read back](decisions/child-changes-read-back.md): `IAggregateHistory` for who and when; what
   changed on each child in `levee_audit_part`, read in SQL.
-- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): write aggregates through their roots.
+- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): open, for 0.9.0; until then write aggregates
+  through their roots.

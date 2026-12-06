@@ -15,8 +15,8 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TRecord">The vendor's payload, read tolerantly: a member the vendor adds still reaches the hook.</typeparam>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync sending through its InboundSender: DecideAsync for a read that decides what follows, WriteAsync(step, write) for each write), registered where the app composes with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...) and mapped with MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\"). The delivery is kept before the vendor is answered 2xx, and processed after as the connection's principal, bound to where it was accepted. Never a signature checked in the operation, nor the operations sent from the request.",
-    Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound` and mapped with `MapLeveeWebhook`",
+    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync sending through its InboundSender: DecideAsync for a deciding read, WriteAsync(step, write) for each write), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...) and mapped with MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\"). The delivery is kept before the vendor gets 2xx, then processed as the connection's principal, bound where accepted. Never a signature checked in the operation, nor operations sent from the request.",
+    Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`",
     Doc = "docs/inbound.md")]
 public interface IInboundSource<in TRecord>
     where TRecord : class
@@ -222,8 +222,8 @@ public enum InboundKeyText
 /// source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its <see cref="Source"/>.
 /// </summary>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "A [Credential] record of the webhook key's own ([property: Secret] string Secret), sealed on the connection's aggregate root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, the app's own job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} is the root's key, its table isolated by EnableScopeIsolation, EnableScopeParentIsolation or ShareAcrossScopes, and the access policy grants ConnectionInScope or ConnectionUnderParent by its Source, or the system. Never a lookup of the key in Connect.",
-    Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root, read, bound and opened by Levee",
+    Shape = "A [Credential] record for the webhook key ([property: Secret] string Secret), sealed on the connection's aggregate root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, an app job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} the root's key, its table isolated by EnableScopeIsolation, EnableScopeParentIsolation or ShareAcrossScopes, the access policy granting ConnectionInScope or ConnectionUnderParent by its Source, or the system. Never a lookup of the key in Connect.",
+    Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root",
     Doc = "docs/inbound.md#From a connection")]
 public sealed record ConnectionInScope : Principal, IScopedPrincipal
 {
@@ -387,7 +387,7 @@ internal interface IInboundRoots
 }
 
 [Brief("A vendor's deliveries kept before they're answered, then processed as the connection, each write once",
-    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection is the app's aggregate root, its webhook key a [Credential] record of its own sealed on it (two slots while a rotation overlaps), the route's {connection} its key; Levee reads the root, binds each delivery where the row's table isolation puts it (its scope, its parent, or the platform), makes its caller (ConnectionInScope, ConnectionUnderParent, or the system), and opens the keys as a delivery is accepted. A key the app's settings hold is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
+    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection the app's aggregate root, its webhook key a [Credential] record sealed on it (two slots while a rotation overlaps), the route's {connection} its key; Levee reads the root, binds each delivery where its table's isolation puts it (scope, parent or platform), makes its caller (ConnectionInScope, ConnectionUnderParent or system), and opens the keys on accepting a delivery. A key in the app's settings is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
     Doc = "docs/inbound.md")]
 public static class LeveeInboundServiceCollectionExtensions
@@ -608,7 +608,7 @@ public sealed class InboundSender
 /// and scope: a tenant sees and replays only its own; the platform every scope's.
 /// </summary>
 [Brief("A vendor's deliveries that didn't process, looked at and processed again",
-    Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) for what was received and how each ended (never its payload), ReplayAsync(delivery, ct) from a write's handler to process one that failed, was refused or rejected again, with a new budget of attempts and what its writes committed kept. A tenant's operation reaches its own; a parent's delivery is replayed by a platform operation.",
+    Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) for what arrived and how each ended (never its payload); ReplayAsync(delivery, ct) from a write's handler reprocesses one that failed, was refused or rejected, with fresh attempts, its committed writes kept. A tenant's operation reaches its own; a platform operation replays a parent's.",
     Index = "`IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler",
     Doc = "docs/inbound.md#Looked at, and replayed")]
 public interface IInboundDeliveries

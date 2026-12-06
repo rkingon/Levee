@@ -1,0 +1,54 @@
+using Examples.Adapters;
+using Examples.Contracts;
+using Levee;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Oxbow;
+
+namespace Examples.Composition;
+
+/// <summary>The registration every process of the app shares; each Host maps its own surfaces and makes its own principals.</summary>
+public static class ExamplesComposition
+{
+    public static IServiceCollection AddExamples(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+        // begin-snippet: postgres-registration
+        // The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
+        services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+        services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+        // end-snippet
+
+        // begin-snippet: composition
+        services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+            .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
+                .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
+        services.AddLeveePostgres<AppDbContext>();                  // the unit of work
+        services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
+                _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
+                o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
+            .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
+            .AddDrains(configuration, environment)                  // product events, to the app's drains
+            .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
+        services.AddTextsInbox()                                    // an organization's texts, read from its line
+            .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection
+            .AddCmsInbox()                                          // the platform's CMS account, as the system
+            .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
+        services.AddSingleton<IAccessPolicy, AccessPolicy>();       // required: the app's authorization
+        // end-snippet
+
+        services.AddRestoreLog(); // a record that outlives its operation's rollback
+        services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
+        services.AddCredentialOpeningsLog(); // every open of a tenant's sealed credential, off the send's path
+        services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs as that member
+        return services;
+    }
+}

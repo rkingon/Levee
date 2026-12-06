@@ -9,7 +9,7 @@ namespace Levee.Cli;
 /// the deliberate act; there's no flag to pass it otherwise.
 /// </summary>
 [Brief("A change to an operation clients or queued jobs were built against",
-    Shape = "Keep the old shape beside the new rather than strand them (a member added with a default, a new operation beside the one it replaces). `dotnet levee diff` (and `check`) fails on every change catalog.json doesn't record, naming each that strands a client, a queued job or a kept answer, with its fix; record the change with `dotnet levee catalog --write`, in the same change, where it's reviewed.",
+    Shape = "Keep the old shape beside the new rather than strand them (a member added with a default, a new operation beside the one it replaces). `dotnet levee diff` (and `check`) fails on every change catalog.json doesn't record, naming each stranding a client, queued job or kept answer, with its fix; record the change with `dotnet levee catalog --write`, in the same change, where it's reviewed.",
     Doc = "docs/clients.md#What strands whom")]
 internal static class Diff
 {

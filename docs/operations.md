@@ -45,25 +45,34 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 ```
 <!-- end-snippet -->
 
-The Host composes what the generator wrote:
+Where the app composes (the Composition project every Host shares, as `dotnet levee new --composition` makes it), one
+registration takes what the generator wrote:
 
-<!-- snippet: host -->
+<!-- snippet: composition -->
 ```csharp
-builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
     .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
         .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
-builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
-builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
-        _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
+services.AddLeveePostgres<AppDbContext>();                  // the unit of work
+services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
+        _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
         o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
-    .AddDrains(builder.Configuration, builder.Environment)  // product events, to the app's drains
+    .AddDrains(configuration, environment)                  // product events, to the app's drains
     .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
-builder.Services.AddTextsInbox()                            // an organization's texts, read from its line
+services.AddTextsInbox()                                    // an organization's texts, read from its line
     .AddAcmeEventsInbox()                                   // Acme's events for a tenant's account, read from its connection
     .AddCmsInbox()                                          // the platform's CMS account, as the system
     .AddSchedulerInbox();                                   // the platform's own scheduler account, as the system
-builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the app's authorization
+services.AddSingleton<IAccessPolicy, AccessPolicy>();       // required: the app's authorization
+```
+<!-- end-snippet -->
+
+and the Host calls it, then maps the operations, the caller made from the token:
+
+<!-- snippet: host -->
+```csharp
+builder.Services.AddExamples(builder.Configuration, builder.Environment); // Composition's: the operations, the unit of work, the jobs, the policy
 
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks

@@ -779,7 +779,7 @@ isn't seen, and is the trust model's to answer.
 Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a control
 message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Postgres holds no
 privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the same way; `IJobs`
-notifies Oxbow with the operation's transaction ([open](decisions/oxbow-control-messages-held-to-the-queue.md)).
+notifies Oxbow with the operation's transaction (Oxbow's own trust in a control message is [Oxbow's](decisions/oxbow-control-messages-held-to-the-queue.md)).
 
 ```csharp
 // Wrong: every tenant's queue paused, by hand
@@ -1494,8 +1494,8 @@ Right: one from the settings, for each login the process connects as.
 <!-- snippet: postgres-registration -->
 ```csharp
 // The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
-builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
 
@@ -2553,7 +2553,7 @@ scope shares, and no partition's. It's a read, and only a read:
 
 - **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
   kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
-  ([open](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
+  ([held](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
   to the caller's parent.
 - **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
 - **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
