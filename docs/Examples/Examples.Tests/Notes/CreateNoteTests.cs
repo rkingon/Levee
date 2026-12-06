@@ -1,6 +1,7 @@
 using Examples.Contracts;
 using Examples.Host;
 using Levee;
+using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -44,7 +45,7 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 
         var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
 
-        Assert.Equal((ErrorKind.Validation, "notes.too_long"), (created.Error!.Kind, created.Error.Code));
+        Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
         Assert.Equal(0L, await NotesIn(ada.Tenant));
     }
 

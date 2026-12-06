@@ -8,6 +8,8 @@
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
     <!-- A web's stack: its rules hold only a project that references it, and read ASP.NET Core's setup by its symbols. -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
+    <!-- What a test project asserts through (LEVEE127, LEVEE128): its rules read its calls by their symbols. -->
+    <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <!-- The caches LEVEE038 refuses, by their symbols. -->
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />

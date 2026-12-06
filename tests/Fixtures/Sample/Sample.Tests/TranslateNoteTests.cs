@@ -58,12 +58,12 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
         }
     }
 
-    private Dispatcher Dispatcher()
+    private Dispatcher Dispatcher(string translator = "lingo")
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Sample:BannedWords"] = "none",
-            ["Sample:Translations"] = "lingo",
+            ["Sample:Translations"] = translator,
             ["Lingo:Url"] = "https://lingo.test/",
             ["Lingo:Key"] = "key-1",
             ["Lingo:Calls:RetryDelay"] = "00:00:00",
@@ -104,7 +104,7 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
 
         var translated = await dispatcher.SendAsync(new TranslateNote(note.Id, hank.Tenant, "fr"), hank, Ct);
 
-        Assert.Equal("note.missing", translated.Error!.Code);
+        Outcomes.Failed(translated, ErrorKind.NotFound, "note.missing");
         Assert.Empty(_lingo.Sent);
     }
 
@@ -116,7 +116,33 @@ public sealed class TranslateNoteTests(SampleDatabase database) : IClassFixture<
 
         var translated = await dispatcher.SendAsync(new TranslateNote(Guid.CreateVersion7(), ada.Tenant, "not a language"), ada, Ct);
 
-        Assert.Equal("language.invalid", translated.Error!.Code);
+        Outcomes.Failed(translated, ErrorKind.Validation, "language.invalid");
+        Assert.Empty(_lingo.Sent);
+    }
+
+    [Fact]
+    public async Task A_language_Lingo_doesnt_translate_into_is_refused_to_the_caller()
+    {
+        var dispatcher = Dispatcher();
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
+        _lingo.AnswersJson(HttpStatusCode.UnprocessableEntity, """{"code":"unsupported_target","message":"No Klingon."}""");
+
+        var translated = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "tl"), ada, Ct);
+
+        Outcomes.Failed(translated, ErrorKind.Validation, "translation.unsupported");
+    }
+
+    [Fact]
+    public async Task A_deployment_without_a_translator_says_so_and_sends_Lingo_nothing()
+    {
+        var dispatcher = Dispatcher(translator: "none");
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+        var note = (await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct)).Value;
+
+        var translated = await dispatcher.SendAsync(new TranslateNote(note.Id, ada.Tenant, "fr"), ada, Ct);
+
+        Outcomes.Failed(translated, ErrorKind.NotFound, "translation.off");
         Assert.Empty(_lingo.Sent);
     }
 }

@@ -176,7 +176,9 @@ public sealed class GenerateAdapterTests : IDisposable
             "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmePricesTests.cs",
             "+            [\"Providers:HomePrices\"] = \"acme_prices\",",
-            "+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);\n",
+            // Composed on a line of its own, so the build reads the wire as made from a ServiceCollection (LEVEE127).
+            "+        var services = new ServiceCollection().AddLogging();\n",
+            "+        services.AddLeveeOperations(configuration);\n",
             // The vendor's wire is faked for its provider alone, by Levee.Testing, which the Test project is given.
             "+        _wire = services.AddLeveeVendorWire(\"acme_prices\");\n",
             "+        var sent = Assert.Single(_wire.Sent);\n+        Assert.Equal((HttpMethod.Get, \"find\"), (sent.Method, sent.Path));\n+        Assert.True(sent.Carries(\"Authorization\", \"Bearer key-1\"));",
