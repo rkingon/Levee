@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../Sample.Adapters/Sample.Adapters.csproj" />
-    <ProjectReference Include="../../../src/Levee.Testing/Levee.Testing.csproj" />
+    <ProjectReference Include="../../../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- The drains run on Oxbow, so the Sample's product events need it. -->
-    <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <ProjectReference Include="../../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

@@ -341,6 +341,54 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task The_sweep_takes_every_scopes_keys_past_their_lifetime_and_leaves_the_live_ones()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = StepHosts.NewTenant();
+        // A process's step's key, held while its job's row is there.
+        await StepHosts.RunAsync(host, ada, StepWork.FailAfterCommit, maxAttempts: 1);
+        await StepHosts.EventuallyAsync(async () => await StepHosts.StateAsync(postgres, tenant) == "discarded");
+        var (expired, other, live) = ($"expired-{Guid.NewGuid():N}", $"other-{Guid.NewGuid():N}", $"live-{Guid.NewGuid():N}");
+        await postgres.ExecuteAsync($"""
+            insert into levee_idempotency (scope, subject, operation, key, input_hash, result, expires_at) values
+              ('{expired}', 'ada', 'notes.create', 'k', '\x00', null, now() - interval '1 second'),
+              ('{other}', 'bea', 'notes.create', 'k', '\x00', null, now() - interval '1 day'),
+              ('{live}', 'ada', 'notes.create', 'k', '\x00', null, now() + interval '1 hour');
+            """);
+
+        // As the app's role, through the dispatcher, as Levee's periodic job runs it.
+        await host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct);
+
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_idempotency where scope in ('{expired}', '{other}')"));
+        Assert.Equal(1, await postgres.CountAsync($"select count(*) from levee_idempotency where scope = '{live}'"));
+        Assert.Equal(1, await KeysAsync(tenant));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_sweep_in_one_scope_takes_that_scopes_expired_keys_alone()
+    {
+        var (mine, theirs) = ($"mine-{Guid.NewGuid():N}", $"theirs-{Guid.NewGuid():N}");
+        await postgres.ExecuteAsync($"""
+            insert into levee_idempotency (scope, subject, operation, key, input_hash, result, expires_at) values
+              ('{mine}', 'ada', 'notes.create', 'k', '\x00', null, now() - interval '1 second'),
+              ('{theirs}', 'bea', 'notes.create', 'k', '\x00', null, now() - interval '1 second');
+            """);
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+
+        await using (var sweep = new NpgsqlCommand(
+            $"begin; select set_config('levee.scope', '{mine}', true); select levee_idempotency_sweep_processes('public.oxbow_job'); commit;", app))
+        {
+            await sweep.ExecuteNonQueryAsync(Ct);
+        }
+
+        Assert.Equal((0, 1), (await postgres.CountAsync("select count(*) from levee_idempotency where scope = $1", mine),
+            await postgres.CountAsync("select count(*) from levee_idempotency where scope = $1", theirs)));
+    }
+
+    [Fact]
     public async Task The_sweep_refuses_a_table_the_owner_didnt_name_for_processes_keys()
     {
         using var host = Build();
@@ -425,7 +473,57 @@ public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IC
         var (tenant, ada) = StepHosts.NewTenant();
         await StepHosts.RunAsync(host, ada, StepWork.FailAfterCommit);
         await host.StopAsync(Ct);
-        await postgres.ExecuteAsync($"""
+        await OwnedByAsync(hiding);
+        await ExpiredAsync(tenant);
+
+        try
+        {
+            var swept = await Assert.ThrowsAnyAsync<Exception>(() => host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct));
+
+            Assert.Contains("Row-level security hides rows of public.oxbow_job", swept.ToString(), StringComparison.Ordinal);
+            Assert.Equal(1, await StepHosts.KeysAsync(postgres, tenant));
+            Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_idempotency where scope = $1 and key = 'expired'", tenant));
+        }
+        finally
+        {
+            await RestoreAsync();
+        }
+    }
+
+    [Fact]
+    public async Task The_sweep_as_an_owner_held_to_row_level_security_takes_every_scopes_expired_keys()
+    {
+        using var host = StepHosts.Build(postgres);
+        await host.StartAsync(Ct);
+        var (tenant, _) = StepHosts.NewTenant();
+        var other = $"other-{Guid.NewGuid():N}";
+        await host.StopAsync(Ct);
+        await OwnedByAsync("");
+        await ExpiredAsync(tenant);
+        await ExpiredAsync(other);
+
+        try
+        {
+            await host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct);
+
+            Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_idempotency where scope in ($1, $2) and key = 'expired'", tenant, other));
+        }
+        finally
+        {
+            await RestoreAsync();
+        }
+    }
+
+    private Task ExpiredAsync(string scope) => postgres.ExecuteAsync($"""
+        insert into levee_idempotency (scope, subject, operation, key, input_hash, result, expires_at)
+        values ('{scope}', 'ada', 'notes.create', 'expired', '\x00', null, now() - interval '1 second');
+        """);
+
+    private Task RestoreAsync() =>
+        postgres.ExecuteAsync("alter table oxbow_job owner to current_user; alter table oxbow_job no force row level security; alter table oxbow_job enable row level security");
+
+    /// <summary>Levee's sweep and the tables it reads owned by a role that's no superuser, so row-level security holds it.</summary>
+    private Task OwnedByAsync(string hiding) => postgres.ExecuteAsync($"""
             do $$ begin
               if not exists (select 1 from pg_roles where rolname = 'schema_owner') then
                 create role schema_owner nosuperuser nobypassrls;
@@ -442,19 +540,6 @@ public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IC
             alter table oxbow_job enable row level security;
             {hiding};
             """);
-
-        try
-        {
-            var swept = await Assert.ThrowsAnyAsync<Exception>(() => host.Services.GetRequiredService<Dispatcher>().SweepProcessKeysAsync("public.oxbow_job", Ct));
-
-            Assert.Contains("Row-level security hides rows of public.oxbow_job", swept.ToString(), StringComparison.Ordinal);
-            Assert.Equal(1, await StepHosts.KeysAsync(postgres, tenant));
-        }
-        finally
-        {
-            await postgres.ExecuteAsync("alter table oxbow_job owner to current_user; alter table oxbow_job no force row level security; alter table oxbow_job enable row level security");
-        }
-    }
 }
 
 /// <summary>Two Oxbow job tables in one database, whose ids are each their own.</summary>

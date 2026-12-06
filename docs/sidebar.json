@@ -30,7 +30,8 @@
         "security",
         "telemetry",
         "events",
-        "testing"
+        "testing",
+        "deploying"
       ]
     },
     {

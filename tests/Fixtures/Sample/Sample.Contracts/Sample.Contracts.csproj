@@ -3,6 +3,6 @@
     <LeveeRole>Contracts</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+    <ProjectReference Include="../../../../src/Levee/Levee.csproj" />
   </ItemGroup>
 </Project>

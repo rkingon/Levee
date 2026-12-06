@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Web.Tests;
 
 /// <summary>
-/// The sample web (tests/Levee.Web.Sample), its Vite build made by Levee.Web's MSBuild target, once for these tests: pnpm
+/// The sample web (tests/Fixtures/Levee.Web.Sample), its Vite build made by Levee.Web's MSBuild target, once for these tests: pnpm
 /// install --frozen-lockfile, then vite build with levee() and Tailwind, into wwwroot/dist.
 /// </summary>
 public sealed class BuiltSample : IAsyncLifetime
@@ -27,7 +27,7 @@ public sealed class BuiltSample : IAsyncLifetime
             return;
         }
         var (exit, output) = await NodeRun.RunAsync("dotnet",
-            ["msbuild", Repo.Path("tests", "Levee.Web.Sample", "Levee.Web.Sample.csproj"), "-t:LeveeWebBuildUi", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
+            ["msbuild", Repo.Path("tests", "Fixtures", "Levee.Web.Sample", "Levee.Web.Sample.csproj"), "-t:LeveeWebBuildUi", "-nologo", "-v:m"], Repo.Root, CancellationToken.None);
         Output = output;
         Assert.True(exit == 0, output);
     }
@@ -275,7 +275,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
     [Fact]
     public void The_build_types_the_webs_events_for_its_elements()
     {
-        var declarations = File.ReadAllText(Repo.Path("tests", "Levee.Web.Sample", "ui", ".levee", "events.d.ts"));
+        var declarations = File.ReadAllText(Repo.Path("tests", "Fixtures", "Levee.Web.Sample", "ui", ".levee", "events.d.ts"));
 
         Assert.Contains("""'note-saved': CustomEvent<{ readonly text: string; readonly words: number; readonly tags: readonly string[]; readonly by: { readonly name: string; readonly member: boolean } | null }>;""",
             declarations, StringComparison.Ordinal);
@@ -286,7 +286,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
     [Fact]
     public void The_build_types_the_webs_elements_by_their_files()
     {
-        var declarations = File.ReadAllText(Repo.Path("tests", "Levee.Web.Sample", "ui", ".levee", "elements.d.ts"));
+        var declarations = File.ReadAllText(Repo.Path("tests", "Fixtures", "Levee.Web.Sample", "ui", ".levee", "elements.d.ts"));
 
         Assert.Contains("    'x-hello': InstanceType<typeof import('../src/elements/x-hello').default>;\n", declarations, StringComparison.Ordinal);
     }
@@ -448,7 +448,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
         }
 
         var (exit, output) = await NodeRun.RunAsync("node", ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"],
-            Repo.Path("tests", "Levee.Web.Sample", "ui"), Ct);
+            Repo.Path("tests", "Fixtures", "Levee.Web.Sample", "ui"), Ct);
 
         Assert.True(exit == 0, output);
     }

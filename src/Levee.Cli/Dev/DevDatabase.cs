@@ -12,14 +12,15 @@ namespace Levee.Cli;
 /// own: a Postgres in Docker named for the app (<c>levee-&lt;app&gt;-dev</c>), its data in a volume of that name, kept between
 /// runs on a port remembered as dev's others are; set up as production's owner sets one up, by the steps Levee.Testing runs
 /// (<see cref="OwnerSetup"/>), the app's migrations applied as the app applies them; and each Host given the Postgres settings
-/// <c>LeveeDataSource.Create</c> reads, with the logins of the app's role and the jobs role, never the owner's. A database a
-/// Host names is always its own.
+/// <c>LeveeDataSource.Create</c> reads, with the logins of the app's role and the jobs role (the roles the Hosts name),
+/// never the owner's. A database a Host names is always its own.
 /// </summary>
 internal static partial class DevDatabase
 {
     /// <summary>As Levee.Testing runs it, so dev and the pipeline test see one Postgres.</summary>
     public const string Image = "postgres:17-alpine";
 
+    /// <summary>The app's role where no Host names one.</summary>
     public const string AppRole = "app";
 
     public const string JobsRole = "jobs";
@@ -58,7 +59,7 @@ internal static partial class DevDatabase
     /// what of dev's own steps its Tool's owner work does itself (LeveeSchema.Create, LeveeJobsSchema.Create).
     /// </summary>
     internal sealed record App(string Name, bool Jobs, string? Tool, IReadOnlyList<Migration> Migrations, bool DotnetEf,
-        bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false);
+        bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false);
 
     internal static App Read(string root)
     {
@@ -78,7 +79,8 @@ internal static partial class DevDatabase
                 .OrderBy(m => m.Id, StringComparer.Ordinal)],
             DotnetEf: File.Exists(manifest) && File.ReadAllText(manifest).Contains("\"dotnet-ef\"", StringComparison.OrdinalIgnoreCase),
             ToolMakesLeveeSchema: owned.Contains("LeveeSchema.Create(", StringComparison.Ordinal),
-            ToolInstallsJobs: InstallsJobs(owned));
+            ToolInstallsJobs: InstallsJobs(owned),
+            ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal));
     }
 
     private static bool InstallsJobs(string code) =>
@@ -104,14 +106,68 @@ internal static partial class DevDatabase
     private static partial Regex MigrationId();
 
     /// <summary>
-    /// The logins dev gives each Host it runs, with the server they're on: <see cref="AppLogin"/> where the Host names no
-    /// <c>Postgres:Host</c> of its own (and, for an app with jobs, <see cref="JobsLogin"/> where it has no jobs login either), in
-    /// Development alone. A Host with its own is left out.
+    /// The logins dev gives each Host it runs in Development with no <c>Postgres:Host</c> of its own, with the server they're
+    /// on: <see cref="AppLogin"/> and, for an app with jobs, <see cref="JobsLogin"/>. A Host with its own is left out.
     /// </summary>
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
         chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
-            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin,
-                .. jobs && Configured(r.Project, $"Postgres:Logins:{JobsLogin}:Username", environment) is null ? [JobsLogin] : Array.Empty<string>()]);
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>()]);
+
+    /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>
+    internal sealed record Roles(string App, string? Jobs)
+    {
+        public string[] All => [App, .. Jobs is null ? [] : new[] { Jobs }];
+
+        public string Of(string login) => login == JobsLogin ? Jobs ?? JobsRole : App;
+    }
+
+    /// <summary>
+    /// The roles the Hosts name, <c>Postgres:Logins:app:Username</c> and <c>Postgres:Logins:jobs:Username</c>, wherever dev
+    /// reads a Host's settings: one of each for the database, which a Host naming none inherits, <see cref="AppRole"/> and
+    /// <see cref="JobsRole"/> where none does. Read from every Host dev would give its database, not only those this run
+    /// starts, so a run of one can't make roles another wouldn't connect as.
+    /// </summary>
+    internal static Roles Named(IEnumerable<Dev.Runnable> hosts, bool jobs, Func<string, string?> environment)
+    {
+        var all = hosts.ToList();
+        var app = Name(all, AppLogin, AppRole, environment);
+        var worker = jobs ? Name(all, JobsLogin, JobsRole, environment) : null;
+        return app == worker
+            ? throw new CliException($"The Hosts name {app} as both the app's role and the jobs role (Postgres:Logins:{AppLogin}:Username and Postgres:Logins:{JobsLogin}:Username), "
+                + "and the app's role only enqueues while the jobs role works the queue. Fix: a role of its own for each, as their Username in the Hosts' settings.")
+            : new(app, worker);
+    }
+
+    private static string Name(IReadOnlyList<Dev.Runnable> hosts, string login, string fallback, Func<string, string?> environment)
+    {
+        var key = $"Postgres:Logins:{login}:Username";
+        var named = hosts.Select(h => (Host: h, Set: Setting(h.Project, key, environment))).Where(n => n.Set is not null)
+            .Select(n => (n.Host, n.Set!.Value.Value, n.Set.Value.Where)).ToList();
+        var names = named.Select(n => n.Value).Distinct(StringComparer.Ordinal).ToList();
+        if (names.Count > 1)
+        {
+            throw new CliException($"The Hosts dotnet levee dev gives its database name different roles as {key}: "
+                + $"{string.Join(", ", named.Select(n => $"{n.Host.Name} {n.Value} ({n.Where})"))}, and the database has one. "
+                + "Fix: the same Username in each Host's settings, or in one and none in the others, which take it.");
+        }
+        var name = names.Count == 1 ? names[0] : fallback;
+        if (Unmakeable(name) is { } why)
+        {
+            var where = named.First(n => n.Value == name);
+            throw new CliException($"{where.Host.Name}'s {key} is {name} ({where.Where}), which dev can't make the app's {(login == JobsLogin ? "jobs role" : "role")}: "
+                + $"{why}. Fix: name a role of the app's own there, such as {fallback}.");
+        }
+        return name;
+    }
+
+    private static string? Unmakeable(string name) =>
+        name == Owner ? "it's the database's owner, which the app never connects as"
+        : !RoleName().IsMatch(name) ? "Levee's roles are lowercase letters, digits and underscores"
+        : name.StartsWith("pg_", StringComparison.Ordinal) || OxbowSql.Specifications.Contains(name, StringComparer.Ordinal)
+            ? "Postgres reads that name as something else, a role specification or a reserved role" : null;
+
+    [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
+    private static partial Regex RoleName();
 
     /// <summary>
     /// Why the run would put the app's Hosts on different databases, or null: some given the one dev provisions, others
@@ -150,29 +206,34 @@ internal static partial class DevDatabase
     /// Where a Host's <paramref name="key"/> (<c>Postgres:Host</c>) is set, as its run in any of <paramref name="environments"/>
     /// (Development, unless named) reads it from its project directory; null where it isn't.
     /// </summary>
-    internal static string? Configured(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
+    internal static string? Configured(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null) =>
+        Setting(project, key, environment, environments)?.Where;
+
+    /// <summary>A Host's <paramref name="key"/>, as <see cref="Configured"/> reads it: its value, and where that's set.</summary>
+    internal static (string Value, string Where)? Setting(string project, string key, Func<string, string?> environment, IReadOnlyList<string>? environments = null)
     {
         environments ??= [Dev.Development];
         var variable = key.Replace(":", "__", StringComparison.Ordinal);
-        if (!string.IsNullOrWhiteSpace(environment(variable)))
+        // The launch profile's first: dotnet watch sets its variables over those the Host inherits.
+        if (LaunchVariables(project).GetValueOrDefault(variable) is { } launched && !string.IsNullOrWhiteSpace(launched))
         {
-            return $"the environment's {variable}";
+            return (launched.Trim(), $"launchSettings.json's {variable}");
         }
-        if (!string.IsNullOrWhiteSpace(LaunchVariables(project).GetValueOrDefault(variable)))
+        if (environment(variable) is { } inherited && !string.IsNullOrWhiteSpace(inherited))
         {
-            return $"launchSettings.json's {variable}";
+            return (inherited.Trim(), $"the environment's {variable}");
         }
         var dir = Path.GetDirectoryName(project)!;
         // A host reads its user secrets in Development alone.
-        if (environments.Contains(Dev.Development, StringComparer.OrdinalIgnoreCase) && Secrets(project) is { } secrets && !string.IsNullOrWhiteSpace(Setting(secrets, key)))
+        if (environments.Contains(Dev.Development, StringComparer.OrdinalIgnoreCase) && Secrets(project) is { } secrets && Setting(secrets, key) is { } secret && !string.IsNullOrWhiteSpace(secret))
         {
-            return "its user secrets";
+            return (secret.Trim(), "its user secrets");
         }
         foreach (var file in environments.Select(e => $"appsettings.{e}.json").Append("appsettings.json"))
         {
-            if (Json(Path.Combine(dir, file)) is { } json && !string.IsNullOrWhiteSpace(Setting(json, key)))
+            if (Json(Path.Combine(dir, file)) is { } json && Setting(json, key) is { } value && !string.IsNullOrWhiteSpace(value))
             {
-                return file;
+                return (value.Trim(), file);
             }
         }
         return null;
@@ -477,19 +538,24 @@ internal static partial class DevDatabase
     /// <summary>
     /// As the owner, in the order production's owner runs it: the app's role and the jobs role, Levee's schema and Oxbow's
     /// tables (unless the app's migrations make them), the app's migrations (its Tool where it has one, else dotnet ef),
-    /// then the job table named and the roles granted. Each step is safe to run again, so every run brings the database
-    /// up to the app's code: what's made is kept, what's missing is made, a pending migration is applied.
+    /// then the job table named and the roles granted (unless its Tool grants them). Each step is safe to run again, so
+    /// every run brings the database up to the app's code: what's made is kept, what's missing is made, a pending migration
+    /// is applied. A kept database granted to other roles is refused: granting these too would leave those reaching it.
     /// </summary>
-    internal static async Task<Provisioned> ProvisionAsync(App app, IOwner owner, string connection, string root, Runs run, CancellationToken ct)
+    internal static async Task<Provisioned> ProvisionAsync(App app, Roles roles, IOwner owner, string connection, string root, Runs run, CancellationToken ct)
     {
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
+        if (GrantedElsewhere(state, roles) is { } elsewhere)
+        {
+            throw new CliException(elsewhere);
+        }
         var pending = app.Migrations.Where(m => !state.Applied.Contains(m.Id)).ToList();
         var leveeByMigration = app.ToolMakesLeveeSchema || app.Migrations.Any(m => m.AddsLeveeSchema);
         var jobsByMigration = app.ToolInstallsJobs || app.Migrations.Any(m => m.InstallsJobs);
         List<string> did = [];
         await owner.ExecuteAsync(string.Join("\n",
-            OwnerSetup.Roles([AppRole, .. app.Jobs ? [JobsRole] : Array.Empty<string>()]),
+            OwnerSetup.Roles(roles.All),
             leveeByMigration ? "" : OwnerSetup.LeveeSchema(Schema),
             app.Jobs && !jobsByMigration ? OwnerSetup.JobsSchema() : ""), ct);
         if (!leveeByMigration)
@@ -503,12 +569,20 @@ internal static partial class DevDatabase
 
         if (app.Tool is { } tool)
         {
-            var ran = await run(Child.Dotnet(["run", "--project", tool, "--no-build", "--no-launch-profile"], root,
-                new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" }), ct);
+            // The Hosts' logins too, so a Tool that makes or grants the roles reads the names the Hosts connect as.
+            var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
+            foreach (var login in roles.Jobs is null ? [AppLogin] : new[] { AppLogin, JobsLogin })
+            {
+                foreach (var (key, value) in Settings(login, OwnerSetup.As(connection, roles.Of(login))))
+                {
+                    given.TryAdd(key, value);
+                }
+            }
+            var ran = await run(Child.Dotnet(["run", "--project", tool, "--no-build", "--no-launch-profile"], root, given), ct);
             if (ran.Code != 0)
             {
                 throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n"
-                    + $"{ran.Said.TrimEnd()}\n{Roles(ran.Said, app.Jobs)}Fix: correct what it says, then run dotnet levee dev again.");
+                    + $"{ran.Said.TrimEnd()}\n{Missing(ran.Said, roles)}Fix: correct what it says, then run dotnet levee dev again.");
             }
         }
         else if (pending.Count > 0)
@@ -525,7 +599,7 @@ internal static partial class DevDatabase
                 if (ran.Code != 0)
                 {
                     throw new CliException($"dotnet ef database update, run as the database's owner for {Path.GetFileNameWithoutExtension(project)}, failed "
-                        + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\n{Roles(ran.Said, app.Jobs)}Fix: correct what it says, then run dotnet levee dev again.");
+                        + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\n{Missing(ran.Said, roles)}Fix: correct what it says, then run dotnet levee dev again.");
                 }
             }
         }
@@ -539,18 +613,66 @@ internal static partial class DevDatabase
                 ? "The app's migrations install Oxbow's tables but don't hold its queue to who enqueues. Fix: after OxbowSchema.GetMigrations, in the same migration, what dotnet levee db jobs-guard prints."
                 : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
         }
-        await owner.ExecuteAsync(OwnerSetup.Grants(Schema, AppRole, app.Jobs ? JobsRole : null), ct);
-        did.Add(app.Jobs ? $"{AppRole} and {JobsRole} granted" : $"{AppRole} granted");
+        if (app.ToolGrants)
+        {
+            // Its Tool's grants are the app's production ones, run as the owner above: dev's would be a second definition.
+            if (Ungranted(migrated, roles) is { } ungranted)
+            {
+                throw new CliException(ungranted);
+            }
+            await owner.ExecuteAsync(roles.Jobs is null ? "" : OwnerSetup.JobTable(Schema), ct);
+            did.Add("granted by its Tool");
+        }
+        else
+        {
+            await owner.ExecuteAsync(OwnerSetup.Grants(Schema, roles.App, roles.Jobs), ct);
+            did.Add($"{string.Join(" and ", roles.All)} granted");
+        }
         return new(did, await owner.UnheldAsync(ct));
     }
 
     /// <summary>
-    /// What a migration naming a role dev didn't make is told, or nothing: dev can't know the app's own name for its role, so
-    /// it says which it makes.
+    /// What a Tool that grants left ungranted, or null. Levee's grants reset the app's role, Oxbow's among what they take
+    /// back, so a Tool with jobs that runs Levee's alone has revoked the queue's whatever an earlier run's policy still names.
     /// </summary>
-    private static string Roles(string said, bool jobs) =>
+    internal static string? Ungranted(OwnerState state, Roles roles)
+    {
+        var missing = new List<string>();
+        if (state.Runtime != roles.App)
+        {
+            missing.Add($"{roles.App} by LeveeSchema.Grants({roles.App})");
+        }
+        if (roles.Jobs is { } jobs && (state.Worker != jobs || !state.Enqueues))
+        {
+            missing.Add($"{jobs} by LeveeJobsSchema.Grants({roles.App}, {jobs}), after it in the same transaction");
+        }
+        return missing.Count == 0 ? null
+            : $"The app's Tool grants (it calls LeveeSchema.Grants), so dev doesn't, but once it ran the database wasn't granted to {string.Join(", or ", missing)}. "
+                + $"Fix: grant the roles the Tool is given (Postgres:Logins:{AppLogin}:Username{(roles.Jobs is null ? "" : $", Postgres:Logins:{JobsLogin}:Username")}) on every run of it.";
+    }
+
+    /// <summary>Why a kept database can't be given <paramref name="roles"/>, or null: its grants name others.</summary>
+    internal static string? GrantedElsewhere(OwnerState state, Roles roles)
+    {
+        var others = new[] { (Role: state.Runtime, Named: roles.App, Login: AppLogin), (Role: state.Worker, Named: roles.Jobs, Login: JobsLogin) }
+            .Where(o => o.Role is not null && o.Named is not null && o.Role != o.Named).ToList();
+        return others.Count == 0 ? null
+            : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {(o.Login == JobsLogin ? "jobs role" : "app's role")}"))}, "
+                + $"while the Hosts name {string.Join(" and ", others.Select(o => $"{o.Named} (Postgres:Logins:{o.Login}:Username)"))}: granting "
+                + $"{(others.Count == 1 ? "that" : "those")} too would leave {string.Join(" and ", others.Select(o => o.Role))} reaching it. "
+                + "Fix: dotnet levee dev --reset-database, which starts it empty and makes the roles the Hosts name; or name "
+                + $"{string.Join(" and ", others.Select(o => o.Role))} again in the Hosts' settings.";
+    }
+
+    /// <summary>
+    /// What a migration naming a role dev didn't make is told, or nothing: the roles dev makes are the ones the Hosts name,
+    /// so it says which and where.
+    /// </summary>
+    private static string Missing(string said, Roles roles) =>
         MissingRole().Match(said) is { Success: true } missing
-            ? $"{missing.Groups[1].Value} isn't a role dev makes: it makes {AppRole}{(jobs ? $" and {JobsRole}" : "")} alone, the login{(jobs ? "s" : "")} it gives each Host.\n"
+            ? $"{missing.Groups[1].Value} isn't a role dev makes: it makes {string.Join(" and ", roles.All)} alone, the roles the Hosts name as "
+                + $"Postgres:Logins:{AppLogin}:Username{(roles.Jobs is null ? "" : $" and Postgres:Logins:{JobsLogin}:Username")} ({AppRole}{(roles.Jobs is null ? "" : $" and {JobsRole}")} where none does). "
+                + "Name it there, in the Hosts' appsettings.Development.json, and dev makes it.\n"
             : "";
 
     [GeneratedRegex(@"role ""([^""]+)"" does not exist")]
@@ -569,8 +691,8 @@ internal static partial class DevDatabase
     }.ConnectionString;
 
     /// <summary>What each Host is given: the server, and the logins it has none of, as the environment variables its run reads.</summary>
-    internal static IReadOnlyDictionary<string, string> Variables(IReadOnlyList<string> logins, Names names, int port) =>
-        logins.Select(l => Settings(l, Connection(names, port, l == JobsLogin ? JobsRole : AppRole)))
+    internal static IReadOnlyDictionary<string, string> Variables(IReadOnlyList<string> logins, Roles roles, Names names, int port) =>
+        logins.Select(l => Settings(l, Connection(names, port, roles.Of(l))))
             .SelectMany(s => s).DistinctBy(s => s.Key, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal);
 
     /// <summary>
@@ -592,10 +714,10 @@ internal static partial class DevDatabase
     }
 
     /// <summary>The one line dev says of the database, and what it found no policy on.</summary>
-    internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, bool jobs)
+    internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles)
     {
         var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
-            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {AppRole}{(jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {JobsRole}" : "")}. "
+            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}. "
             + "dotnet levee dev --reset-database starts it empty.";
         if (provisioned.Unheld.Count == 0)
         {

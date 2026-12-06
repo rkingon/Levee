@@ -298,7 +298,7 @@ public sealed class GenerateWebTests : IDisposable
         {
             dir = dir.Parent;
         }
-        using var sample = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, "tests", "Levee.Web.Sample", "ui", "package.json")));
+        using var sample = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, "tests", "Fixtures", "Levee.Web.Sample", "ui", "package.json")));
         var pinned = sample.RootElement.GetProperty("dependencies").EnumerateObject().Select(p => (p.Name, p.Value.GetString()!, false))
             .Concat(sample.RootElement.GetProperty("devDependencies").EnumerateObject().Select(p => (p.Name, p.Value.GetString()!, true)))
             .Order();

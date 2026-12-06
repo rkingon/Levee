@@ -101,11 +101,11 @@ public sealed class AggregatesPageTests
     /// </summary>
     public static TheoryData<string, string> Tested() => new()
     {
-        { "team-root", "tests/Sample/Sample.Domain/Team.cs" },
-        { "team-member", "tests/Sample/Sample.Domain/Team.cs" },
-        { "team-mapping", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
-        { "team-repository", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
-        { "team-schema", "tests/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-root", "tests/Fixtures/Sample/Sample.Domain/Team.cs" },
+        { "team-member", "tests/Fixtures/Sample/Sample.Domain/Team.cs" },
+        { "team-mapping", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-repository", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-schema", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
         { "bills-run", "tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs" },
         { "bills-issue", "tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs" },
     };

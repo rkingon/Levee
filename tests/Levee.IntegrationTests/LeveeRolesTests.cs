@@ -41,6 +41,35 @@ public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task The_owners_state_names_the_roles_the_database_is_granted_to_and_whether_the_app_still_enqueues()
+    {
+        var database = $"granted_{Guid.CreateVersion7():N}"[..30];
+        var (app, jobs) = ($"a{database}"[..30], $"j{database}"[..30]);
+        await postgres.ExecuteAsync($"create database {database};");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = database }.ConnectionString;
+        try
+        {
+            await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(app, jobs)}\n{OwnerSetup.LeveeSchema("public")}\n{OwnerSetup.JobsSchema()}", Ct);
+            var made = await OwnerSetup.StateAsync(owner, "public", Ct);
+
+            await OwnerSetup.ExecuteAsync(owner, OwnerSetup.Grants("public", app, jobs), Ct);
+            var granted = await OwnerSetup.StateAsync(owner, "public", Ct);
+            // Levee's grants alone reset the app's role, Oxbow's with them; the jobs role's policy stays.
+            await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Grants(app), Ct);
+            var reset = await OwnerSetup.StateAsync(owner, "public", Ct);
+
+            Assert.Equal((null, null, false), (made.Runtime, made.Worker, made.Enqueues));
+            Assert.Equal((app, jobs, true), (granted.Runtime, granted.Worker, granted.Enqueues));
+            Assert.Equal((app, jobs, false), (reset.Runtime, reset.Worker, reset.Enqueues));
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await postgres.ExecuteAsync($"drop database {database} with (force); drop role {app}; drop role {jobs};");
+        }
+    }
+
+    [Fact]
     public async Task What_PUBLIC_reaches_is_checked_after_oxbows_grants_give_the_runtime_role_public()
     {
         var database = $"public_{Guid.CreateVersion7():N}"[..30];

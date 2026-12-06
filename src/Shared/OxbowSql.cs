@@ -302,7 +302,7 @@ internal static class OxbowSql
     }
 
     // What Postgres reads in a role's place as something else: every login, the session's own, or a reserved role.
-    private static readonly string[] Specifications = ["public", "current_user", "session_user", "current_role", "user", "none", "all"];
+    internal static readonly string[] Specifications = ["public", "current_user", "session_user", "current_role", "user", "none", "all"];
 
     private static void Role(string name, string parameter)
     {

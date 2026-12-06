@@ -88,6 +88,17 @@ never a lookup by key. Each write adds a row as it audits, which no other write 
 A result holding `[Personal]` data is kept in the process's memory alone, never the shared store. A result over the
 store's largest entry (1 MB by default) is answered and not kept.
 
+## In development
+
+`dotnet levee dev` provisions no second store. A cache has no setup of Levee's, and `[Cached]` holds without a shared
+one: each process keeps its results in its own memory, which only means fewer hits, never a stale answer. An app that
+runs a store of its own (Valkey, Redis) for its processes to share brings it up in this order:
+
+1. its service in the app's own compose file, published on the loopback;
+2. its endpoint in each Host's `appsettings.Development.json`, where `dotnet watch` reads it, for the registration that
+   reads it (`AddStackExchangeRedisCache`);
+3. then `dotnet levee dev`, which runs the Hosts against it as it runs them against the database it provisions.
+
 ## What holds it
 
 - [LEVEE038](rules.md#levee038-a-read-is-cached-by-the-dispatcher): no `IMemoryCache`, `IDistributedCache` or
@@ -110,5 +121,6 @@ as .NET registers one.
 
 ## Not here
 
+- [Dev provisioning a store](decisions/dev-provisions-no-second-store.md): the app's own, in the order above.
 - [What Valkey may hold](decisions/what-valkey-may-hold-is-not-levees.md): the app's own store is a port and its adapter;
   kept reads go to the `IDistributedCache` the app registers.

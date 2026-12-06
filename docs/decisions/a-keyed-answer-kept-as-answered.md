@@ -11,8 +11,9 @@ the same answer back: a `[Personal]` value in it (a name, a complaint) is there 
 (`LeveeOptions.IdempotencyKeyLifetime`, 24 hours), in its scope, read only by the subject that sent the key, through
 Levee's functions, in that scope. An answer carrying a `[Secret]` isn't kept at all: a repeat is 409
 `idempotency.replayed`. A key past its lifetime is never answered again, and its row goes when the same key is claimed
-afresh or when the owner runs `LeveeSchema.SweepExpiredKeys()`, on a schedule of the app's: that schedule is what bounds
-how long a row stays. The security page's table of where values go lists it.
+afresh or when it's swept: by Levee's jobs every few minutes since 0.8.0
+([its decision](expired-keys-swept-by-levees-jobs.md)), or, in an app whose processes work no queue, by the owner's
+`LeveeSchema.SweepExpiredKeys()` on a schedule of the app's, which then bounds how long a row stays. The security page's table of where values go lists it.
 
 A write whose answer needn't carry the personal value answers what identifies it instead (its id, its version), and the
 caller reads the rest with a read, which keeps nothing; a deployment that holds personal answers for less shortens the

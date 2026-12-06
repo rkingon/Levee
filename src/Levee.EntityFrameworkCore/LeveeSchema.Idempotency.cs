@@ -81,11 +81,13 @@ public static partial class LeveeSchema
             -- A process's keys, released once its job's row is gone: Oxbow may run a job again in any state it keeps, completed
             -- included. A process's key begins 'process', a unit separator (which no caller's key holds), its job table and its
             -- job's id. Read as the owner, so the runtime role reads nothing of the job table and is told nothing; refused
-            -- rather than guessed when row-level security would hide a job from the owner, which would read as gone.
+            -- rather than guessed when row-level security would hide a job from the owner, which would read as gone. Every
+            -- key past its lifetime goes with them (0.8.0), so an app whose processes work a queue runs no sweep of its own.
             create or replace function {schema}.levee_idempotency_sweep_processes(p_jobs regclass)
               returns void language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_table text;
+              declare v_now timestamptz := clock_timestamp();
               begin
                 select n.nspname || '.' || c.relname into v_table from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
                   where c.oid = p_jobs;
@@ -100,6 +102,8 @@ public static partial class LeveeSchema
                 execute format('delete from {schema}.{IdempotencyTable} i where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) '
                   || 'and starts_with(i.key, $1) and not exists (select 1 from %s j where j.id = split_part(i.key, chr(31), 3)::bigint)', p_jobs)
                   using 'process' || chr(31) || v_table || chr(31);
+                delete from {schema}.{IdempotencyTable} i
+                  where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) and i.expires_at <= v_now;
               end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;
@@ -147,9 +151,9 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
-    /// Removes the keys whose lifetime has passed, every scope's: run by the owner, on a schedule of the app's own. A key
-    /// past its lifetime is claimed afresh whether or not this has run; this only keeps the table small. A process's step's
-    /// key has none: Levee's jobs sweep it once its process's job is gone.
+    /// Removes the keys whose lifetime has passed, every scope's, run by the owner: for an app no process of which works a
+    /// queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its
+    /// lifetime is claimed afresh whether or not this has run; this only keeps the table small.
     /// </summary>
     public static string SweepExpiredKeys(string schema = "public")
     {

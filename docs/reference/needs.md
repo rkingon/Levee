@@ -15,7 +15,7 @@ Write each need in the shape it names, as Levee's own code writes it: its types,
 and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
 compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
 page, [API](api.md). Where a page shows too little, read the code it's compiled from before inventing:
-`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Sample`, at
+`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Fixtures/Sample`, at
 this version's tag of https://github.com/rkingon/Levee.
 
 ## Index
@@ -317,7 +317,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Data about a person (a name, a phone number, an email)
 
-- `[Personal]`: [Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit, outcomes and product events. A keyed write's answer is kept as answered for the key's lifetime (24 hours, until the owner's SweepExpiredKeys), so a retry gets it back: a write whose answer needn't carry a personal value answers its id, and the caller reads the rest. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
+- `[Personal]`: [Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the append-only audit, outcomes and product events. A keyed write's answer is kept as answered for the key's lifetime (24 hours, until Levee's jobs sweep it, or the owner's SweepExpiredKeys in an app whose processes work no queue), so a retry gets it back: a write whose answer needn't carry a personal value answers its id, and the caller reads the rest. ([LEVEE116](../rules.md#levee116-a-read-answers-no-secret))
 
 ### Data that belongs to one tenant (a team, a household, an account)
 
