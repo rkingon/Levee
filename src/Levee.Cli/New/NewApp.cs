@@ -212,6 +212,11 @@ internal static partial class NewApp
         {
             return existing;
         }
+        // Written back as UTF-8, whatever it was read as, so its declaration says so.
+        if (config.Declaration is { } declaration)
+        {
+            declaration.Encoding = "utf-8";
+        }
         var declared = existing.TrimStart().StartsWith("<?xml", StringComparison.Ordinal) ? config.Declaration?.ToString() + "\n" : "";
         return declared + config.Root + "\n";
     }

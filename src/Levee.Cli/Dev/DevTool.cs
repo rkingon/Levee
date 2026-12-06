@@ -40,12 +40,28 @@ internal static class DevTool
         await DevDatabase.KeptAsync(new DevDatabase.Npgsql(owner), roles, names, ct);
 
         var name = Path.GetFileNameWithoutExtension(tool);
+        // A build within the build's time; the Tool itself runs as long as it likes, stopped with this command (Ctrl+C, a kill).
+        var built = await Child.RunAsync(Child.Dotnet(["build", tool, "-nologo", "-v:q", .. Child.NoBuildServers], Path.GetDirectoryName(tool)), Child.Build, ct);
+        if (built.Code != 0)
+        {
+            throw new CliException($"{name}'s build failed (exit {built.Code.ToString(CultureInfo.InvariantCulture)}):\n{built.Said.TrimEnd()}\nFix: correct what it says, then run dotnet levee dev tool again.");
+        }
         await output.WriteLineAsync($"{name}, as {names.Container}'s owner ({DevDatabase.Owner}) on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, "
             + $"in Development, with the Hosts' logins ({string.Join(", ", roles.All)}):");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var signals = Dev.Signals(stop, error);
         // Its output is its own, as it writes it; nothing's kept, and a stop never repeats what it was given (a secret).
-        var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: true), Timeout.InfiniteTimeSpan, ct,
-            line => Say(output, line), line => Say(error, line), keep: false, shown: $"dotnet run --project {tool}");
-        return ran.Code;
+        try
+        {
+            var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: false), Timeout.InfiniteTimeSpan, stop.Token,
+                line => Say(output, line), line => Say(error, line), keep: false, shown: $"dotnet run --project {tool}");
+            return ran.Code;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // Stopped, with everything it started: as a shell reports an interrupted command.
+            return 130;
+        }
     }
 
     private static void Say(TextWriter writer, string line)

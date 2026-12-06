@@ -470,7 +470,7 @@ internal static partial class DevDatabase
 
     /// <summary>
     /// Refuses a kept database the Tool can't be run against as dev runs it: one dev hasn't set up (Levee's schema missing,
-    /// as --reset-database leaves it), or that isn't granted to the roles the Hosts name.
+    /// as --reset-database leaves it), or whose app and jobs roles aren't the ones the Hosts name, granted.
     /// </summary>
     internal static async Task KeptAsync(IOwner owner, Roles roles, Names names, CancellationToken ct)
     {
@@ -482,7 +482,7 @@ internal static partial class DevDatabase
         }
         if (!state.LeveeSchema || Ungranted(state, roles) is not null)
         {
-            throw new CliException($"{names.Container} isn't set up for the roles the Hosts name ({string.Join(", ", roles.All)}): "
+            throw new CliException($"{names.Container} isn't set up for the roles the Hosts name ({string.Join(", ", new[] { roles.App, roles.Jobs }.OfType<string>())}): "
                 + (state.LeveeSchema ? "they aren't granted it" : "Levee's schema isn't there") + ". Fix: run dotnet levee dev first, which sets it up as the owner and grants them.");
         }
     }

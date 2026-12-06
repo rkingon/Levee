@@ -529,7 +529,7 @@ internal static partial class Dev
     private static string Lines(IReadOnlyList<string> last) => last.Count == 0 ? " (none)" : string.Concat(last.Select(l => $"\n    {l}"));
 
     /// <summary>Ctrl+C (and a terminal closing, or a kill) stops the processes rather than this alone, so none is left running.</summary>
-    private static Registrations Signals(CancellationTokenSource stop, TextWriter output)
+    internal static IDisposable Signals(CancellationTokenSource stop, TextWriter output)
     {
         void Stop(PosixSignalContext context)
         {

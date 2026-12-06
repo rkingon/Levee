@@ -136,5 +136,40 @@ public sealed partial class CliTests
 
         Assert.Contains($"""<PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="{levee}" />""", scaffold, StringComparison.Ordinal);
     }
-}
 
+    [Fact]
+    public void A_nuget_config_read_as_UTF_16_is_written_back_as_the_UTF_8_it_says_it_is()
+    {
+        var existing = """
+            <?xml version="1.0" encoding="utf-16"?>
+            <configuration>
+              <packageSources>
+                <add key="levee" value="https://feeds.example/levee" />
+              </packageSources>
+            </configuration>
+            """;
+        var app = """<configuration><packageSources><add key="levee" value="/feeds/local" /></packageSources></configuration>""";
+
+        var merged = NewApp.WithSources(existing, app);
+
+        Assert.StartsWith("""<?xml version="1.0" encoding="utf-8"?>""", merged, StringComparison.Ordinal);
+        var sources = XDocument.Parse(merged).Descendants("add").Select(a => ((string?)a.Attribute("key"), (string?)a.Attribute("value")));
+        Assert.Equal([("levee", "https://feeds.example/levee"), ("levee-2", "/feeds/local")], sources);
+        Assert.Equal(existing, NewApp.WithSources(existing, """<configuration><packageSources><add key="x" value="https://feeds.example/levee" /></packageSources></configuration>"""));
+    }
+
+    [Fact]
+    public void The_apps_solution_is_its_slnx_before_its_sln_and_two_of_a_kind_are_refused()
+    {
+        File.WriteAllText(Path.Combine(_dir, "App.sln"), "");
+        Assert.Equal(Path.Combine(_dir, "App.sln"), Files.Solution(_dir));
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), "<Solution />");
+        Assert.Equal(Path.Combine(_dir, "App.slnx"), Files.Solution(_dir));
+        File.WriteAllText(Path.Combine(_dir, "Other.slnx"), "<Solution />");
+
+        var refused = Assert.Throws<CliException>(() => Files.Solution(_dir));
+
+        Assert.StartsWith($"{_dir} has 2 .slnx files (App.slnx, Other.slnx)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
+    }
+}
