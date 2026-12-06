@@ -1,4 +1,15 @@
 #!/bin/sh
-# What the Changes check refuses in CI, refused before it leaves: a watched path changed without a .keybump/ change.
-# git push --no-verify skips it, as the no-changelog label does there.
-exec dotnet keybump check --base origin/main
+# What the Changes check refuses in CI, refused before it leaves: each branch pushed is checked at its own commit, not
+# whatever is checked out. git push --no-verify skips it, as the no-changelog label does there.
+status=0
+while read -r ref sha _; do
+  case "$ref" in refs/heads/*) ;; *) continue ;; esac
+  tree=$(mktemp -d)
+  git worktree add -q --detach "$tree" "$sha" || exit 1
+  # A branch from before KeyBump has no manifest to run it from, and nothing to check.
+  if [ -f "$tree/.config/dotnet-tools.json" ]; then
+    (cd "$tree" && dotnet keybump check --base origin/main < /dev/null) || { echo "pre-push: ${ref#refs/heads/} refused."; status=1; }
+  fi
+  git worktree remove --force "$tree"
+done
+exit $status

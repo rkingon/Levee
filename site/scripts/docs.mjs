@@ -147,9 +147,11 @@ export function brokenLinks(file, markdown = read(file), pagesAnchors = siteAnch
 	return broken;
 }
 
-/** Every file a reader follows links in: the pages the site publishes, the rules, the decisions and the README. */
+/** Every file a reader follows links in: the pages the site publishes, the rules, the decisions, the README and the changelog. */
 export function linkedFiles() {
-	return ['README.md', ...pages().map((p) => p.source), 'docs/rules.md', ...decisions().map((d) => `docs/decisions/${d.file}`)];
+	const archive = path.join(root, 'docs/changelog');
+	const archived = fs.existsSync(archive) ? fs.readdirSync(archive).filter((f) => f.endsWith('.md')).map((f) => `docs/changelog/${f}`) : [];
+	return ['README.md', ...pages().map((p) => p.source), 'docs/rules.md', ...decisions().map((d) => `docs/decisions/${d.file}`), 'CHANGELOG.md', ...archived];
 }
 
 // --- Decisions. ---

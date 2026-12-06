@@ -28,6 +28,11 @@ jobs:
             echo "::error::$GITHUB_REF_NAME isn't CHANGELOG.md's newest release, $latest. Fix: tag the commit that released it, v$latest."
             exit 1
           fi
+          # Its release is read from the tagged commit's own history, so it must be main's too.
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is on a commit that isn't on main. Fix: tag the release's squash commit on main."
+            exit 1
+          fi
           released=$(dotnet keybump latest --commit)
           if [ "$released" != "$(git rev-parse HEAD)" ]; then
             echo "::error::$GITHUB_REF_NAME isn't on the commit that released it. Fix: git tag -f $GITHUB_REF_NAME $released, and push it."

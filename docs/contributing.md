@@ -166,10 +166,10 @@ stamps its version there.
 
 ## A change's notes
 
-Each change adds its own file, `dotnet keybump add <slug> --bump <bump>`, rather than editing `CHANGELOG.md`; a release
-merges them ([RELEASING.md](../RELEASING.md)). It's written as the release will read: a `## Upgrading` for what an app
-has to do, a `## <Package>` for each package it changes (`dotnet keybump packages` lists them), `## Levee.Analyzers`,
-`## Docs` or `## Repository`, each a list led in bold:
+Each change adds its own file, `dotnet keybump add <slug> --bump <bump>` (after `dotnet tool restore`, once per clone),
+rather than editing `CHANGELOG.md`; a release merges them ([RELEASING.md](../RELEASING.md)). It's written as the release
+will read: a `## Upgrading` for what an app has to do, a `## <Package>` for each package it changes
+(`dotnet keybump packages` lists them), `## Levee.Analyzers`, `## Docs` or `## Repository`, each a list led in bold:
 
 ```markdown
 ---
