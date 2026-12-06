@@ -89,7 +89,9 @@ internal static class ReadCacheKeys
         string caller;
         try
         {
-            caller = cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}";
+            caller = cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}"
+                // What its credential limits it to, however it's kept (a job's from its enqueuer), in one order.
+                + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : "");
         }
         catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
         {

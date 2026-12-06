@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Levee.Analyzers;
 
@@ -11,13 +12,20 @@ public sealed partial class OperationGenerator
     private const string SubjectClaim = "sub";
     private const string CallerClaim = "levee_caller";
     private const string ScopeClaim = "levee_scope";
+    private const string AccessClaim = "levee_access";
+    private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
 
-    /// <summary>Each kind of caller, as its claim writes it, the constructor its record takes, and the interface it is.</summary>
-    private static readonly (int Kind, string Name, string Claim, int Parameters, string? Interface, string Shape)[] Callers =
+    /// <summary>
+    /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
+    /// shape. A credential's kinds carry the access words it was issued, in the record's own positional Access.
+    /// </summary>
+    private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string Shape)[] Callers =
     [
-        (0, "Person", "person", 1, "Levee.IMemberPrincipal", "public sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
-        (1, "Client", "client", 2, "Levee.IScopedPrincipal", "public sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;"),
-        (2, "Platform", "platform", 1, null, "internal sealed record {0}(string Subject) : Principal(Subject);"),
+        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], "public sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited],
+            "public sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
+        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited],
+            "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
     ];
 
     /// <summary>
@@ -76,7 +84,7 @@ public sealed partial class OperationGenerator
                 continue;
             }
             var (only, _, at) = all[0];
-            if (Unfit(only, caller.Parameters, caller.Interface) is { } why)
+            if (Unfit(only, caller.Parameters, caller.Interfaces) is { } why)
             {
                 Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name));
                 continue;
@@ -118,9 +126,12 @@ public sealed partial class OperationGenerator
         {
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            source.AppendLine(caller.Parameters == 2
-                ? $"                \"{caller.Claim}\" when scope is not null && !Several(user, \"{ScopeClaim}\") => new {name}(Subject: subject, ScopeKey: scope),"
-                : $"                \"{caller.Claim}\" when !user.HasClaim(c => c.Type == \"{ScopeClaim}\") => new {name}(Subject: subject),");
+            var made = string.Join(", ", caller.Parameters.Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", _ => "Access: access" }));
+            var held = caller.Parameters.Contains("ScopeKey")
+                ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
+                : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
+            held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
+            source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
         source.AppendLine("                _ => null,")
             .AppendLine("            };")
@@ -130,6 +141,15 @@ public sealed partial class OperationGenerator
             .AppendLine("        private static string? Single(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
             .AppendLine("            !Several(user, type) && user.FindFirst(type)?.Value is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;")
             .AppendLine()
+            .AppendLine("        // A credential's access words, immutable and in one order; none is no one's: a credential is issued for something.")
+            .AppendLine("        private static global::System.Collections.Generic.IReadOnlySet<string>? Access(global::System.Security.Claims.ClaimsPrincipal user)")
+            .AppendLine("        {")
+            .AppendLine($"            var words = global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(user.FindAll(\"{AccessClaim}\"), c => c.Value));")
+            .AppendLine("            return words.Length == 0 || global::System.Linq.Enumerable.Any(words, string.IsNullOrWhiteSpace)")
+            .AppendLine("                ? null")
+            .AppendLine("                : global::System.Collections.Immutable.ImmutableSortedSet.Create(global::System.StringComparer.Ordinal, words);")
+            .AppendLine("        }")
+            .AppendLine()
             .AppendLine("        private static bool Several(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
             .AppendLine("            global::System.Linq.Enumerable.Count(user.FindAll(type)) > 1;")
             .AppendLine("    }")
@@ -138,21 +158,51 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
-    private static string? Unfit(INamedTypeSymbol type, int parameters, string? @interface)
+    private static string? Unfit(INamedTypeSymbol type, string[] parameters, string[] interfaces)
     {
         if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
         {
             return "it isn't a principal the mapping can make: a sealed record deriving from Principal";
         }
-        if (@interface is not null && !type.AllInterfaces.Any(i => i.ToDisplayString() == @interface))
+        if (interfaces.FirstOrDefault(i => !type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } missing)
         {
-            return $"it isn't an {@interface.Substring("Levee.".Length)}";
+            return $"it isn't an {missing.Substring("Levee.".Length)}";
         }
         // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
-        string[] names = parameters == 2 ? ["Subject", "ScopeKey"] : ["Subject"];
         var made = type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
-            && c.Parameters.Length == parameters && c.Parameters.All(p => p.Type.SpecialType == SpecialType.System_String && names.Contains(p.Name)));
-        return made ? null : $"it has no constructor taking {(parameters == 2 ? "the subject and the scope key, (string Subject, string ScopeKey)" : "the subject alone, (string Subject)")}";
+            && c.Parameters.Length == parameters.Length
+            && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
+        if (!made)
+        {
+            return $"it has no constructor taking {Taking(parameters)}";
+        }
+        return parameters.Contains("Access") ? HeldAccess(type) : null;
+    }
+
+    private static string Taking(string[] parameters) => parameters.Length switch
+    {
+        1 => "the subject alone, (string Subject)",
+        2 => "the subject and the access words, (string Subject, IReadOnlySet<string> Access)",
+        _ => "the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access)",
+    };
+
+    private static bool IsAccessSet(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "IReadOnlySet", TypeArguments.Length: 1 } set && set.TypeArguments[0].SpecialType == SpecialType.System_String
+        && set.ContainingNamespace.ToDisplayString() == "System.Collections.Generic";
+
+    /// <summary>
+    /// Why the record's access might not be the one the credential carried: it's the positional parameter's own property, and
+    /// that property is what the dispatcher reads, or the record could hold its caller to anything.
+    /// </summary>
+    private static string? HeldAccess(INamedTypeSymbol type)
+    {
+        var property = type.GetMembers("Access").OfType<IPropertySymbol>().FirstOrDefault();
+        var positional = property is { DeclaringSyntaxReferences.Length: 1 } && property.DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax { Parent.Parent: RecordDeclarationSyntax };
+        var contract = type.AllInterfaces.FirstOrDefault(i => i.ToDisplayString() == AccessLimited)?.GetMembers("Access").FirstOrDefault();
+        var implemented = contract is not null && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(contract), property);
+        return positional && implemented && property!.SetMethod is null or { IsInitOnly: true }
+            ? null
+            : "its Access isn't the positional parameter's own property, so it could hold the caller to other words than its credential carried";
     }
 
     private static bool Derives(INamedTypeSymbol type, string name)

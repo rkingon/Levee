@@ -26,12 +26,23 @@ public static class IdentityEndpoints
     internal const string Token = "connect/token";
     internal const string EndSession = "connect/endsession";
     internal const string Revoke = "connect/revoke";
+    internal const string Introspect = "connect/introspect";
+    internal const string Device = "connect/device";
+
+    /// <summary>Where a device's user approves it: a page of the Identity area, signed in by Identity's cookie.</summary>
+    internal const string Verify = "Identity/Account/Device";
 
     /// <summary>A client's application property naming the scope key it was registered for.</summary>
     internal const string ScopeProperty = "levee_scope";
 
     /// <summary>A client's application property marking it the platform's own.</summary>
     internal const string PlatformProperty = "levee_platform";
+
+    /// <summary>A client's application property naming the access words it was registered for.</summary>
+    internal const string AccessProperty = "levee_access";
+
+    /// <summary>A client's application property marking it a resource server, which introspects tokens and gets none.</summary>
+    internal const string ResourceServerProperty = "levee_resource_server";
 
     /// <summary>Whether a request is for Identity's own pages (its area), or the endpoints that hand a browser to them: authenticated by Identity's cookie.</summary>
     internal static bool Pages(PathString path) =>
@@ -85,7 +96,7 @@ public static class IdentityEndpoints
         {
             return await ClientAsync(applications, request);
         }
-        if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType())
+        if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
             // The code or refresh token's own claims, as they were issued: whoever they name must still be able to sign in, and
             // still be who they were (a password changed or a sign-out everywhere since moves the security stamp).
@@ -103,7 +114,12 @@ public static class IdentityEndpoints
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }
 
-    private static async Task<IResult> PersonAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user, IEnumerable<string> scopes)
+    private static async Task<IResult> PersonAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user, IEnumerable<string> scopes) =>
+        Results.SignIn(await PersonPrincipalAsync(users, identity, user, scopes), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+
+    /// <summary>A person's token's claims: who they are, and that they're a person; where they belong is their memberships.</summary>
+    internal static async Task<ClaimsPrincipal> PersonPrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
+        IEnumerable<string> scopes)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, await users.GetUserIdAsync(user))
@@ -120,7 +136,7 @@ public static class IdentityEndpoints
             LeveeClaims.Caller => [Destinations.AccessToken],
             _ => [],
         });
-        return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        return new ClaimsPrincipal(claims);
     }
 
     // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token.
@@ -133,9 +149,12 @@ public static class IdentityEndpoints
         var properties = await applications.GetPropertiesAsync(application);
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
         var platform = properties.TryGetValue(PlatformProperty, out var flag) && flag.ValueKind == JsonValueKind.True;
-        if (string.IsNullOrWhiteSpace(scope) == !platform)
+        string[] access = properties.TryGetValue(AccessProperty, out var words) && words.ValueKind == JsonValueKind.Array
+            ? [.. words.EnumerateArray().Where(w => w.ValueKind == JsonValueKind.String).Select(w => w.GetString()!).Where(w => !string.IsNullOrWhiteSpace(w))]
+            : [];
+        if (string.IsNullOrWhiteSpace(scope) == !platform || access.Length == 0)
         {
-            return Refused(Errors.UnauthorizedClient, "The client is registered for neither one scope nor the platform.");
+            return Refused(Errors.UnauthorizedClient, "The client is registered for neither one scope nor the platform, or for no access.");
         }
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, id)
@@ -144,8 +163,12 @@ public static class IdentityEndpoints
         {
             claims.SetClaim(LeveeClaims.Scope, scope);
         }
+        foreach (var word in access)
+        {
+            claims.AddClaim(LeveeClaims.Access, word);
+        }
         claims.SetScopes(request.GetScopes()).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
-        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope ? [Destinations.AccessToken] : []);
+        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access ? [Destinations.AccessToken] : []);
         return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

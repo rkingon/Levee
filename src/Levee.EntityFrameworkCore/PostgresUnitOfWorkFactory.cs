@@ -490,13 +490,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
     /// and in the same round trip says where it resolves names.
     /// </summary>
-    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
+    private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
-          set_config('levee.member', '', true)) as scoped
+          set_config('levee.member', '', true), set_config('levee.access', {access}, true)) as scoped
         """).SingleAsync(ct);
 
     private async Task<IReadOnlyDictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>> SealedSchemasAsync(IsolationTarget target, CancellationToken ct)
@@ -545,7 +545,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 var problems = new List<string>();
                 try
                 {
-                    await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), membered: false, ct), ct);
+                    await IsolatedAsync(await ScopeAsync("", "off", new Enqueuer("", System: false, Scope: null), membered: false, "", ct), ct);
                 }
                 // A refusal of Levee's own leaves the transaction usable, so the start names every fix at once.
                 catch (InvalidOperationException refused) when (Npgsql(refused) is null)
@@ -663,7 +663,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await db.Database.ExecuteSqlRawAsync("set transaction read only", ct);
             }
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
-            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), principal is IMemberPrincipal, ct);
+            var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal), principal is IMemberPrincipal,
+                CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct);
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it.
             var role = principal is IMemberPrincipal && scope.Key is not null ? await PinMemberAsync(target, scope, principal, ct) : null;

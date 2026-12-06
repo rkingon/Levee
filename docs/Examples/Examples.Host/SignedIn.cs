@@ -8,11 +8,12 @@ namespace Examples.Host;
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
 public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
-[SignedIn(Caller.Client)] // a tenant's server, its client registered for one scope key, one mode of the tenant
-public sealed record TenantClient(string Subject, string ScopeKey) : Principal(Subject), IScopedPrincipal;
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+[SignedIn(Caller.Client)]
+public sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
-[SignedIn(Caller.Platform)] // the platform's own back office
-internal sealed record BackOffice(string Subject) : Principal(Subject)
+[SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
+internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }

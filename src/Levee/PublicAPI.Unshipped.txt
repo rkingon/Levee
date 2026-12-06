@@ -1,20 +1,64 @@
 #nullable enable
+const Levee.LeveeClaims.Access = "levee_access" -> string!
 const Levee.LeveeClaims.Caller = "levee_caller" -> string!
 const Levee.LeveeClaims.Scope = "levee_scope" -> string!
 const Levee.LeveeClaims.Subject = "sub" -> string!
+const Levee.LeveeErrors.AccessBeyondIssuer = "access.beyond_issuer" -> string!
+const Levee.LeveeErrors.AccessNotGranted = "access.not_granted" -> string!
+const Levee.LeveeErrors.AccessUnknown = "access.unknown" -> string!
 const Levee.LeveeErrors.LastOwner = "scope.last_owner" -> string!
 const Levee.LeveeErrors.NotAMember = "scope.member" -> string!
 const Levee.LeveeErrors.RoleRefused = "scope.role" -> string!
+Levee.ApiKey
+Levee.ApiKey.<Clone>$() -> Levee.ApiKey!
+Levee.ApiKey.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.ApiKey.Access.init -> void
+Levee.ApiKey.ApiKey(System.Guid Id, string! Prefix, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset? RevokedAt, System.DateTimeOffset? LastUsedAt) -> void
+Levee.ApiKey.Deconstruct(out System.Guid Id, out string! Prefix, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string! IssuedBy, out System.DateTimeOffset IssuedAt, out System.DateTimeOffset? ExpiresAt, out System.DateTimeOffset? RevokedAt, out System.DateTimeOffset? LastUsedAt) -> void
+Levee.ApiKey.Equals(Levee.ApiKey? other) -> bool
+Levee.ApiKey.ExpiresAt.get -> System.DateTimeOffset?
+Levee.ApiKey.ExpiresAt.init -> void
+Levee.ApiKey.Id.get -> System.Guid
+Levee.ApiKey.Id.init -> void
+Levee.ApiKey.IssuedAt.get -> System.DateTimeOffset
+Levee.ApiKey.IssuedAt.init -> void
+Levee.ApiKey.IssuedBy.get -> string!
+Levee.ApiKey.IssuedBy.init -> void
+Levee.ApiKey.LastUsedAt.get -> System.DateTimeOffset?
+Levee.ApiKey.LastUsedAt.init -> void
+Levee.ApiKey.Prefix.get -> string!
+Levee.ApiKey.Prefix.init -> void
+Levee.ApiKey.RevokedAt.get -> System.DateTimeOffset?
+Levee.ApiKey.RevokedAt.init -> void
 Levee.Caller
 Levee.Caller.Client = 1 -> Levee.Caller
 Levee.Caller.Person = 0 -> Levee.Caller
 Levee.Caller.Platform = 2 -> Levee.Caller
+Levee.IAccessLimitedPrincipal
+Levee.IAccessLimitedPrincipal.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.IApiKeys
+Levee.IApiKeys.IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!
+Levee.IApiKeys.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!
+Levee.IApiKeys.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.IMemberPrincipal
 Levee.IMemberships
 Levee.IMemberships.GrantAsync(string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IMemberships.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!
 Levee.IMemberships.MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Membership!>!>!
 Levee.IMemberships.RevokeAsync(string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IssuedApiKey
+Levee.IssuedApiKey.<Clone>$() -> Levee.IssuedApiKey!
+Levee.IssuedApiKey.Deconstruct(out System.Guid Id, out string! Prefix, out string! Key) -> void
+Levee.IssuedApiKey.Equals(Levee.IssuedApiKey? other) -> bool
+Levee.IssuedApiKey.Id.get -> System.Guid
+Levee.IssuedApiKey.Id.init -> void
+Levee.IssuedApiKey.IssuedApiKey(System.Guid Id, string! Prefix, string! Key) -> void
+Levee.IssuedApiKey.Key.get -> string!
+Levee.IssuedApiKey.Key.init -> void
+Levee.IssuedApiKey.Prefix.get -> string!
+Levee.IssuedApiKey.Prefix.init -> void
+Levee.JobPrincipal.Access.get -> System.Collections.Generic.IReadOnlySet<string!>?
+Levee.JobPrincipal.Access.init -> void
 Levee.JobPrincipal.Member.get -> bool
 Levee.JobPrincipal.Member.init -> void
 Levee.LeveeAnsweredAttribute
@@ -62,12 +106,22 @@ Levee.PartitionMember.Subject.init -> void
 Levee.SignedInAttribute
 Levee.SignedInAttribute.Caller.get -> Levee.Caller
 Levee.SignedInAttribute.SignedInAttribute(Levee.Caller caller) -> void
+override Levee.ApiKey.Equals(object? obj) -> bool
+override Levee.ApiKey.GetHashCode() -> int
+override Levee.ApiKey.ToString() -> string!
+override Levee.IssuedApiKey.Equals(object? obj) -> bool
+override Levee.IssuedApiKey.GetHashCode() -> int
+override Levee.IssuedApiKey.ToString() -> string!
 override Levee.Membership.Equals(object? obj) -> bool
 override Levee.Membership.GetHashCode() -> int
 override Levee.Membership.ToString() -> string!
 override Levee.PartitionMember.Equals(object? obj) -> bool
 override Levee.PartitionMember.GetHashCode() -> int
 override Levee.PartitionMember.ToString() -> string!
+static Levee.ApiKey.operator !=(Levee.ApiKey? left, Levee.ApiKey? right) -> bool
+static Levee.ApiKey.operator ==(Levee.ApiKey? left, Levee.ApiKey? right) -> bool
+static Levee.IssuedApiKey.operator !=(Levee.IssuedApiKey? left, Levee.IssuedApiKey? right) -> bool
+static Levee.IssuedApiKey.operator ==(Levee.IssuedApiKey? left, Levee.IssuedApiKey? right) -> bool
 static Levee.LeveeClaims.Of(Levee.Caller caller) -> string!
 static Levee.Membership.operator !=(Levee.Membership? left, Levee.Membership? right) -> bool
 static Levee.Membership.operator ==(Levee.Membership? left, Levee.Membership? right) -> bool

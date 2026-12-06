@@ -141,7 +141,7 @@ public sealed partial class Dispatcher
             {
                 return Unexpected(e, operation);
             }
-            if (lists)
+            if (lists && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access)))
             {
                 listed.Add(operation);
             }
@@ -240,6 +240,8 @@ public sealed partial class Dispatcher
         {
             denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);
         }
+        // A credential's limit holds whatever the policy grants: Levee's, so no policy can forget it.
+        denied ??= CredentialLimits.Refuses(descriptor, principal, scope);
         if (denied is not null)
         {
             LogDenied(log, descriptor.Name, denied.Code);

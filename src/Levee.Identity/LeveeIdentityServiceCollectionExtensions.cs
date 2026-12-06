@@ -79,8 +79,11 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)
                     .SetTokenEndpointUris(IdentityEndpoints.Token)
                     .SetEndSessionEndpointUris(IdentityEndpoints.EndSession)
-                    .SetRevocationEndpointUris(IdentityEndpoints.Revoke);
-                o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow();
+                    .SetRevocationEndpointUris(IdentityEndpoints.Revoke)
+                    .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
+                    .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
+                o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
+                LeveeIntrospection.Compose(o);
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime);
                 if (options.Issuer is { } issuer)
@@ -88,7 +91,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                     o.SetIssuer(issuer);
                 }
                 o.AddSigningCertificate(signing).AddEncryptionCertificate(encryption);
-                var host = o.UseAspNetCore().EnableAuthorizationEndpointPassthrough().EnableTokenEndpointPassthrough().EnableEndSessionEndpointPassthrough();
+                var host = o.UseAspNetCore().EnableAuthorizationEndpointPassthrough().EnableTokenEndpointPassthrough().EnableEndSessionEndpointPassthrough()
+                    .EnableEndUserVerificationEndpointPassthrough();
                 if (environment.IsDevelopment())
                 {
                     host.DisableTransportSecurityRequirement();
@@ -111,7 +115,10 @@ public static class LeveeIdentityServiceCollectionExtensions
             o.DefaultForbidScheme = Scheme;
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
-            IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
+            // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeysRegistered.Scheme
+            : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
     }
 

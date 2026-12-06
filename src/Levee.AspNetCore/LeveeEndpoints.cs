@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using System.Net.ServerSentEvents;
 using System.Reflection;
 using System.Text.Json;
@@ -115,6 +116,11 @@ public static class LeveeEndpointRouteBuilderExtensions
                 Principal? now;
                 try
                 {
+                    // A key revoked or expired since the stream opened ends it; the request's own claims would never say so.
+                    if (http.Features.Get<IRecheckedCredential>() is { } credential && !await credential.HoldsAsync(ct))
+                    {
+                        return Error.Unauthenticated("The credential the stream opened with no longer holds.");
+                    }
                     now = await principal(http);
                 }
                 catch (BlankSubjectException e)
@@ -139,6 +145,10 @@ public static class LeveeEndpointRouteBuilderExtensions
     {
         try
         {
+            if (await CredentialRefusedAsync(http))
+            {
+                return (null, Error.Unauthenticated("The credential presented isn't one the platform accepts."));
+            }
             return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
         }
         catch (BlankSubjectException e)
@@ -152,6 +162,16 @@ public static class LeveeEndpointRouteBuilderExtensions
             return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
     }
+
+    /// <summary>
+    /// Whether the request presented a credential its default scheme refused (a key revoked or unknown, a token that doesn't
+    /// verify): no one, answered 401, never the anonymous caller a request with none is. Asked of the scheme itself, since a
+    /// failed authentication leaves the request's user anonymous; its result is the request's, so nothing is resolved twice.
+    /// </summary>
+    internal static async Task<bool> CredentialRefusedAsync(HttpContext http) =>
+        http.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes
+        && await schemes.GetDefaultAuthenticateSchemeAsync() is not null
+        && (await http.AuthenticateAsync()).Failure is not null;
 
     /// <summary>The request's <c>Idempotency-Key</c>: sent twice is a key, as an empty one is, which the dispatcher refuses rather than guessing which was meant.</summary>
     internal static string? IdempotencyKey(HttpContext http) =>

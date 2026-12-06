@@ -15,8 +15,10 @@ Levee.Identity.LeveeIdentityServiceCollectionExtensions
 Levee.Identity.LeveeIdentitySetup
 static Levee.Identity.IdentityEndpoints.MapLeveeIdentity(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static Levee.Identity.LeveeIdentityServiceCollectionExtensions.AddLeveeIdentity(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, Microsoft.Extensions.Hosting.IHostEnvironment! environment, System.Action<Levee.Identity.LeveeIdentityOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
+static Levee.Identity.LeveeIdentitySetup.DeviceClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 static Levee.Identity.LeveeIdentitySetup.Grants(string! role, string! schema = "public") -> string!
 static Levee.Identity.LeveeIdentitySetup.MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
-static Levee.Identity.LeveeIdentitySetup.PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
-static Levee.Identity.LeveeIdentitySetup.ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

@@ -549,6 +549,12 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
+### List cached
+
+```text wrap
+… listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
 ### Mine cached
 
 ```text wrap
@@ -573,10 +579,22 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 IMemberships was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: change memberships in the handler of the partition's write, awaited before it returns.
 ```
 
+### Outside handler
+
+```text wrap
+IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
+```
+
 ### Outside partition
 
 ```text wrap
 … asked IMemberships to … …: a membership is a partition's. Fix: ….
+```
+
+### Outside scope
+
+```text wrap
+… asked IApiKeys to … …: a key is a scope's. Fix: ….
 ```
 
 ### Undeclared

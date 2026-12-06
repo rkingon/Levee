@@ -87,7 +87,9 @@ so it reads its own settings.
    by side.
 3. **Then the Hosts.** Each checks the database as it starts, as the app's role, and doesn't start on one whose
    isolation doesn't hold ([its decision](decisions/database-checked-at-the-hosts-start.md)): it doesn't start, and
-   the orchestrator's restart policy retries it.
+   the orchestrator's restart policy retries it. Where the queue's workers are a Host of their own, they roll first: a
+   worker from before a release skips what a job keeps that it doesn't know, so it would run a job a credential's limited
+   caller enqueued without that limit ([Sign-in](sign-in.md#clients)).
 
 ## Every replica
 

@@ -153,6 +153,7 @@ What someone who has each can and can't do:
 | With | Can | Can't |
 |---|---|---|
 | A caller's credentials | Run what the access policy grants that principal, in the scopes it grants | Reach a tenant the policy doesn't grant by naming it in an input; see a `[Secret]` again after the write that issued it |
+| An API key, or a registered client's token | Run what the policy grants its record, among the access words it was issued, in its own scope key whole; until it's revoked or expires, at once for a key, within the token's lifetime for a client | Reach another scope key or another mode of its own, an operation whose access it wasn't given, or every scope, whatever the policy grants; issue a key with more than it holds ([Sign-in](sign-in.md#api-keys)) |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
 | A parent's credentials (an organization's webhook secret) | Run what the policy grants its principal in any partition under that parent, and read the parent's own rows and its routes | Reach a partition under another parent, or one moved away since its transaction opened; read a partition's rows at the parent's level; enqueue, start a process, open a stream or run across every scope |
 | Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or a job's end or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
@@ -616,7 +617,8 @@ written in a partition, by a member whose role grants it.
 - **Who belongs where:** the roles and the access words each grants (`LeveeOptions.Membership`), and the operations that
   change memberships (`IMemberships`).
 - **Who the caller is:** the Host's authentication and the principals it makes (an `IScopedPrincipal` for credentials
-  bound to one tenant, its operations `CallerScoped = true`; an `AnonymousPrincipal` for what anyone may do). Before
+  bound to one tenant, its operations `CallerScoped = true`, and an `IAccessLimitedPrincipal` too for a key or a client
+  Levee issues, held to its access words; an `AnonymousPrincipal` for what anyone may do). Before
   the identity provider is wired, Development's sign-in is Levee's mechanism carrying the app's shape: the claims a web's
   `AddLeveeDevelopmentSignIn` asks for are the app's to name, and the Host's same delegate makes the principal from them
   as from its provider's token. It's unsigned, so the Host and the web each refuse to start with it outside Development

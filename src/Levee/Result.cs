@@ -173,6 +173,21 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string LastOwner = "scope.last_owner";
 
+    /// <summary>
+    /// The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read,
+    /// whatever the access policy grants.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessNotGranted = "access.not_granted";
+
+    /// <summary>A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessBeyondIssuer = "access.beyond_issuer";
+
+    /// <summary>A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued.</summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string AccessUnknown = "access.unknown";
+
     /// <summary>A write through a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
@@ -311,7 +326,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, RoleRefused, LastOwner, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, RoleRefused, LastOwner, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,

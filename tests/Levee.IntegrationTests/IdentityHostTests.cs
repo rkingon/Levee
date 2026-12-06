@@ -53,11 +53,11 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         {
             await grants.ExecuteNonQueryAsync(Ct);
         }
-        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", Ct);
-        await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", Ct);
+        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
+        await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", ["signed-in"], Ct);
         await LeveeIdentitySetup.WebClientAsync(source, "web", "web-secret", new Uri(Web), new Uri("https://web.test/"), Ct);
         // A rerun leaves one of each, its secret the latest.
-        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", Ct);
+        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
         return new(name, owner);
     }
 
@@ -99,12 +99,12 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
             ["Sample:BannedWords"] = "none",
         });
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role("owner", "member.read")));
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone")));
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment);
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment).AddLeveeApiKeys();
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
@@ -178,9 +178,10 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.tenant_read", new { scope = "globex:live" }, token)).Status);
         Assert.Equal("invalid_client", wrong.GetProperty("error").GetString());
         Assert.Equal("Backoffice", (await SendAsync(http, "identity.whoami", new { }, platform)).Body.GetProperty("kind").GetString());
-        // No token is no one, refused what only someone signed in may ask; a token no key of the server's signed is no one too.
+        // No token is no one, refused what only someone signed in may ask; a token that doesn't verify is refused as a credential, 401.
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, null)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, token![..^4] + "AAAA")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, token![..^4] + "AAAA")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.ping", new { }, token![..^4] + "AAAA")).Status);
     }
 
     [GeneratedRegex("name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"")]

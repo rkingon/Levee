@@ -45,8 +45,9 @@ builder.Services.AddLeveeOpenApi("public");
 
 // begin-snippet: identity-host
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
-// (Postgres:Logins:identity), which no connection of the app's reads.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment);
+// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+    .AddLeveeApiKeys();
 // end-snippet
 
 // begin-snippet: deploy-key-ring

@@ -30,14 +30,23 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_key_is_issued_once_as_a_secret_of_its_own()
+    public async Task A_key_is_issued_once_as_a_secret_of_its_own_listed_without_it_and_revoked()
     {
         var ada = NewMember();
         var id = Guid.CreateVersion7();
 
         var issued = await Dispatcher.SendAsync(new IssueKey(id, ada.Tenant, "ops@acme.test"), ada, Ct);
+        var listed = await Dispatcher.SendAsync(new ListKeys(ada.Tenant), ada, Ct);
+        var revoked = await Dispatcher.SendAsync(new RevokeKey(id, ada.Tenant), ada, Ct);
+        var again = await Dispatcher.SendAsync(new RevokeKey(id, ada.Tenant), ada, Ct);
 
-        Assert.Equal((id, 40), (issued.Value.Id, issued.Value.Key.Length));
+        Assert.Equal(id, issued.Value.Id);
+        Assert.StartsWith("lvk_", issued.Value.Key, StringComparison.Ordinal);
+        var key = Assert.Single(listed.Value);
+        Assert.Equal(id, key.Id);
+        Assert.Equal(["member"], key.Access);
+        Assert.True(revoked.Value);
+        Assert.False(again.Value);
     }
 
     [Fact]
