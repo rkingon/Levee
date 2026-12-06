@@ -194,7 +194,8 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `client` (with `levee_scope`, the scope key it was registered for, mode and all),
   `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a `levee_access` for each
-  access word they were registered for. A refresh is refused once its user can't sign in: removed, locked out, or their
+  access word they were registered for. A person's and a guest's identity token carries `levee_caller` too, so a web
+  tells a guest from a person from its own cookie (`User.LeveeCaller()`). A refresh is refused once its user can't sign in: removed, locked out, or their
   security stamp moved (a password changed, signed out everywhere, a guest promoted). Revoking a session's refresh token
   revokes the session, and a guest's token is refused once it's no guest.
 - **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
@@ -240,7 +241,8 @@ job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), check
 
 ## Guests
 
-A visitor builds something before signing in. A web starts a guest with no page (`http.SignInAsGuestAsync(returnUrl)`):
+A visitor builds something before signing in. A web starts a guest with no page, from a link to
+`/_levee/guest?returnUrl=/<your-path>` ([Webs](web.md#signing-in)):
 the provider makes an account of nothing, signs this browser in as it, and issues a token whose caller is the app's
 `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its own, its subject. The dispatcher refuses
 a guest any other partition and every scope at once (`scope.guest`), whatever the access policy grants it, and so for the
@@ -282,8 +284,9 @@ tokens and authorizations.
 
 What isn't a person signing in is a client the Tool registers, its secret verified by OpenIddict:
 
-- **A web:** `LeveeIdentitySetup.WebClientAsync`, its redirect its `/signin-oidc`: the authorization code flow with
-  PKCE, refresh tokens, signing out.
+- **A web:** `LeveeIdentitySetup.WebClientAsync`, its redirect its `/signin-oidc` and its signed-out address its
+  `/signout-callback-oidc`, where `AddLeveeSignIn` answers: the authorization code flow with PKCE, refresh tokens, signing
+  out.
 - **A tenant's server:** `ScopedClientAsync(owner, id, secret, scopeKey, access, ct)`, client credentials, its token the
   app's `[SignedIn(Caller.Client)]` record in that scope key, limited to `access`, the operations' access words it may call.
   A key with a mode is one mode: a live credential never reaches test.
@@ -382,7 +385,30 @@ the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Pr
 ## A device
 
 A CLI or a TV signs a person in by the device authorization grant: it asks `connect/device` for a code, shows the person
-the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. The page is Levee's, on the sign-in
+the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. `Levee.Client`'s
+`LeveeDeviceSignIn` is the device's side: it asks for `offline_access` (a refresh token; no `openid`, since the device
+needs no identity token), waits at the interval the provider gives, slower when it's asked to and after a poll that
+didn't arrive, and answers the person's tokens, `device.denied` or `device.expired`:
+
+<!-- snippet: device-sign-in -->
+```csharp
+// A CLI signing its person in: the code shown, the person's answer waited for, their token the client's bearer from then on.
+public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, TextWriter screen, CancellationToken ct)
+{
+    var device = new LeveeDeviceSignIn(host, "notes-cli");
+    var code = await device.StartAsync(ct);
+    if (!code.IsSuccess)
+    {
+        return code.Error;
+    }
+    await screen.WriteLineAsync($"Open {code.Value.VerificationUri} and enter {code.Value.UserCode}.");
+    return await device.WaitAsync(code.Value, ct);
+}
+```
+<!-- end-snippet -->
+
+The access token is the bearer of a `LeveeClient` from then on, and `RefreshAsync(tokens.RefreshToken)` the next one
+before it expires. The page is Levee's, on the sign-in
 pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
 in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
 the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
@@ -408,8 +434,10 @@ removed, or its secret rotated, gets no new token from then on.
 
 What a token carries lives out its lifetime at the Host, which validates it locally, with no store read per request:
 
-- **A refresh token** (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is refused
-  at its next use, and so is the session or the device it kept going, every refresh token of that session with it; so is
+- **A refresh token** is spent by its refresh, and honored again for thirty seconds after its first use, so two of a web's
+  replicas refreshing one session at the same instant both keep it; presented later, it's a replay, and the session it
+  kept going is revoked. One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
+  refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it; so is
   every refresh once the person's security stamp moves (a password changed, signed out everywhere, a guest promoted) or
   they're locked out.
 - **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
@@ -423,7 +451,8 @@ What a token carries lives out its lifetime at the Host, which validates it loca
 `dotnet levee dev` makes the identity role for a Host that references Levee.Identity, as it makes the app's
 (`Postgres:Logins:identity:Username` where a Host names one, `identity` where none does), gives the Host and the Tool its
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
-dev already makes of it. The real sign-in runs in Development too, on development certificates; Development's stand-in
+dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http `dev` serves the Host on, which a
+web's `AddLeveeSignIn` takes in Development alone; Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
 whose people sign in with an external provider.
 

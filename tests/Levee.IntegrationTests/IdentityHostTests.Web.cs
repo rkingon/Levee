@@ -5,22 +5,28 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
+using OpenIddict.Server;
 
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A web's session over the Host's provider, as Levee.Web keeps it: its tokens refreshed as it goes on, revoked as it signs
-/// out, and a guest's started with no page.
+/// A web's session over the Host's provider, as Levee.Web keeps it: its tokens refreshed as it goes on, one refresh however
+/// many requests and replicas ask at once, revoked as it signs out, and a guest's started by a link.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    /// <summary>A web, at https://web.test, signing in against the Host at https://localhost through its test server.</summary>
-    private static async Task<WebApplication> WebAsync(WebApplication host, TimeSpan recheck)
+    /// <summary>
+    /// A web, at https://web.test, signing in against the Host at https://localhost through its test server; webs given the
+    /// same <paramref name="keys"/> are replicas of one, reading each other's cookies and sharing nothing else.
+    /// </summary>
+    private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ApplicationName = "Levee.IntegrationTests.Web" });
         builder.WebHost.UseTestServer();
@@ -30,19 +36,40 @@ public sealed partial class IdentityHostTests
             ["Identity:ClientId"] = "web",
             ["Identity:ClientSecret"] = "web-secret",
         });
+        if (keys is not null)
+        {
+            builder.Services.AddDataProtection().PersistKeysToFileSystem(keys);
+        }
         builder.Services.AddAntiforgery();
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck);
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.BackchannelHttpHandler = host.GetTestServer().CreateHandler());
         builder.Services.AddAuthorization();
+        var ran = new Counter();
         var web = builder.Build();
         web.UseAuthentication();
         web.UseAuthorization();
         web.MapLeveeSignIn();
         web.MapGet("/me", async (HttpContext http, CancellationToken ct) => Results.Text(await http.GetTokenAsync("access_token") ?? "")).RequireAuthorization();
-        web.MapGet("/guest", (HttpContext http) => http.SignInAsGuestAsync("/me"));
+        // What anyone may see: a session that ended here never reaches it as no one.
+        web.MapGet("/anyone", async (HttpContext http) =>
+        {
+            ran.Add();
+            return Results.Text(http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") ?? "" : "no one");
+        });
+        web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "no one")).RequireAuthorization();
+        web.MapGet("/cookie", (HttpContext http) => Results.Text(http.Request.Headers.Cookie.ToString()));
         web.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
         await web.StartAsync(Ct);
-        return web;
+        return (web, ran);
+    }
+
+    private sealed class Counter
+    {
+        private int _count;
+
+        public int Count => _count;
+
+        public void Add() => Interlocked.Increment(ref _count);
     }
 
     [System.Text.RegularExpressions.GeneratedRegex("<form name=\"form\" method=\"post\" action=\"([^\"]+)\">(.*?)</form>", System.Text.RegularExpressions.RegexOptions.Singleline)]
@@ -92,23 +119,86 @@ public sealed partial class IdentityHostTests
 
     private static async Task<string> AccessAsync(HttpClient browser) => await browser.GetStringAsync("https://web.test/me", Ct);
 
+    /// <summary>A request to a web carrying the session's cookie as the browser had it, redirects not followed.</summary>
+    private static async Task<HttpResponseMessage> WithCookieAsync(WebApplication web, string path, string cookie, bool htmx = false)
+    {
+        using var client = web.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + path);
+        request.Headers.Add("Cookie", cookie);
+        if (htmx)
+        {
+            request.Headers.Add("HX-Request", "true");
+        }
+        return await client.SendAsync(request, Ct);
+    }
+
+    /// <summary>
+    /// A guest's session, its cookie as the browser holds it, started on a replica that doesn't refresh it yet, and the key
+    /// ring the replicas that read it share.
+    /// </summary>
+    private async Task<(string Cookie, DirectoryInfo Keys)> SessionAsync(WebApplication host)
+    {
+        var keys = Directory.CreateDirectory(Path.Combine(_keys, $"web-{Guid.CreateVersion7():N}"));
+        var (start, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), keys);
+        await using var _start = start;
+        using var browser = new HttpClient(new TwoSites(host, start));
+        await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        return (await browser.GetStringAsync("https://web.test/cookie", Ct), keys);
+    }
+
+    /// <summary>Counts the refreshes the Host's token endpoint is asked for.</summary>
+    private static Action<IServiceCollection> CountRefreshes(Counter refreshes) => services => services.AddOpenIddict().AddServer(o =>
+        o.AddEventHandler<OpenIddictServerEvents.HandleTokenRequestContext>(handler => handler.UseInlineHandler(context =>
+        {
+            if (context.Request.IsRefreshTokenGrantType())
+            {
+                refreshes.Add();
+            }
+            return ValueTask.CompletedTask;
+        })));
+
+    /// <summary>
+    /// Holds each of the first two refreshes after the Host has read its token and before it redeems it, until both are there:
+    /// two replicas redeeming one refresh token at the same instant, each reading it unredeemed.
+    /// </summary>
+    private static Action<IServiceCollection> AtTheSameInstant(Counter refreshes) => services =>
+    {
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        services.AddOpenIddict().AddServer(o => o.AddEventHandler<OpenIddictServerEvents.ProcessSignInContext>(handler => handler
+            .UseInlineHandler(async context =>
+            {
+                if (context.EndpointType != OpenIddictServerEndpointType.Token || !context.Request.IsRefreshTokenGrantType())
+                {
+                    return;
+                }
+                refreshes.Add();
+                if (refreshes.Count >= 2)
+                {
+                    both.TrySetResult();
+                }
+                await both.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            })
+            .SetOrder(OpenIddictServerHandlers.RedeemTokenEntry.Descriptor.Order - 1)));
+    };
+
     [Fact]
     public async Task A_webs_session_refreshes_its_token_and_revokes_it_as_it_signs_out()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
-        await using var web = await WebAsync(host, recheck: TimeSpan.Zero);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero);
+        await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web));
         using var api = Client(host);
 
-        using var started = await browser.GetAsync("https://web.test/guest", Ct);
+        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
         var first = await AccessAsync(browser);
         var second = await AccessAsync(browser);
         var who = await SendAsync(api, "identity.whoami", new { }, second);
         var token = await browser.GetStringAsync("https://web.test/form", Ct);
         using var signOut = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + LeveeSignIn.SignOutPath)
         {
-            Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token)]),
+            Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("returnUrl", "/anyone")]),
         };
         using var signedOut = await browser.SendAsync(signOut, Ct);
         using var after = await browser.GetAsync("https://web.test/me", Ct);
@@ -116,13 +206,149 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, started.StatusCode);
         Assert.NotEqual(first, second);
         Assert.Equal("Visitor", who.Body.GetProperty("kind").GetString());
+        // The sign-out was posted with its antiforgery token: the provider ends its session without asking again, and the
+        // browser is back where it asked, signed out.
+        Assert.Equal("https://web.test/anyone", signedOut.RequestMessage!.RequestUri!.ToString());
+        Assert.Equal("no one", await signedOut.Content.ReadAsStringAsync(Ct));
         // The session's authorization is revoked at the provider, so no refresh of it holds; its access token lives out its lifetime.
         var subject = who.Body.GetProperty("subject").GetString();
-        await using var owner = new Npgsql.NpgsqlConnection(db.Owner);
-        await owner.OpenAsync(Ct);
-        await using var valid = new Npgsql.NpgsqlCommand($"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" = 'valid'", owner);
-        Assert.Equal(0L, await valid.ExecuteScalarAsync(Ct));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" = 'valid'"));
         Assert.NotEqual("https://web.test/me", after.RequestMessage!.RequestUri!.ToString());
+    }
+
+    [Fact]
+    public async Task Requests_at_once_share_one_refresh_and_each_sends_its_token()
+    {
+        var db = await DatabaseAsync();
+        var refreshes = new Counter();
+        await using var host = await HostAsync(db, Guests, services: CountRefreshes(refreshes));
+        var (cookie, keys) = await SessionAsync(host);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        await using var _web = web;
+        var before = refreshes.Count;
+
+        // A page's fragments, each with the cookie the page came with.
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => WithCookieAsync(web, "/anyone", cookie, htmx: true)));
+        // A request sent with that cookie after the refresh, before the browser kept the renewed one.
+        using var late = await WithCookieAsync(web, "/anyone", cookie, htmx: true);
+        var tokens = await Task.WhenAll(answers.Append(late).Select(a => a.Content.ReadAsStringAsync(Ct)));
+
+        Assert.All(answers.Append(late), a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+        Assert.Single(tokens.Distinct());
+        Assert.NotEqual("no one", tokens[0]);
+        Assert.Equal(1, refreshes.Count - before);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(Client(host), "identity.whoami", new { }, tokens[0])).Status);
+    }
+
+    [Fact]
+    public async Task Two_replicas_refreshing_one_session_at_the_same_instant_both_keep_it()
+    {
+        var db = await DatabaseAsync();
+        var refreshes = new Counter();
+        await using var host = await HostAsync(db, Guests, services: AtTheSameInstant(refreshes));
+        var (cookie, keys) = await SessionAsync(host);
+        var (first, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        var (other, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        await using var _first = first;
+        await using var _other = other;
+
+        var answers = await Task.WhenAll(WithCookieAsync(first, "/anyone", cookie, htmx: true), WithCookieAsync(other, "/anyone", cookie, htmx: true));
+        var tokens = await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct)));
+
+        // The Host refused one redemption (its concurrent write lost); that replica asked once more and was answered.
+        Assert.Equal(3, refreshes.Count);
+        Assert.All(answers, a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+        using var api = Client(host);
+        foreach (var token in tokens)
+        {
+            Assert.NotEqual("no one", token);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, token)).Status);
+        }
+        // Each replica's renewed cookie holds a refresh token of its own that refreshes again.
+        var (next, _) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        await using var _next = next;
+        foreach (var answer in answers)
+        {
+            var renewed = string.Join("; ", Microsoft.Net.Http.Headers.SetCookieHeaderValue.ParseList([.. answer.Headers.GetValues("Set-Cookie")])
+                .Where(c => c.Expires is null || c.Expires > DateTimeOffset.UtcNow).Select(c => $"{c.Name}={c.Value}"));
+            using var again = await WithCookieAsync(next, "/anyone", renewed, htmx: true);
+            var token = await again.Content.ReadAsStringAsync(Ct);
+            Assert.DoesNotContain(token, tokens);
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(api, "identity.whoami", new { }, token)).Status);
+        }
+        var subject = (await SendAsync(api, "identity.whoami", new { }, tokens[0])).Body.GetProperty("subject").GetString();
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" = 'valid'"));
+    }
+
+    [Fact]
+    public async Task A_refused_refresh_ends_the_session_and_its_request_never_goes_on_as_no_one()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (cookie, keys) = await SessionAsync(host);
+        var (web, ran) = await WebAsync(host, recheck: TimeSpan.Zero, keys);
+        await using var _web = web;
+        // The session ended at the provider (signed out elsewhere): its authorization revoked.
+        await OwnerScalarAsync(db, "update identity.\"OpenIddictAuthorizations\" set \"Status\" = 'revoked'");
+
+        using var fragment = await WithCookieAsync(web, "/anyone", cookie, htmx: true);
+        using var page = await WithCookieAsync(web, "/anyone", cookie);
+
+        Assert.Equal(0, ran.Count);
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal("true", fragment.Headers.GetValues("HX-Refresh").Single());
+        Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Contains(fragment.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        // A page is sent to sign in again, and back to itself.
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.StartsWith("https://localhost/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_tells_a_guest_from_a_person_from_its_own_cookie()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, m => Guests(m.Passwords()));
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
+        await UserAsync(host, "dee@example.test", "Correct-horse-9");
+        using var guest = new HttpClient(new TwoSites(host, web));
+        using var person = new HttpClient(new TwoSites(host, web));
+
+        using var started = await guest.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/caller", Ct);
+        // Signing in is the provider's page, then back.
+        using var login = await person.GetAsync("https://web.test/caller", Ct);
+        var page = await login.Content.ReadAsStringAsync(Ct);
+        var at = login.RequestMessage!.RequestUri!;
+        using var signedIn = await person.PostAsync(new Uri(at, at.AbsolutePath + "?handler=Password"), new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "dee@example.test",
+            ["Password"] = "Correct-horse-9",
+            ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(at.Query)["ReturnUrl"]!,
+            ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+        }), Ct);
+
+        Assert.Equal("Guest", await started.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_guest_is_started_by_a_link_back_to_a_path_of_the_webs_own()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
+        using var client = web.GetTestClient();
+
+        using var started = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        using var elsewhere = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=https%3A%2F%2Fevil.test%2F", Ct);
+        using var protocolRelative = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=%2F%2Fevil.test", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, started.StatusCode);
+        Assert.Contains("levee_guest=1", started.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, protocolRelative.StatusCode);
     }
 
     [Fact]
@@ -130,9 +356,10 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
-        await using var web = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web));
-        await browser.GetAsync("https://web.test/guest", Ct);
+        await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
 
         using var forged = await browser.PostAsync("https://web.test" + LeveeSignIn.SignOutPath, new FormUrlEncodedContent([]), Ct);
 

@@ -73,7 +73,8 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
     }
 
     /// <summary>A Host as an app composes it outside Development: its role, the identity role, certificates of its own.</summary>
-    private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null)
+    private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
+        Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -109,6 +110,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
             (methods ?? (m => m.Passwords()))(o.SignIn);
             identity?.Invoke(o);
         }).AddLeveeApiKeys();
+        services?.Invoke(builder.Services);
         var app = builder.Build();
         // The test server's requests come from nowhere; a browser's come from an address, which sign-in's quotas count.
         app.Use((http, next) =>

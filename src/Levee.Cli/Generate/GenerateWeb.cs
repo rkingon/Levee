@@ -86,7 +86,9 @@ internal static partial class GenerateWeb
         var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
-        var web = new Web(app, name, prefix, isPublic, sharedTime, version);
+        // An app whose Host signs people in with Levee.Identity: the web signs in through it everywhere, Development too.
+        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(DevDatabase.SignsIn);
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version, signsIn);
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
@@ -357,7 +359,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn)
     {
         private string Project => $"{App.Name}.{Name}";
 
@@ -637,6 +639,16 @@ internal static partial class GenerateWeb
                     // are sent once.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
                     """
+                : SignsIn
+                ? """
+                    // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
+                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
+                    builder.Services.AddTransient<ForwardCredentials>();
+                    // Who the page's caller is: the Host's own sign-in (Levee.Identity), in Development too, where dev's Host answers over
+                    // http (Identity:Authority, ClientId, ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
+                    builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
+                    builder.Services.AddAuthorization();
+                    """
                 : """
                     // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
@@ -656,7 +668,12 @@ internal static partial class GenerateWeb
                     }
                     builder.Services.AddAuthorization();
                     """;
-            var signIn = Public ? "" : """
+            var signIn = Public ? "" : SignsIn ? """
+
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.MapLeveeSignIn();
+                """ : """
 
                 app.UseAuthentication();
                 app.UseAuthorization();
@@ -752,7 +769,7 @@ internal static partial class GenerateWeb
 
         public string Tests(string tests) => $$""""
             using System.Net;
-            using Levee.Client;
+            using Levee.Client;{{(SignsIn ? "\nusing Levee.Testing;" : "")}}
             using Microsoft.AspNetCore.Hosting;
             using Microsoft.AspNetCore.Mvc.Testing;
             using Microsoft.AspNetCore.TestHost;
@@ -775,7 +792,7 @@ internal static partial class GenerateWeb
                 public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
-                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 
@@ -850,7 +867,32 @@ internal static partial class GenerateWeb
 
             """";
 
-        private string SignInTest() => Public ? "" : $$""""
+        // The provider the web signs in against, never asked: a test's session is the web's own cookie.
+        private const string IdentitySettings = """
+
+                    web.UseSetting("Identity:Authority", "https://identity.test/");
+                    web.UseSetting("Identity:ClientId", "web");
+                    web.UseSetting("Identity:ClientSecret", "web-secret");
+            """;
+
+        private string SignInTest() => Public ? "" : SignsIn ? """"
+
+
+                [Fact]
+                public async Task Signed_in_each_platform_call_carries_the_callers_token()
+                {
+                    _platform.Answer("health.ping", Pong);
+                    using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
+                    ping.Headers.Add("HX-Request", "true");
+                    // The cookie the web's sign-in sets once the provider signed the caller in, holding their access token.
+                    ping.Headers.Add("Cookie", await LeveeWebSession.CookieAsync(_web.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person")));
+
+                    using var answered = await _web.CreateClient().SendAsync(ping, Ct);
+
+                    Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+                    Assert.Equal("Bearer the-callers-token", Assert.Single(_platform.Credentials));
+                }
+            """" : $$""""
 
 
                 [Fact]

@@ -29,4 +29,6 @@ Levee.Web.LeveeSignInOptions.SessionLifetime.set -> void
 const Levee.Web.LeveeSignIn.SignOutPath = "/_levee/sign-out" -> string!
 static Levee.Web.LeveeSignIn.AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!
 static Levee.Web.LeveeSignIn.MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
-static Levee.Web.LeveeSignIn.SignInAsGuestAsync(this Microsoft.AspNetCore.Http.HttpContext! http, string? returnUrl = null) -> System.Threading.Tasks.Task!
+static Levee.Web.LeveeSignIn.SignInAsGuest(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
+static Levee.Web.LeveeSignIn.LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?
+const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!

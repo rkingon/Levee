@@ -371,4 +371,101 @@ public sealed partial class IdentityHostTests
         }
         Assert.Equal("access_denied", (await PollAsync(device, cli, denied)).GetProperty("error").GetString());
     }
+
+    [Fact]
+    public async Task Keys_asked_for_outside_a_scopes_write_or_from_a_kept_read_are_refused_with_what_to_do()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        var fromRead = await dispatcher.SendAsync(new IssueKeyFromRead("acme:live"), ada, Ct);
+        var unscoped = await dispatcher.SendAsync(new IssueKeyUnscoped(), ada, Ct);
+        var cached = await dispatcher.SendAsync(new ListKeysCached("acme:live"), ada, Ct);
+        using var scope = app.Services.CreateScope();
+        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scope.ServiceProvider.GetRequiredService<IApiKeys>().IssueAsync(Guid.CreateVersion7(), ["keys"], null, Ct));
+
+        Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_from_read", "issue an API key", "in a read, which commits nothing",
+            "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), fromRead.Value);
+        Assert.Equal(ApiKeyChecks.OutsideScope.Format("identity.keys_issue_unscoped", "issue an API key", "in no scope",
+            "issue and revoke keys in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), unscoped.Value);
+        Assert.Equal(ApiKeyChecks.ListCached.Format("identity.keys_list_cached"), cached.Value);
+        Assert.Equal(ApiKeyChecks.OutsideHandler.Format("issue an API key"), outside.Message);
+        // Nothing was issued by any of them.
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_api_key"));
+    }
+
+    [Fact]
+    public async Task A_guessed_device_code_past_its_tries_is_never_looked_up_and_each_person_has_their_own()
+    {
+        var db = await DatabaseAsync();
+        // Each user code OpenIddict sets out to read, before anything of its own could refuse it.
+        var lookups = 0;
+        await using var app = await HostAsync(db, services: services => services.AddOpenIddict().AddServer(o =>
+            o.AddEventHandler<OpenIddict.Server.OpenIddictServerEvents.ValidateTokenContext>(handler => handler.UseInlineHandler(context =>
+            {
+                if (context.EndpointType == OpenIddict.Server.OpenIddictServerEndpointType.EndUserVerification)
+                {
+                    Interlocked.Increment(ref lookups);
+                }
+                return ValueTask.CompletedTask;
+            }).SetOrder(int.MinValue))));
+        using var guesser = Client(app);
+        using var neighbour = Client(app);
+        await UserAsync(app, "hal@example.test", "Correct-horse-10");
+        await UserAsync(app, "ida@example.test", "Correct-horse-11");
+        await SignInAsync(guesser, "hal@example.test", "Correct-horse-10");
+        await SignInAsync(neighbour, "ida@example.test", "Correct-horse-11");
+
+        var pages = new List<string>();
+        for (var i = 0; i < 12; i++)
+        {
+            pages.Add(await guesser.GetStringAsync($"Identity/Account/Device?user_code=00000{i:0000}", Ct));
+        }
+        var looked = lookups;
+        var page = await guesser.GetStringAsync("Identity/Account/Device", Ct);
+        using var posted = await guesser.PostAsync("Identity/Account/Device", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["user_code"] = "000009999", ["approve"] = "yes", ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+        }), Ct);
+        var postedLooked = lookups;
+        var theirs = await neighbour.GetStringAsync("Identity/Account/Device?user_code=000001234", Ct);
+
+        Assert.Equal(10, looked);
+        Assert.Contains("Too many tries", pages[^1], StringComparison.Ordinal);
+        Assert.Equal(10, postedLooked);
+        Assert.Contains("waiting for approval", theirs, StringComparison.Ordinal);
+        Assert.Equal(11, lookups);
+    }
+
+    [Fact]
+    public async Task A_device_signs_a_person_in_through_levee_clients_device_side()
+    {
+        var db = await DatabaseAsync();
+        var cli = $"cli-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(source, cli, "Acme CLI", Ct);
+        }
+        await using var app = await HostAsync(db);
+        using var browser = Client(app);
+        var id = await UserAsync(app, "jo@example.test", "Correct-horse-12");
+        await SignInAsync(browser, "jo@example.test", "Correct-horse-12");
+        var device = new Levee.Client.LeveeDeviceSignIn(Client(app), cli);
+
+        var code = (await device.StartAsync(Ct)).Value;
+        var waiting = device.WaitAsync(code, Ct);
+        using (var approved = await AnswerAsync(browser, code.UserCode, allow: true))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, approved.StatusCode);
+        }
+        var tokens = (await waiting).Value;
+        var refreshed = await device.RefreshAsync(tokens.RefreshToken!, Ct);
+
+        Assert.EndsWith("/Identity/Account/Device", code.VerificationUri.ToString(), StringComparison.Ordinal);
+        var who = await SendAsync(Client(app), "identity.whoami", new { }, refreshed.Value.AccessToken);
+        Assert.Equal($"Person:{id}", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}");
+    }
 }

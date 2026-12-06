@@ -124,7 +124,7 @@ internal static partial class DevDatabase
     /// <summary>Whether a Host signs people in with Levee.Identity, whose stores connect as a role of their own.</summary>
     internal static bool SignsIn(Dev.Runnable host) => SignsIn(host.Project);
 
-    private static bool SignsIn(string project) => File.Exists(project) && File.ReadAllText(project).Contains("Levee.Identity", StringComparison.Ordinal);
+    internal static bool SignsIn(string project) => File.Exists(project) && File.ReadAllText(project).Contains("Levee.Identity", StringComparison.Ordinal);
 
     /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>
     internal sealed record Roles(string App, string? Jobs, string? Identity = null)

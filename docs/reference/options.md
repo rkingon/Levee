@@ -110,7 +110,7 @@ What of a web's sign-in is the app's to choose; the rest is composed by `AddLeve
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). |
+| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. |
 | `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner. |
 
 ### LeveeWebOptions

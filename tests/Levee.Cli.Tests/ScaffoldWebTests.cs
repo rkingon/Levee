@@ -70,6 +70,14 @@ public sealed class ScaffoldWebTests : IDisposable
             }
             """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
+        // An app whose Host has since taken Levee.Identity: a web generated now signs in through it everywhere, its test
+        // holding the session Levee.Testing makes.
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), "<PackageReference Include=\"Levee.AspNetCore\" />",
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />");
+        var written = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), "<PackageVersion Include=\"Levee.AspNetCore\" ",
+            $"<PackageVersion Include=\"Levee.Identity\" Version=\"{written}\" />\n    <PackageVersion Include=\"Levee.AspNetCore\" ");
+        await Levee(app, "generate", "web", "Portal");
         // An image beside a shared component: its member compiles in the shared project, and each web's Vite builds it, with
         // the sharp the web lists.
         var marks = Directory.CreateDirectory(Path.Combine(app, "src", "Acme.Billing.Web", "Marks")).FullName;
@@ -143,12 +151,15 @@ public sealed class ScaffoldWebTests : IDisposable
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
             "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests",
             "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-class", "Acme.Billing.Tests.Site.ArchiveActionTests",
-            "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-xml", results], _steps.Next("web tests"), Ct);
+            "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-class", "Acme.Billing.Tests.Portal.PortalPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
         // The form's: a send, a refusal, and its five fields' keys and one as a path; and the anonymous call published. Each
-        // live page's three: its first paint, a change, and a write between its render and its stream's opening.
-        Assert.Equal(26, ran.Count);
+        // live page's three: its first paint, a change, and a write between its render and its stream's opening. The Portal's
+        // four, its signed-in call carrying the session's token.
+        Assert.Equal(30, ran.Count);
+        Assert.Contains(ran, t => ((string?)t.Attribute("name"))!.EndsWith("Signed_in_each_platform_call_carries_the_callers_token", StringComparison.Ordinal)
+            && ((string?)t.Attribute("type"))!.EndsWith("PortalPagesTests", StringComparison.Ordinal));
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)

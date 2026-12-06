@@ -60,3 +60,12 @@ What a `Levee.Web` web answers a browser with itself, never an operation: no cat
 |---|---|---|---|---|
 | `antiforgery.invalid` | Validation | 400 | no | A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page. |
 | `live.caller_changed` | Unauthenticated | 401 | no | A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now. |
+
+## A device's sign-in
+
+What `Levee.Client`'s `LeveeDeviceSignIn` answers the device itself, never an operation: no catalog lists them.
+
+| Code | Kind | HTTP | Transient | What it means |
+|---|---|---|---|---|
+| `device.denied` | Forbidden | 403 | no | The person asked to approve a device's sign-in denied it: the device isn't signed in. |
+| `device.expired` | Unauthenticated | 401 | no | A device's sign-in code expired before the person answered it: start the sign-in again. |
