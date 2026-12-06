@@ -268,9 +268,15 @@ database up one way:
   ones refuse the run, as does a name Postgres reads as something else or reserves (`public`, `user`, `pg_…`, `select`), the container's
   owner, or one role for both. A kept database already granted to other roles is refused too, since granting these as
   well would leave those reaching it: `--reset-database` starts it empty, made for the roles the Hosts name.
-- **The Tool is the owner, and given the same keys.** It runs with the owner's login and the Hosts' (`Postgres__Logins__app__Username`,
-  `Postgres__Logins__jobs__Username` and their passwords), so a Tool that makes or grants the roles names the ones the
-  Hosts connect as, as the docs' own reads them. A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
+- **The Tool is the owner, and given the same keys.** It runs with the owner's login (the container's owner, `postgres`,
+  password `levee`) and the Hosts' (`Postgres__Logins__app__Username`, `Postgres__Logins__jobs__Username` and their
+  passwords), so a Tool that makes or grants the roles names the ones the Hosts connect as, as the docs' own reads them.
+  It runs in Development from its own directory, so its own settings are read as a Host's are: what it alone needs in
+  development (the web client it registers for sign-in, [Clients](sign-in.md#clients)) is
+  `src/Acme.Billing.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
+  fails stops the run. `dotnet levee dev tool -- <args>` runs it the same way, with what follows `--`, for a verb of its
+  own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up.
+  A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
   dev's grant steps aside, and once the Tool has run the database must be granted to the roles the Hosts name, Oxbow's
   grants (`LeveeJobsSchema.Grants`, after Levee's, which reset the role) included, or the run is refused.
 - **A seed is the Tool's.** Dev runs the Tool every run with no verb, so a Tool's run without one is its owner setup:
@@ -325,8 +331,9 @@ The Host's are in [You write](#you-write); a Tool's is the owner's, from its own
 <!-- snippet: tool-owner -->
 ```csharp
 // The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
-// outside Development, as every process's data source is.
-var builder = Host.CreateApplicationBuilder(args);
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 ```
 <!-- end-snippet -->
@@ -366,13 +373,14 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
 
 ## Migrations
 
-A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. Once per
-app, the tool, pinned beside `levee.cli` in the app's tool manifest, and EF's design package in the Adapters project,
-where the context is:
+A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. EF's
+design package is already there: the scaffold's Adapters project references `Microsoft.EntityFrameworkCore.Design`
+(`PrivateAssets="all"`: the tool's, never the app's), its version pinned in `Directory.Packages.props` to the EF Core
+Levee is built on, since an unpinned one resolves a release `net10.0` can't run. Once per app, the tool, pinned beside
+`levee.cli` in the app's tool manifest:
 
 ```sh
-dotnet tool install dotnet-ef --version "10.*"                                     # .config/dotnet-tools.json, restored with dotnet tool restore
-dotnet add src/Acme.Billing.Adapters package Microsoft.EntityFrameworkCore.Design  # PrivateAssets="all": the tool's, never the app's
+dotnet tool install dotnet-ef --version "10.*"   # .config/dotnet-tools.json, restored with dotnet tool restore
 ```
 
 `dotnet ef` makes the context without starting the Host (whose composition needs the runtime role's connection), from a
@@ -398,7 +406,8 @@ dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-pro
 
 It's applied as the owner, never the runtime role, which can't create what it only uses: the app's Tool project
 (`dotnet levee new --tool`, `Postgres__Logins__owner__Username=... dotnet run --project src/Acme.Billing.Tool`, with the
-server's settings and the owner's password, which runs `MigrateAsync`), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
+server's settings and the owner's password, which runs `MigrateAsync`; in development, `dotnet levee dev` or
+`dotnet levee dev tool`, [in development](#in-development)), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
 ## The runtime role

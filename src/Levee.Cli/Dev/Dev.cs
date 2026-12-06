@@ -37,16 +37,21 @@ internal static partial class Dev
             throw new CliException(problem);
         }
         var installs = Installs(chosen, PackageManager.Runs);
-        var jobs = DevDatabase.Read(root).Jobs;
+        var app = DevDatabase.Read(root);
+        var jobs = app.Jobs;
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
             : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable);
+        if (unset.Count > 0 && app.Tools.Count > 1)
+        {
+            throw new CliException(DevDatabase.SeveralTools(app.Tools));
+        }
         if (DevDatabase.Split(chosen, [.. unset.Keys], Environment.GetEnvironmentVariable) is { } split)
         {
             throw new CliException(split);
         }
         var roles = unset.Count == 0 ? null
             : DevDatabase.Named(DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable).Keys, jobs, Environment.GetEnvironmentVariable);
-        var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First()));
+        var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Files.Solution(root)));
         DevDatabase.Started? database = null;
         if (unset.Count > 0 || args.Flag("reset-database"))
         {
@@ -70,7 +75,7 @@ internal static partial class Dev
                 return installed.Code;
             }
         }
-        var solution = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).First();
+        var solution = Files.Solution(root);
         if (!args.Flag("no-build"))
         {
             output.WriteLine($"dotnet build {Path.GetFileName(solution)}");
@@ -85,11 +90,11 @@ internal static partial class Dev
         var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         if (database is not null && roles is not null)
         {
-            var app = DevDatabase.Read(root);
             var owner = DevDatabase.Connection(names, database.Port);
             var provisioned = await DevDatabase.ProvisionAsync(app, roles, new DevDatabase.Npgsql(owner), owner, root,
-                async (start, token) => await Child.RunAsync(start, Child.Build, token) is var ran ? (ran.Code, ran.Said) : default, stop.Token);
-            output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles));
+                async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
+                app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null);
+            output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles, app.Tool));
             foreach (var (host, settings) in unset)
             {
                 connections[host.Project] = DevDatabase.Variables(settings, roles, names, database.Port);
@@ -225,23 +230,27 @@ internal static partial class Dev
     }
 
     /// <summary>
-    /// The app's Hosts and webs, by their <c>LeveeRole</c>; a Web project is a web when it's a process (Sdk.Web). A Host listens
-    /// on Sdk.Web unless its <c>LeveeDevListens</c> says it doesn't: which host its code builds, dev doesn't guess.
+    /// The app's Hosts and webs, by their <c>LeveeRole</c>, among the projects its solution lists; a Web project is a web when
+    /// it's a process (Sdk.Web). A Host listens on Sdk.Web unless its <c>LeveeDevListens</c> says it doesn't: which host its
+    /// code builds, dev doesn't guess.
     /// </summary>
     internal static IReadOnlyList<Runnable> Find(string root)
     {
-        var app = Directory.GetFiles(root, "*.slnx").Concat(Directory.GetFiles(root, "*.sln")).Select(Path.GetFileNameWithoutExtension).FirstOrDefault();
-        string Short(string project)
-        {
-            var name = Path.GetFileNameWithoutExtension(project);
-            return app is not null && name.StartsWith(app + ".", StringComparison.Ordinal) ? name[(app.Length + 1)..] : name;
-        }
+        var app = Path.GetFileNameWithoutExtension(Files.Solution(root));
+        string Short(string project) => Dev.Short(app, project);
         return
         [
             .. Files.ProjectsOf(root, "Host").Select(p => (Project: p, Text: File.ReadAllText(p)))
                 .Select(p => new Runnable(Short(p.Project), p.Project, Web: false, Listens: WebSdk(p.Text) && !DoesntListen().IsMatch(p.Text))),
             .. Files.ProjectsOf(root, "Web").Where(p => WebSdk(File.ReadAllText(p))).Select(p => new Runnable(Short(p), p, Web: true)),
         ];
+    }
+
+    /// <summary>A project's name without the app's (Host, Site, Tool), as each line it writes is prefixed.</summary>
+    internal static string Short(string app, string project)
+    {
+        var name = Path.GetFileNameWithoutExtension(project);
+        return name.StartsWith(app + ".", StringComparison.Ordinal) ? name[(app.Length + 1)..] : name;
     }
 
     private static bool WebSdk(string project) => project.Contains("Sdk=\"Microsoft.NET.Sdk.Web\"", StringComparison.Ordinal);

@@ -8,8 +8,10 @@ internal static partial class CatalogCommand
 {
     /// <summary>The project's build read as <see cref="Read(Build)"/> reads it, with what the app's tests assert of it (<see cref="TestedAsync"/>).</summary>
     /// <param name="properties">Arguments every build is made with that move what it reads (<see cref="Check.Apart"/>).</param>
-    internal static async Task<CatalogView> ReadProjectAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null) =>
-        await TestedAsync(project, await BuildAsync(project, noBuild, ct, properties), noBuild, ct, properties);
+    /// <param name="solution">The app's solution, where the project was found in it: its tests are the ones it lists.</param>
+    internal static async Task<CatalogView> ReadProjectAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null,
+        string? solution = null) =>
+        await TestedAsync(project, await BuildAsync(project, noBuild, ct, properties), noBuild, ct, properties, solution);
 
     /// <summary>
     /// A composition root's catalog (a Host's, a Tool's, a Composition's) with what the app's Test projects assert of it,
@@ -18,7 +20,8 @@ internal static partial class CatalogCommand
     /// catalog is what it declares alone. A Test project whose build can't be read fails the read: coverage left out would
     /// read as coverage dropped.
     /// </summary>
-    internal static async Task<CatalogView> TestedAsync(string project, Build build, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null)
+    internal static async Task<CatalogView> TestedAsync(string project, Build build, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null,
+        string? solution = null)
     {
         var catalog = Read(build);
         if (build.Role is not ("Host" or "Tool" or "Composition"))
@@ -26,7 +29,7 @@ internal static partial class CatalogCommand
             return catalog;
         }
         var assertions = new List<Assertion>();
-        foreach (var test in await TestProjectsAsync(project, ct))
+        foreach (var test in await TestProjectsAsync(project, solution, ct))
         {
             var built = await BuildAsync(test, noBuild, ct, properties);
             assertions.AddRange(Assertions(built));
@@ -94,18 +97,18 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>
-    /// The app's Test projects that reach <paramref name="project"/>'s operations: among the solution's projects (the
-    /// nearest solution's, else every project under the project's directory), each whose project references reach the
+    /// The app's Test projects that reach <paramref name="project"/>'s operations: among the solution's projects (the app's,
+    /// where the project was found in it; else the nearest solution's, else every project under the project's directory), each whose project references reach the
     /// project, or an Application or Composition project it reaches, and whose evaluated <c>LeveeRole</c> is Test.
     /// </summary>
-    private static async Task<List<string>> TestProjectsAsync(string project, CancellationToken ct)
+    private static async Task<List<string>> TestProjectsAsync(string project, string? solution, CancellationToken ct)
     {
         project = Path.GetFullPath(project);
         var reached = Closure(project).Where(p => p != project).ToList();
         var reachedRoles = await RolesAsync(reached, ct);
         // Roles as the projects evaluate them: one an import or a property sets is the same role.
         var composing = reached.Where((_, i) => reachedRoles[i] is "Application" or "Composition").Append(project).ToHashSet(StringComparer.Ordinal);
-        var candidates = SolutionProjects(project).Where(p => p != project && Closure(p).Overlaps(composing)).ToList();
+        var candidates = (solution is null ? SolutionProjects(project) : Files.SolutionProjects(solution)).Where(p => p != project && Closure(p).Overlaps(composing)).ToList();
         var roles = await RolesAsync(candidates, ct);
         return [.. candidates.Where((_, i) => roles[i] == "Test").Order(StringComparer.Ordinal)];
     }
@@ -118,28 +121,17 @@ internal static partial class CatalogCommand
     }));
 
     /// <summary>The projects of the nearest solution at or above <paramref name="project"/>; with none, every project under its directory.</summary>
-    private static List<string> SolutionProjects(string project)
+    private static IReadOnlyList<string> SolutionProjects(string project)
     {
         for (var dir = new DirectoryInfo(Path.GetDirectoryName(project)!); dir is not null; dir = dir.Parent)
         {
-            if (dir.EnumerateFiles("*.slnx").FirstOrDefault() is { } slnx)
+            if (dir.EnumerateFiles("*.slnx").Any() || dir.EnumerateFiles("*.sln").Any())
             {
-                return [.. XDocument.Load(slnx.FullName).Descendants("Project").Select(p => (string?)p.Attribute("Path")).OfType<string>()
-                    .Select(p => Path.GetFullPath(Path.Combine(dir.FullName, p.Replace('\\', Path.DirectorySeparatorChar)))).Where(File.Exists)];
-            }
-            if (dir.EnumerateFiles("*.sln").FirstOrDefault() is { } sln)
-            {
-                return [.. SlnProject().Matches(File.ReadAllText(sln.FullName)).Select(m => m.Groups[1].Value)
-                    .Select(p => Path.GetFullPath(Path.Combine(dir.FullName, p.Replace('\\', Path.DirectorySeparatorChar)))).Where(File.Exists)];
+                return Files.SolutionProjects(Files.Solution(dir.FullName));
             }
         }
         return [.. Directory.EnumerateFiles(Path.GetDirectoryName(project)!, "*.csproj", SearchOption.AllDirectories)];
     }
-
-    [GeneratedRegex("""
-        ^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+\.csproj)"
-        """, RegexOptions.Multiline)]
-    private static partial Regex SlnProject();
 
     /// <summary>The project and every project its <c>ProjectReference</c>s reach, transitively, by full path.</summary>
     private static HashSet<string> Closure(string project)

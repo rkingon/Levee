@@ -18,7 +18,9 @@ internal static class Diff
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
         var named = args.Count > 0;
-        var project = named ? Path.GetFullPath(args.Positional(0, "the project"), workingDirectory) : Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host");
+        var solution = named ? null : Files.Solution(Files.AppRoot(workingDirectory));
+        var project = named ? Path.GetFullPath(args.Positional(0, "the project"), workingDirectory)
+            : Files.OneProjectOf(Path.GetDirectoryName(solution)!, "Host", "name the one to compare: dotnet levee diff <its .csproj>");
         if (!project.EndsWith(".csproj", StringComparison.Ordinal) || !File.Exists(project))
         {
             throw new CliException($"{project} isn't a project, and diff compares a project's build with the {CatalogFile.Name} beside it. Fix: name its .csproj.");
@@ -29,7 +31,7 @@ internal static class Diff
         {
             throw new CliException($"There's no {published}, so nothing is published to compare with. Fix: {write}, and commit it.");
         }
-        var built = await CatalogCommand.ReadProjectAsync(project, args.Flag("no-build"), ct);
+        var built = await CatalogCommand.ReadProjectAsync(project, args.Flag("no-build"), ct, solution: solution);
         var changes = CatalogDiff.Of(await File.ReadAllTextAsync(published, ct), published, built);
         if (args.Flag("json"))
         {

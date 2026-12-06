@@ -1502,8 +1502,9 @@ builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNp
 <!-- snippet: tool-owner -->
 ```csharp
 // The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
-// outside Development, as every process's data source is.
-var builder = Host.CreateApplicationBuilder(args);
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 ```
 <!-- end-snippet -->
@@ -1682,13 +1683,14 @@ Right: one record of each kind, the mapping generated.
 <!-- snippet: signed-in-principals -->
 ```csharp
 // Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
-// them generated (LeveeSignIn.Principal).
+// them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
+// and the tests see them (InternalsVisibleTo).
 [SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
-public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
 
 // A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
 [SignedIn(Caller.Client)]
-public sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
 [SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
 internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
@@ -1697,7 +1699,7 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 }
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
-public sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 <!-- end-snippet -->
 

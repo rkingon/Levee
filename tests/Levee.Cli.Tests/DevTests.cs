@@ -26,7 +26,13 @@ public sealed class DevTests : IDisposable
     [Fact]
     public void A_Host_listens_on_the_web_sdk_unless_it_says_it_doesnt_and_stays_a_Host()
     {
-        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), "<Solution />");
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """
+            <Solution>
+              <Project Path="src/Acme.Server/Acme.Server.csproj" />
+              <Project Path="src/Acme.Worker/Acme.Worker.csproj" />
+              <Project Path="src/Acme.Relay/Acme.Relay.csproj" />
+            </Solution>
+            """);
         void Project(string name, string sdk, string properties = "")
         {
             Directory.CreateDirectory(Path.Combine(_dir, "src", name));
@@ -40,6 +46,25 @@ public sealed class DevTests : IDisposable
         var found = Dev.Find(_dir);
 
         Assert.Equal(new[] { ("Relay", false, false), ("Server", false, true), ("Worker", false, false) }, found.Select(r => (r.Name, r.Web, r.Listens)));
+    }
+
+    [Fact]
+    public async Task A_Host_or_web_the_solution_doesnt_list_is_never_run()
+    {
+        using var output = new StringWriter();
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], output, output, _dir, ct: TestContext.Current.CancellationToken));
+        var app = Path.Combine(_dir, "Acme.Billing");
+        // The docs' examples copied into the repository, and a tools/ Host of its own: neither is the app's.
+        foreach (var (dir, sdk) in new[] { ("levee-docs/Examples/Examples.Host", "Microsoft.NET.Sdk.Web"), ("tools/Admin", "Microsoft.NET.Sdk.Web") })
+        {
+            Directory.CreateDirectory(Path.Combine(app, dir));
+            File.WriteAllText(Path.Combine(app, dir, $"{Path.GetFileName(dir)}.csproj"), $"<Project Sdk=\"{sdk}\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>");
+        }
+
+        var found = Dev.Find(app);
+
+        Assert.Equal(["Host", "Site"], found.Select(r => r.Name));
+        Assert.Equal(Path.Combine(app, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), Files.OneProjectOf(app, "Host"));
     }
 
     [Fact]
