@@ -271,6 +271,23 @@ public sealed class SignInTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_token_answered_later_than_its_life_is_never_forwarded()
+    {
+        // Issued for a minute, delivered sixty-five seconds after it was asked for.
+        _provider = _ =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(65));
+            return Task.FromResult(Tokens("late-access", "next-refresh", 60));
+        };
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var answer = await SendAsync("/anyone", cookie, htmx: true);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, 0), (answer.StatusCode, _ran));
+    }
+
+    [Fact]
     public async Task A_provider_that_cant_be_asked_holds_the_session_only_while_its_token_does()
     {
         _provider = _ =>

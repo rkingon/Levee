@@ -25,7 +25,8 @@ public static class LeveeWebSession
     /// A <c>Cookie</c> header value signing a test's requests in to the web whose services are <paramref name="web"/>
     /// (<c>WebApplicationFactory.Services</c>), as the identity provider would have: <paramref name="claims"/> the identity
     /// token's (<c>("sub", "ada")</c>, <c>("levee_caller", "person")</c>, at least <c>sub</c>), <paramref name="accessToken"/>
-    /// the session's, good for an hour and not refreshed before it.
+    /// the session's, good for an hour. It holds no refresh token, so it's the session's until the web's <c>Recheck</c> (five
+    /// minutes by default), as long as a test runs.
     /// </summary>
     public static async Task<string> CookieAsync(IServiceProvider web, string accessToken, params (string Claim, string Value)[] claims)
     {

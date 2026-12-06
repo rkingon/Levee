@@ -124,4 +124,28 @@ public sealed class DeviceSignInTests
         Assert.Contains("grant_type=refresh_token", _polls[0].Form, StringComparison.Ordinal);
         Assert.Equal((ErrorKind.Unauthenticated, LeveeErrors.Unauthenticated), (refused.Error?.Kind, refused.Error?.Code));
     }
+
+    [Fact]
+    public async Task Waiting_never_outlasts_the_code()
+    {
+        var expired = await Device().WaitAsync(Code(expires: 0), Ct);
+        _answers.Enqueue(() => throw new HttpRequestException("timed out"));
+        var slowed = await AsTimePassesAsync(Device().WaitAsync(Code(interval: 5, expires: 12), Ct));
+
+        Assert.Equal(LeveeErrors.DeviceExpired, expired.Error?.Code);
+        Assert.Equal(LeveeErrors.DeviceExpired, slowed.Error?.Code);
+        // One poll at five seconds, then a wait cut to the code's last seven, not the doubled ten.
+        Assert.Equal([5], _polls.Select(p => (int)p.At.TotalSeconds));
+        Assert.Equal(DateTimeOffset.Parse("2026-12-06T12:00:12Z", CultureInfo.InvariantCulture), _time.GetUtcNow());
+    }
+
+    [Fact]
+    public async Task A_code_answered_with_a_number_that_isnt_one_is_unreachable()
+    {
+        _answers.Enqueue(Json("""{"device_code":"d","user_code":"u","verification_uri":"https://identity.test/Identity/Account/Device","expires_in":"600"}"""));
+
+        var started = await Device().StartAsync(Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, started.Error?.Code);
+    }
 }

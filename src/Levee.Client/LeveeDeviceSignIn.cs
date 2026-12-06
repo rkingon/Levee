@@ -45,12 +45,12 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             return failure!;
         }
         if (!Text(body, "device_code", out var device) || !Text(body, "user_code", out var user) || !Text(body, "verification_uri", out var verification)
-            || !Uri.TryCreate(verification, UriKind.Absolute, out var verificationUri) || !body.TryGetProperty("expires_in", out var expires) || !expires.TryGetInt32(out var seconds))
+            || !Uri.TryCreate(verification, UriKind.Absolute, out var verificationUri) || Seconds(body, "expires_in") is not { } seconds)
         {
             return Refusal(body) ?? Unreachable("connect/device answered no device code.");
         }
         Uri? complete = Text(body, "verification_uri_complete", out var full) && Uri.TryCreate(full, UriKind.Absolute, out var c) ? c : null;
-        var interval = body.TryGetProperty("interval", out var every) && every.TryGetInt32(out var s) && s > 0 ? TimeSpan.FromSeconds(s) : DefaultInterval;
+        var interval = Seconds(body, "interval") is { } s && s > 0 ? TimeSpan.FromSeconds(s) : DefaultInterval;
         return new DeviceAuthorization(device, user, verificationUri, complete, Time.GetUtcNow().AddSeconds(seconds), interval);
     }
 
@@ -65,7 +65,13 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
         var interval = authorization.Interval > TimeSpan.Zero ? authorization.Interval : DefaultInterval;
         while (true)
         {
-            await Task.Delay(interval, Time, ct);
+            var left = authorization.Expires - Time.GetUtcNow();
+            if (left <= TimeSpan.Zero)
+            {
+                return Error.Of(ErrorKind.Unauthenticated, LeveeErrors.DeviceExpired, "The code expired before the person answered it; start again.");
+            }
+            // Never waiting past the code's expiry, however slow the polling has become.
+            await Task.Delay(interval < left ? interval : left, Time, ct);
             if (Time.GetUtcNow() >= authorization.Expires)
             {
                 return Error.Of(ErrorKind.Unauthenticated, LeveeErrors.DeviceExpired, "The code expired before the person answered it; start again.");
@@ -108,7 +114,7 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
     private Result<DeviceTokens> Tokens(JsonElement body) =>
         Text(body, "access_token", out var access)
             ? new DeviceTokens(access, Text(body, "refresh_token", out var refresh) ? refresh : null,
-                Time.GetUtcNow().AddSeconds(body.TryGetProperty("expires_in", out var e) && e.TryGetInt32(out var s) ? s : 0))
+                Time.GetUtcNow().AddSeconds(Seconds(body, "expires_in") ?? 0))
             : Unreachable("connect/token answered no access token.");
 
     // The provider's answer as JSON, or why it couldn't be had: the caller's cancellation thrown, anything else unreachable.
@@ -136,6 +142,9 @@ public sealed class LeveeDeviceSignIn(HttpClient http, string clientId)
             : null;
 
     private static Error Unreachable(string why) => Error.Of(ErrorKind.Unavailable, LeveeErrors.Unreachable, why);
+
+    private static int? Seconds(JsonElement body, string name) =>
+        body.TryGetProperty(name, out var found) && found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var seconds) ? seconds : null;
 
     private static bool Text(JsonElement body, string name, out string value)
     {

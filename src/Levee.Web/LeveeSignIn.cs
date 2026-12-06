@@ -269,7 +269,7 @@ public static partial class LeveeSignIn
             }
             return;
         }
-        // Every request sharing the answer keeps it as of when it was answered, so none stretches the token's life.
+        // Every request sharing the answer keeps it as of when it was asked for, so none stretches the token's life.
         now = shared.At;
         if (answer.ValueKind != JsonValueKind.Object || answer.TryGetProperty("error", out _) || !answer.TryGetProperty("access_token", out var access))
         {
@@ -402,7 +402,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
 
     private readonly ConcurrentDictionary<string, Flight> _flights = new(StringComparer.Ordinal);
 
-    /// <summary>The provider's answer to refreshing with <paramref name="refresh"/> (null when it couldn't be asked), and when it answered.</summary>
+    /// <summary>The provider's answer to refreshing with <paramref name="refresh"/> (null when it couldn't be asked), and when it was asked.</summary>
     public Task<Refresh> RefreshAsync(string refresh, Func<string, CancellationToken, Task<JsonElement?>> ask, CancellationToken ct)
     {
         var now = time.GetUtcNow();
@@ -422,13 +422,15 @@ internal sealed class SessionRefreshes(TimeProvider time)
     {
         try
         {
+            // Its token's lifetime counts from when it was asked for: the provider set it before answering, however late that arrived.
+            var at = time.GetUtcNow();
             var answer = await ask(refresh, CancellationToken.None);
             if (Refused(answer))
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(100, 301)), time);
+                at = time.GetUtcNow();
                 answer = await ask(refresh, CancellationToken.None);
             }
-            var at = time.GetUtcNow();
             if (answer is null)
             {
                 _flights.TryRemove(KeyValuePair.Create(refresh, flight));
@@ -462,7 +464,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
         answer is { ValueKind: JsonValueKind.Object } refused && refused.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
         && error.GetString() == "invalid_grant";
 
-    /// <summary>A refresh's answer, null when the provider couldn't be asked, and the instant it was answered.</summary>
+    /// <summary>A refresh's answer, null when the provider couldn't be asked, and the instant it was asked for.</summary>
     internal readonly record struct Refresh(JsonElement? Answer, DateTimeOffset At);
 
     private sealed class Flight
