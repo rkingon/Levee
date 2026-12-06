@@ -65,6 +65,26 @@ public sealed class MembershipRoles
         return this;
     }
 
+    /// <summary>
+    /// Delivers each invitation (<see cref="IInvitations.InviteAsync"/>) through the app's own operation, so Levee picks no
+    /// vendor: <paramref name="send"/> makes it from the invitation (an internal, unscoped operation, its address a
+    /// <c>[property: Personal]</c>), and Levee enqueues it as a job with the invitation, as its inviter, so it's sent only if the
+    /// invitation commits. Without it, an invitee finds theirs once signed in (<see cref="IInvitations.MineAsync"/>).
+    /// </summary>
+    public MembershipRoles Invitations<TOperation>(Func<InvitationDelivery, TOperation> send) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        Delivery = new(typeof(TOperation), invitation => send(invitation));
+        return this;
+    }
+
+    internal InvitationSender? Delivery { get; private set; }
+
+    internal sealed record InvitationSender(Type Operation, Func<InvitationDelivery, IOperation<Unit>> Make);
+
+    /// <summary>The access words <paramref name="role"/> grants.</summary>
+    internal IReadOnlySet<string> GrantsOf(string role) => _roles.FirstOrDefault(r => r.Role == role).Grants ?? [];
+
     /// <summary>The top role, which no change leaves a partition without; null when none is declared.</summary>
     internal string? Top => _roles.Count > 0 ? _roles[0].Role : null;
 

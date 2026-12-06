@@ -81,6 +81,39 @@ internal static class CredentialLimits
         return Kept.TryGetValue(principal, out var kept) ? Intersect(limit, kept.Access) : limit;
     }
 
+    /// <summary>The scope keys a limited principal's credential is bound to: its own, and a restored job's kept one.</summary>
+    public static IEnumerable<string> BoundTo(Principal principal)
+    {
+        if (Of(principal) is null)
+        {
+            yield break;
+        }
+        if ((principal as IScopedPrincipal)?.ScopeKey is { Length: > 0 } own)
+        {
+            yield return own;
+        }
+        if (Kept.TryGetValue(principal, out var kept) && kept.Scope is { Length: > 0 } restored)
+        {
+            yield return restored;
+        }
+    }
+
+    /// <summary>
+    /// What a caller holds, which what it grants (a key, an invitation) can't exceed: a member's role here, a credential's own
+    /// access, both where both are known; null where Levee knows no limit, and the policy's grant of the write is the authority.
+    /// </summary>
+    public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options)
+    {
+        var held = Of(context.Principal);
+        if (context.Principal is IMemberPrincipal)
+        {
+            var role = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
+                .Where(a => context.Role is { } r && options.Roles.Grants(r, a)).ToHashSet(StringComparer.Ordinal);
+            held = Intersect(held, role);
+        }
+        return held;
+    }
+
     /// <summary>What a job or a process keeps of its caller's limit, in one order; null when nothing limits it.</summary>
     public static string[]? Stored(Principal principal) => Of(principal) is { } limit ? [.. limit.Order(StringComparer.Ordinal)] : null;
 
@@ -104,8 +137,7 @@ internal static class CredentialLimits
             return Error.Forbidden(LeveeErrors.AccessNotGranted, $"The caller's credential wasn't issued '{descriptor.Access}'.");
         }
         // A scope's credential is that scope key's, whole: another key, another mode, a parent's level and every scope are refused.
-        string?[] own = [(principal as IScopedPrincipal)?.ScopeKey, Kept.TryGetValue(principal, out var kept) ? kept.Scope : null];
-        return !scope.Unscoped && own.Any(key => !string.IsNullOrEmpty(key) && scope.Key != key)
+        return !scope.Unscoped && BoundTo(principal).Any(key => scope.Key != key)
             ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the caller's credential is bound to.")
             : null;
     }

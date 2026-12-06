@@ -128,7 +128,8 @@ internal static partial class CatalogCommand
         bool Handled, string Summary, string Type, TypeRef Result, bool Replayable, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
         [property: JsonPropertyOrder(1)] IReadOnlyDictionary<string, TypeShape> Types,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OperationEvent? Event = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Versioned = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Join Joins = Join.None)
     {
         /// <summary>The name its product events go by downstream, or null when it's none.</summary>
         [JsonIgnore]
@@ -474,7 +475,8 @@ internal static partial class CatalogCommand
             refusals,
             contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal),
             EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
-            type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"));
+            type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"),
+            named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None);
     }
 
     private static List<Restore> Restored(string depsJson, IReadOnlyList<string> folders)

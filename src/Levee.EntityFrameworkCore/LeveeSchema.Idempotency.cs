@@ -104,6 +104,10 @@ public static partial class LeveeSchema
                   using 'process' || chr(31) || v_table || chr(31);
                 delete from {schema}.{IdempotencyTable} i
                   where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) and i.expires_at <= v_now;
+                -- Invitations long ended go with them, where the schema keeps any.
+                if {schema}.levee_platform() and to_regprocedure('{schema}.levee_invitation_sweep()') is not null then
+                  perform {schema}.levee_invitation_sweep();
+                end if;
               end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
             revoke all on function {schema}.levee_idempotency_complete(text, text, text, text, interval) from public;

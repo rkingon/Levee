@@ -200,7 +200,9 @@ public sealed partial class OperationGenerator
     private static string DescriptorOf(OperationModel op)
     {
         var types = $"{op.Type.ToDisplayString(Global)}, {op.Result.ToDisplayString(Argument)}";
-        var flags = $"{(op.Platform ? "true" : "false")}, {(op.Internal ? "true" : "false")}"
+        // A join only where it fits (LEVEE129 refuses the rest): its overload takes no other scope.
+        var joins = op.Joins != 0 && !op.Streams && !op.Platform && !op.CallerScoped && !op.Unscoped && !op.ParentLevel;
+        var flags = $"{(joins ? $"(global::Levee.Join){op.Joins}" : op.Platform ? "true" : "false")}, {(op.Internal ? "true" : "false")}"
             + (op.Metadata.Count == 0 ? "" : $", metadata: new global::System.Attribute[] {{ {string.Join(", ", op.Metadata)} }}")
             + (op.Errors.Count == 0 || op.Streams ? "" : $", errors: new string[] {{ {string.Join(", ", op.Errors.Select(Literal))} }}")
             + (op.CallerScoped ? ", callerScoped: true" : "")
@@ -210,7 +212,7 @@ public sealed partial class OperationGenerator
             + (op.Result is { IsReferenceType: true, NullableAnnotation: not NullableAnnotation.NotAnnotated } ? ", resultNullable: true" : "");
         return op.Streams
             ? $"global::Levee.OperationDescriptor.CreateSubscription<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, {flags})"
-            : $"global::Levee.OperationDescriptor.Create<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
+            : $"global::Levee.OperationDescriptor.{(joins ? "CreateJoining" : "Create")}<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
                 + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})";
     }
 

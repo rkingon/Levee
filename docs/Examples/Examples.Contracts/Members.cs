@@ -3,10 +3,10 @@ using Levee;
 namespace Examples.Contracts;
 
 // begin-snippet: membership-contract
-// Adding someone to a tenant, or changing their role: a write in the tenant, by a member whose role grants "owner".
-[Operation("members.invite", "owner", Summary = "Makes someone a member of the tenant, with a role.", Effects = Effects.Write,
+// Changing a member's role: a write in the tenant, by a member whose role grants "owner". Someone new is invited by address.
+[Operation("members.grant", "owner", Summary = "Changes a member's role in the tenant.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
-public sealed record InviteMember(string Tenant, string Subject, MemberRole Role) : IOperation<Unit>, IScopedOperation
+public sealed record GrantMember(string Tenant, string Subject, MemberRole Role) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
