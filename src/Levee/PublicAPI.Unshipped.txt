@@ -1,1 +1,57 @@
 #nullable enable
+const Levee.LeveeClaims.Caller = "levee_caller" -> string!
+const Levee.LeveeClaims.Scope = "levee_scope" -> string!
+const Levee.LeveeClaims.Subject = "sub" -> string!
+const Levee.LeveeErrors.LastOwner = "scope.last_owner" -> string!
+const Levee.LeveeErrors.NotAMember = "scope.member" -> string!
+const Levee.LeveeErrors.RoleRefused = "scope.role" -> string!
+Levee.Caller
+Levee.Caller.Client = 1 -> Levee.Caller
+Levee.Caller.Person = 0 -> Levee.Caller
+Levee.Caller.Platform = 2 -> Levee.Caller
+Levee.IMemberPrincipal
+Levee.IMemberships
+Levee.IMemberships.GrantAsync(string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.IMemberships.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!
+Levee.IMemberships.MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Membership!>!>!
+Levee.IMemberships.RevokeAsync(string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.JobPrincipal.Member.get -> bool
+Levee.JobPrincipal.Member.init -> void
+Levee.LeveeClaims
+Levee.LeveeOptions.Membership(System.Action<Levee.MembershipRoles!>! roles) -> Levee.LeveeOptions!
+Levee.Membership
+Levee.Membership.<Clone>$() -> Levee.Membership!
+Levee.Membership.Deconstruct(out string! Partition, out string! Role) -> void
+Levee.Membership.Equals(Levee.Membership? other) -> bool
+Levee.Membership.Membership(string! Partition, string! Role) -> void
+Levee.Membership.Partition.get -> string!
+Levee.Membership.Partition.init -> void
+Levee.Membership.Role.get -> string!
+Levee.Membership.Role.init -> void
+Levee.MembershipRoles
+Levee.MembershipRoles.MembershipRoles() -> void
+Levee.MembershipRoles.Role(string! role, params string![]! access) -> Levee.MembershipRoles!
+Levee.OperationContext.Role.get -> string?
+Levee.PartitionMember
+Levee.PartitionMember.<Clone>$() -> Levee.PartitionMember!
+Levee.PartitionMember.Deconstruct(out string! Subject, out string! Role) -> void
+Levee.PartitionMember.Equals(Levee.PartitionMember? other) -> bool
+Levee.PartitionMember.PartitionMember(string! Subject, string! Role) -> void
+Levee.PartitionMember.Role.get -> string!
+Levee.PartitionMember.Role.init -> void
+Levee.PartitionMember.Subject.get -> string!
+Levee.PartitionMember.Subject.init -> void
+Levee.SignedInAttribute
+Levee.SignedInAttribute.Caller.get -> Levee.Caller
+Levee.SignedInAttribute.SignedInAttribute(Levee.Caller caller) -> void
+override Levee.Membership.Equals(object? obj) -> bool
+override Levee.Membership.GetHashCode() -> int
+override Levee.Membership.ToString() -> string!
+override Levee.PartitionMember.Equals(object? obj) -> bool
+override Levee.PartitionMember.GetHashCode() -> int
+override Levee.PartitionMember.ToString() -> string!
+static Levee.LeveeClaims.Of(Levee.Caller caller) -> string!
+static Levee.Membership.operator !=(Levee.Membership? left, Levee.Membership? right) -> bool
+static Levee.Membership.operator ==(Levee.Membership? left, Levee.Membership? right) -> bool
+static Levee.PartitionMember.operator !=(Levee.PartitionMember? left, Levee.PartitionMember? right) -> bool
+static Levee.PartitionMember.operator ==(Levee.PartitionMember? left, Levee.PartitionMember? right) -> bool

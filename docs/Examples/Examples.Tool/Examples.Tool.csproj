@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../Examples.Composition/Examples.Composition.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <ProjectReference Include="../../../src/Levee.Identity/Levee.Identity.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

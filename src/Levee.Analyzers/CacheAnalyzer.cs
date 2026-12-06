@@ -137,7 +137,7 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The caller read (<c>context.Principal</c>, <c>context.PrincipalAs&lt;T&gt;()</c>) in the handler of a read
+    /// The caller read (<c>context.Principal</c>, <c>context.Role</c>, <c>context.PrincipalAs&lt;T&gt;()</c>) in the handler of a read
     /// [Cached(Shared = true)]: in the method that handles it, its lambdas and local functions included, or in a helper of a
     /// class that handles no other operation. A class handling a per-caller read beside it may read the caller there. What
     /// it hands the context to is out of sight, and the rule's page says so.
@@ -146,7 +146,7 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
     {
         var member = context.Operation switch
         {
-            IPropertyReferenceOperation { Property: { Name: "Principal" } property } => property,
+            IPropertyReferenceOperation { Property: { Name: "Principal" or "Role" } property } => property,
             IInvocationOperation { TargetMethod: { Name: "PrincipalAs" } invoked } => invoked,
             IMethodReferenceOperation { Method: { Name: "PrincipalAs" } referenced } => (ISymbol)referenced,
             _ => null,

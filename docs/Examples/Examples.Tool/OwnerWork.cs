@@ -1,6 +1,7 @@
 using Examples.Adapters;
 using Levee;
 using Levee.EntityFrameworkCore;
+using Levee.Identity;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -13,7 +14,9 @@ public static class OwnerWork
     /// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
-    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string[] args, CancellationToken ct)
+    /// <param name="identity">Sign-in's store's role.</param>
+    /// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
+    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, string[] args, CancellationToken ct)
     {
         using (LeveeOwner.Run())
         {
@@ -34,7 +37,7 @@ public static class OwnerWork
         // begin-snippet: tool-roles
         // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
         // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-        await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs), connection))
+        await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
         {
             await roles.ExecuteNonQueryAsync(ct);
         }
@@ -49,6 +52,20 @@ public static class OwnerWork
             await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
             await grants.ExecuteNonQueryAsync(ct);
             await grant.CommitAsync(ct);
+        }
+        // end-snippet
+
+        // begin-snippet: tool-identity
+        // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
+        // the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+        await LeveeIdentitySetup.MigrateAsync(owner, ct);
+        await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
+        {
+            await identityGrants.ExecuteNonQueryAsync(ct);
+        }
+        if (web is not null)
+        {
+            await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
         }
         // end-snippet
 
@@ -101,3 +118,6 @@ public static class OwnerWork
         // end-snippet
     }
 }
+
+/// <summary>A web's client at the identity provider: its id and secret, where it's sent back signed in, and signed out.</summary>
+public sealed record WebClient(string ClientId, string Secret, Uri Redirect, Uri SignedOut);

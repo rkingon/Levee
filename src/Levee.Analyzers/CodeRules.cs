@@ -193,9 +193,9 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             return;
         }
         // The ways around the run-time guard and the scope, for a Tool's owner work.
-        if (role != Role.Tool && method.ContainingType.ToDisplayString() == "Levee.EntityFrameworkCore.LeveeOwner")
+        if (role != Role.Tool && method.ContainingType.ToDisplayString() is "Levee.EntityFrameworkCore.LeveeOwner" or "Levee.Identity.LeveeIdentitySetup")
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation(), method.Name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
         // Resolving it is holding it, wherever the app composes too.

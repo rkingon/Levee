@@ -58,6 +58,8 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select case
                 when {{schema}}.levee_platform() then null
+                -- A member's transaction its membership didn't pin reads no partition, so no parent either, whatever is pinned.
+                when coalesce(current_setting('levee.membered', true), '') = 'on' and {{schema}}.levee_scope() = '' then null
                 when starts_with(coalesce(current_setting('levee.parent', true), ''), '{{PinnedParent}}')
                   then nullif(substr(current_setting('levee.parent', true), {{PinnedParent.Length + 1}}), '')
                 else {{schema}}.levee_scope_parent_lookup() end $$;

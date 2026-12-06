@@ -5,6 +5,7 @@
     <Project Path="src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <Project Path="src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <Project Path="src/Levee.Identity/Levee.Identity.csproj" />
     <Project Path="src/Levee.Client/Levee.Client.csproj" />
     <Project Path="src/Levee.Web/Levee.Web.csproj" />
     <Project Path="src/Levee.Http/Levee.Http.csproj" />

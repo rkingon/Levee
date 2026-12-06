@@ -47,8 +47,20 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
+        // Sign-in's store, as the Tool sets it up every deploy: its role, its tables, its grants.
+        await using (var owner = NpgsqlDataSource.Create(_postgres.Owner))
+        {
+            await using (var role = owner.CreateCommand($"{LeveeSchema.Roles("identity")}\nalter role identity password 'identity';"))
+            {
+                await role.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);
+            await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
+            await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
         Host = _app.WithWebHostBuilder(host =>
         {
+            host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)
             {

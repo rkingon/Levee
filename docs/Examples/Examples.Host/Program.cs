@@ -5,6 +5,7 @@ using Examples.Projection;
 using Levee;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
+using Levee.Identity;
 using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.DataProtection;
@@ -42,14 +43,10 @@ builder.Services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs
 builder.Services.AddLeveeOpenApi("public");
 // end-snippet
 
-// begin-snippet: host-sign-in
-// The access token a web's sign-in saved and forwards, validated against the identity provider; its claims keep their names.
-builder.Services.AddAuthentication().AddJwtBearer(options =>
-{
-    options.Authority = builder.Configuration["Identity:Authority"];
-    options.Audience = builder.Configuration["Identity:Audience"];
-    options.MapInboundClaims = false;
-});
+// begin-snippet: identity-host
+// Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
+// (Postgres:Logins:identity), which no connection of the app's reads.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment);
 // end-snippet
 
 // begin-snippet: deploy-key-ring
@@ -63,7 +60,8 @@ if (builder.Configuration["DataProtection:Keys"] is { Length: > 0 } keys)
 // end-snippet
 
 // begin-snippet: host
-builder.Services.AddLeveeOperations(builder.Configuration); // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+builder.Services.AddLeveeOperations(builder.Configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member"))); // who belongs to a tenant, and what each role grants
 builder.Services.AddLeveePostgres<AppDbContext>();          // the unit of work
 builder.Services.AddLeveeOxbow(                            // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), // its queue worked as the jobs role, never the app's
@@ -79,10 +77,11 @@ builder.Services.AddSingleton<IAccessPolicy, AccessPolicy>(); // required: the a
 
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
-app.MapLeveeOperations(Authentication.Principal);           // the caller, from the request: the app's authentication
+app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 // end-snippet
 // begin-snippet: public-api-map
-app.MapNotesApi(Authentication.Principal); // the public API, as the same caller
+app.MapNotesApi(http => LeveeSignIn.Principal(http.User)); // the public API, as the same caller
 app.MapOpenApi();                          // /openapi/public.json
 // end-snippet
 // begin-snippet: webhook-map

@@ -9,5 +9,10 @@ namespace Examples.Host;
 internal sealed class JobMembers : IJobPrincipals
 {
     public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) =>
-        ValueTask.FromResult<Principal>(job is { System: false, Scope: { Length: > 0 } tenant } ? new Member(job.Subject, tenant) : job);
+        ValueTask.FromResult<Principal>(job switch
+        {
+            { Member: true } => new Person(job.Subject), // held to their memberships as they are now
+            { System: false, Scope: { Length: > 0 } tenant } => new Member(job.Subject, tenant),
+            _ => job,
+        });
 }
