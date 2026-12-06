@@ -121,10 +121,7 @@ internal interface IApiKeyStore
 }
 
 /// <summary>Registered with the key scheme, so a Host's default scheme (Levee.Identity's) sends a key there only when it is.</summary>
-internal sealed class ApiKeysRegistered
-{
-    public const string Scheme = "Levee.ApiKeys";
-}
+internal sealed class ApiKeysRegistered;
 
 /// <summary>
 /// Whether the request a projection without HTTP of its own (MCP) answers presented a credential the Host refused: no one,
@@ -139,6 +136,12 @@ internal interface IRequestCredential
 internal static class ApiKeyText
 {
     public const string Lead = "lvk_";
+
+    /// <summary>The scheme a presented key authenticates with.</summary>
+    public const string Scheme = "Levee.ApiKeys";
+
+    /// <summary>The system subject whose read-only platform unit alone resolves a presented key.</summary>
+    public const string Resolver = "levee.keys";
 
     /// <summary>The public id's length: 16 of 32 letters and digits, 80 bits, never reused.</summary>
     public const int PrefixLength = 16;

@@ -5,9 +5,6 @@ public static partial class LeveeSchema
     /// <summary>The keys issued to a scope's integrations (<see cref="IApiKeys"/>).</summary>
     internal const string ApiKeyTable = "levee_api_key";
 
-    /// <summary>The system subject whose read-only platform unit alone resolves a presented key.</summary>
-    internal const string ApiKeyResolver = "levee.keys";
-
     /// <summary>
     /// API keys (0.8.0): a row per key, bound to the full scope key it was issued in (mode and all), its secret kept as a
     /// SHA-256 hash, reached by the runtime role through Levee's functions alone. A scope's write issues and revokes its own
@@ -77,7 +74,7 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_api_key_resolver() returns boolean language sql stable
               set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_platform() and coalesce(current_setting('levee.system', true), '') = 'on'
-                      and coalesce(current_setting('levee.subject', true), '') = '{{ApiKeyResolver}}' $$;
+                      and coalesce(current_setting('levee.subject', true), '') = '{{ApiKeyText.Resolver}}' $$;
             -- A live key by its public id: nothing for one revoked, expired or unknown, alike.
             create or replace function {{schema}}.levee_api_key_resolve(p_prefix text)
               returns table (id uuid, hash bytea, scope_key text, access text[], last_used_at timestamptz)

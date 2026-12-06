@@ -24,7 +24,7 @@ namespace Levee.AspNetCore;
 public static class LeveeApiKeys
 {
     /// <summary>The scheme a presented API key authenticates with.</summary>
-    public const string Scheme = ApiKeyScheme.Name;
+    public const string Scheme = ApiKeyText.Scheme;
 
     /// <summary>
     /// Resolves an API key presented as a bearer token. With Levee.Identity's scheme the default, a key is sent here and any
@@ -48,7 +48,7 @@ public static class LeveeApiKeys
 /// </summary>
 internal sealed partial class ApiKeyResolver(Dispatcher dispatcher, TimeProvider time, ILogger<ApiKeyResolver> log)
 {
-    private static readonly SystemPrincipal Resolver = new(ApiKeyScheme.Resolver);
+    private static readonly SystemPrincipal Resolver = new(ApiKeyText.Resolver);
 
     // Compared against when no key is found, so a refusal takes as long whether or not the public id exists.
     private static readonly byte[] Nobody = SHA256.HashData("levee:no-key"u8);
@@ -84,18 +84,6 @@ internal sealed partial class ApiKeyResolver(Dispatcher dispatcher, TimeProvider
     private static partial void LogTouchFailed(ILogger logger, Exception exception);
 }
 
-/// <summary>How a request presents a key.</summary>
-internal static class ApiKeyScheme
-{
-    public const string Name = ApiKeysRegistered.Scheme;
-
-    public const string Resolver = "levee.keys";
-
-    /// <summary>The key a request's <c>Authorization</c> header presents, when it presents one shaped as a key.</summary>
-    public static bool Presented(HttpRequest request, out string prefix, out string secret) =>
-        ApiKeyText.Bearer(request.Headers.Authorization, out prefix, out secret);
-}
-
 /// <summary>
 /// The scheme's handler: no key presented is no result (another scheme may read the request); a key that isn't one, revoked,
 /// expired or with the wrong secret fails alike, so the projections answer it 401, never as no one.
@@ -105,7 +93,7 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
 {
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!ApiKeyScheme.Presented(Request, out var prefix, out var secret))
+        if (!ApiKeyText.Bearer(Request.Headers.Authorization, out var prefix, out var secret))
         {
             return AuthenticateResult.NoResult();
         }

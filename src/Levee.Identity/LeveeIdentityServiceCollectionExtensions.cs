@@ -117,7 +117,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
             // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
-            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeysRegistered.Scheme
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeyText.Scheme
             : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
     }
