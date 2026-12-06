@@ -204,13 +204,14 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
-        if (unit.MemberRole is { } role && options.Roles.Grants(role, descriptor.Access))
+        var refused = unit.MemberRole is not { } role ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
+            : options.Roles.Grants(role, descriptor.Access) ? null
+            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
+        if (refused is not null)
         {
-            return null;
+            LogDenied(log, descriptor.Name, refused.Code);
         }
-        LogDenied(log, descriptor.Name, LeveeErrors.RoleRefused);
-        return Error.Forbidden(LeveeErrors.RoleRefused,
-            unit.MemberRole is { } held ? $"The caller's role here, {held}, doesn't grant '{descriptor.Access}'." : "The caller isn't a member here.");
+        return refused;
     }
 
     /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
