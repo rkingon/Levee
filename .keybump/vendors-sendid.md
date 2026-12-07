@@ -9,5 +9,5 @@ bump: minor
 - **`[SendId]`:** marks a parameter as a send id, made once by the operation that decides to send and carried as made to the action that keys on it ([LEVEE130](docs/rules.md#levee130-a-send-id-is-made-where-the-send-is-decided), [decision](docs/decisions/key-made-where-its-sent.md)).
 
 ## Levee.Analyzers
-- **LEVEE130, a send id is made where the send is decided:** what's passed to a `[SendId]` parameter is the method's own marked parameter, the one an adapter's method implements from a port that marks it, or a member of a handler's operation; never an interpolation, a call, a local or `context.NewId()`, and never one the method writes. Judged by the mark, so it holds across projects.
-- **LEVEE023 refuses a keyed action's key that reads no parameter marked `[SendId]`**, whatever the action's kind.
+- **LEVEE130, a send id is made where the send is decided:** what's passed to a `[SendId]` parameter is the method's own marked parameter, the one an adapter's method implements from a port that marks it, or a member of a handler's operation; never an interpolation, a call, a local or `context.NewId()`, and never one the method writes. A method implementing an interface's is held by the interface's mark, never its own alone; and a method or lambda that marks one isn't made a delegate whose parameter doesn't. Judged by the mark, so it holds across projects.
+- **LEVEE023 refuses a keyed action's key that reads no parameter marked `[SendId]`**, whatever the action's kind, or one an interface the action implements doesn't mark.

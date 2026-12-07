@@ -299,7 +299,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString(), owner, member));
         }
         // Held by the mark, which crosses compilations: the port's caller can't be seen from here, only told what it carries.
-        else if (!unneeded && !read.Any(p => SendIdAnalyzer.Marked(p.Parameter)))
+        else if (!unneeded && !read.Any(p => SendIdAnalyzer.Holds(p.Parameter)))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnmarked, key.Syntax.GetLocation(), named, key.Syntax.ToString(),
                 read.Select(p => $"[SendId] {p.Parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {p.Parameter.Name}").FirstOrDefault()

@@ -51,6 +51,12 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
     public Task<Result<PartRecord>> OrderAsync(PartReservation order, string sendId, CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), c => OrderedAsync(sendId, c), ct);
 
+    /// <summary>As <see cref="OrderAsync"/>, its read a bug that throws whatever it's answered.</summary>
+    [ProviderAction("parts.order_misread", Acts.Once)]
+    public Task<Result<PartRecord>> OrderMisreadAsync(PartReservation order, string sendId, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), _ => throw new InvalidOperationException("The read's bug."),
+            c => OrderedAsync(sendId, c), ct);
+
     [ProviderAction("parts.ordered", Acts.Reads)]
     public Task<Result<Landing<PartRecord>>> OrderedAsync(string sendId, CancellationToken ct) =>
         parts.SendAsync<Landing<PartRecord>>(ProviderRequest.Get($"orders/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
@@ -479,6 +485,110 @@ public sealed class VendorWireTests
         Assert.Null(wire.Sent[0].Key);
         Assert.Equal(("parts parts.order", "order-1", "landed"), (once!.Marks.Single().Effect, once.Marks.Single().Key, once.Marks.Single().State));
         Assert.IsType<InvalidOperationException>(outside);
+    }
+
+    /// <summary>
+    /// An attempt timed out inside its call's whole time ends the call, its marker pending: the read saying absent sends
+    /// nothing again until the whole time has passed since the hand-off, then does.
+    /// </summary>
+    [Fact]
+    public async Task The_recorder_sends_an_absent_action_again_only_once_its_hand_offs_whole_timeout_has_passed()
+    {
+        OnceRecorder? once = null;
+        var (services, wire) = Compose(o => (o.AttemptTimeout, o.TotalTimeout) = (TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1)),
+            more: s => once = s.AddLeveeOnceRecorder());
+        await using var _ = services;
+        wire.TimesOut().Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.OK, new PartRecord("p-1", 4m));
+        var parts = services.GetRequiredService<PartsApi>();
+
+        Result<PartRecord> lost, early, again;
+        using (AdapterOperation.Enter())
+        {
+            lost = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+            early = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+            again = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+        }
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, LeveeErrors.EffectInFlight), (lost.Error?.Code, early.Error?.Code));
+        Assert.Equal(4m, again.Value.UnitPrice);
+        Assert.Equal(["POST", "GET", "GET", "POST"], wire.Sent.Select(s => s.Method.Method));
+        Assert.Equal("landed", once!.Marks.Single().State);
+    }
+
+    public enum Thrown
+    {
+        ByAHandler,
+        ByTheRead,
+        ByTheCallersCancellation,
+    }
+
+    /// <summary>
+    /// What's thrown after the wire answered leaves the wire's evidence standing: its 2xx landed, never sent again, and its
+    /// 401 unsent, the vendor having done nothing with it.
+    /// </summary>
+    [Theory]
+    [InlineData(Thrown.ByAHandler, HttpStatusCode.OK, "landed")]
+    [InlineData(Thrown.ByTheRead, HttpStatusCode.OK, "landed")]
+    [InlineData(Thrown.ByTheCallersCancellation, HttpStatusCode.OK, "landed")]
+    [InlineData(Thrown.ByAHandler, HttpStatusCode.Unauthorized, "unsent")]
+    [InlineData(Thrown.ByTheRead, HttpStatusCode.Unauthorized, "unsent")]
+    [InlineData(Thrown.ByTheCallersCancellation, HttpStatusCode.Unauthorized, "unsent")]
+    public async Task An_action_done_once_that_throws_after_the_wire_answered_ends_as_the_wire_said(Thrown thrown, HttpStatusCode wireStatus, string state)
+    {
+        OnceRecorder? once = null;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var (services, wire) = Compose(more: s => once = s.AddLeveeOnceRecorder(), client: c => c.AddHttpMessageHandler(() => new AfterTheWire(thrown switch
+        {
+            Thrown.ByAHandler => _ => throw new InvalidOperationException("A handler's bug."),
+            Thrown.ByTheCallersCancellation => answered =>
+            {
+                caller.Cancel();
+                answered.Content = new Stalling();
+                return answered;
+            },
+            _ => answered => answered,
+        })));
+        await using var _ = services;
+        wire.Answers(wireStatus, new PartRecord("p-1", 4m));
+        var parts = services.GetRequiredService<PartsApi>();
+
+        Exception? failure;
+        using (AdapterOperation.Enter())
+        {
+            failure = await Record.ExceptionAsync(() => thrown == Thrown.ByTheRead
+                ? parts.OrderMisreadAsync(new PartReservation("p-1", 1), "order-1", caller.Token)
+                : parts.OrderAsync(new PartReservation("p-1", 1), "order-1", caller.Token));
+        }
+
+        Assert.IsType(thrown == Thrown.ByTheCallersCancellation ? typeof(OperationCanceledException) : typeof(InvalidOperationException), failure, exactMatch: false);
+        Assert.Single(wire.Sent);
+        Assert.Equal(state, once!.Marks.Single().State);
+    }
+
+    /// <summary>A handler of the app's, after the wire answered a POST: what it makes of the answer.</summary>
+    private sealed class AfterTheWire(Func<HttpResponseMessage, HttpResponseMessage> then) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            return request.Method == HttpMethod.Post ? then(response) : response;
+        }
+    }
+
+    /// <summary>A body that's never written: read until its reader gives up.</summary>
+    private sealed class Stalling : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     [Fact]

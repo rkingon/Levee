@@ -201,6 +201,18 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_send_id_a_port_or_a_delegate_drops_is_told_where_the_mark_goes()
+    {
+        var port = Fix("LEVEE130", "which doesn't mark {1}");
+        var converted = Fix("LEVEE130", "a call through the delegate");
+
+        // The implementation's mark is no provenance: the port's is the one its callers are held by.
+        Assert.StartsWith("Fix: mark it on the port's method, [SendId] {5} {1} on {4}", port, StringComparison.Ordinal);
+        // Calling it where the id is in hand first; a delegate only of a type that marks it, written whole from the method's own parameters.
+        Assert.StartsWith("Fix: call {1} where the send id is in hand; or declare a delegate that marks it, delegate {4} <YourSender>({5});", converted, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_action_done_once_sent_without_its_read_is_told_to_send_it_with_its_read()
     {
         var fix = Fix("LEVEE023", "sends without the read that says whether an earlier send of its key landed");

@@ -549,6 +549,12 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was sent from …: it acts for no call, so nothing holds what it sends to anyone's contract. Fix: send it from the handler, awaited before the handler returns; work that runs after an operation is a job it enqueues (IJobs).
 ```
 
+### Stream under shared fill
+
+```text wrap
+… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
+```
+
 ## Postgres
 
 ### Across scopes not owner

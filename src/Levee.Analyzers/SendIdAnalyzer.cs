@@ -10,7 +10,8 @@ namespace Levee.Analyzers;
 /// the method passing it was handed: a plain reference to a parameter of its own marked so, taken by value and never written
 /// there. Two edges take one unmarked: an Adapter's or Infrastructure's method implementing an interface's, passing on the
 /// parameter the interface's method marks; and an operation's handler in Application, passing a member of its operation, any
-/// depth, which the operation that decided to send made.
+/// depth, which the operation that decided to send made. A method implementing an interface's is held by the interface's
+/// mark, its callers' only one; and a method or lambda that marks one is never made a delegate that doesn't.
 /// </summary>
 /// <remarks>
 /// Judged by the mark, never by following values: the port, the typed client and the handler are each another project's
@@ -22,7 +23,8 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
     private const string Attribute = "Levee.SendIdAttribute";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.SendIdMade, Descriptors.SendIdInHandler, Descriptors.SendIdRewritten);
+        ImmutableArray.Create(Descriptors.SendIdMade, Descriptors.SendIdInHandler, Descriptors.SendIdRewritten, Descriptors.SendIdPortUnmarked,
+            Descriptors.SendIdConverted);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -36,11 +38,21 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
                 return;
             }
             start.RegisterOperationAction(c => Known.Unless(c, () => OnArgument(c, role)), OperationKind.Argument);
+            start.RegisterOperationAction(c => Known.Unless(c, () => OnDelegate(c)), OperationKind.DelegateCreation);
         });
     }
 
     internal static bool Marked(IParameterSymbol parameter) =>
         parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == Attribute);
+
+    /// <summary>Marked, and by every interface method its method implements: what holds every caller of it.</summary>
+    internal static bool Holds(IParameterSymbol parameter) => Marked(parameter) && UnmarkedPort(parameter) is null;
+
+    /// <summary>An interface's method <paramref name="parameter"/>'s method implements that doesn't mark it, or null.</summary>
+    private static IMethodSymbol? UnmarkedPort(IParameterSymbol parameter) =>
+        parameter.ContainingSymbol is IMethodSymbol method
+            ? Implemented(method).FirstOrDefault(m => m.Parameters.Length > parameter.Ordinal && !Marked(m.Parameters[parameter.Ordinal]))
+            : null;
 
     private static void OnArgument(OperationAnalysisContext context, Role role)
     {
@@ -53,6 +65,13 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
         var name = $"{method?.ContainingType?.Name}.{method?.Name}";
         var value = Plain(argument.Value);
         var operation = Handled(method, role);
+        if (value is IParameterReferenceOperation { Parameter: var from } && UnmarkedPort(from) is { } port)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.SendIdPortUnmarked, argument.Value.Syntax.GetLocation(), name, from.Name,
+                $"{target.ContainingType?.Name}.{target.Name}", parameter.Name, $"{port.ContainingType.Name}.{port.Name}",
+                from.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+            return;
+        }
         if (value is IParameterReferenceOperation reference && Carried(reference.Parameter, role))
         {
             var carried = reference.Parameter;
@@ -81,13 +100,41 @@ public sealed class SendIdAnalyzer : DiagnosticAnalyzer
                 declared.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), declared.Name));
     }
 
+    /// <summary>
+    /// A method or lambda whose parameter is marked, made a delegate whose parameter isn't: a call through it is held by the
+    /// delegate's parameters, so the mark would hold nothing.
+    /// </summary>
+    private static void OnDelegate(OperationAnalysisContext context)
+    {
+        var creation = (IDelegateCreationOperation)context.Operation;
+        var method = creation.Target switch
+        {
+            IMethodReferenceOperation reference => reference.Method,
+            IAnonymousFunctionOperation function => function.Symbol,
+            _ => null,
+        };
+        if (method is null || creation.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } invoke } type
+            || method.Parameters.FirstOrDefault(p => Marked(p) && !(invoke.Parameters.Length > p.Ordinal && Marked(invoke.Parameters[p.Ordinal]))) is not { } lost)
+        {
+            return;
+        }
+        var caller = ProviderAnalyzer.Caller(context.ContainingSymbol);
+        string Shown(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        var parameters = string.Join(", ", method.Parameters.Select(p =>
+            $"{(Marked(p) ? "[SendId] " : "")}{(p.RefKind == RefKind.None ? "" : $"{p.RefKind.ToString().ToLowerInvariant()} ")}{Shown(p.Type)} {p.Name}"));
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.SendIdConverted, creation.Target.Syntax.GetLocation(),
+            $"{caller?.ContainingType?.Name}.{caller?.Name}", method.MethodKind == MethodKind.AnonymousFunction ? "a lambda" : $"{method.ContainingType?.Name}.{method.Name}",
+            Shown(type), lost.Name, method.ReturnsVoid ? "void" : Shown(method.ReturnType), parameters));
+    }
+
     /// <summary>LEVEE023's own check of a key's parameters: written anywhere in the body the argument is written in.</summary>
     private static bool Written(IOperation argument, IParameterSymbol parameter, IMethodSymbol? method) =>
         ProviderAnalyzer.Writes(ProviderAnalyzer.Body(argument), parameter, method);
 
     /// <summary>
     /// Whether <paramref name="parameter"/> holds a send id its method was handed: marked itself, or, in an Adapter or
-    /// Infrastructure project, of a method implementing an interface's (implicitly or explicitly) whose parameter is.
+    /// Infrastructure project, of a method implementing an interface's (implicitly or explicitly) whose parameter is. One whose
+    /// interface doesn't mark it is told apart before.
     /// </summary>
     private static bool Carried(IParameterSymbol parameter, Role role) =>
         Marked(parameter)

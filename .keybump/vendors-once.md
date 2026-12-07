@@ -13,7 +13,7 @@ bump: minor
 - **A job's discard is told an effect done once may have acted** (`JobDiscarded.MayHaveReached`): its marker landed, or pending once handed over.
 
 ## Levee.Http
-- **`Acts.Once`:** an action the vendor holds to no key, held to one send per key by Levee's marker, sent `SendAsync(request.WithIdempotencyKey(sendId), landed, ct)`; its claim is checked at the last handler before each hand-off, the wire's 2xx lands it, and a later run sends again only where its read says absent ([decision](docs/decisions/vendor-without-a-header-idempotency-key.md)).
+- **`Acts.Once`:** an action the vendor holds to no key, held to one send per key by Levee's marker, sent `SendAsync(request.WithIdempotencyKey(sendId), landed, ct)`; its claim is checked at the last handler before each hand-off, the wire's 2xx lands it (and its 401 leaves it unsent) whatever is thrown after, and a later run sends again only where its read says absent, once the call's `TotalTimeout` has passed since the earlier hand-off ([decision](docs/decisions/vendor-without-a-header-idempotency-key.md)).
 
 ## Levee.EntityFrameworkCore
 - **`levee_once`:** the markers, written through Levee's writers beside the operation, read by the runtime role held to its scope, swept 30 days after they end with the expired keys, once their job's end is recorded; a partition with one is taken to a founding.

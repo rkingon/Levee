@@ -22,6 +22,29 @@ public sealed record RateAsTenant(string Part) : IOperation<decimal>;
 [Cached(Seconds = 60, Shared = true, AcrossScopes = true)]
 public sealed record RateThroughTenant(string Tenant, string Part) : IOperation<decimal>;
 
+/// <summary>The same, authenticated by a header set by hand.</summary>
+[Operation("probe.rate_headed", "member", Unscoped = true)]
+[Cached(Seconds = 60, Shared = true, AcrossScopes = true)]
+public sealed record RateHeaded(string Header, string Part) : IOperation<decimal>;
+
+/// <summary>The same, read from a tenant's stream.</summary>
+[Operation("probe.rate_through_ticks", "member", Unscoped = true)]
+[Cached(Seconds = 60, Shared = true, AcrossScopes = true)]
+public sealed record RateThroughTicks(string Tenant, string Part, TickedBy By) : IOperation<decimal>;
+
+/// <summary>A tenant's stream of its price: read with its connection's credential, or from its own kept read.</summary>
+[Operation("probe.tenant_ticks", "member")]
+public sealed record TenantTicks(string Tenant, string Part, TickedBy By) : ISubscription<Tick>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public enum TickedBy
+{
+    TenantsCredential,
+    TenantsKeptRead,
+}
+
 /// <summary>A tenant's price, read with its own connection's credential and kept for its caller.</summary>
 [Operation("probe.tenant_price", "member")]
 [Cached(Seconds = 60)]
@@ -61,6 +84,40 @@ internal sealed class RateThroughTenantHandler(Dispatcher dispatcher) : IOperati
 {
     public Task<Result<decimal>> HandleAsync(RateThroughTenant operation, OperationContext context, CancellationToken ct) =>
         dispatcher.SendAsync(new TenantPrice(operation.Tenant, operation.Part), context.Principal, ct);
+}
+
+internal sealed class RateHeadedHandler(IServiceProvider services) : IOperationHandler<RateHeaded, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(RateHeaded operation, OperationContext context, CancellationToken ct) =>
+        (await services.GetRequiredService<Vendor>().PriceHeadedAsync(operation.Header, "tenant-secret", ct)).Map(q => q.Price);
+}
+
+internal sealed class RateThroughTicksHandler(Dispatcher dispatcher) : IOperationHandler<RateThroughTicks, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(RateThroughTicks operation, OperationContext context, CancellationToken ct)
+    {
+        var opened = await dispatcher.SubscribeAsync(new TenantTicks(operation.Tenant, operation.Part, operation.By), context.Principal, ct);
+        if (!opened.IsSuccess)
+        {
+            return opened.Error;
+        }
+        await foreach (var tick in opened.Value.WithCancellation(ct))
+        {
+            return tick.Number;
+        }
+        return 0m;
+    }
+}
+
+internal sealed class TenantTicksHandler(IServiceProvider services, Dispatcher dispatcher) : ISubscriptionHandler<TenantTicks, Tick>
+{
+    public async IAsyncEnumerable<Tick> SubscribeAsync(TenantTicks subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var price = subscription.By == TickedBy.TenantsCredential
+            ? (await services.GetRequiredService<Vendor>().PriceAsAsync(ProviderCredential.Bearer($"conn-{subscription.Tenant}", "tenant-token"), ct)).Map(q => q.Price)
+            : await dispatcher.SendAsync(new TenantPrice(subscription.Tenant, subscription.Part), context.Principal, ct);
+        yield return new Tick((int)price.Value);
+    }
 }
 
 internal sealed class TenantPriceHandler(IServiceProvider services) : IOperationHandler<TenantPrice, decimal>
@@ -289,6 +346,69 @@ public sealed class MeteredSendTests : IDisposable
         Assert.Empty(_transport.Sent);
         Assert.Empty(_ledger.Started);
         Assert.Empty(_kept.Sets);
+    }
+
+    /// <summary>A header set by hand that authenticates is a credential the call chose: refused under a fill kept for everyone, and nothing kept.</summary>
+    [Theory]
+    [InlineData("Authorization")]
+    [InlineData("Cookie")]
+    public async Task A_send_authenticated_by_a_header_set_by_hand_under_a_read_kept_across_scopes_is_refused(string header)
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var refused = await Build().SendAsync(new RateHeaded(header, $"p{Guid.NewGuid():N}"), Ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error!.Code);
+        Assert.Empty(_transport.Sent);
+        Assert.Empty(_kept.Sets);
+    }
+
+    /// <summary>
+    /// A stream carries no fill's ancestry into what it runs, so a fill kept for everyone opens none: not one reading with a
+    /// tenant's credential, nor one answered from a tenant's prewarmed kept read.
+    /// </summary>
+    [Theory]
+    [InlineData(TickedBy.TenantsCredential)]
+    [InlineData(TickedBy.TenantsKeptRead)]
+    public async Task A_stream_under_a_read_kept_across_scopes_is_refused_and_nothing_of_a_tenants_reaches_it(TickedBy by)
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var dispatcher = Build();
+        var part = $"p{Guid.NewGuid():N}";
+        var prewarmed = await dispatcher.SendAsync(new TenantPrice("acme", part), Ada, Ct);
+        var runs = TenantPriceHandler.Runs;
+        var (sent, kept) = (_transport.Sent.Count, _kept.Sets.Count);
+
+        var through = await dispatcher.SendAsync(new RateThroughTicks("acme", part, by), Ada, Ct);
+
+        Assert.Equal(2m, prewarmed.Value);
+        Assert.Equal(LeveeErrors.Internal, through.Error!.Code);
+        Assert.Equal(runs, TenantPriceHandler.Runs);
+        Assert.Equal((sent, kept, 0), (_transport.Sent.Count, _kept.Sets.Count, _kept.Hits));
+    }
+
+    /// <summary>One opened elsewhere is refused as it's read under the fill, before anything of it runs.</summary>
+    [Fact]
+    public async Task A_stream_opened_elsewhere_is_refused_as_its_read_under_a_read_kept_across_scopes()
+    {
+        var services = Services();
+        var opened = await services.GetRequiredService<Dispatcher>().SubscribeAsync(new TenantTicks("acme", "p", TickedBy.TenantsCredential), Ada, Ct);
+        var filling = new OperationContext(Ada, LeveeComposition.Catalog.Find("probe.rate")!, new WorkScope(null, ReadOnly: true) { Unscoped = true },
+            DateTimeOffset.UnixEpoch) { FillsAcrossScopes = true };
+
+        OperationFailedException thrown;
+        using (AmbientOperation.Enter(filling))
+        {
+            thrown = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+            {
+                await foreach (var _ in opened.Value.WithCancellation(Ct))
+                {
+                }
+            });
+        }
+
+        Assert.StartsWith("probe.tenant_ticks was read under probe.rate, a read kept AcrossScopes", thrown.InnerException!.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
     }
 
     /// <summary>A tenant's kept read answered under a fill kept for everyone would be every tenant's: it's run, and its tenant's credential refused.</summary>

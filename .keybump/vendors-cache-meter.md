@@ -7,7 +7,7 @@ bump: minor
 - **What's kept for a `[Cached]` read is a result and the billed sends its fill made:** every key carries the format, so what an earlier release kept is never answered and the first call after a deploy runs its handler.
 
 ## Levee
-- **`[Cached(Shared = true, AcrossScopes = true)]`:** on an `Unscoped` read of what no tenant owns (a market rate, a public search), one result for every caller in every scope, kept its seconds whatever commits. A tenant's credential sent under it is refused before anything leaves, and a kept read it sends is neither answered from the cache nor kept ([guide](docs/caching.md#kept-for-every-tenant), [decision](docs/decisions/a-paid-public-read-kept-for-everyone.md)).
+- **`[Cached(Shared = true, AcrossScopes = true)]`:** on an `Unscoped` read of what no tenant owns (a market rate, a public search), one result for every caller in every scope, kept its seconds whatever commits. A tenant's credential sent under it (an `Authorization` or `Cookie` header set by hand included) is refused before anything leaves, a stream is neither opened nor read under it, and a kept read it sends is neither answered from the cache nor kept ([guide](docs/caching.md#kept-for-every-tenant), [decision](docs/decisions/a-paid-public-read-kept-for-everyone.md)).
 - **`ProductEvent.Provider` (`ProductEventProvider`), kind `provider.attempt`:** each attempt of a provider's send as an observed product event, under the call whose handler made it; and each billed send a kept read saved a call, `outcome: saved`, `saved_from` its id ([guide](docs/events.md#a-vendors-sends), [decision](docs/decisions/a-providers-sends-metered.md)).
 
 ## Levee.EntityFrameworkCore

@@ -27,6 +27,7 @@ public static partial class LeveeSchema
               claim uuid,
               claimed_until timestamptz,
               handed_at timestamptz,
+              resend_after timestamptz,
               turn bigint not null default 0,
               at timestamptz not null,
               ended_at timestamptz,
@@ -100,17 +101,20 @@ public static partial class LeveeSchema
                 return jsonb_build_object('found', 'reconcile', 'id', m.id, 'claim', m.claim, 'turn', m.turn, 'connection', m.connection, 'origin', m.origin);
               end $$;
             -- The claim held as something of it is handed over, with a lease that outlasts the hand-off's answer: false once lost.
-            create or replace function {{schema}}.levee_once_hand(p_id uuid, p_claim uuid, p_lease interval) returns boolean
+            -- Nothing is sent again under it before p_wait has passed, however its claim ends: the hand-off may still be at the
+            -- vendor until then.
+            create or replace function {{schema}}.levee_once_hand(p_id uuid, p_claim uuid, p_lease interval, p_wait interval) returns boolean
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               begin
                 update {{schema}}.{{OnceTable}} set handed_at = clock_timestamp(), claimed_until = greatest(claimed_until, clock_timestamp() + p_lease),
-                  turn = turn + 1
+                  resend_after = greatest(resend_after, clock_timestamp() + p_wait), turn = turn + 1
                   where id = p_id and claim = p_claim and state = 'pending' and claimed_until > clock_timestamp()
                     and scope is not distinct from {{schema}}.levee_billed_send_scope();
                 return found;
               end $$;
-            -- A marker found to reconcile, claimed once its read said absent: only as it was found, and held by no run.
+            -- A marker found to reconcile, claimed once its read said absent: only as it was found, held by no run, and past the
+            -- wait of its every hand-off.
             create or replace function {{schema}}.levee_once_reclaim(p_id uuid, p_turn bigint, p_lease interval, p_job_table regclass, p_job bigint)
               returns uuid
               language plpgsql security definer set search_path = {{schema}}, pg_temp
@@ -120,6 +124,7 @@ public static partial class LeveeSchema
                 update {{schema}}.{{OnceTable}} set claim = v_claim, claimed_until = clock_timestamp() + p_lease, handed_at = null,
                   job_table = p_job_table, job_id = p_job, turn = turn + 1
                   where id = p_id and turn = p_turn and state = 'pending' and (claimed_until is null or claimed_until <= clock_timestamp())
+                    and (resend_after is null or resend_after <= clock_timestamp())
                     and scope is not distinct from {{schema}}.levee_billed_send_scope();
                 return case when found then v_claim end;
               end $$;
@@ -168,7 +173,7 @@ public static partial class LeveeSchema
                 end if;
               end $$;
             revoke all on function {{schema}}.levee_once_claim(text, text, text, text, text, interval, regclass, bigint) from public;
-            revoke all on function {{schema}}.levee_once_hand(uuid, uuid, interval) from public;
+            revoke all on function {{schema}}.levee_once_hand(uuid, uuid, interval, interval) from public;
             revoke all on function {{schema}}.levee_once_reclaim(uuid, bigint, interval, regclass, bigint) from public;
             revoke all on function {{schema}}.levee_once_end(uuid, uuid, text) from public;
             revoke all on function {{schema}}.levee_once_settle(uuid, boolean) from public;
@@ -185,7 +190,7 @@ public static partial class LeveeSchema
     internal static string[] OnceFunctions(string schema) =>
     [
         $"{schema}.levee_once_claim(text, text, text, text, text, interval, regclass, bigint)",
-        $"{schema}.levee_once_hand(uuid, uuid, interval)",
+        $"{schema}.levee_once_hand(uuid, uuid, interval, interval)",
         $"{schema}.levee_once_reclaim(uuid, bigint, interval, regclass, bigint)",
         $"{schema}.levee_once_end(uuid, uuid, text)",
         $"{schema}.levee_once_settle(uuid, boolean)",

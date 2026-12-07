@@ -193,7 +193,7 @@ internal static partial class GenerateAdapter
         public string Test()
         {
             var usings = TestUsings
-                .Concat(port.Many || billed ? ["Levee"] : [])
+                .Concat(port.Many || billed || acts == Acting.Once ? ["Levee"] : [])
                 .Concat(xunitImported ? [] : ["Xunit"])
                 .Concat(port.Namespaces)
                 .Append(adaptersNamespace)
@@ -231,7 +231,7 @@ internal static partial class GenerateAdapter
                         {{{selection}}
                             ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
                             ["{{name}}:Key"] = "key-1",
-                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",
+                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // Short, as a send again waits it out from the first's hand-off.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:00.2\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:00.2\"," : "")}}
                         }).Build();
                         var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging();
                         // On its own line, so the wire's receiver is a ServiceCollection before the build has generated AddLeveeOperations.
@@ -304,15 +304,19 @@ internal static partial class GenerateAdapter
                     [Fact]
                     public async {{task}} {{Verb(m)}}_unanswered_is_sent_again_only_once_its_read_finds_none()
                     {
-                        // An unanswered send may have landed, so the next reads first: a 404 there is none, as the landed read takes it.
-                        _wire.Answers({{status}}.ServiceUnavailable).Answers({{status}}.NotFound).AnswersJson({{status}}.OK, "{}");{{sendId}}{{enter}}
+                        // An unanswered send may have landed, so the next reads first: a 404 there is none, as the landed read takes it. The
+                        // first may still reach {{name}} until the call's whole timeout has passed since it was handed over: only then is it sent again.
+                        _wire.Answers({{status}}.ServiceUnavailable).Answers({{status}}.NotFound).Answers({{status}}.NotFound).AnswersJson({{status}}.OK, "{}");{{sendId}}{{enter}}
 
                         var unanswered = {{ask}};
+                        var early = {{ask}};
+                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromMilliseconds(300), Ct);
                         var resent = {{ask}};
 
                         Assert.False(unanswered.IsSuccess);
+                        Assert.Equal({{Q("Levee.LeveeErrors")}}.EffectInFlight, early.Error?.Code);
                         Assert.True(resent.IsSuccess, resent.Error?.Message);
-                        Assert.Equal([({{method}}.Post, {{Literal(Action(m))}}), ({{method}}.Get, {{path}}), ({{method}}.Post, {{Literal(Action(m))}})],
+                        Assert.Equal([({{method}}.Post, {{Literal(Action(m))}}), ({{method}}.Get, {{path}}), ({{method}}.Get, {{path}}), ({{method}}.Post, {{Literal(Action(m))}})],
                             _wire.Sent.Select(s => (s.Method, s.Path)));
                         Assert.Equal("landed", Assert.Single(_once.Marks).State);
                     }

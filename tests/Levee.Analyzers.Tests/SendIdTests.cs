@@ -213,8 +213,105 @@ public sealed class SendIdTests
             "public Task<Result<Unit>> ChargeAsync(decimal amount, string sendId, CancellationToken ct) => acme.ChargeAsync(amount, sendId, ct);");
 
         var refused = Assert.Single(Made(output));
-        Assert.StartsWith("AcmePayments.ChargeAsync passes sendId as AcmeApi.ChargeAsync's send id sendId, and it isn't one AcmePayments.ChargeAsync was handed", refused, StringComparison.Ordinal);
-        Assert.Contains("an adapter passes on the one its port marks", refused, StringComparison.Ordinal);
+        Assert.StartsWith("AcmePayments.ChargeAsync passes on sendId as AcmeApi.ChargeAsync's send id sendId, and AcmePayments.ChargeAsync implements IPayments.ChargeAsync, which doesn't mark sendId",
+            refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: mark it on the port's method, [SendId] string sendId on IPayments.ChargeAsync", refused, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The port's callers are Application's, held by the port's mark alone: the adapter's own mark on its implementation
+    /// reaches none of them, so it's no send id handed.
+    /// </summary>
+    [Theory]
+    [InlineData("public Task<Result<Unit>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct) => acme.ChargeAsync(amount, sendId, ct);")]
+    [InlineData("Task<Result<Unit>> IPayments.ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct) => acme.ChargeAsync(amount, sendId, ct);")]
+    public async Task An_adapter_that_marks_the_send_id_its_port_doesnt_is_refused_and_passes_once_the_port_marks_it(string adapter)
+    {
+        var unmarked = await Adapter("", adapter);
+        var marked = await Adapter("[SendId]", adapter);
+
+        var refused = Assert.Single(Made(unmarked));
+        Assert.Contains("implements IPayments.ChargeAsync, which doesn't mark sendId", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: mark it on the port's method, [SendId] string sendId on IPayments.ChargeAsync", refused, StringComparison.Ordinal);
+        Assert.Empty(marked.Errors);
+    }
+
+    /// <summary>A typed client that is the port's adapter itself: its key's mark holds the port's callers only if the port marks it too.</summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("[SendId]", false)]
+    public async Task A_keyed_action_implementing_a_port_keys_on_a_send_id_only_the_port_marks(string mark, bool fires)
+    {
+        var output = await Probe.CompileAsync("Adapter", Usings + """
+            using Levee.Http;
+            using App;
+            namespace App.Adapters;
+            [Provider("acme")]
+            internal sealed class AcmeApi(ProviderClient<AcmeApi> acme) : IPayments
+            {
+                [ProviderAction("charges.create", Acts.ByKey)]
+                public Task<Result<Unit>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct) =>
+                    acme.SendAsync<Unit>(ProviderRequest.Post("charges").WithIdempotencyKey(sendId), ct);
+            }
+            """, "App.Adapters", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, Http, await Payments(mark));
+
+        Assert.Equal(fires, output.Errors.Any(d => d.Id == "LEVEE023" && d.GetMessage(CultureInfo.InvariantCulture).Contains("which reads no parameter marked as a send id", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("Func<string, string, CancellationToken, Task<Result<Unit>>> send = mailer.SendAsync;", "IMailer.SendAsync")]
+    [InlineData("var send = new Func<string, string, CancellationToken, Task<Result<Unit>>>(mailer.SendAsync);", "IMailer.SendAsync")]
+    [InlineData("Func<string, string, CancellationToken, Task<Result<Unit>>> send = (string to, [SendId] string id, CancellationToken c) => mailer.SendAsync(to, id, c);", "a lambda")]
+    public async Task A_send_id_made_a_delegate_that_doesnt_mark_it_is_refused(string made, string what)
+    {
+        var output = await Application("[SendId]", $$"""
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct)
+            {
+                {{made}}
+                return send("ada", Guid.NewGuid().ToString(), ct);
+            }
+            """);
+
+        var refused = Assert.Single(Made(output));
+        Assert.StartsWith($"SendMailHandler.HandleAsync makes {what} a Func<string, string, CancellationToken, Task<Result<Unit>>>, whose parameter ", refused, StringComparison.Ordinal);
+        Assert.Contains("Fix: call ", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_send_id_made_a_delegate_is_refused_and_its_fix_pasted_builds_clean()
+    {
+        const string Handler = """
+            {0}
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct)
+            {
+                {1} send = mailer.SendAsync;
+                return send("ada", operation.SendId, ct);
+            }
+            """;
+        var output = await Application("[SendId]", Handler.Replace("{0}", "", StringComparison.Ordinal)
+            .Replace("{1}", "Func<string, string, CancellationToken, Task<Result<Unit>>>", StringComparison.Ordinal));
+
+        var refused = Assert.Single(Made(output));
+        Assert.StartsWith("SendMailHandler.HandleAsync makes IMailer.SendAsync a Func<string, string, CancellationToken, Task<Result<Unit>>>, whose parameter sendId isn't marked as a send id",
+            refused, StringComparison.Ordinal);
+        var pasted = Regex.Match(refused, @"declare a delegate that marks it, (?<code>delegate .+?\);)").Groups["code"].Value;
+        Assert.Equal("delegate Task<Result<Unit>> <YourSender>(string to, [SendId] string sendId, CancellationToken ct);", pasted);
+        Assert.Empty((await Application("[SendId]", Handler.Replace("{0}", pasted.Replace("<YourSender>", "Sender", StringComparison.Ordinal), StringComparison.Ordinal)
+            .Replace("{1}", "Sender", StringComparison.Ordinal))).Errors);
+    }
+
+    [Fact]
+    public async Task A_method_that_marks_no_send_id_is_made_a_delegate_freely()
+    {
+        var output = await Application("", """
+            public Task<Result<Unit>> HandleAsync(SendMail operation, OperationContext context, CancellationToken ct)
+            {
+                Func<string, string, CancellationToken, Task<Result<Unit>>> send = mailer.SendAsync;
+                return send("ada", Guid.NewGuid().ToString(), ct);
+            }
+            """);
+
+        Assert.Empty(output.Errors);
     }
 
     [Theory]

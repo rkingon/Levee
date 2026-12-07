@@ -130,13 +130,14 @@ internal interface IOnceLedger
 
     /// <summary>
     /// The claim still held, as something of it is handed over: stamped, and its lease held to at least <paramref name="lease"/>
-    /// from now. False when it was lost, and nothing may be handed over.
+    /// from now. False when it was lost, and nothing may be handed over. Whatever ends the claim, no reclaim sends again before
+    /// <paramref name="wait"/> from now: what was handed over may reach the vendor until then.
     /// </summary>
-    Task<bool> HandAsync(OnceHeld held, TimeSpan lease, OperationContext call, CancellationToken ct);
+    Task<bool> HandAsync(OnceHeld held, TimeSpan lease, TimeSpan wait, OperationContext call, CancellationToken ct);
 
     /// <summary>
     /// A claim of a marker found <see cref="OnceFound.Reconcile"/>, taken once a read said it's absent: held only if nothing
-    /// changed it since it was found. Null when something did.
+    /// changed it since it was found and every hand-off's wait has passed. Null otherwise.
     /// </summary>
     Task<OnceHeld?> ReclaimAsync(OnceClaim found, TimeSpan lease, OperationContext call, CancellationToken ct);
 
@@ -318,7 +319,8 @@ internal sealed class ExternalEffects(TimeProvider time, IOnceLedger? ledger = n
             await once.EndAsync(held.Id, held.Claim, OnceState.Unsent, call);
             return Deadline(effect);
         }
-        if (!await once.HandAsync(held, Lease, call, ct))
+        // No wait: the act has returned before its marker ends, so nothing of it is left running to land later.
+        if (!await once.HandAsync(held, Lease, TimeSpan.Zero, call, ct))
         {
             return OnceAnswers.InFlight(effect);
         }

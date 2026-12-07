@@ -38,8 +38,9 @@ internal sealed partial class PostgresOnceLedger(ILoggerFactory logs) : IOnceLed
             Guid.Parse(Read("id")!), Read("claim") is { } claim ? Guid.Parse(claim) : null, found.GetProperty("turn").GetInt64(), Read("connection"), Read("origin"));
     }
 
-    public async Task<bool> HandAsync(OnceHeld held, TimeSpan lease, OperationContext call, CancellationToken ct) =>
-        await BesideAsync(call, "levee_once_hand($1, $2, $3)", [new() { Value = held.Id }, new() { Value = held.Claim }, new() { Value = lease }], ct) is true;
+    public async Task<bool> HandAsync(OnceHeld held, TimeSpan lease, TimeSpan wait, OperationContext call, CancellationToken ct) =>
+        await BesideAsync(call, "levee_once_hand($1, $2, $3, $4)",
+            [new() { Value = held.Id }, new() { Value = held.Claim }, new() { Value = lease }, new() { Value = wait }], ct) is true;
 
     public async Task<OnceHeld?> ReclaimAsync(OnceClaim found, TimeSpan lease, OperationContext call, CancellationToken ct)
     {

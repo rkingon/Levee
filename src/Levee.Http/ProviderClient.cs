@@ -482,7 +482,7 @@ public sealed class ProviderClient<TClient>
                 var refused = tokenRefused || (rehad && ProviderCall.RefusedCredential(result));
                 if (once is not null)
                 {
-                    landing = Landing(call, result);
+                    landing = Landing(call, ProviderCall.RefusedCredential(result));
                     // Sent again only where the wire proved it wasn't acted on: a 2xx a handler made a refusal of landed.
                     refused &= landing == OnceState.Unsent;
                 }
@@ -517,7 +517,8 @@ public sealed class ProviderClient<TClient>
             {
                 if (once is not null)
                 {
-                    once.Last = landing ?? (call.EverReached ? OnceState.Pending : OnceState.Unsent);
+                    // Thrown past the wire's answer (a handler's, the read's, the caller's cancellation): what the wire said stands.
+                    once.Last = landing ?? Landing(call, credentialRefused: false);
                 }
                 if (recorded is { } sent)
                 {
@@ -536,18 +537,19 @@ public sealed class ProviderClient<TClient>
     /// unsent where nothing was handed over, or the vendor refused its credential (a 401, or a 403 its read said so of), which it
     /// didn't act on; pending, for a later run's read, on anything else.
     /// </summary>
-    private static OnceState Landing<TResponse>(ProviderCall call, Result<TResponse> result) => call.WireStatus switch
+    private static OnceState Landing(ProviderCall call, bool credentialRefused) => call.WireStatus switch
     {
         _ when !call.EverReached => OnceState.Unsent,
         >= 200 and < 300 => OnceState.Landed,
         401 => OnceState.Unsent,
-        403 when ProviderCall.RefusedCredential(result) => OnceState.Unsent,
+        403 when credentialRefused => OnceState.Unsent,
         _ => OnceState.Pending,
     };
 
     /// <summary>
     /// An <see cref="Acts.Once"/> call's marker claimed, or what's answered instead: an earlier send's value where its read
-    /// finds it landed, and nothing sent; the read saying it's absent claims it again, to send. Null once it's claimed.
+    /// finds it landed, and nothing sent; the read saying it's absent claims it again, to send, once what the earlier run handed
+    /// over can no longer reach the vendor (its call's whole timeout from the hand-off). Null once it's claimed.
     /// </summary>
     private async Task<Result<TResponse>?> OpenAsync<TResponse>(OnceRun<TResponse> once, string key, string? connection, string? origin, ProviderAction action,
         OperationContext call, CancellationToken ct)
@@ -560,7 +562,7 @@ public sealed class ProviderClient<TClient>
         switch (found.Found)
         {
             case OnceFound.Claimed:
-                once.Open(ledger, call, new OnceHeld(found.Id, found.Claim!.Value), lease);
+                once.Open(ledger, call, new OnceHeld(found.Id, found.Claim!.Value), lease, _provider.Options.TotalTimeout);
                 return null;
             case OnceFound.InFlight:
                 return OnceAnswers.InFlight(effect);
@@ -595,7 +597,7 @@ public sealed class ProviderClient<TClient>
         {
             return OnceAnswers.InFlight(effect);
         }
-        once.Open(ledger, call, held, lease);
+        once.Open(ledger, call, held, lease, _provider.Options.TotalTimeout);
         return null;
     }
 
@@ -698,14 +700,15 @@ public sealed class ProviderClient<TClient>
 
     /// <summary>
     /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential alone: one
-    /// the call chose (a connection's, its exchange's, its own client's) or a tenant's endpoint is refused under it, however
-    /// many sends up, before anything is opened, had or sent.
+    /// the call chose (a connection's, its exchange's, its own client's, a header that authenticates set by hand) or a tenant's
+    /// endpoint is refused under it, however many sends up, before anything is opened, had or sent.
     /// </summary>
     private void HoldToSharedFill(ProviderRequest request, ProviderAction action)
     {
         var tenants = request.Endpoint is not null ? "a tenant's endpoint"
             : request.Exchange is not null ? "a credential the app's exchange has"
             : request.Credential is { } credential ? $"{credential.Connection}'s credential"
+            : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
             : null;
         if (tenants is not null && (AmbientOperation.Current as OperationContext)?.AcrossScopesFill is { } fill)
         {

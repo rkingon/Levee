@@ -314,12 +314,13 @@ claim is checked at the last handler before the wire, as each attempt is handed 
 the marker to another hands nothing over. An attempt handed to the wire isn't sent again within the call, and a handler
 of the provider's that hands one over twice is refused there.
 
-How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's made of the
-answer; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
+How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's, the
+action's read or the caller's cancellation made of the answer after; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
 unsent, and the send after a refused credential is under the same claim; anything else (a 5xx, a timeout, an answer
 broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing. One that finds
 it pending, held by no run, runs the read: `Landing.Of(record)` lands it and answers the record, `Landing<T>.Absent`
-sends it again, and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
+sends it again once the call's `TotalTimeout` has passed since the earlier attempt was handed over (until then it may still
+reach the vendor, and the run answers `effect.in_flight`), and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
 discard](jobs.md#a-job-that-ends-unfinished) or an operator to settle ([An effect done
 once](jobs.md#an-effect-done-once)). Answer `Absent` only from a read the vendor documents as complete: one that can lag
 behind its writes says `Unknown` until it can't. The read runs held to reads: an action that acts, sent from it, is

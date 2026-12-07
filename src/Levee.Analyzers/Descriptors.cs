@@ -689,6 +689,14 @@ internal static class Descriptors
         "LEVEE130", "A send id is made where the send is decided",
         "{0} passes on its send id {1}, which it {2}, so it may no longer be the one it was handed. Fix: take it as a parameter marked as one, [SendId] {3} {1}, and pass it on as handed, never written; an adapter passes on the one its port marks");
 
+    public static readonly DiagnosticDescriptor SendIdPortUnmarked = Rule(
+        "LEVEE130", "A send id is made where the send is decided",
+        "{0} passes on {1} as {2}'s send id {3}, and {0} implements {4}, which doesn't mark {1}: whoever calls through {4} may pass one made anywhere, another each run of the send, and a mark on {0} alone holds none of them. Fix: mark it on the port's method, [SendId] {5} {1} on {4}");
+
+    public static readonly DiagnosticDescriptor SendIdConverted = Rule(
+        "LEVEE130", "A send id is made where the send is decided",
+        "{0} makes {1} a {2}, whose parameter {3} isn't marked as a send id: a call through the delegate may pass one made anywhere, another each run of the send, and nothing holds it. Fix: call {1} where the send id is in hand; or declare a delegate that marks it, delegate {4} <YourSender>({5});");
+
     public static readonly DiagnosticDescriptor LinkCheckedByHandler = Rule(
         "LEVEE045", "A link's token is turned into a principal where the app authenticates, never checked by a handler",
         "{0} sends {1}, whose input carries a secret ({2}), as {3}, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. "

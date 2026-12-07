@@ -772,3 +772,11 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```text wrap
 … passes on its send id …, which it …, so it may no longer be the one it was handed. Fix: take it as a parameter marked as one, [SendId] … …, and pass it on as handed, never written; an adapter passes on the one its port marks
 ```
+
+```text wrap
+… passes on … as …'s send id …, and … implements …, which doesn't mark …: whoever calls through … may pass one made anywhere, another each run of the send, and a mark on … alone holds none of them. Fix: mark it on the port's method, [SendId] … … on …
+```
+
+```text wrap
+… makes … a …, whose parameter … isn't marked as a send id: a call through the delegate may pass one made anywhere, another each run of the send, and nothing holds it. Fix: call … where the send id is in hand; or declare a delegate that marks it, delegate … <YourSender>(…);
+```

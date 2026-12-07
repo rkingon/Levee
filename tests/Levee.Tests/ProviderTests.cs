@@ -122,6 +122,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     [ProviderAction("form.nested", Acts.Reads)]
     public Task<Result<Unit>> NestedFormAsync(CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.PostForm("forms", new NestedForm(["read"])), ct);
 
+    [ProviderAction("price.headed", Acts.Reads)]
+    public Task<Result<Quote>> PriceHeadedAsync(string header, string value, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithHeader(header, value), ct);
+
     [ProviderAction("price.as", Acts.Reads, Billed = true)]
     public Task<Result<Quote>> PriceAsAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithCredential(credential), ct);

@@ -10,6 +10,7 @@ internal abstract class OnceRun
     private IOnceLedger? _ledger;
     private OperationContext? _call;
     private TimeSpan _lease;
+    private TimeSpan _wait;
     private int _ended;
 
     /// <summary>The marker as this call holds it; null until it's claimed.</summary>
@@ -18,13 +19,14 @@ internal abstract class OnceRun
     /// <summary>What the last send's wire said of it: what the marker ends as.</summary>
     public OnceState? Last { get; set; }
 
-    public void Open(IOnceLedger ledger, OperationContext call, OnceHeld held, TimeSpan lease)
+    /// <param name="wait">How long an attempt handed over may still reach the vendor: nothing is sent again under the marker before.</param>
+    public void Open(IOnceLedger ledger, OperationContext call, OnceHeld held, TimeSpan lease, TimeSpan wait)
     {
-        (_ledger, _call, Held, _lease) = (ledger, call, held, lease);
+        (_ledger, _call, Held, _lease, _wait) = (ledger, call, held, lease, wait);
     }
 
     /// <summary>The claim held as an attempt is handed to the transport: false once it's lost, and nothing may be handed over.</summary>
-    public async Task<bool> HandAsync(CancellationToken ct) => Held is { } held && await _ledger!.HandAsync(held, _lease, _call!, ct);
+    public async Task<bool> HandAsync(CancellationToken ct) => Held is { } held && await _ledger!.HandAsync(held, _lease, _wait, _call!, ct);
 
     /// <summary>The marker's end, once, as the call ends: unsent where no send said otherwise.</summary>
     public async Task EndAsync()

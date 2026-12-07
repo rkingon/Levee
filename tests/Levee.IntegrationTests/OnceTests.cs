@@ -25,7 +25,8 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
     public void Dispose() => _wire.Dispose();
 
     /// <param name="total">The post's calls' whole time: its claims' leases are twice it.</param>
-    private IHost Build(TimeSpan? total = null)
+    /// <param name="attempt">Each attempt's, where it's shorter than the whole.</param>
+    private IHost Build(TimeSpan? total = null, TimeSpan? attempt = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -40,7 +41,7 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
                 o.RetryDelay = TimeSpan.Zero;
                 if (total is { } t)
                 {
-                    (o.TotalTimeout, o.AttemptTimeout) = (t, t);
+                    (o.TotalTimeout, o.AttemptTimeout) = (t, attempt ?? t);
                 }
             })
             .AddHttpMessageHandler(() => new PostHandler())
@@ -173,6 +174,8 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
         var unknown = await dispatcher.SendAsync(new PostLetterOnce(tenant, "ada", key), ada, Ct);
         var postsWhileUnknown = _wire.Posts;
         _wire.Reads = _ => HttpStatusCode.NotFound;
+        // Past the first hand-off's whole timeout, as a send again waits for.
+        await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
         var absent = await dispatcher.SendAsync(new PostLetterOnce(tenant, "ada", key), ada, Ct);
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, lost.Error?.Code);
@@ -181,6 +184,42 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
         Assert.False(unknown.Error!.Transient);
         Assert.Equal(1, postsWhileUnknown);
         Assert.Equal("letter-2", absent.Value);
+        Assert.Equal(2, _wire.Posts);
+        Assert.Equal("post letters.send|landed|-|true", await MarkerAsync(key));
+    }
+
+    /// <summary>
+    /// An attempt timed out well inside its call's whole time: the call ends and the marker stays pending, its claim let go.
+    /// The send may still reach the vendor until the call's whole time from its hand-off has passed, so a read saying absent
+    /// before then sends nothing; past it, it's sent again.
+    /// </summary>
+    [Fact]
+    public async Task A_send_found_absent_is_sent_again_only_once_its_hand_offs_whole_timeout_has_passed()
+    {
+        using var host = Build(total: TimeSpan.FromSeconds(3), attempt: TimeSpan.FromMilliseconds(200));
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        _wire.Then(async ct =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            return PostWire.Letter("never");
+        }).Answers("letter-2");
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var lost = await dispatcher.SendAsync(new PostLetterOnce(tenant, "ada", key), ada, Ct);
+        var waits = await postgres.TextAsync("select ceil(extract(epoch from handed_at + interval '3 seconds' - clock_timestamp()) * 1000)::bigint::text from levee_once where key = $1", key);
+        var early = await dispatcher.SendAsync(new PostLetterOnce(tenant, "ada", key), ada, Ct);
+        var postsWhileEarly = _wire.Posts;
+        var pending = await MarkerAsync(key);
+        await Task.Delay(TimeSpan.FromMilliseconds(long.Parse(waits, System.Globalization.CultureInfo.InvariantCulture) + 200), Ct);
+        var again = await dispatcher.SendAsync(new PostLetterOnce(tenant, "ada", key), ada, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, lost.Error?.Code);
+        Assert.Equal(LeveeErrors.EffectInFlight, early.Error?.Code);
+        Assert.True(early.Error!.Transient);
+        Assert.Equal(1, postsWhileEarly);
+        Assert.Equal("post letters.send|pending|-|true", pending);
+        Assert.Equal("letter-2", again.Value);
         Assert.Equal(2, _wire.Posts);
         Assert.Equal("post letters.send|landed|-|true", await MarkerAsync(key));
     }

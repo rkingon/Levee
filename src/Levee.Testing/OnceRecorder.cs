@@ -59,7 +59,7 @@ public sealed class OnceRecorder : IOnceLedger
         }
     }
 
-    Task<bool> IOnceLedger.HandAsync(OnceHeld held, TimeSpan lease, OperationContext call, CancellationToken ct)
+    Task<bool> IOnceLedger.HandAsync(OnceHeld held, TimeSpan lease, TimeSpan wait, OperationContext call, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
         lock (_lock)
@@ -70,6 +70,7 @@ public sealed class OnceRecorder : IOnceLedger
             }
             mark.HandedAt = now;
             mark.ClaimedUntil = now + lease > mark.ClaimedUntil ? now + lease : mark.ClaimedUntil;
+            mark.ResendAfter = mark.ResendAfter > now + wait ? mark.ResendAfter : now + wait;
             mark.Turn++;
             return Task.FromResult(true);
         }
@@ -80,7 +81,8 @@ public sealed class OnceRecorder : IOnceLedger
         var now = _time.GetUtcNow();
         lock (_lock)
         {
-            if (_marks.Find(m => m.Id == found.Id) is not { State: OnceState.Pending } mark || mark.Turn != found.Turn || mark.ClaimedUntil > now)
+            if (_marks.Find(m => m.Id == found.Id) is not { State: OnceState.Pending } mark || mark.Turn != found.Turn || mark.ClaimedUntil > now
+                || mark.ResendAfter > now)
             {
                 return Task.FromResult<OnceHeld?>(null);
             }
@@ -161,6 +163,7 @@ public sealed class OnceRecorder : IOnceLedger
         public Guid? Claim { get; set; }
         public DateTimeOffset? ClaimedUntil { get; set; }
         public DateTimeOffset? HandedAt { get; set; }
+        public DateTimeOffset? ResendAfter { get; set; }
         public long Turn { get; set; }
         public string? Connection { get; set; }
         public string? Origin { get; set; }

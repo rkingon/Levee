@@ -2888,7 +2888,8 @@ a key that reads none), and a helper's between. What's passed to a marked parame
 
 - **A send id the method was handed:** a plain reference to a parameter of its own marked `[SendId]`.
 - **In an adapter's method implementing a port's** (an Adapter or Infrastructure project, implicitly or explicitly): its
-  parameter the port's method marks.
+  parameter the port's method marks. The port's mark is the one its callers are held by, so a method implementing an
+  interface's whose parameter isn't marked there passes on nothing handed, whatever it marks itself.
 - **In an operation's handler** (Application): a member of its operation, at any depth (`operation.SendId`,
   `operation.Order.SendId`), which the operation that decided to send made.
 
@@ -2897,7 +2898,9 @@ passing it or a member of it by `ref` or `out`, a `ref` taken to it), as LEVEE02
 made there is refused: an interpolation, a `+`, a call (`Trim()`, `Guid.NewGuid()`, `context.NewId()`), a local, a
 constant. The rule reads the mark, never follows values, so it holds across projects: the port is Application's, the
 typed client the adapter's, and each compilation reads the other's marks. A port's parameter with no mark holds nothing
-in Application, and its adapter can't pass it on to a marked action's.
+in Application, and its adapter can't pass it on to a marked action's. A call through a delegate is held by the
+delegate's parameters, so a method or lambda that marks one isn't made a delegate that doesn't (a `Func` of
+`payments.ChargeAsync`): call it where the send id is in hand, or declare a delegate whose parameter is marked.
 
 Wrong: the send id made in the handler that sends.
 

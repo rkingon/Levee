@@ -89,8 +89,10 @@ generation: it's kept its seconds whatever commits, so they're how long the vend
 is everyone's, so while it fills:
 
 - what it sends to a vendor goes with the provider's own credential: a send under it carrying a tenant's (a connection's
-  credential, its own OAuth client, an exchange, a tenant's endpoint), however many sends down, is refused before anything
-  is opened or sent ([run-time checks](reference/run-time-checks.md#vendor-calls));
+  credential, its own OAuth client, an exchange, an `Authorization` or `Cookie` header set by `WithHeader`, a tenant's
+  endpoint), however many sends down, is refused before anything is opened or sent
+  ([run-time checks](reference/run-time-checks.md#vendor-calls));
+- a stream isn't opened or read under it: a stream runs as a call of its own, which nothing above holds;
 - a kept read it sends (a tenant's own) is neither answered from what's kept nor kept: it runs, held as above;
 - a read it sends beyond what every scope shares keeps nothing, as any read's.
 
