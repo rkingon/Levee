@@ -73,6 +73,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Guid.NewGuid(), ReturnUrl, Evidence: evidence);
         if (!pending.Keep(HttpContext))
         {
+            LogUnheld(log, info.LoginProvider);
             Error = "That sign-in couldn't be held here. Start again from the app.";
             return Page();
         }
@@ -83,6 +84,10 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     [LoggerMessage(LogLevel.Warning, "{Provider}'s sign-in carried more claims than Levee keeps for the app's sign-in decision ({Bytes} bytes), so it was refused. "
         + "Fix: keep fewer of the provider's claims, on its options' ClaimActions (DeleteClaim, or MapJsonKey only those the decision reads).")]
     private static partial void LogTooLarge(ILogger logger, string provider, int bytes);
+
+    [LoggerMessage(LogLevel.Warning, "{Provider}'s login, waiting for the person to say where it goes, didn't fit one cookie with its return address, so it was refused. "
+        + "Fix: keep fewer of the provider's claims, on its options' ClaimActions, or a shorter return address.")]
+    private static partial void LogUnheld(ILogger logger, string provider);
 
     /// <summary>A new account of the login's own, or the guest on this browser becoming one with it.</summary>
     public async Task<IActionResult> OnPostNewAsync()
