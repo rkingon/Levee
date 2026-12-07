@@ -280,6 +280,8 @@ What a consumer was blocked on is now Levee's. An organization has members of it
 ### Repository
 - **0.9.1's installation is an upgrade the suite proves:** its `db schema` and `db grants` in
   `tests/Levee.IntegrationTests/Upgrades/0.9.1/`, upgraded to what 0.10.0 installs.
+- **The solution packs without warnings:** the Web SDK's projects that don't pack (the examples' Host and web, the web
+  sample) no longer warn that they can't be packaged.
 
 ## 0.9.1 (2026-12-07)
 

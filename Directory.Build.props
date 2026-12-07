@@ -41,6 +41,8 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IsPackable>false</IsPackable>
+    <!-- The Web SDK warns on packing a project that isn't packable; the solution's pack passes over them on purpose. -->
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
   </PropertyGroup>
   <!--
     The package's README is read on nuget.org, where the repository's relative docs/ links lead nowhere: packed with each
