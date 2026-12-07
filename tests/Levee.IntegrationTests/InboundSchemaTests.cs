@@ -460,4 +460,132 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
             (await Replay(new Settings(Scope: "t1")), await Replay(new Settings()), await Replay(new Settings(Parent: "org1"))));
         Assert.Equal("replayed", await Replay(new Settings(Platform: true)));
     }
+
+    private Task<string?> HandAsync(Guid receipt, long job, DateTimeOffset attempted, string partition) =>
+        AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_hand($1, $2::regclass, $3, $4, $5)", receipt, Jobs, job, attempted, partition));
+
+    private Task<string?> HoldAsync(Guid receipt, long job, DateTimeOffset attempted, Settings settings) =>
+        AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t, "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", receipt, Jobs, job, attempted));
+
+    [Fact]
+    public async Task A_platforms_delivery_handed_to_a_partition_writes_in_any_scope_of_it_and_nowhere_else()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+        Task Hold(Settings settings) => HoldAsync(id, job, attempted, settings with { Subject = "cms", System = "on" });
+
+        Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t1")))).SqlState);
+        Assert.Equal("t1", await HandAsync(id, job, attempted, "t1"));
+        Assert.Equal("t1", await HandAsync(id, job, attempted, "t2"));
+
+        await Hold(new Settings(Scope: "t1"));
+        await Hold(new Settings(Scope: "t1:live"));
+        await Hold(new Settings(Scope: "t1:test", Parent: "org1"));
+        foreach (var elsewhere in new[] { new Settings(Scope: "t2:live"), new Settings(Scope: "t10"), new Settings(), new Settings(Platform: true),
+                     new Settings(Parent: "org1"), new Settings(Scope: "t1", Platform: true) })
+        {
+            Assert.Equal("42501", (await RefusedAsync(() => Hold(elsewhere))).SqlState);
+        }
+        Assert.Equal("42501", (await RefusedAsync(() => HoldAsync(id, job, attempted, new Settings(Scope: "t1", Subject: "cms", System: "off")))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_that_wrote_at_the_platforms_level_is_handed_nowhere()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+
+        await HoldAsync(id, job, attempted, new Settings(Platform: true, Subject: "cms", System: "on"));
+
+        Assert.Equal("", await HandAsync(id, job, attempted, "t1"));
+        Assert.Equal("", await OwnerAsync("select coalesce(handed_to, '') from levee_inbound where id = $1", id));
+    }
+
+    [Fact]
+    public async Task A_platform_write_in_flight_holds_back_a_handoff_until_it_commits_and_then_refuses_it()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+        var held = new TaskCompletionSource();
+        var commit = new TaskCompletionSource();
+
+        var writing = AsAppAsync(new Settings(Own: false, Platform: true, Subject: "cms", System: "on"), async (c, t) =>
+        {
+            await ScalarAsync(c, t, "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", id, Jobs, job, attempted);
+            // A write its handler sends, in a transaction of its own, isn't held back by its parent's.
+            await HoldAsync(id, job, attempted, new Settings(Platform: true, Subject: "cms", System: "on"));
+            held.SetResult();
+            await commit.Task;
+            return true;
+        });
+        await held.Task;
+        var handing = HandAsync(id, job, attempted, "t1");
+        await Task.Delay(500, Ct);
+        Assert.False(handing.IsCompleted);
+        commit.SetResult();
+        await writing;
+
+        Assert.Equal("", await handing);
+    }
+
+    [Fact]
+    public async Task A_handoff_is_by_the_running_attempt_of_a_platforms_delivery_alone()
+    {
+        var scoped = Guid.CreateVersion7();
+        await AcceptAsync(scoped, $"ns{Guid.NewGuid():N}", "evt_1", scope: "t1");
+        var (scopedJob, scopedAt) = await RunningAsync(scoped);
+        var platform = Guid.CreateVersion7();
+        await AcceptAsync(platform, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(platform);
+
+        Assert.Equal("42501", (await RefusedAsync(() => HandAsync(scoped, scopedJob, scopedAt, "t1"))).SqlState);
+        Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => HandAsync(platform, job, attempted.AddSeconds(-1), "t1"))).SqlState);
+        Assert.Equal("22023", (await RefusedAsync(() => HandAsync(platform, job, attempted, "t1:live"))).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(() => AsAppAsync(new Settings(Own: false), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_hand($1, $2::regclass, $3, $4, 't1')", platform, Jobs, job, attempted)))).SqlState);
+        Assert.Equal("-", await OwnerAsync("select coalesce(handed_to, '-') from levee_inbound where id = $1", platform));
+        Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync("update levee_inbound set handed_to = 't1' where id = $1 returning ''", scoped))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_handed_delivery_keeps_its_partition_through_a_replay_and_a_later_copy()
+    {
+        var id = Guid.CreateVersion7();
+        var ns = $"ns{Guid.NewGuid():N}";
+        await AcceptAsync(id, ns, "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(id);
+        Assert.Equal("t1", await HandAsync(id, job, attempted, "t1"));
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'failed', 'inbound.attempts_spent', null)::text", Jobs, job, attempted));
+
+        Assert.Equal("replayed", await AsAppAsync(new Settings(Own: false, Platform: true), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_replay($1, $2::regclass, '{}'::jsonb)", id, Jobs)));
+        Assert.Equal("t1", await OwnerAsync("select handed_to from levee_inbound where id = $1", id));
+        await OwnerAsync("update levee_inbound set state = 'rejected', code = 'inbound.unreadable' where id = $1 returning ''", id);
+
+        // Bound otherwise, a copy is its duplicate; bound to the platform as the same system, it takes the delivery's place.
+        Assert.Contains("\"duplicate\": true", await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1", scope: "t2", subject: "connection/c2"), StringComparison.Ordinal);
+        Assert.Contains("\"reopened\": true", await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1", scope: null, subject: "cms"), StringComparison.Ordinal);
+        Assert.Equal("pending|t1", await OwnerAsync("select state || '|' || handed_to from levee_inbound where id = $1", id));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_attempted_before_its_writes_were_marked_is_handed_nowhere()
+    {
+        var attemptedBefore = Guid.CreateVersion7();
+        var fresh = Guid.CreateVersion7();
+        await AcceptAsync(attemptedBefore, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        await AcceptAsync(fresh, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        await OwnerAsync("update levee_inbound set attempts = 1 where id = $1 returning ''", attemptedBefore);
+
+        await OwnerAsync($"drop table levee_inbound_platform_write; {LeveeSchema.Upgrade()} select ''");
+        var (job, attempted) = await RunningAsync(attemptedBefore);
+        var (freshJob, freshAt) = await RunningAsync(fresh);
+
+        Assert.Equal("", await HandAsync(attemptedBefore, job, attempted, "t1"));
+        Assert.Equal("t1", await HandAsync(fresh, freshJob, freshAt, "t1"));
+    }
 }

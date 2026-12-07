@@ -507,6 +507,10 @@ if (args is ["backfill-claims"])
 Writes at a parent's level (an organization's own: inviting a member) are membership, a partition's write
 ([below](#a-subject-in-many-scopes)).
 
+A vendor account no organization holds (the platform's own short code, every project's) hands its work the same way with
+no parent between: its delivery runs as the system, routes at the platform's level, and is handed to one partition, where
+Levee holds it from there ([Handed to one partition](inbound.md#handed-to-one-partition)).
+
 ## A subject in many scopes
 
 A person belongs to several tenants, with a role in each, and who belongs where is the scope's, never the token's.

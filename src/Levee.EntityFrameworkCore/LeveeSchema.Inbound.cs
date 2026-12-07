@@ -84,6 +84,16 @@ public static partial class LeveeSchema
                   check ({{InboundPartitionColumn}} is null or (bound_scope is null and bound_parent is null));
               end if;
             end $levee$;
+            -- The one partition a platform's delivery was handed to (0.10.0), recorded once by its hook's handoff: every attempt
+            -- after, and a replay, writes there or nowhere. Only a platform's delivery is handed one.
+            alter table {{schema}}.{{InboundTable}} add column if not exists {{InboundHandedColumn}} text;
+            do $levee$
+            begin
+              if not exists (select 1 from pg_constraint c where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.conname = '{{InboundHandedCheck}}') then
+                alter table {{schema}}.{{InboundTable}} add constraint {{InboundHandedCheck}}
+                  check ({{InboundHandedColumn}} is null or (bound_scope is null and bound_parent is null and {{InboundPartitionColumn}} is null));
+              end if;
+            end $levee$;
             create index if not exists {{InboundTable}}_job on {{schema}}.{{InboundTable}} (job_table, job_id) where job_id is not null;
             create index if not exists {{InboundTable}}_pending on {{schema}}.{{InboundTable}} (source) where state = 'pending';
             create table if not exists {{schema}}.{{InboundDecisionTable}} (
@@ -107,7 +117,24 @@ public static partial class LeveeSchema
               at timestamptz not null default clock_timestamp(),
               primary key (source, namespace)
             );
+            -- Each transaction a platform's delivery wrote in at the platform's level (0.10.0), kept as long as the delivery, so it's
+            -- never handed to a partition after. One processed before 0.10.0 left no such trace, so it's taken to have written so.
+            do $levee$
+            begin
+              if to_regclass('{{schema}}.{{InboundPlatformWriteTable}}') is null then
+                create table {{schema}}.{{InboundPlatformWriteTable}} (
+                  receipt uuid not null references {{schema}}.{{InboundTable}} (id) on delete cascade,
+                  tx bigint not null,
+                  primary key (receipt, tx)
+                );
+                insert into {{schema}}.{{InboundPlatformWriteTable}} (receipt, tx)
+                  select i.id, 0 from {{schema}}.{{InboundTable}} i
+                    where i.bound_scope is null and i.bound_parent is null and i.{{InboundPartitionColumn}} is null and i.attempts > 0;
+              end if;
+            end $levee$;
             -- No policy and no grant: the runtime role reaches them through the functions below alone; their owner reads them whole.
+            alter table {{schema}}.{{InboundPlatformWriteTable}} enable row level security;
+            revoke all on table {{schema}}.{{InboundPlatformWriteTable}} from public;
             alter table {{schema}}.{{InboundTable}} enable row level security;
             alter table {{schema}}.{{InboundDecisionTable}} enable row level security;
             alter table {{schema}}.{{InboundCursorTable}} enable row level security;
@@ -164,6 +191,10 @@ public static partial class LeveeSchema
                     {{InboundReopenedColumn}} = i.{{InboundReopenedColumn}} + 1
                   where i.source = p_source and i.namespace = p_namespace and i.key_kind = p_key_kind and i.event_key = p_key
                     and i.key_kind = 'vendor' and i.state = 'rejected'
+                    -- One that was handed to a partition, or wrote at the platform's level, is taken over only by a copy for the
+                    -- same system, bound to the platform still: any other is its duplicate, the record of where it wrote kept.
+                    and ((i.{{InboundHandedColumn}} is null and not exists (select 1 from {{schema}}.{{InboundPlatformWriteTable}} w where w.receipt = i.id))
+                      or (p_scope is null and p_parent is null and p_partition is null and i.subject = p_subject))
                   returning i.id into v_id;
                 if v_id is not null then
                   perform {{schema}}.levee_inbound_enqueue(p_jobs, v_id, p_queue, p_max_attempts);
@@ -335,15 +366,22 @@ public static partial class LeveeSchema
               end $$;
             -- A write the delivery's processing sends, held in its own transaction to the job's attempt and to the binding the
             -- delivery was accepted under: its subject, and its scope, a scope of its partition, a partition of its parent, or,
-            -- bound to the platform, no tenant's scope and no parent's level, as the system.
+            -- bound to the platform, as the system, no tenant's scope and no parent's level until it's handed to a partition,
+            -- and a scope of that partition after. A platform's write at no tenant's level holds the delivery's row for share
+            -- until it commits, so no handoff passes it, and leaves its mark, its transaction's own, so none follows it.
             create or replace function {{schema}}.levee_inbound_hold(p_receipt uuid, p_jobs regclass, p_job bigint, p_attempted timestamptz)
               returns void language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundTable}};
+              declare v_platform boolean;
               begin
                 select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt;
                 if not found or r.state <> 'pending' then
                   raise exception 'Delivery % isn''t pending', p_receipt using errcode = 'LVJ01';
+                end if;
+                v_platform := r.bound_scope is null and r.bound_parent is null and r.{{InboundPartitionColumn}} is null;
+                if v_platform and {{schema}}.levee_scope() = '' then
+                  select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt for share;
                 end if;
                 perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
                 if r.subject is distinct from current_setting('levee.subject', true)
@@ -351,11 +389,45 @@ public static partial class LeveeSchema
                    or (r.bound_parent is not null and r.bound_parent is distinct from {{schema}}.levee_parent())
                    or (r.{{InboundPartitionColumn}} is not null
                        and ({{schema}}.levee_scope() = '' or split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) <> r.{{InboundPartitionColumn}}))
-                   or (r.bound_scope is null and r.bound_parent is null and r.{{InboundPartitionColumn}} is null
-                       and ({{schema}}.levee_scope() <> '' or {{schema}}.levee_parent() is not null
-                            or current_setting('levee.system', true) is distinct from 'on')) then
+                   or (v_platform and current_setting('levee.system', true) is distinct from 'on')
+                   or (v_platform and {{schema}}.levee_scope() = '' and ({{schema}}.levee_parent() is not null or r.{{InboundHandedColumn}} is not null))
+                   or (v_platform and {{schema}}.levee_scope() <> ''
+                       and (r.{{InboundHandedColumn}} is null or {{schema}}.levee_platform()
+                            or split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1) <> r.{{InboundHandedColumn}})) then
                   raise exception 'Delivery %''s write runs outside the binding it was accepted under', p_receipt using errcode = '42501';
                 end if;
+                if v_platform and {{schema}}.levee_scope() = '' then
+                  insert into {{schema}}.{{InboundPlatformWriteTable}} (receipt, tx) values (r.id, txid_current()) on conflict do nothing;
+                end if;
+              end $$;
+            -- A platform's delivery handed to one partition by its job's running attempt, the first time: answered what's
+            -- recorded, the partition, or '' where it wrote at the platform's level already. Its row held for update, so a
+            -- platform write in flight commits first.
+            create or replace function {{schema}}.levee_inbound_hand(p_receipt uuid, p_jobs regclass, p_job bigint, p_attempted timestamptz, p_partition text)
+              returns text language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundTable}};
+              begin
+                perform {{schema}}.levee_inbound_guard();
+                if coalesce(p_partition, '') = '' or strpos(p_partition, '{{WorkScope.PartitionSeparator}}') > 0 then
+                  raise exception 'A delivery is handed a partition, not %', coalesce(p_partition, 'null') using errcode = '22023';
+                end if;
+                select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt for update;
+                if not found or r.state <> 'pending' then
+                  raise exception 'Delivery % isn''t pending', p_receipt using errcode = 'LVJ01';
+                end if;
+                perform {{schema}}.levee_inbound_attempt(r, p_jobs, p_job, p_attempted);
+                if r.bound_scope is not null or r.bound_parent is not null or r.{{InboundPartitionColumn}} is not null then
+                  raise exception 'Delivery % isn''t the platform''s: only a platform''s delivery is handed a partition', p_receipt using errcode = '42501';
+                end if;
+                if r.{{InboundHandedColumn}} is not null then
+                  return r.{{InboundHandedColumn}};
+                end if;
+                if exists (select 1 from {{schema}}.{{InboundPlatformWriteTable}} w where w.receipt = r.id) then
+                  return '';
+                end if;
+                update {{schema}}.{{InboundTable}} i set {{InboundHandedColumn}} = p_partition where i.id = r.id;
+                return p_partition;
               end $$;
             -- The delivery its job's attempt processes, as the attempt begins: counted once per attempt, whatever loads it.
             create or replace function {{schema}}.levee_inbound_load(p_jobs regclass, p_job bigint, p_attempted timestamptz)
@@ -552,6 +624,19 @@ public static partial class LeveeSchema
     /// <summary>That check's definition, as Postgres prints it.</summary>
     internal const string InboundPartitionCheckDefinition = "CHECK (((bound_partition IS NULL) OR ((bound_scope IS NULL) AND (bound_parent IS NULL))))";
 
+    /// <summary>The one partition a platform's delivery was handed to (0.10.0).</summary>
+    internal const string InboundHandedColumn = "handed_to";
+
+    /// <summary>The inbox's check that only a platform's delivery is handed a partition (0.10.0).</summary>
+    internal const string InboundHandedCheck = "levee_inbound_handed";
+
+    /// <summary>That check's definition, as Postgres prints it.</summary>
+    internal const string InboundHandedCheckDefinition =
+        "CHECK (((handed_to IS NULL) OR ((bound_scope IS NULL) AND (bound_parent IS NULL) AND (bound_partition IS NULL))))";
+
+    /// <summary>Each transaction a platform's delivery wrote in at the platform's level (0.10.0): it's never handed to a partition after.</summary>
+    internal const string InboundPlatformWriteTable = "levee_inbound_platform_write";
+
     /// <summary>Each polled connection's cursor and lease (0.9.0), by source and namespace.</summary>
     internal const string InboundCursorTable = "levee_inbound_cursor";
 
@@ -582,6 +667,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_inbound_load(regclass, bigint, timestamptz)",
         $"{schema}.levee_inbound_decide(uuid, text, text)",
         $"{schema}.levee_inbound_decision(uuid, text)",
+        $"{schema}.levee_inbound_hand(uuid, regclass, bigint, timestamptz, text)",
         $"{schema}.levee_inbound_settle(regclass, bigint, timestamptz, text, text, text)",
         $"{schema}.levee_inbound_stranded(regclass, text)",
         $"{schema}.levee_inbound_requeue(uuid, regclass, text)",

@@ -34,7 +34,7 @@ public sealed partial class Dispatcher
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
-        if (HeldToParent(descriptor, principal, "is enqueued") is { } held)
+        if ((HeldToParent(descriptor, principal, "is enqueued") ?? HandedOff(descriptor.Name, principal)) is { } held)
         {
             return held;
         }

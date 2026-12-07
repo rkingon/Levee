@@ -309,6 +309,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobChecks.StartedByParent.Format(context.Descriptor.Name, context.Principal.GetType().Name));
         }
+        if (Dispatcher.IsHanded(context.Principal))
+        {
+            throw new InvalidOperationException(JobChecks.StartedByHandedDelivery.Format(context.Descriptor.Name));
+        }
         // Stored and read back on every run: held to the contract language, as a step's result is, so what's read is what was stored.
         if (OperationCatalog.Unreadable(typeof(TInput)) is { } unreadable)
         {
@@ -385,7 +389,12 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 
     public async Task<Result<Enqueued>> EnqueueAsAsync(SystemPrincipal caller, IOperation operation, JobOptions? options, CancellationToken ct)
     {
-        Running(current, "A job is enqueued");
+        // Held by whoever enqueues it, not only by whom it runs as: the platform's job from a handed delivery runs nowhere it's held.
+        ArgumentNullException.ThrowIfNull(operation);
+        if (Dispatcher.HandedOff(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, Running(current, "A job is enqueued").Principal) is { } handed)
+        {
+            return handed;
+        }
         var platform = services.GetService(typeof(PlatformEnqueue)) as PlatformEnqueue;
         if (platform is null || services.GetService(typeof(IAmbientTransaction)) is not IAmbientTransaction { Current: not null })
         {

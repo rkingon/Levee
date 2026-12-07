@@ -48,6 +48,10 @@ internal static class JobChecks
     public static readonly RunTimeCheck StartedFromRead = new(Area,
         "{0} declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.");
 
+    public static readonly RunTimeCheck StartedByHandedDelivery = new(Area,
+        "{0} starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. "
+        + "Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.");
+
     public static readonly RunTimeCheck StartedByParent = new(Area,
         "{0} starts a process as {1}, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing "
         + "holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation "
