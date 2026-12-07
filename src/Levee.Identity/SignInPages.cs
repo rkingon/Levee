@@ -21,6 +21,7 @@ internal static class SignInPages
     public const string Logins = "/Identity/Account/Logins";
     public const string Guest = "/Identity/Account/Guest";
     public const string GuestReturn = "/Identity/Account/GuestReturn";
+    public const string GuestHandoff = "/Identity/Account/GuestHandoff";
     public const string Logout = "/Identity/Account/Logout";
     public const string Lockout = "/Identity/Account/Lockout";
     public const string AccessDenied = "/Identity/Account/AccessDenied";
@@ -37,19 +38,20 @@ internal static class SignInPages
         ("/Account/Logins", m => m.ExternalDeclared),
         ("/Account/Guest", m => m.Guest is not null),
         ("/Account/GuestReturn", m => m.Guest is not null),
+        ("/Account/GuestHandoff", m => m.Guest is not null),
         ("/Account/Logout", m => m.Any),
         ("/Account/Lockout", m => m.Any),
         ("/Account/AccessDenied", m => m.Any),
     ];
 
-    public static void Compose(RazorPagesOptions options, SignInMethods methods)
+    /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
+    public static IReadOnlyList<string> ThirdParty { get; } = ["/Account/Consent", "/Account/Consents"];
+
+    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty)
     {
-        foreach (var (page, routed) in All)
+        foreach (var page in All.Where(p => !p.Routed(methods)).Select(p => p.Page).Concat(thirdParty ? [] : ThirdParty))
         {
-            if (!routed(methods))
-            {
-                options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
-            }
+            options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
         }
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Password");

@@ -1,0 +1,27 @@
+@page
+@model GuestHandoffModel
+@{
+    ViewData["Title"] = "Signing in";
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.App is { } app)
+{
+    <p>Someone is signed in on this browser. To keep what you made in @app, sign in again here. Or close this window to stay as you are.</p>
+    <form method="post">
+        <input type="hidden" name="Key" value="@Model.Key" />
+        <input type="hidden" name="Continue" value="true" />
+        <button type="submit">Sign in and keep it</button>
+    </form>
+}
+else
+{
+    @* GuestReturn.js moves the proof from after the # into this form and posts it, so no server address ever holds it. *@
+    <form method="post" id="levee-guest-return">
+        <input type="hidden" name="Key" />
+        <noscript><p>Signing in needs JavaScript in this browser.</p></noscript>
+    </form>
+    <script src="@Url.Content("~" + SignInPages.GuestReturn + ".js")" defer></script>
+}

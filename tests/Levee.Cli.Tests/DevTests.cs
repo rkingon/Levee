@@ -90,7 +90,7 @@ public sealed class DevTests : IDisposable
 
     private static IReadOnlyList<DevPorts.Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int>? flags = null,
         IReadOnlyDictionary<string, int>? settings = null, IReadOnlyDictionary<string, int>? remembered = null, params int[] taken) =>
-        DevPorts.Assign(chosen, flags ?? new Dictionary<string, int>(), project => settings?.GetValueOrDefault(project) is { } port and > 0 ? port : null,
+        DevPorts.Assign(chosen, flags ?? new Dictionary<string, int>(), project => settings?.GetValueOrDefault(project) is { } port and > 0 ? [new DevPorts.Launched("http", port)] : null,
             remembered ?? new Dictionary<string, int>(), port => !taken.Contains(port), port => port == 5000 ? "ControlCenter (pid 619)" : null);
 
     [Fact]
@@ -219,12 +219,59 @@ public sealed class DevTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_dir, "Acme.Site", "Properties"));
         File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
             """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "https://localhost:7101;http://localhost:5101" } } }""");
-        Assert.Equal(5101, DevPorts.Settings(project));
+        Assert.Equal([new DevPorts.Launched("http", 5101), new DevPorts.Launched("https", 7101)], DevPorts.Settings(project));
+
+        // The profile dotnet watch runs, the Project one, whatever comes before it.
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"), """
+            { "profiles": {
+                "IIS Express": { "commandName": "IISExpress", "applicationUrl": "http://localhost:5999" },
+                "Acme.Site": { "commandName": "Project", "applicationUrl": "https://[::1]:5443" } } }
+            """);
+        Assert.Equal([new DevPorts.Launched("https", 5443)], DevPorts.Settings(project));
 
         File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
             """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "http://127.0.0.1:0" } } }""");
         Assert.Null(DevPorts.Settings(project));
+
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "http://127.0.0.1:0;https://localhost:5443" } } }""");
+        Assert.Equal([new DevPorts.Launched("http", 0), new DevPorts.Launched("https", 5443)], DevPorts.Settings(project));
     }
+
+    [Fact]
+    public void A_hosts_https_launch_url_is_where_it_listens_and_a_port_dev_chose_is_said()
+    {
+        var https = DevPorts.Assign([Host, Site], new Dictionary<string, int>(),
+            project => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)] : null,
+            new Dictionary<string, int>(), port => port != 5100, _ => null);
+
+        var commands = Dev.Commands([Host, Site], https, "/app", _ => null);
+
+        Assert.Equal(["--urls", "http://localhost:5180;https://localhost:5443"], commands[0].Start.ArgumentList.TakeLast(2));
+        Assert.Equal("http://localhost:5180", commands[1].Start.Environment[Dev.PlatformVariable]);
+        Assert.Equal(5101, https[1].Port);
+        Assert.Equal(["Site: dev chose http://localhost:5101, free now, and keeps it for next time (.levee/dev-ports.json). "
+            + "Its launchSettings.json's applicationUrl pins one instead, https as given (https://localhost:<your-port>)."], DevPorts.Chose(https));
+        var taken = Assert.Throws<CliException>(() => DevPorts.Assign([Host], new Dictionary<string, int>(),
+            _ => [new DevPorts.Launched("https", 5443)], new Dictionary<string, int>(), port => port != 5443, _ => null));
+        Assert.Contains("Host is to listen on port 5443 (its launchSettings.json's applicationUrl), which is taken", taken.Message, StringComparison.Ordinal);
+        var shared = Assert.Throws<CliException>(() => DevPorts.Assign([Host, Site], new Dictionary<string, int>(),
+            project => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)] : [new DevPorts.Launched("http", 5443)],
+            new Dictionary<string, int>(), _ => true, _ => null));
+        Assert.Contains("Site is to listen on port 5443 (its launchSettings.json's applicationUrl), which is taken by Host, which dev runs too", shared.Message, StringComparison.Ordinal);
+        Assert.Equal([5180, 5443, 5101], DevPorts.Reserved(https));
+
+        // A port 0 beside a pinned one leaves the pinned one where it is, and dev picks the other, saying so.
+        var mixed = DevPorts.Assign([Host], new Dictionary<string, int>(), _ => [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 0)],
+            new Dictionary<string, int>(), port => port != 5100, _ => null);
+        Assert.Equal(["http://localhost:5180", "https://localhost:5101"], mixed[0].Urls);
+        Assert.Equal([5180, 5101], DevPorts.Reserved(mixed));
+        Assert.Equal(["Host: dev chose https://localhost:5101, free now, for its launchSettings.json's port 0; pin it there to keep it."], DevPorts.Chose(mixed));
+    }
+
+    [Fact]
+    public void Devs_build_says_each_project_as_its_built() =>
+        Assert.Equal(["build", "/app/Acme.slnx", "-nologo", "-v:m", .. Child.NoBuildServers], Dev.BuildArguments("/app/Acme.slnx"));
 
     [Fact]
     public void A_port_something_listens_on_everywhere_isnt_free()

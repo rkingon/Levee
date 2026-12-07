@@ -20,3 +20,47 @@ Levee.Client.LeveeSubscription<TItem>
 Levee.Client.LeveeSubscription<TItem>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Levee.Client.LeveeSubscription<TItem>.GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TItem>!
 static Levee.Client.LeveeClientServiceCollectionExtensions.AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+Levee.Client.DeviceAuthorization
+Levee.Client.DeviceAuthorization.<Clone>$() -> Levee.Client.DeviceAuthorization!
+Levee.Client.DeviceAuthorization.Deconstruct(out string! DeviceCode, out string! UserCode, out System.Uri! VerificationUri, out System.Uri? VerificationUriComplete, out System.DateTimeOffset Expires, out System.TimeSpan Interval) -> void
+Levee.Client.DeviceAuthorization.DeviceAuthorization(string! DeviceCode, string! UserCode, System.Uri! VerificationUri, System.Uri? VerificationUriComplete, System.DateTimeOffset Expires, System.TimeSpan Interval) -> void
+Levee.Client.DeviceAuthorization.DeviceCode.get -> string!
+Levee.Client.DeviceAuthorization.DeviceCode.init -> void
+Levee.Client.DeviceAuthorization.Equals(Levee.Client.DeviceAuthorization? other) -> bool
+Levee.Client.DeviceAuthorization.Expires.get -> System.DateTimeOffset
+Levee.Client.DeviceAuthorization.Expires.init -> void
+Levee.Client.DeviceAuthorization.Interval.get -> System.TimeSpan
+Levee.Client.DeviceAuthorization.Interval.init -> void
+Levee.Client.DeviceAuthorization.UserCode.get -> string!
+Levee.Client.DeviceAuthorization.UserCode.init -> void
+Levee.Client.DeviceAuthorization.VerificationUri.get -> System.Uri!
+Levee.Client.DeviceAuthorization.VerificationUri.init -> void
+Levee.Client.DeviceAuthorization.VerificationUriComplete.get -> System.Uri?
+Levee.Client.DeviceAuthorization.VerificationUriComplete.init -> void
+Levee.Client.DeviceTokens
+Levee.Client.DeviceTokens.<Clone>$() -> Levee.Client.DeviceTokens!
+Levee.Client.DeviceTokens.AccessToken.get -> string!
+Levee.Client.DeviceTokens.AccessToken.init -> void
+Levee.Client.DeviceTokens.Deconstruct(out string! AccessToken, out string? RefreshToken, out System.DateTimeOffset Expires) -> void
+Levee.Client.DeviceTokens.DeviceTokens(string! AccessToken, string? RefreshToken, System.DateTimeOffset Expires) -> void
+Levee.Client.DeviceTokens.Equals(Levee.Client.DeviceTokens? other) -> bool
+Levee.Client.DeviceTokens.Expires.get -> System.DateTimeOffset
+Levee.Client.DeviceTokens.Expires.init -> void
+Levee.Client.DeviceTokens.RefreshToken.get -> string?
+Levee.Client.DeviceTokens.RefreshToken.init -> void
+Levee.Client.LeveeDeviceSignIn
+Levee.Client.LeveeDeviceSignIn.LeveeDeviceSignIn(System.Net.Http.HttpClient! http, string! clientId) -> void
+Levee.Client.LeveeDeviceSignIn.RefreshAsync(string! refreshToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!
+Levee.Client.LeveeDeviceSignIn.StartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceAuthorization!>>!
+Levee.Client.LeveeDeviceSignIn.WaitAsync(Levee.Client.DeviceAuthorization! authorization, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.DeviceTokens!>>!
+const Levee.Client.LeveeDeviceSignIn.Scope = "offline_access" -> string!
+override Levee.Client.DeviceAuthorization.Equals(object? obj) -> bool
+override Levee.Client.DeviceAuthorization.GetHashCode() -> int
+override Levee.Client.DeviceAuthorization.ToString() -> string!
+override Levee.Client.DeviceTokens.Equals(object? obj) -> bool
+override Levee.Client.DeviceTokens.GetHashCode() -> int
+override Levee.Client.DeviceTokens.ToString() -> string!
+static Levee.Client.DeviceAuthorization.operator !=(Levee.Client.DeviceAuthorization? left, Levee.Client.DeviceAuthorization? right) -> bool
+static Levee.Client.DeviceAuthorization.operator ==(Levee.Client.DeviceAuthorization? left, Levee.Client.DeviceAuthorization? right) -> bool
+static Levee.Client.DeviceTokens.operator !=(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool
+static Levee.Client.DeviceTokens.operator ==(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool

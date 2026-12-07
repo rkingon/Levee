@@ -24,3 +24,6 @@ Levee.AspNetCore.LeveeHttpRequestExtensions
 static Levee.AspNetCore.LeveeHttpRequestExtensions.LeveeRawBodyAsync(this Microsoft.AspNetCore.Http.HttpRequest! request, int maxBytes, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>
 Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions
 static Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions.MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+const Levee.AspNetCore.LeveeApiKeys.Scheme = "Levee.ApiKeys" -> string!
+Levee.AspNetCore.LeveeApiKeys
+static Levee.AspNetCore.LeveeApiKeys.AddLeveeApiKeys(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! builder) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!

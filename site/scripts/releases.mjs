@@ -40,17 +40,17 @@ export function compare(a, b) {
 /**
  * The tags whose packages are on NuGet, newest first, so one whose Publish failed or hasn't finished never takes the root,
  * whatever deploy runs next. Through 0.9.0 a pushed tag ran Publish, and a tag is a release once that succeeded on its
- * commit; since, Publish (KeyBump) pushes the packages first and only then makes the tag with its GitHub release, so a
- * published (not draft) GitHub release is one.
+ * commit; since, Publish (KeyBump) pushes the packages first and only then makes the tag with its GitHub release, on the
+ * release's commit, so a published (not draft) GitHub release made on the tag's own commit is one.
  */
 export function releases(tags, runs, githubReleases = []) {
 	const published = new Set(runs.filter((r) => r.conclusion === 'success').map((r) => `${r.head_branch} ${r.head_sha}`));
-	const released = new Set(githubReleases.filter((r) => !r.draft).map((r) => r.tag_name));
+	const released = new Set(githubReleases.filter((r) => !r.draft).map((r) => `${r.tag_name} ${r.target_commitish}`));
 	const named = new Map();
 	for (const { tag, sha } of tags) {
 		const version = parse(tag.slice(1));
 		if (!version) throw new Error(`${tag} is a release tag (publish.yml publishes v*) but no SemVer version.`);
-		if (!published.has(`${tag} ${sha}`) && !released.has(tag)) continue;
+		if (!published.has(`${tag} ${sha}`) && !released.has(`${tag} ${sha}`)) continue;
 		if (named.has(version.name)) throw new Error(`${tag} and ${named.get(version.name).tag} are both ${version.name}.`);
 		named.set(version.name, { tag, sha, version });
 	}

@@ -43,6 +43,12 @@ public sealed class SignInMethods
     /// <summary>How many guests one client address may start in an hour.</summary>
     public int GuestsPerAddressPerHour { get; set; } = 10;
 
+    /// <summary>
+    /// How many guests one device a native app's attestation vouched for may start in an hour (<see cref="IGuestAttestation"/>),
+    /// counted in place of its client address, which a carrier shares among many phones.
+    /// </summary>
+    public int GuestsPerDevicePerHour { get; set; } = 3;
+
     /// <summary>How many codes one address (an email, a phone) is sent in an hour; past it, the page answers the same and sends none.</summary>
     public int CodesPerAddressPerHour { get; set; } = 5;
 
@@ -171,6 +177,12 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
 {
     /// <summary>A guest's attempt, admitted only as <see cref="SignInAs.Guest"/>.</summary>
     public bool Guest => Method == Accounts.GuestMethod;
+
+    /// <summary>
+    /// A member consenting to a third-party client (an MCP connector), whose token acts for them as a delegate: admitted only as
+    /// <see cref="SignInAs.Person"/>, since a delegate holds no more than its member's memberships.
+    /// </summary>
+    public bool ThirdParty { get; init; }
 }
 
 /// <summary>
