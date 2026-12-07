@@ -446,7 +446,7 @@ there to write it with.
 - `static InScope(string! namespace, string! scope) -> Levee.InboundBinding!`: Processed in `scope`, as the caller its principal is.
 - `Namespace { get; } -> string!`: The connection's deliveries for as long as one owner holds it: the same through a rotated secret, new once it's reassigned, so an event id its last owner's vendor account used is another delivery under the new one.
 - `Parent { get; } -> string?`: The parent its writes run under (an organization's connection, its texts routed to a project); null otherwise.
-- `static Platform(string! namespace) -> Levee.InboundBinding!`: A vendor account the platform itself holds (its CMS, its own payments account): processed as the system (`SystemPrincipal`), in no tenant's scope and at no parent's level, so it sends only operations that are `Platform` or `Unscoped`.
+- `static Platform(string! namespace) -> Levee.InboundBinding!`: A vendor account the platform itself holds (its CMS, its own payments account): processed as the system (`SystemPrincipal`), in no tenant's scope and at no parent's level, so it sends only operations that are `Platform` or `Unscoped`, until its hook hands it to one partition (`InboundSender.HandToAsync`).
 - `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, in a partition's scopes, or at the platform's level.
 - `static UnderParent(string! namespace, string! parent) -> Levee.InboundBinding!`: Processed in partitions of `parent`, as a caller held to it (`IParentScopedPrincipal`).
 
@@ -549,6 +549,7 @@ there to write it with.
 **`Levee.InboundSender`**: A delivery's sends: as its connection, bound to where it was accepted, each write a step answered what it committed.
 
 - `DecideAsync<TResult>(string! step, Levee.IOperation<TResult>! read, System.Func<TResult, bool>? decides, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
+- `HandToAsync(string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Hands a delivery bound to the platform to `partition`, the one the app's routing chose: recorded on the delivery the first time, so every later attempt and a replay hand it to the same, and from here everything it sends runs in that partition's own key or one of its subscopes, as each operation's input names it (`WorkScope.Partitioned(partition, "live")`), and nothing it enqueues or starts runs. A delivery that already wrote at the platform's level, or was handed to another partition, is refused `LeveeErrors.InboundHandedElsewhere`, and ends refused.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `WriteAsync<TResult>(string! step, Levee.IOperation<TResult>! write, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 
@@ -732,6 +733,7 @@ there to write it with.
 - `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once.
 - `const InboundAttemptsSpent = "inbound.attempts_spent" -> string!`: A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.
 - `const InboundBindingChanged = "inbound.binding_changed" -> string!`: A vendor's delivery whose connection is gone, or isn't bound as it was when the delivery was accepted (reassigned, moved to another scope): it isn't processed as whoever holds the connection now.
+- `const InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!`: A vendor's delivery bound to the platform, handed to a partition after it wrote at the platform's level, or to another partition than an earlier attempt handed it to: a delivery is handed to one partition, once, so it ends refused.
 - `const InboundUndecided = "inbound.undecided" -> string!`: A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and found it not decided yet (no project takes the conversation): it's tried again later, and nothing is recorded.
 - `const InboundUnreadable = "inbound.unreadable" -> string!`: A vendor's delivery whose payload couldn't be read as its source's record, or named no event: kept, and not processed.
 - `const Internal = "internal" -> string!`: The operation threw: a bug, logged under the error's trace.

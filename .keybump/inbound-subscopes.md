@@ -5,7 +5,8 @@ bump: major
 ## Upgrading
 - **Run `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the grants:** the inbox keeps a delivery bound
   to a partition apart from one bound to a scope (`bound_partition`), and `levee_inbound_accept` and
-  `levee_inbound_poll_accept` take it. A Host with an inbound source over an inbox from before 0.10.0 doesn't start, so
+  `levee_inbound_poll_accept` take it; it records where a platform's delivery was handed (`handed_to`) and which wrote at
+  the platform's level. A Host with an inbound source over an inbox from before 0.10.0 doesn't start, so
   upgrade every Host that accepts or processes deliveries with it; one an older worker refused `inbound.binding_changed`
   in between is replayed with `IInboundDeliveries.ReplayAsync`.
 - **A connection whose root's table is isolated by partition (`EnableScopePartitionIsolation`) now sends into any scope of

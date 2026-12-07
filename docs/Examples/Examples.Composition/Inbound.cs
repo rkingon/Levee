@@ -53,4 +53,12 @@ public static class InboundComposition
         services.AddLeveeInbound<SchedulerInbound, SchedulerTick>("scheduler", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
             [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "scheduler" && a.Enabled));
     // end-snippet
+
+    // begin-snippet: inbound-handoff-registration
+    // The platform's short code, another row of the accounts every scope shares: its texts run as the system, bound to the
+    // platform until its hook hands each to a project.
+    public static IServiceCollection AddShortCodeInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<ShortCodeInbound, ShortCodeText>("short-code", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
+            [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "short-code" && a.Enabled));
+    // end-snippet
 }

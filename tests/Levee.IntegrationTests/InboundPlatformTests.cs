@@ -58,6 +58,44 @@ internal sealed class CatalogSource : IInboundSource<CatalogChange>
             case "tenant-decide":
                 var decided = await send.DecideAsync("route", new ReadProbeProjectTexts("rocket"), null, ct);
                 return decided.IsSuccess ? Unit.Value : decided.Error;
+            // Handed to the project Name names, then a text written into its own key and its live subscope.
+            case "hand":
+                var handed = await send.HandToAsync(change.Name, ct);
+                if (!handed.IsSuccess)
+                {
+                    return handed.Error;
+                }
+                var keyed = await send.WriteAsync("key", new WriteHandedText(change.Name, "in the key"), ct);
+                return keyed.IsSuccess ? Ended(await send.WriteAsync("live", new WriteHandedText($"{change.Name}:live", "in live"), ct)) : keyed.Error;
+            // Handed to rocket, then what Name names tried beyond it.
+            case "hand-then":
+                var into = await send.HandToAsync("rocket", ct);
+                if (!into.IsSuccess)
+                {
+                    return into.Error;
+                }
+                return change.Name switch
+                {
+                    "comet" => Ended(await send.WriteAsync("comet", new WriteHandedText("comet", "elsewhere"), ct)),
+                    "publish" => Ended(await send.WriteAsync("publish", new PublishProbePlan(Guid.Parse(change.Id), "after"), ct)),
+                    "count" => (await send.ReadAsync(new CountProbePlans("after"), ct)) is { IsSuccess: false } tally ? tally.Error : Unit.Value,
+                    "nested" => Ended(await send.WriteAsync("nested", new WriteHandedText("rocket", "outer", Then: "nested:comet"), ct)),
+                    "enqueue" or "enqueue-as" or "start" => Ended(await send.WriteAsync("then", new WriteHandedText("rocket", "outer", Then: change.Name), ct)),
+                    _ => Unit.Value,
+                };
+            case "publish-then-hand":
+                var first = await send.WriteAsync("publish", new PublishProbePlan(Guid.Parse(change.Id), change.Name), ct);
+                return first.IsSuccess ? await send.HandToAsync("rocket", ct) : first.Error;
+            // Handed to rocket and written there, the worker dying; the next attempt hands it to comet, and goes on as if it hadn't.
+            case "hand-elsewhere-later":
+                if (delivery.Attempt == 1)
+                {
+                    var once = await send.HandToAsync("rocket", ct);
+                    var wrote = once.IsSuccess ? await send.WriteAsync("text", new WriteHandedText("rocket", "first"), ct) : once.Error;
+                    return wrote.IsSuccess ? throw new InvalidOperationException("The worker died after the step committed.") : wrote.Error;
+                }
+                _ = await send.HandToAsync("comet", ct);
+                return Unit.Value;
             case "parent-read":
                 var routed = await send.ReadAsync(new RouteProbeText("c1", "rocket"), ct);
                 return routed.IsSuccess ? Unit.Value : routed.Error;
@@ -108,6 +146,45 @@ internal sealed class PublishProbePlanHandler(IProbeCatalog catalog) : IOperatio
     public async Task<Result<Unit>> HandleAsync(PublishProbePlan operation, OperationContext context, CancellationToken ct)
     {
         await catalog.PublishAsync(operation.Id, operation.Name, ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>A text written into the project scope its input names, and what its handler does after, as the delivery's caller.</summary>
+[Operation("probe.handed_text", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["probe.refused"])]
+public sealed record WriteHandedText(string Scope, string Body, string Then = "") : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class WriteHandedTextHandler(IParentWorkStore store, Dispatcher dispatcher, IJobs jobs, IPlatformJobs platform) : IOperationHandler<WriteHandedText, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(WriteHandedText operation, OperationContext context, CancellationToken ct)
+    {
+        await store.WriteTextAsync(context.NewId(), context.Scope.Partition!, null, operation.Body, ct);
+        if (operation.Then.StartsWith("nested:", StringComparison.Ordinal))
+        {
+            var nested = await dispatcher.SendAsync(new WriteHandedText(operation.Then["nested:".Length..], "nested"), context.Principal, ct);
+            return nested.IsSuccess ? Unit.Value : nested.Error;
+        }
+        if (operation.Then is "enqueue" or "enqueue-as")
+        {
+            var queued = operation.Then == "enqueue"
+                ? await jobs.EnqueueAsync(new WriteHandedText(operation.Scope, "queued"), null, ct)
+                : await platform.EnqueueAsAsync(new SystemPrincipal("another"), new WriteHandedText(operation.Scope, "queued"), null, ct);
+            return queued.IsSuccess ? Unit.Value : queued.Error;
+        }
+        if (operation.Then == "start")
+        {
+            try
+            {
+                await jobs.StartAsync(new FencedInput(operation.Scope, "never"), null, ct);
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains("for a vendor's delivery its hook handed to a partition", StringComparison.Ordinal))
+            {
+                return Error.Forbidden("probe.refused", e.Message);
+            }
+        }
         return Unit.Value;
     }
 }
@@ -346,5 +423,73 @@ public sealed class InboundPlatformTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal($"refused|{LeveeErrors.InboundBindingChanged}", await SettledAsync(db, eventId));
         Assert.False(CatalogSource.Ran.ContainsKey(eventId));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_handed_to_a_project_writes_into_its_key_and_its_subscopes_as_the_system()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "rocket", "hand")), Ct);
+
+        Assert.Equal("processed", await SettledAsync(db, eventId));
+        Assert.Equal("2", await OwnerAsync(db.Owner, "select count(*)::text from texts where project = 'rocket'"));
+        Assert.Equal("cms,cms", await OwnerAsync(db.Owner, "select string_agg(subject, ',') from levee_audit where operation = 'probe.handed_text'"));
+        Assert.Equal("rocket", await OwnerAsync(db.Owner, $"select handed_to from levee_inbound where event_key = '{eventId}'"));
+    }
+
+    [Theory]
+    [InlineData("comet")]
+    [InlineData("publish")]
+    [InlineData("count")]
+    [InlineData("nested")]
+    [InlineData("enqueue")]
+    [InlineData("enqueue-as")]
+    [InlineData("start", "probe.refused")]
+    public async Task A_platforms_delivery_handed_to_a_project_reaches_nothing_beyond_it(string beyond, string refused = LeveeErrors.ScopeViolation)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), beyond, "hand-then")), Ct);
+
+        Assert.Equal($"refused|{refused}", await SettledAsync(db, eventId));
+        Assert.Equal("0|0", await OwnerAsync(db.Owner, "select (select count(*) from texts) || '|' || (select count(*) from plans)"));
+        Assert.Equal("0", await OwnerAsync(db.Owner, "select count(*)::text from oxbow_job where kind <> 'levee_inbound' and (args::text like '%queued%' or args::text like '%never%')"));
+    }
+
+    [Fact]
+    public async Task A_platforms_delivery_that_wrote_at_the_platforms_level_is_handed_to_no_project()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "gold", "publish-then-hand")), Ct);
+
+        Assert.Equal($"refused|{LeveeErrors.InboundHandedElsewhere}", await SettledAsync(db, eventId));
+        Assert.Equal("1|-", await OwnerAsync(db.Owner, $"select (select count(*) from plans) || '|' || coalesce((select handed_to from levee_inbound where event_key = '{eventId}'), '-')"));
+    }
+
+    [Fact]
+    public async Task A_later_attempt_hands_a_delivery_to_the_project_an_earlier_one_did_or_it_ends_refused()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(Guid.CreateVersion7().ToString(), "x", "hand-elsewhere-later")), Ct);
+
+        // Refused whatever the hook made of its handoff: its writes are rocket's, and none of comet's follow them.
+        Assert.Equal($"refused|{LeveeErrors.InboundHandedElsewhere}", await SettledAsync(db, eventId));
+        Assert.Equal(2, CatalogSource.Ran[eventId]);
+        Assert.Equal("rocket", await OwnerAsync(db.Owner, "select string_agg(project, ',') from texts"));
     }
 }

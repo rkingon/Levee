@@ -290,6 +290,7 @@ Levee.InboundPage<TRecord>.InboundPage(System.Collections.Generic.IReadOnlyList<
 Levee.InboundPoll
 Levee.InboundPoll.Connection.get -> System.Guid
 Levee.InboundPoll.Partition.get -> string?
+Levee.InboundSender.HandToAsync(string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
 Levee.InboundPoll.Cursor.get -> string?
 Levee.InboundPoll.ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
 Levee.InboundPolled<TRecord>
@@ -374,6 +375,7 @@ static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingE
 static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
 Levee.InboundDeliveryView.Reopened.get -> int
 Levee.InboundDeliveryView.Reopened.init -> void
+const Levee.LeveeErrors.InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!
 Levee.IMemberships.FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.IParentScopedOperation
 Levee.IParentScopedOperation.ParentKey.get -> string!
