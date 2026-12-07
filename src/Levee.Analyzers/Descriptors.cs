@@ -26,7 +26,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RoleReference = Rule(
         "LEVEE002", "A role references only what it may",
-        "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it; a Client or a Web reaches the application only by sending its operations through the LeveeClient",
+        "A {0} project may not reference {1} ({2}); it may reference only {3}. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); what the application needs from outside is a port in Application an Adapter implements; a Client or a Web sends its operations through the LeveeClient",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor TestingReference = Rule(
@@ -36,7 +36,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ProviderReference = Rule(
         "LEVEE002", "A role references only what it may",
-        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port",
+        "A {0} project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, implemented in an Adapter project over a typed provider client (an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes the port",
         WellKnownDiagnosticTags.CompilationEnd);
 
     /// <summary>Levee.AspNetCore and Levee.Mcp serve the catalog through an in-process Dispatcher: what references them is a Host.</summary>
@@ -47,34 +47,34 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebData = Rule(
         "LEVEE008", "The core and a web reference only the packages they may",
-        "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs",
+        "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor WebPackage = Rule(
         "LEVEE008", "The core and a web reference only the packages they may",
-        "A Web project may not reference {0}: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient; a pure library of values and functions (no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule",
+        "A Web project may not reference {0}: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application an Adapter implements, and the web sends the operation whose handler takes it through the LeveeClient; a pure library (no I/O: Markdig, Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ToolUses = Rule(
         "LEVEE002", "A role references only what it may",
-        "{0} is {1}'s, a {2} project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration, its extension on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held");
+        "{0} is {1}'s, a {2} project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's, even where the Composition maps one; a process serving routes is a Host, one calling the app over the wire a Client");
 
     public static readonly DiagnosticDescriptor WallClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
-        "{0} reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System");
+        "{0} reads the wall clock. Fix: an operation's handler uses OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id; a subscription's handler reads time through the operations it sends; an adapter or a process takes a TimeProvider (or NodaTime's IClock) by constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System");
 
     /// <summary>A web composes its process, so its clock is TimeProvider's; what it needs a time for is an id it renders.</summary>
     public static readonly DiagnosticDescriptor WebWallClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
-        "{0} reads the wall clock in a web. Fix: a web's own time comes from TimeProvider, which a web may use: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(<yourTimeProvider>.GetUtcNow()) with a TimeProvider taken through the constructor so a test can fix it; a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts rather than writes twice; what the platform records is timed by its operation's handler, with OperationContext.Now");
+        "{0} reads the wall clock in a web. Fix: a web's time is TimeProvider's: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(<yourTimeProvider>.GetUtcNow()) with a TimeProvider taken by constructor for a test to fix; a form's id is rendered with the form (a hidden input) and kept across a 422, so a resubmit conflicts, never writes twice; what the platform records is timed by its handler's OperationContext.Now");
 
     public static readonly DiagnosticDescriptor HandlerClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
-        "{0} is a handler holding a {1}, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time and no port that tells it; in an operation's handler, use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) through the constructor is for an adapter or a process, never a handler");
+        "{0} is a handler holding a {1}, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time, nor a port that tells it: use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) by constructor is an adapter's or a process's, never a handler's");
 
     public static readonly DiagnosticDescriptor HelperClock = Rule(
         "LEVEE003", "Time comes from TimeProvider",
-        "{0} holds a {1} in Application, where only a process keeps a clock: every handler that takes {0} reads the wall clock through it, not its operation's one time. Fix: hand it the time instead, context.Now from the handler as an argument (a static helper: {0}.<YourMethod>(context.Now)); a process takes its TimeProvider itself, and an adapter's clock is the adapter's");
+        "{0} holds a {1} in Application, where only a process keeps a clock: every handler that takes {0} reads the wall clock through it, not its operation's one time. Fix: hand it the time, context.Now from the handler as an argument (a static helper: {0}.<YourMethod>(context.Now)); a process takes its own TimeProvider, an adapter's clock is the adapter's");
 
     public static readonly DiagnosticDescriptor Transaction = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
@@ -82,15 +82,15 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound); a person joins a partition by their own write (Joins = Join.Found or Join.Invited), and memberships and invitations change through IMemberships and IInvitations");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
-        "This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's. Fix: raise the signal with IChangeSignals.RaiseAsync in the operation, which sends it with the operation's transaction, in its scope; watch with IChangeSignals.WatchAsync in a subscription's handler");
+        "This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's, where IChangeSignals sends one with the operation's transaction, in its scope. Fix: raise it with IChangeSignals.RaiseAsync in the operation; watch with IChangeSignals.WatchAsync in a subscription's handler");
 
     public static readonly DiagnosticDescriptor OxbowChannel = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
-        "This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Fix: enqueue through IJobs, which notifies Oxbow with the operation's transaction; what changed for a subscription is raised with IChangeSignals.RaiseAsync and watched with IChangeSignals.WatchAsync");
+        "This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync");
 
     public static readonly DiagnosticDescriptor ServiceLocation = Rule(
         "LEVEE005", "No service location outside hosts",
@@ -98,12 +98,12 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor Suppression = Rule(
         "LEVEE006", "Levee rules are suppressed only with a reason",
-        "Suppressing {0}: {1}. Fix: change the code to follow the rule. While an app migrates onto Levee (<LeveeAllowSuppressions>true</LeveeAllowSuppressions>), a suppression beside the code, with a reason (#pragma warning disable {0} // <your-reason>, or [SuppressMessage(\"Levee\", \"{0}\", Justification = \"<your-reason>\")]), lets it build while the code still breaks the rule, but dotnet levee check stays red until it's gone; where Levee can't express what the code needs, report that as a gap in Levee",
+        "Suppressing {0}: {1}. Fix: follow the rule. While an app migrates onto Levee (<LeveeAllowSuppressions>true</LeveeAllowSuppressions>), a suppression beside the code with a reason (#pragma warning disable {0} // <your-reason>, or [SuppressMessage(\"Levee\", \"{0}\", Justification = \"<your-reason>\")]) builds, but dotnet levee check stays red until it's gone; what Levee can't express, report as Levee's gap",
         WellKnownDiagnosticTags.NotConfigurable, WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor AggregateState = Rule(
         "LEVEE007", "Aggregates change only through their own methods",
-        "{0} can be changed from outside aggregate root {1}. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on {1} that enforces its invariants");
+        "{0} can be changed from outside aggregate root {1}. Fix: make its setter private (or init), a collection IReadOnlyList<T> over a private List<T>, and change state through a method on {1} that enforces its invariants");
 
     /// <summary>Polly in a web, however it came (Microsoft.Extensions.Http.Resilience brings it): what it retries is a write.</summary>
     public static readonly DiagnosticDescriptor WebRetries = Rule(
@@ -131,22 +131,22 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CoreIo = Rule(
         "LEVEE012", "The core and a web do no I/O of their own",
-        "{0} does I/O in a {1} project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project");
+        "{0} does I/O in a {1} project. Fix: declare a port in Application named for what the application needs (not the vendor or transport), take it in the handler's constructor, and implement it in an Adapter project");
 
     /// <summary>A web composes its process, so it isn't the core, but what it shows comes from the platform alone.</summary>
     public static readonly DiagnosticDescriptor WebIo = Rule(
         "LEVEE012", "The core and a web do no I/O of their own",
-        "{0} does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler do the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)");
+        "{0} does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)");
 
     /// <summary>Levee's own ports do I/O (a job's insert, a flush, a signal, the audit), so they're the application's alone.</summary>
     public static readonly DiagnosticDescriptor CoreIoPort = Rule(
         "LEVEE012", "The core and a web do no I/O of their own",
-        "{0} is Levee's port to the database or the queue, taken in a {1} project, which decides from what it's handed. Fix: take {0} in the Application handler, and hand the aggregate what it read (a value, a list) or decide there");
+        "{0} is Levee's port to the database or the queue, taken in a {1} project, which decides from what it's handed. Fix: take {0} in the Application handler, handing the aggregate what it read (a value, a list), or decide there");
 
     /// <summary>A process's context isn't a service: Oxbow makes one per attempt and hands it to the process's run.</summary>
     public static readonly DiagnosticDescriptor CoreIoProcess = Rule(
         "LEVEE012", "The core and a web do no I/O of their own",
-        "ProcessContext sends a process's operations through the dispatcher, taken in a {0} project, which decides from what it's handed. Fix: send from the process's own RunAsync(input, context, ct) in Application, and hand the aggregate what it read (a value, a list)");
+        "ProcessContext sends a process's operations through the dispatcher, taken in a {0} project, which decides from what it's handed. Fix: send from the process's RunAsync(input, context, ct) in Application, handing the aggregate what it read (a value, a list)");
 
     public static readonly DiagnosticDescriptor HostReach = Rule(
         "LEVEE013", "The Host reaches the application only through the dispatcher",
@@ -154,15 +154,15 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CompositionSurface = Rule(
         "LEVEE014", "Composition exposes only registration",
-        "{0} is public in a Composition project. Fix: make it internal, and expose an extension method that registers or maps it (on IServiceCollection, an endpoint builder), taking and returning only framework, Kernel and Contracts types");
+        "{0} is public in a Composition project. Fix: make it internal, exposing an extension method that registers or maps it (on IServiceCollection, an endpoint builder), taking and returning only framework, Kernel and Contracts types");
 
     public static readonly DiagnosticDescriptor CompositionDrives = Rule(
         "LEVEE015", "Composition wires the application, never drives it",
-        "{0} calls into the application from Composition. Fix: construct, bind and register it here, and drive it by sending an operation through the Dispatcher; an adapter's own setup (its options, an HttpClient) is one IServiceCollection extension in its Adapter project, which Composition calls");
+        "{0} calls into the application from Composition. Fix: construct, bind and register it here, and drive it by sending an operation through the Dispatcher; an adapter's own setup (its options, an HttpClient) is an [AdapterSetup] method in its Adapter project, which the generated registration calls");
 
     public static readonly DiagnosticDescriptor ApplicationExposed = Rule(
         "LEVEE016", "Application is reached only through operations",
-        "{0} implements or derives from {1} from {2}, so whatever holds a {1} calls the application around the dispatcher. Fix: keep the logic in a handler, and implement {1} in Composition by sending operations through the Dispatcher, as a principal it makes there");
+        "{0} implements or derives from {1} from {2}, so whatever holds a {1} calls the application around the dispatcher. Fix: keep the logic in a handler, and implement {1} in Composition, sending operations through the Dispatcher as a principal it makes there");
 
     public static readonly DiagnosticDescriptor ToolProcess = Rule(
         "LEVEE017", "A Tool is a process",
@@ -171,19 +171,19 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SideConnection = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's");
+        "{0} opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the unit of work's DbContext, its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; owner work is a Tool's");
 
     public static readonly DiagnosticDescriptor OperationConnection = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs, which joins the operation's transaction itself");
+        "{0} takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the unit of work's DbContext, its SqlQuery or ExecuteSql for SQL; enqueue a job through IJobs, which joins the operation's transaction itself");
 
     public static readonly DiagnosticDescriptor SeparateContextReach = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} reaches {1}, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave {1} to the library it serves, and name it only as a registration's type argument in Composition or the Host (AddDbContext<{1}>, UseDbContext<{1}>), never as a parameter, field, property or local, nor resolved from the container; what the app needs of that context is an operation of its own, or a port the context's adapter serves through the unit of work");
+        "{0} reaches {1}, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave {1} to the library it serves, named only as a registration's type argument in Composition or the Host (AddDbContext<{1}>, UseDbContext<{1}>), never a parameter, field, property or local, nor resolved from the container; what the app needs of it is an operation of its own, or a port its adapter serves through the unit of work");
 
     public static readonly DiagnosticDescriptor JobQueueReach = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} reaches Oxbow's client ({1}), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in the operation's transaction; what a job does is an operation, run through the pipeline as whoever enqueued it; the queue's own administration is a Tool's");
+        "{0} reaches Oxbow's client ({1}), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in its transaction; administering the queue is a Tool's");
 
     public static readonly DiagnosticDescriptor OwnerRun = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
@@ -191,7 +191,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor AggregatePlacement = Rule(
         "LEVEE019", "Aggregate roots live in Domain",
-        "{0} is an aggregate root in a {1} project, where nothing guards its state. Fix: move it to a Domain project, where LEVEE007 holds it to changing only through its own methods");
+        "{0} is an aggregate root in a {1} project, where nothing guards its state as LEVEE007 does in Domain, holding it to changing only through its own methods. Fix: move it to a Domain project");
 
     public static readonly DiagnosticDescriptor CatalogByHand = Rule(
         "LEVEE020", "The catalog is the generator's",
@@ -199,11 +199,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor Unpublished = Rule(
         "LEVEE020", "The catalog is the generator's",
-        "{0} reaches types of {1}, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps {0}'s answer can't be said, and the catalog would guess. Fix: rebuild {1} with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)");
+        "{0} reaches types of {1}, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps {0}'s answer can't be said, and the catalog would guess. Fix: rebuild {1} with Levee 0.0.1-alpha.4 (update its Levee package reference; for a package, take its release built on alpha.4)");
 
     public static readonly DiagnosticDescriptor SettingsByHand = Rule(
         "LEVEE020", "The catalog is the generator's",
-        "{0} binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the record [Settings(\"<YourSection>\")], a sealed record of its settings, and let its project's generated registration bind it; whatever needs it takes it by constructor");
+        "{0} binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the sealed record [Settings(\"<YourSection>\")] and let its project's generated registration bind it; whatever needs it takes it by constructor");
 
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
@@ -211,7 +211,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor Reflected = Rule(
         "LEVEE020", "The catalog is the generator's",
-        "{0} reflects into {1}, one of Levee's own types: what Levee keeps internal is its own, and what it makes public is called, not looked up. Fix: call the public API; to send by name, MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the surface, and in-process code sends the operation it holds through Dispatcher.SendAsync");
+        "{0} reflects into {1}, one of Levee's own types: what Levee keeps internal is its own, and what it makes public is called, not looked up. Fix: call the public API; by name, MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the surface, and in-process code sends the operation it holds through Dispatcher.SendAsync");
 
     public static readonly DiagnosticDescriptor ProcessSends = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
@@ -219,23 +219,23 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor PrincipalMade = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
-        "{0} makes a principal in a {1} project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there, never handing it to Application or an adapter");
+        "{0} makes a principal in a {1} project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there, never handing it to Application or an adapter");
 
     public static readonly DiagnosticDescriptor ProjectionCaller = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
-        "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a principal of the app's own for that one link (<YourLinkPrincipal>), never an AnonymousPrincipal and a token in the input");
+        "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: take the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct); the delegate, in Composition, makes from what the request carries (a bearer token, a link's token) a principal scoped to what it opens (<YourLinkPrincipal> for a link), never an AnonymousPrincipal with the token in the input");
 
     public static readonly DiagnosticDescriptor PrincipalHeld = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
-        "{0} holds a {1} in a {2} project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync; a helper that sends takes the principal as a method's argument, never holds it. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there");
+        "{0} holds a {1} in a {2} project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync; a helper that sends takes the principal as an argument, never holds it. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there");
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider(\"<your-vendor>\")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey that sends through it; register it in the adapter's registration with services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client");
+        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of {1} marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling {2} directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor: a send's action is the method it's in, named by the compiler, never passed by hand. Fix: send only from a method of {1} marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling {2} directly; the adapter calls that method");
 
     public static readonly DiagnosticDescriptor ActionTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -251,7 +251,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VendorReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); the call's credential refused (a key revoked, a client disabled), reply.CredentialRefused(\"<your-reason>\"); an answer of the vendor's the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
+        "{0}'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\"); a credential it refused (a key revoked, a client disabled), reply.CredentialRefused(\"<your-reason>\"); an answer the platform didn't expect, reply.Unexpected(\"<your-reason>\"); a wait the vendor names, Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)");
 
     public static readonly DiagnosticDescriptor KeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -275,11 +275,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also take the action's other parameters, their members, constants, and + or interpolation of those");
 
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey({1}))");
+        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; compute anything in the caller, in a parameter's place, the key made of the parameters as handed (WithIdempotencyKey({1}))");
 
     public static readonly DiagnosticDescriptor KeyShared = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -310,15 +310,15 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WriteIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job, nor sent from a process: IJobs and a process refuse it");
+        "{0} declares effects {1} but not its idempotency, and a request is retried and a job runs at least once: a versioned edit's repeat is stale, and a create's is refused. Fix: an edit held to its caller's version (IVersionedOperation) is Idempotent; a create whose caller picks the id is Conflicts (the conventional create); another write whose repeat is harmless (set a status, upsert by key) is Idempotent. None only for a write that must never run twice, never a job or a process's: IJobs and a process refuse it");
 
     public static readonly DiagnosticDescriptor ExternalIdempotency = Rule(
         "LEVEE105", "Operations with effects declare their idempotency",
-        "{0} acts outside the platform (Effects.External) and declares {1} for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (an action that only reads, one idempotent by what it is, or one held to the vendor's idempotency key taken from this operation's input); an effect reached some other way is made so by the same means before it's declared");
+        "{0} acts outside the platform (Effects.External) and declares {1} for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (it only reads, is idempotent by what it is, or is held to the vendor's idempotency key from this operation's input); an effect reached another way is made so by the same means first");
 
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects");
+        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it");
 
     public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
         "LEVEE117", "A check decides, it doesn't act",
@@ -327,16 +327,16 @@ internal static class Descriptors
     /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
     public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
         "LEVEE106", "Every operation declares its scope",
-        "{0} {1}. Fix: declare exactly one: IScopedOperation when its input names the tenant (or team, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) and it reads that parent's own rows; Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows");
+        "{0} {1}. Fix: declare exactly one: IScopedOperation when its input names the tenant (or team, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) whose own rows it reads; Unscoped = true when it touches no tenant's rows (a health check, a public lookup); Platform = true only for an operator's, across every tenant's rows");
 
     public static readonly DiagnosticDescriptor UnboundPort = Rule(
         "LEVEE107", "Every port is bound",
-        "Port {0} has no adapter among what this root references. Fix: reference the Adapter project that implements it, or write an [Adapter]; a port that may be off in some deployments gets a named null-object adapter (\"none\") chosen by its SelectedBy setting");
+        "Port {0} has no adapter among what this root references. Fix: reference the Adapter project that implements it, or write an [Adapter]; a port some deployments leave off gets a named null-object adapter (\"none\") its SelectedBy setting chooses");
 
     public static readonly DiagnosticDescriptor PortBinding = Rule(
         "LEVEE108", "Every port is bound one way", "Port {0}: {1}");
@@ -347,11 +347,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor UndeclaredError = Rule(
         "LEVEE110", "Handlers fail only with the errors their operation declares",
-        "The handler for {0} fails with '{1}', which {0} doesn't declare. Fix: add it to the Errors of {0}'s [Operation], Errors = [\"{1}\"] beside any it declares, so every client knows to expect it, or fail with a code it declares");
+        "The handler for {0} fails with '{1}', which {0} doesn't declare, so no client expects it. Fix: add it to {0}'s [Operation], Errors = [\"{1}\"] beside any it declares, or fail with a code it declares");
 
     public static readonly DiagnosticDescriptor UndeclaredRefusal = Rule(
         "LEVEE111", "Access policies and admissions refuse only with the codes they declare",
-        "{0} refuses with '{1}', which it doesn't declare. Fix: add it to {0}'s [Refuses], [Refuses(\"{1}\")] beside any it declares, so the catalog lists it for every client");
+        "{0} refuses with '{1}', which it doesn't declare, so the catalog lists it for no client. Fix: add it to {0}'s [Refuses], [Refuses(\"{1}\")] beside any it declares");
 
     public static readonly DiagnosticDescriptor DuplicateProcess = Rule(
         "LEVEE112", "Every process input has one process",
@@ -362,11 +362,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeUnread = Rule(
         "LEVEE113", "An access policy decides by scope",
-        "{0} authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>), and, as a separate case, grant platform scope (request.Scope.Platform) only to the platform's operators; a caller held to a parent (an IParentScopedPrincipal) may be granted as a case of its own, since the database holds its work to its parent's partitions");
+        "{0} authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another; the database holds a caller held to a parent to its parent's partitions. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>); platform scope (request.Scope.Platform), a case of its own, only to the platform's operators; a caller held to a parent (an IParentScopedPrincipal) may be another");
 
     public static readonly DiagnosticDescriptor VersionedWrites = Rule(
         "LEVEE114", "A versioned operation writes",
-        "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save");
+        "{0} is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, its handler loading the root, changing it through its own method, and saving");
 
     public static readonly DiagnosticDescriptor VersionedNamesRoot = Rule(
         "LEVEE114", "A versioned operation writes",
@@ -374,7 +374,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ReadVersionedWrites = Rule(
         "LEVEE114", "A versioned operation writes",
-        "{0} is held to the version of a root it read (IReadVersionedOperation) but declares no write, so there's nothing to hold: a read answers what it read, and lands over nothing. Fix: an IReadVersionedOperation is the write derived from that read (a summary, a recompute): declare Effects = Effects.Write and its Idempotency; an operation that only answers what it read implements none");
+        "{0} is held to the version of a root it read (IReadVersionedOperation) but declares no write, so there's nothing to hold: a read answers what it read, and lands over nothing. Fix: an IReadVersionedOperation is the write derived from that read (a summary, a recompute): declare Effects = Effects.Write and its Idempotency; an operation only answering what it read implements none");
 
     public static readonly DiagnosticDescriptor ReadSecret = Rule(
         "LEVEE116", "A read answers no secret",
@@ -382,11 +382,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor AdapterSetup = Rule(
         "LEVEE118", "An adapter's setup is its registration's to call",
-        "{0} is marked [AdapterSetup], but {1}. Fix: declare it in the Adapter project whose adapter needs it, as internal static void {2}(IServiceCollection services, IConfiguration configuration) (returning the IServiceCollection, if you like): the project's generated registration calls it wherever the app composes, so nothing else does");
+        "{0} is marked [AdapterSetup], but {1}: the project's generated registration calls it wherever the app composes, nothing else. Fix: declare it in the Adapter project whose adapter needs it, internal static void {2}(IServiceCollection services, IConfiguration configuration) (or returning the IServiceCollection)");
 
     public static readonly DiagnosticDescriptor AdapterSetupCalled = Rule(
         "LEVEE118", "An adapter's setup is its registration's to call",
-        "{0} is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers");
+        "{0} is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call; AddLeveeOperations calls it once; a setup needing another's registrations takes them from what that one registers");
 
     public static readonly DiagnosticDescriptor EventImprovised = Rule(
         "LEVEE119", "A product event is declared, never improvised",
@@ -408,19 +408,19 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebInteractive = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment(\"/<your-route>\")]) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts to");
+        "{0} makes this web interactive ({1}), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render statically (no @rendermode, AddInteractive*Components, AddInteractive*RenderMode or blazor.web.js); what needs the browser is a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), what changes after the first paint a fragment ([Fragment(\"/<your-route>\")] on a component) that <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts to");
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render {1} at once, its stream rendering gone, and what it waits on the platform for as a region in its markup that asks for itself once it's shown, around what it says meanwhile: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>, <YourFragment> a fragment that loads it (@attribute [Fragment(\"/<your-route>\")] with @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)");
+        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render {1} at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment(\"/<your-route>\")], @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)");
 
     public static readonly DiagnosticDescriptor WebViews = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/{1}.razor beginning @page \"/<your-route>\"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, a component marked [Fragment(\"/<your-route>\")], which MapLeveeWeb maps too");
+        "{0} is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/{1}.razor beginning @page \"/<your-route>\"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, [Fragment(\"/<your-route>\")] on a component, which MapLeveeWeb maps too");
 
     public static readonly DiagnosticDescriptor WebScopedCss = Rule(
         "LEVEE026", "A web's styles are Tailwind's, linked in the head",
-        "{0} is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style the component with Tailwind's classes over the theme's roles, in its markup (class=\"rounded-card bg-card text-card-foreground\"); what a class can't say goes in ui/src/main.css, under @layer components");
+        "{0} is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style it with Tailwind's classes over the theme's roles, in its markup (class=\"rounded-card bg-card text-card-foreground\"); what a class can't say goes in ui/src/main.css, under @layer components");
 
     public static readonly DiagnosticDescriptor WebScriptCss = Rule(
         "LEVEE026", "A web's styles are Tailwind's, linked in the head",
@@ -429,7 +429,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebTagWithoutElement = Rule(
         "LEVEE027", "Every element's tag has its file, and every element file its tag",
-        "<{0}> is an element's tag (its prefix, {1}-, is this web's elements'), but there's no ui/src/elements/{0}.ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/{0}.ts (in the app's shared Web project when more than one web shows it), export default class {2} extends LeveeElement {{ protected connected(): void {{ }} }}, its work in connected(signal), or correct the tag");
+        "<{0}> is an element's tag (its prefix, {1}-, is this web's elements'), but there's no ui/src/elements/{0}.ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/{0}.ts (in the shared Web project when several webs show it), export default class {2} extends LeveeElement {{ protected connected(): void {{ }} }}, its work in connected(signal), or correct the tag");
 
     public static readonly DiagnosticDescriptor WebElementUnused = Rule(
         "LEVEE027", "Every element's tag has its file, and every element file its tag",
@@ -437,12 +437,12 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebSideEffect = Rule(
         "LEVEE028", "A web's module only declares",
-        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, its state a field of the element's class, and what every page needs is an element in the layout; a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)",
+        "{0} runs {1} as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone; a module holds imports, its element's class, pure helpers and constants. Fix: work goes in the element's connected(signal), ending with the connection, its state a field of the class, what every page needs an element in the layout; a library's setup (its register or extend call) is work too, in the connected hook of the element using it (registering again is a no-op); only src/main.ts imports a module for its effects (import 'levee';)",
         Vite);
 
     public static readonly DiagnosticDescriptor WebDefine = Rule(
         "LEVEE029", "Elements are defined only by Levee's loader",
-        "{0} defines {1} by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/{2}.ts, and default-export its class: the loader defines it the first time a page shows the tag {2}",
+        "{0} defines {1} by hand (customElements.define), which loads its module on every page and races the loader, which defines it the first time a page shows the tag {2}. Fix: name the file for its tag, ui/src/elements/{2}.ts, and default-export its class",
         Vite);
 
     public static readonly DiagnosticDescriptor WebElementShape = Rule(
@@ -452,27 +452,27 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebElementTypes = Rule(
         "LEVEE030", "An element file default-exports its element, named for its tag",
-        "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already",
+        "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles, where the build declares every element the web shows, its shared Web projects' too, in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already. Fix: delete its HTMLElementTagNameMap (and the declare global block around it, if nothing else is in it)",
         Vite);
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(
         "LEVEE031", "An element enhances markup, never renders its own",
-        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in {2}'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment (a component marked [Fragment(\"/<your-route>\")], in <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\">); light DOM only, never a shadow root or an element made with document.createElement",
+        "{0} {1}: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server in {2}'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment ([Fragment(\"/<your-route>\")] on a component, in <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\">); light DOM only: no shadow root, no document.createElement",
         Vite);
 
     public static readonly DiagnosticDescriptor WebFetches = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment(\"/<your-route>\")]): <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}, kept up to date by its live page's stream (Push=\"@<YourEvent>\"); or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('get', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')",
+        "{0} {1}: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch a fragment the server renders ([Fragment(\"/<your-route>\")] on a component): <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}, kept current by its live page's stream (Push=\"@<YourEvent>\"); or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and htmx.ajax('get', this.dataset.url!, {{ target: this }}) in its connected hook (import {{ htmx }} from 'levee')",
         Vite);
 
     public static readonly DiagnosticDescriptor WebSends = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders what's so after (a component marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)]): <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}'s fields, answered in its own place, or <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> for one thing, which morphs the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and, in its connected hook, htmx.ajax('post', this.dataset.url!, {{ target: this }}) (import {{ htmx }} from 'levee')",
+        "{0} {1}: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders the result ([Fragment(\"/<your-route>\", Method = FragmentMethod.Post)] on a component): <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> around {2}'s fields, answered in its place, or <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> for one thing, morphing the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url=\"@<YourFragment>.For(<YourRouteValues>)\") and htmx.ajax('post', this.dataset.url!, {{ target: this }}) in its connected hook (import {{ htmx }} from 'levee')",
         Vite);
 
     public static readonly DiagnosticDescriptor WebStreams = Rule(
         "LEVEE032", "An element fetches only through htmx",
-        "{0} {1}: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, what it sends rendered on the server: <HxLive Stream=\"@<YourStreamUrl>\"> around the page, the path of the web's stream endpoint, and inside it <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> around {2}, which morphs in the fragment the stream pushes, or <HxFeed Html=\"@<YourEvent>\">, which adds each one's HTML to its end",
+        "{0} {1}: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, rendered on the server: <HxLive Stream=\"@<YourStreamUrl>\"> (the web's stream endpoint) around the page, inside it <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> around {2}, morphing in the fragment the stream pushes, or <HxFeed Html=\"@<YourEvent>\">, appending each one's HTML",
         Vite);
 
     public static readonly DiagnosticDescriptor WebGlobalListener = Rule(
@@ -482,64 +482,64 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebModuleListener = Rule(
         "LEVEE033", "A global listener ends with its connection",
-        "{0} listens on {1} without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the signal of the connection that calls it as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }}), the element calling it from its connected(signal); or listen in the element itself, this.on({1}, {2}, {3})",
+        "{0} listens on {1} without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the calling connection's signal as a parameter (signal: AbortSignal) and pass it, {1}.addEventListener({2}, {3}, {{ signal }}), the element calling it from its connected(signal); or listen in the element, this.on({1}, {2}, {3})",
         Vite);
 
     public static readonly DiagnosticDescriptor WebBudget = Rule(
         "LEVEE034", "A page's script stays within its budget",
-        "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library",
+        "{0} loads {1} KB of script, gzipped, over the web's {2} KB budget: {3}. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that must run it in the browser raises its budget, levee({{ scriptBudget: {4} }}) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, or use a lighter library",
         Vite);
 
     private const string HtmxWired =
         "{0} writes {1} by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: ";
 
-    private const string HtmxOwn = "; yours to write are hx-target=\"this\" and hx-target=\"closest x-tag\" (an element of this web's)";
+    private const string HtmxOwn = "; yours to write: hx-target=\"this\" or hx-target=\"closest x-tag\" (this web's element)";
 
     // A Fix fits what it fixes: the component is chosen by the fragment's method (or, where no fragment is found, the
     // attribute's) and by the element, so what's pasted builds and sends the request the fragment answers.
     public static readonly DiagnosticDescriptor HtmxByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches a fragment into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields and is answered in its own place, and <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect) and <HxFeed Html=\"@<YourEvent>\"> adds what it streams (sse-swap)" + HtmxOwn);
+        HtmxWired + "let Levee.Web's component for what the element does write it, to its fragment's URL as the build writes it: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"> fetches into itself (its content the first paint; Push=\"@<YourEvent>\" morphs in what the stream pushes, Live=\"@<YourEvent>\" refetches on its signal); <HxForm Post=\"@<YourFragment>.For(<YourRouteValues>)\"> posts its fields, answered in place, <HxButton Post=\"@<YourFragment>.For(<YourRouteValues>)\"> sends one thing and morphs its region, both to a fragment marked Method = FragmentMethod.Post; <HxLive Stream=\"@<YourStreamUrl>\"> opens the page's one stream (sse-connect), <HxFeed Html=\"@<YourEvent>\"> appends what it streams (sse-swap)" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxGetByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let <HxRegion> write it, which fetches {2}, the fragment marked [Fragment(\"{3}\")], a GET, at the URL the build writes for it: <HxRegion Get=\"@{2}.For({4})\"> fetches into itself, its content the first paint (Push=\"@<YourEvent>\" morphs in what its page's stream pushes, Live=\"@<YourEvent>\" fetches again on its signal); {2} is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post" + HtmxOwn);
+        HtmxWired + "let <HxRegion> write it, fetching {2} (marked [Fragment(\"{3}\")], a GET): <HxRegion Get=\"@{2}.For({4})\"> fetches into itself, its content the first paint (Push=\"@<YourEvent>\" morphs in what the stream pushes, Live=\"@<YourEvent>\" refetches on its signal); {2} is never posted to: a form or a button posts to a fragment marked Method = FragmentMethod.Post" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxFormByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let <HxForm> write it, in place of the <form>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field" + HtmxOwn);
+        HtmxWired + "let <HxForm> write it, in place of the <form>, posting to {2} (marked [Fragment(\"{3}\", Method = FragmentMethod.Post)]): <HxForm Post=\"@{2}.For({4})\"> posts its fields, answered in place, a refusal (422) as the form again, each error by its field" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxButtonByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let <HxButton> write it, in place of the <button>, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm=\"<your-question>\" asks first)" + HtmxOwn);
+        HtmxWired + "let <HxButton> write it, in place of the <button>, posting to {2} (marked [Fragment(\"{3}\", Method = FragmentMethod.Post)]): <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm=\"<your-question>\" asks first)" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxPostByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let Levee.Web's components write it, posting to {2}, the fragment marked [Fragment(\"{3}\", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post=\"@{2}.For({4})\"> where it sends a form's fields, answered in its own place, or <HxButton Post=\"@{2}.For({4})\"> where it sends one thing and morphs the <HxRegion> it's in" + HtmxOwn);
+        HtmxWired + "let Levee.Web's components write it, posting to {2} (marked [Fragment(\"{3}\", Method = FragmentMethod.Post)]): <HxForm Post=\"@{2}.For({4})\"> for a form's fields, answered in place, or <HxButton Post=\"@{2}.For({4})\"> for one thing, morphing the <HxRegion> it's in" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxStreamByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream=\"{2}\">, the path of the web's stream endpoint, with <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> and <HxFeed Html=\"@<YourEvent>\"> inside it" + HtmxOwn);
+        HtmxWired + "let <HxLive> open the page's one stream around what follows it: <HxLive Stream=\"{2}\"> (the web's stream endpoint), with <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> and <HxFeed Html=\"@<YourEvent>\"> inside" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxSwapByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        HtmxWired + "let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> morphs in the fragment it pushes, or <HxFeed Html=\"@<YourEvent>\"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new(\"{2}\")" + HtmxOwn);
+        HtmxWired + "let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Push=\"@<YourEvent>\"> morphs in the fragment it pushes, or <HxFeed Html=\"@<YourEvent>\"> appends each one's HTML, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new(\"{2}\")" + HtmxOwn);
 
     public static readonly DiagnosticDescriptor HtmxOnComponent = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} writes {1} by hand, on <{2}>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses {1} as it renders). Fix: remove {1}; what <{2}> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)");
+        "{0} writes {1} by hand, on <{2}>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses {1} as it renders). Fix: remove {1}; besides its URL, <{2}> takes its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)");
 
     public static readonly DiagnosticDescriptor HxEventShape = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} declares an HxEvent, but {1}, so the build can't type it for an element. Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent (text, a number, a Guid or a date as text, true or false, a list, a record of the same): public static readonly HxEvent<{4}> {3} = new(\"{5}\"); with public sealed record {4}(<YourMembers>); raised with Http.Response.Trigger({2}.{3}, new {4}(<YourValues>)); the build writes ui/.levee/events.d.ts, so this.on(document, '{5}', e => e.detail.<yourMember>) type-checks");
+        "{0} declares an HxEvent, but {1}, so the build can't type it for an element. Fix: declare it once, by name, its detail a record TypeScript reads as sent (text, a number, a Guid or date as text, true or false, a list, a record of the same): public static readonly HxEvent<{4}> {3} = new(\"{5}\"); with public sealed record {4}(<YourMembers>); raised with Http.Response.Trigger({2}.{3}, new {4}(<YourValues>)); the build writes ui/.levee/events.d.ts, so this.on(document, '{5}', e => e.detail.<yourMember>) type-checks");
 
     public static readonly DiagnosticDescriptor FragmentShape = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0} is marked [Fragment(\"{1}\")], but {2}, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {{name}} segments (a constraint may follow, {{id:guid}}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment(\"/{{<yourValue>}}/<your-path>\")] with [Parameter] public string <YourValue> {{ get; set; }} = \"\"; the build writes {0}.For(<yourValue>)");
+        "{0} is marked [Fragment(\"{1}\")], but {2}, so the build can't write its URL. Fix: a fragment is a Razor component with no type parameters, its route literal segments and {{name}} segments (a constraint may follow, {{id:guid}}), each a [Parameter] of that name in its @code block or code-behind: @attribute [Fragment(\"/{{<yourValue>}}/<your-path>\")] with [Parameter] public string <YourValue> {{ get; set; }} = \"\"; the build writes {0}.For(<yourValue>)");
 
     public static readonly DiagnosticDescriptor FragmentParameter = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
-        "{0}'s route names {{{1}}}, but {2}. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }} = \"\" (or a Guid, a number, a date, or a value object that parses, IParsable<T>); what a route carries is text, read back as the parameter's type");
+        "{0}'s route names {{{1}}}, but {2}. Fix: declare it on the component, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }} = \"\" (or a Guid, a number, a date, a value object that's IParsable<T>), read from the route's text");
 
     public static readonly DiagnosticDescriptor FragmentUrlByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
@@ -547,13 +547,13 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor LoadBeforeRender = Rule(
         "LEVEE036", "A component loads what it shows before it renders",
-        "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized");
+        "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes; LoadAsync ends before the one render. Fix: load in LoadAsync: @inherits Fragment<{2}> in {0}, with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct); the markup reads Data, never null; a failure answers as .OrFail() does, a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) as its form's Refused, 422; a component that sends nothing works in OnInitialized");
 
     private const string ImageTitle = "A component's image is shown through its member";
 
     public static readonly DiagnosticDescriptor ImageByHand = Rule(
         "LEVEE042", ImageTitle,
-        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"{4}\" {5} />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
+        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds; <Picture> renders it in AVIF and WebP at a few widths, with its width and height. Fix: <Picture Image=\"{4}\" {5} /> (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
 
     public static readonly DiagnosticDescriptor ImageMadeByHand = Rule(
         "LEVEE042", ImageTitle,
@@ -565,11 +565,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor EventKindByName = Rule(
         "LEVEE119", "A product event is declared, never improvised",
-        "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
+        "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, as the principal declares it: {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator)), never a flag of the app's own; to leave a kind out of a drain (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
 
     public static readonly DiagnosticDescriptor CommittedSecret = Rule(
         "LEVEE037", "A secret setting is never committed",
-        "{0} sets {1}, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here (\"\" says the key exists); set it in the environment ({2}) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set {1} <YourValue>");
+        "{0} sets {1}, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here (\"\" says the key exists); set it in the environment ({2}) or the configuration's secret store (Key Vault, Secrets Manager), in Development dotnet user-secrets set {1} <YourValue>");
 
     public static readonly DiagnosticDescriptor SettingByName = Rule(
         "LEVEE039", "A setting is read from its record, never by name",
@@ -589,11 +589,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CacheByHand = Rule(
         "LEVEE038", "A read is cached by the dispatcher",
-        "{0} holds {1}, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so");
+        "{0} holds {1}, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it, where the dispatcher keeps a cached read's result per caller and partition until a write there commits. Fix: declare the read [Cached(Seconds = <YourSeconds>)] on its [Operation] record; what a handler needs again from a vendor is a read of its own, cached so");
 
     public static readonly DiagnosticDescriptor SharedReadsCaller = Rule(
         "LEVEE041", "A shared cached read reads nothing of its caller",
-        "{0} answers {1}, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads {2}, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off {1}, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller");
+        "{0} answers {1}, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads {2}, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off {1}; or answer the same whoever asks, reading nothing of the caller");
 
     public static readonly DiagnosticDescriptor Uncacheable = Rule(
         "LEVEE121", "Only a scope's read is cached",
@@ -601,7 +601,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VocabularyDisagrees = Rule(
         "LEVEE122", "A contract's vocabulary describes its members",
-        "{0} is written as {1}, which {2} describes as \"{3}\", but its own [Description] says \"{4}\": one wire name would mean two things in one contract. Fix: take [Description] off {0}, so its term describes it; where it means something else, name it for what it is, a wire name of its own");
+        "{0} is written as {1}, which {2} describes as \"{3}\", but its own [Description] says \"{4}\": one wire name would mean two things in one contract. Fix: take [Description] off {0}; where it means something else, give it a wire name of its own");
 
     public static readonly DiagnosticDescriptor VocabularyMissing = Rule(
         "LEVEE122", "A contract's vocabulary describes its members",
@@ -675,7 +675,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor IdentityHeld = Rule(
         "LEVEE043", "Sign-in is the Host's",
         "{0} holds {1}, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. "
-        + "Fix: read who's calling from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), with IMemberships taken by the handler; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
+        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
 
     public static readonly DiagnosticDescriptor SignedInShape = Rule(
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
@@ -704,8 +704,8 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor LinkCheckedByHandler = Rule(
         "LEVEE045", "A link's token is turned into a principal where the app authenticates, never checked by a handler",
         "{0} sends {1}, whose input carries a secret ({2}), as {3}, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. "
-        + "Fix: turn the token into the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens and granted that one thing by the access policy, and send as it, without the token: <yourDispatcher>.SendAsync(new {1}(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); "
-        + "or, where {1} is the sign-in that establishes who its caller is, declare it so: [Operation(\"<your.name>\", \"<your-access>\", Internal = true, SignsIn = true)].");
+        + "Fix: make the token the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens, which the access policy grants it alone, and send as it, without the token: <yourDispatcher>.SendAsync(new {1}(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); "
+        + "or, where {1} is the sign-in that establishes its caller, declare it so: [Operation(\"<your.name>\", \"<your-access>\", Internal = true, SignsIn = true)].");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =

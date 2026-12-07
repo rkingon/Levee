@@ -334,7 +334,7 @@ public sealed partial class RuleTests
         {
             var message = output.Errors.First(e => e.Id == "LEVEE002").GetMessage(CultureInfo.InvariantCulture);
             Assert.Contains($"App.Referenced's, a {carried} project, which a Tool may not use", message, StringComparison.Ordinal);
-            Assert.Contains("call only the Composition's registration, its extension on IServiceCollection (services.<YourRegistration>())", message, StringComparison.Ordinal);
+            Assert.Contains("call only the Composition's registration on IServiceCollection (services.<YourRegistration>())", message, StringComparison.Ordinal);
         }
     }
 
