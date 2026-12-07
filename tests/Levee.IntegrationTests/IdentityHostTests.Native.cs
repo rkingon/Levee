@@ -65,18 +65,17 @@ public sealed partial class IdentityHostTests
     /// The handoff opened as the system browser opens it: the page, its query the app's authorization request, then the proof
     /// its script posts from after the <c>#</c>.
     /// </summary>
-    private static async Task<HttpResponseMessage> HandoffAsync(HttpClient http, Authorization authorization, string proof, bool go = false)
+    private static async Task<HttpResponseMessage> HandoffAsync(HttpClient http, Authorization authorization, string proof, bool go = false, string? extra = null)
     {
-        var page = "Identity/Account/GuestHandoff?" + authorization.Url;
+        var page = "Identity/Account/GuestHandoff?" + authorization.Url + extra;
         using var opened = await http.GetAsync(page, Ct);
         Assert.Equal((true, "no-referrer"), (opened.Headers.CacheControl?.NoStore, opened.Headers.GetValues("Referrer-Policy").Single()));
         var token = Antiforgery().Match(await opened.Content.ReadAsStringAsync(Ct)).Groups[1].Value;
         using var post = new HttpRequestMessage(HttpMethod.Post, page)
         {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["Key"] = proof, ["Continue"] = go ? "true" : "false", ["__RequestVerificationToken"] = token,
-            }),
+            Content = new FormUrlEncodedContent(go
+                ? new Dictionary<string, string> { ["Key"] = proof, ["Continue"] = "true", ["__RequestVerificationToken"] = token }
+                : new Dictionary<string, string> { ["Key"] = proof, ["__RequestVerificationToken"] = token }),
         };
         post.Headers.Add("Origin", "https://localhost");
         return await http.SendAsync(post, Ct);
@@ -259,6 +258,9 @@ public sealed partial class IdentityHostTests
 
         using var asked = await HandoffAsync(browser, authorization, proof!);
         var page = await asked.Content.ReadAsStringAsync(Ct);
+        // A link another site sent can't answer the question for the person: only its own form goes on.
+        using var forged = await HandoffAsync(browser, authorization, proof!, extra: "&Continue=true");
+        Assert.Contains("sign in again here", await forged.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         // Asked, nothing spent: going on spends it.
         using var handedOff = await HandoffAsync(browser, authorization, proof!, go: true);
         var member = await NativeSignInAsync(browser, authorization, handedOff, Address());
@@ -292,20 +294,23 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_unregistered_redirect_gets_no_code_after_a_handoff()
+    public async Task A_handoff_to_an_authorization_the_client_cant_finish_spends_nothing()
     {
         var db = await DatabaseAsync();
         await NativeAsync(db);
         await using var app = await HostAsync(db, Guests);
         using var native = Client(app);
         using var browser = Client(app);
-        var authorization = NativeAuthorization(redirect: "com.example.elsewhere:/signed-in");
+        var (_, proof) = await ProofAsync(native, Access((await GuestGrantAsync(native)).Body));
 
-        using var handedOff = await HandoffAsync(browser, authorization, (await ProofAsync(native, Access((await GuestGrantAsync(native)).Body))).Proof!);
-        using var refused = await browser.GetAsync(handedOff.Headers.Location!.ToString().TrimStart('/'), Ct);
+        using var elsewhere = await HandoffAsync(browser, NativeAuthorization(redirect: "com.example.elsewhere:/signed-in"), proof!);
+        var noPkce = NativeAuthorization();
+        using var unproved = await HandoffAsync(browser, noPkce with { Url = noPkce.Url.Replace("&code_challenge_method=S256", "", StringComparison.Ordinal) }, proof!);
+        using var handedOff = await HandoffAsync(browser, NativeAuthorization(), proof!);
 
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-        Assert.Null(refused.Headers.Location);
+        Assert.Contains("keep what you made. Go back to the app", await elsewhere.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("keep what you made. Go back to the app", await unproved.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, handedOff.StatusCode);
     }
 
     [Fact]

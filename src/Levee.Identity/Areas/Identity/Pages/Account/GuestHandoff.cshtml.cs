@@ -20,11 +20,8 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
     /// <summary>The app's name, when a person signed in here is asked whether to go on.</summary>
     public string? App { get; private set; }
 
-    [BindProperty]
-    public string? Key { get; set; }
-
-    [BindProperty]
-    public bool Continue { get; set; }
+    /// <summary>The proof, as the form posted it: never read from the address, which a link another site sent could set.</summary>
+    public string? Key { get; private set; }
 
     public IActionResult OnGet()
     {
@@ -36,14 +33,23 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
     {
         Private();
         var ct = HttpContext.RequestAborted;
+        Key = Request.Form["Key"];
+        // Going on past the question is the question's own form alone: a value in the address doesn't answer it.
+        var go = Request.Form["Continue"] == "true";
         var client = (string?)Request.Query[OpenIddictConstants.Parameters.ClientId];
-        if (!await IdentityEndpoints.GuestClientAsync(applications, client, ct) || await applications.FindByClientIdAsync(client!, ct) is not { } application)
+        // The authorization it goes on to must be one the client can finish, before the proof is spent or the browser changes hands.
+        if (!await IdentityEndpoints.GuestClientAsync(applications, client, ct) || await applications.FindByClientIdAsync(client!, ct) is not { } application
+            || Request.Query[OpenIddictConstants.Parameters.ResponseType] != OpenIddictConstants.ResponseTypes.Code
+            || Request.Query[OpenIddictConstants.Parameters.CodeChallengeMethod] != OpenIddictConstants.CodeChallengeMethods.Sha256
+            || string.IsNullOrEmpty(Request.Query[OpenIddictConstants.Parameters.CodeChallenge])
+            || (string?)Request.Query[OpenIddictConstants.Parameters.RedirectUri] is not { Length: > 0 } redirect
+            || !await applications.ValidateRedirectUriAsync(application, redirect, ct))
         {
             Error = "This sign-in can't keep what you made. Go back to the app and try again.";
             return Page();
         }
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (!Continue && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
+        if (!go && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
             && await guests.FindAsync(someone.Id, ct) is not { Live: true, Member: null })
         {
             App = await applications.GetDisplayNameAsync(application, ct) ?? client;
