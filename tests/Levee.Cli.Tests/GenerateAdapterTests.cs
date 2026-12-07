@@ -275,6 +275,8 @@ public sealed class GenerateAdapterTests : IDisposable
                     acmePay.SendAsync<AcmePayChargeResponse>(ProviderRequest.Post("charge").WithIdempotencyKey(sendId), ct);
             """, adapter, StringComparison.Ordinal);
         Assert.Contains("(await acmePay.ChargeAsync(sendId, ct))", adapter, StringComparison.Ordinal);
+        // Marked where it's passed on too, as every method that carries the send id is.
+        Assert.Contains("public async Task<Result<HomePrice>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct) =>", adapter, StringComparison.Ordinal);
         var test = Read("tests/App.Tests/AcmePayTests.cs");
         Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
         Assert.Contains("using var handler = AdapterOperation.Enter();", test, StringComparison.Ordinal);
@@ -539,7 +541,9 @@ public sealed class GenerateAdapterTests : IDisposable
 
         Assert.Contains("+internal sealed class AcmePricesSingle(AcmePricesApi acmePrices) : ISingle", single, StringComparison.Ordinal);
         Assert.DoesNotContain("[Adapter(", single, StringComparison.Ordinal);
-        Assert.DoesNotContain("appsettings.json", single, StringComparison.Ordinal);
+        // No setting selects it, so it serves wherever it's composed: the Host is given its address, a placeholder, to start.
+        Assert.Contains("+  \"AcmePrices\": {\n+    \"Url\": \"https://acme-prices.example/\"\n+  }", single, StringComparison.Ordinal);
+        Assert.Contains("the placeholder written in the Host's appsettings.json (https://acme-prices.example/, which resolves nowhere)", single, StringComparison.Ordinal);
         Assert.Contains("+[Adapter(\"acme_prices\")]\n+internal sealed class AcmePricesFeeds", set, StringComparison.Ordinal);
         Assert.Contains("+    public async ValueTask<Result<int>> CountAsync(CancellationToken ct) =>", set, StringComparison.Ordinal);
         Assert.Contains("+        return await ask(scope.ServiceProvider.GetRequiredService<IAdapters<IFeeds>>().Get(\"acme_prices\"));", set, StringComparison.Ordinal);

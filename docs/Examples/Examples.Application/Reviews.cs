@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Examples.Contracts;
+using Examples.Domain;
 using Levee;
 
 namespace Examples.Application;
@@ -18,7 +19,24 @@ internal sealed class ReviewYearHandler(IJobs jobs) : IOperationHandler<ReviewYe
 }
 // end-snippet
 
-internal sealed record YearDue(string Tenant, int Year);
+// begin-snippet: process-discard
+// Started from the tenant's own operation, so its end is recorded in the tenant, as the member who asked: once its attempts are
+// spent, the tenant is told once that its review didn't go out, or may have.
+internal sealed record YearDue(string Tenant, int Year) : IDiscardedAs<RecordReviewFailed>
+{
+    public RecordReviewFailed Discarded(JobDiscarded discarded) => new(Tenant, Year, discarded.End, discarded.ErrorCode, discarded.MayHaveReached);
+}
+
+internal sealed class RecordReviewFailedHandler(INotes notes) : IOperationHandler<RecordReviewFailed, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordReviewFailed operation, OperationContext context, CancellationToken ct)
+    {
+        var told = operation.MayHaveReached ? "may have been mailed" : "wasn't mailed";
+        await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, $"The review of {operation.Year} {told} ({operation.End}, {operation.Code}).", context.Now), ct);
+        return Unit.Value;
+    }
+}
+// end-snippet
 
 // begin-snippet: job-heartbeat
 internal sealed class ReviewTheYear : IProcess<YearDue>

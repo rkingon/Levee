@@ -11,6 +11,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Levee.Http;
 using Npgsql;
 using Oxbow;
 
@@ -28,12 +31,17 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
 
     private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-poll-keys");
 
+    private readonly Logs _logs = new();
+
     public void Dispose() => _keys.Delete(recursive: true);
 
     private sealed record Database(string Owner, string App, string Jobs);
 
     private sealed record Host(WebApplication App, HttpClient Http, Dispatcher Dispatcher, InboundPoller Poller, InboundSource Source) : IAsyncDisposable
     {
+        /// <summary>The meter's wire, faked in this Host where the test asked for it.</summary>
+        public Levee.Testing.VendorWire? Wire { get; init; }
+
         public Task<PollEnd> PollAsync(Guid line) => Poller.PollAsync(Source, line, Ct);
 
         public async ValueTask DisposeAsync()
@@ -82,10 +90,13 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
     /// The projects' vendor, a webhook and a poll on the same root, polled every hour so only the test polls it; or, polled
     /// every second through Oxbow, the modes' vendor with no webhook.
     /// </summary>
-    private async Task<Host> StartAsync(Database db, bool works = true, bool keyless = false, TimeSpan? lease = null)
+    /// <param name="wire">A vendor's wire faked in the Host, as a pipeline fixture fakes one: its polls are the test's to drive.</param>
+    /// <param name="background">With the wire, polled on the schedule after all.</param>
+    private async Task<Host> StartAsync(Database db, bool works = true, bool keyless = false, TimeSpan? lease = null, bool wire = false, bool background = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration);
@@ -121,6 +132,16 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
                 o.PollLease = lease ?? o.PollLease;
             });
         }
+        Levee.Testing.VendorWire? faked = null;
+        if (wire)
+        {
+            builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/"));
+            faked = Levee.Testing.VendorWireServiceCollectionExtensions.AddLeveeVendorWire(builder.Services, "meter");
+            if (background)
+            {
+                faked.PollsInBackground();
+            }
+        }
         var app = builder.Build();
         if (!keyless)
         {
@@ -128,7 +149,7 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         }
         await app.StartAsync(Ct);
         return new(app, app.GetTestClient(), app.Services.GetRequiredService<Dispatcher>(), app.Services.GetRequiredService<InboundPoller>(),
-            app.Services.GetServices<InboundSource>().Single());
+            app.Services.GetServices<InboundSource>().Single()) { Wire = faked };
     }
 
     private static (string Text, byte[] Bytes) Key()
@@ -146,18 +167,24 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         return (line, bytes);
     }
 
-    private static void Vendor(Guid line, params string[] events)
+    private static void Vendor(Guid line, params string[] events) => VendorIn(line, "acme", events);
+
+    private static void VendorIn(Guid line, string project, params string[] events)
     {
         var vendor = FakeVendor.Of(line);
         lock (vendor.Events)
         {
-            vendor.Events.AddRange(events.Select(e => new VendorEvent(e, "acme", $"polled {e}")));
+            vendor.Events.AddRange(events.Select(e => new VendorEvent(e, project, $"polled {e}")));
         }
     }
 
-    private static async Task<HttpStatusCode> PostAsync(Host host, Guid line, byte[] key, string eventId) =>
+    private static async Task<HttpStatusCode> PostAsync(Host host, Guid line, byte[] key, string eventId, string? body = null) =>
         (await host.Http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/projects/{line:D}", key,
-            System.Text.Json.JsonSerializer.Serialize(new HookBody("acme", null, $"posted {eventId}"), System.Text.Json.JsonSerializerOptions.Web), eventId), Ct)).StatusCode;
+            body ?? System.Text.Json.JsonSerializer.Serialize(new HookBody("acme", null, $"posted {eventId}"), System.Text.Json.JsonSerializerOptions.Web), eventId), Ct)).StatusCode;
+
+    /// <summary>A delivery's reason and how many times a later copy took its place.</summary>
+    private static async Task<string> RejectionAsync(Database db, string eventId) =>
+        (string)(await OwnerAsync(db.Owner, $"select coalesce(reason, '-') || '|' || reopened from levee_inbound where event_key = '{eventId}'"))!;
 
     private static async Task<string> SettledAsync(Database db, string eventId)
     {
@@ -221,6 +248,106 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal("acme:projects:p1:polled p1", await HooksAsync(db));
         // The vendor's read ran as the connection, in its scope.
         Assert.Equal(["acme"], FakeVendor.Of(line).Scopes);
+    }
+
+    /// <summary>
+    /// The app's mapping, not the vendor, kept the first copy from reading (snake_case against a camelCase record): it's said
+    /// loudly, and the poll's copy of the same event, which Levee wrote from the record, takes its place and is processed.
+    /// </summary>
+    [Fact]
+    public async Task A_delivery_whose_record_didnt_read_is_logged_and_a_later_copy_is_processed_in_its_place()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, key) = await LineAsync(host);
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "r1", """{"project":"acme","message_text":"posted r1"}"""));
+        Assert.Equal("rejected|inbound.unreadable", await SettledAsync(db, "r1"));
+        Assert.Contains(_logs.Entries, e => e.Message.StartsWith("projects's delivery r1 didn't read as HookBody: it lacks", StringComparison.Ordinal)
+            && e.Message.Contains("text", StringComparison.Ordinal) && e.Message.Contains("o.Naming", StringComparison.Ordinal));
+        Vendor(line, "r1");
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Equal("processed", await SettledAsync(db, "r1"));
+        Assert.Equal("r1:poll", await ReceiptsAsync(db));
+        Assert.Equal("acme:projects:r1:polled r1", await HooksAsync(db));
+        Assert.Equal("-|1", await RejectionAsync(db, "r1"));
+        Assert.Contains(_logs.Entries, e => e.Message == "projects's delivery r1, rejected as unreadable, came again: the copy takes its place and is processed");
+        var seen = await host.Dispatcher.SendAsync(new ListProjectDeliveries(DateTimeOffset.UtcNow.AddHours(-1)), Setup, Ct);
+        Assert.Equal(1, Assert.Single(seen.Value, d => d.EventId == "r1").Reopened);
+    }
+
+    /// <summary>
+    /// An inbox from a 0.9.0 trial, polled but without the count of copies that took a rejected delivery's place: the Host
+    /// doesn't start until it's upgraded, which keeps what was there, and then a later copy is processed in its place.
+    /// </summary>
+    [Fact]
+    public async Task An_inbox_from_before_its_reopen_starts_only_once_upgraded_and_keeps_its_deliveries()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, """
+            alter table levee_inbound drop column reopened;
+            insert into levee_inbound (id, source, namespace, key_kind, event_key, connection, subject, bound_scope, state, max_attempts)
+              values (gen_random_uuid(), 'projects', 'ns-old', 'vendor', 'k-old', 'c1', 'connection/c1', 'acme', 'processed', 3);
+            """);
+
+        var refused = await Record.ExceptionAsync(() => StartAsync(db));
+        await OwnerAsync(db.Owner, $"{LeveeSchema.Upgrade()}\n{PostgresFixture.Grants}");
+        await using var host = await StartAsync(db);
+
+        Assert.Contains("public's inbox is from before 0.9.0", refused?.Message, StringComparison.Ordinal);
+        Assert.Equal("processed|0", (string?)await OwnerAsync(db.Owner, "select state || '|' || reopened from levee_inbound where event_key = 'k-old'"));
+        var (line, key) = await LineAsync(host);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "o1", """{"project":"acme"}"""));
+        Assert.Equal("rejected|inbound.unreadable", await SettledAsync(db, "o1"));
+        Vendor(line, "o1");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        Assert.Equal("processed", await SettledAsync(db, "o1"));
+    }
+
+    /// <summary>A copy that still doesn't read is rejected again and said again; what's said and kept in the clear quotes no value of it.</summary>
+    [Fact]
+    public async Task A_later_copy_that_still_doesnt_read_is_rejected_again_and_nothing_said_of_it_carries_its_values()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, key) = await LineAsync(host);
+        const string Unread = """{"project":"acme","account":null,"text":4242424}""";
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "u1", Unread));
+        Assert.Equal("rejected|inbound.unreadable", await SettledAsync(db, "u1"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "u1", Unread));
+        await StepHosts.EventuallyAsync(async () => (await RejectionAsync(db, "u1")).EndsWith("|1", StringComparison.Ordinal)
+            && await SettledAsync(db, "u1") == "rejected|inbound.unreadable"
+            && _logs.Entries.Count(e => e.Message.StartsWith("projects's delivery u1 didn't read", StringComparison.Ordinal)) == 2);
+
+        Assert.Equal("The delivery didn't read as HookBody: its text didn't read as String.|1", await RejectionAsync(db, "u1"));
+        Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("4242424", StringComparison.Ordinal));
+        Assert.Equal("", await HooksAsync(db));
+    }
+
+    /// <summary>Only a delivery whose record didn't read is taken over: one processed, refused or failed ran its hook, so a copy is its duplicate.</summary>
+    [Theory]
+    [InlineData("processed")]
+    [InlineData("refused")]
+    [InlineData("failed")]
+    public async Task A_later_copy_of_a_delivery_that_ended_any_other_way_is_its_duplicate(string ended)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, key) = await LineAsync(host);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "d1"));
+        Assert.Equal("processed", await SettledAsync(db, "d1"));
+        await OwnerAsync(db.Owner, $"update levee_inbound set state = '{ended}' where event_key = 'd1'");
+        Vendor(line, "d1");
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.StartsWith(ended, await SettledAsync(db, "d1"), StringComparison.Ordinal);
+        Assert.Equal("d1:webhook", await ReceiptsAsync(db));
+        Assert.EndsWith("|0", await RejectionAsync(db, "d1"), StringComparison.Ordinal);
+        Assert.Equal("acme:projects:d1:posted d1", await HooksAsync(db));
     }
 
     [Fact]
@@ -471,5 +598,49 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         // No webhook reaches it.
         Assert.Contains("is mapped as a webhook, but its source takes none",
             Assert.Throws<InvalidOperationException>(() => host.App.MapLeveeWebhook<PolledModeHooks>("/webhooks/modes/{connection}")).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Host with a faked vendor's wire, as a pipeline fixture's is, polls nothing on its schedule (a poll would take the answers
+    /// other tests queued): not its fan-out, not a connection's poll already queued. The test drives each poll through the wire.
+    /// </summary>
+    [Fact]
+    public async Task A_host_with_a_faked_wire_polls_only_when_a_test_drives_it()
+    {
+        var db = await DatabaseAsync();
+        await using (var seeding = await StartAsync(db, works: false, keyless: true))
+        {
+            var (queued, _) = await LineAsync(seeding, project: "t1", keyed: false, kind: "mode");
+            await OwnerAsync(db.Owner, $"""
+                select set_config('levee.platform', 'on', true);
+                insert into oxbow_job (kind, args, queue, max_attempts) values ('levee_inbound_poll_connection', jsonb_build_object('source', 'modes', 'connection', '{queued}'), 'default', 1)
+                """);
+            VendorIn(queued, "t1", "q1");
+        }
+        await using var host = await StartAsync(db, keyless: true, wire: true);
+        var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1", "w1");
+
+        await StepHosts.EventuallyAsync(async () => (long)(await OwnerAsync(db.Owner, "select count(*) from oxbow_job where kind = 'levee_inbound_poll_connection' and state = 'completed'"))! >= 1);
+        await Task.Delay(2500, Ct);
+
+        Assert.DoesNotContain(host.App.Services.GetRequiredService<IOptions<OxbowOptions>>().Value.PeriodicJobs, j => (j.Name ?? "").StartsWith("levee_inbound_poll:", StringComparison.Ordinal));
+        Assert.Equal("", await ReceiptsAsync(db, "modes"));
+        Assert.Equal(Levee.Testing.InboundPollEnd.Kept, await host.Wire!.PollAsync("modes", line, Ct));
+        Assert.Equal("processed", await SettledAsync(db, "w1"));
+        Assert.Contains("No source named projects is polled in this Host; those that are: modes.",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => host.Wire.PollAsync("projects", line, Ct))).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Told during composition, a Host with a faked wire polls on its schedule after all.</summary>
+    [Fact]
+    public async Task A_host_whose_wire_polls_in_the_background_polls_on_its_schedule()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, keyless: true, wire: true, background: true);
+        var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1", "b1");
+
+        Assert.Equal("processed", await SettledAsync(db, "b1"));
     }
 }

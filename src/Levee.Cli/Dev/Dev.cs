@@ -40,7 +40,7 @@ internal static partial class Dev
         var app = DevDatabase.Read(root);
         var jobs = app.Jobs;
         var unset = args.Flag("no-database") ? new Dictionary<Runnable, IReadOnlyList<string>>()
-            : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable);
+            : DevDatabase.Unset(chosen, jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (unset.Count > 0 && app.Tools.Count > 1)
         {
             throw new CliException(DevDatabase.SeveralTools(app.Tools));
@@ -50,7 +50,7 @@ internal static partial class Dev
             throw new CliException(split);
         }
         var roles = unset.Count == 0 ? null
-            : DevDatabase.Named(DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable).Keys, jobs, Environment.GetEnvironmentVariable);
+            : DevDatabase.Named(DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable, app.Drains).Keys, jobs, Environment.GetEnvironmentVariable, app.Drains);
         var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Files.Solution(root)));
         DevDatabase.Started? database = null;
         if (unset.Count > 0 || args.Flag("reset-database"))
@@ -98,10 +98,10 @@ internal static partial class Dev
             foreach (var (host, settings) in unset)
             {
                 connections[host.Project] = DevDatabase.Variables(settings, roles, names, database.Port);
-                if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable) is { Count: > 0 } others)
+                if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable, app.Drains) is { Count: > 0 } others)
                 {
                     output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"Postgres:Logins:{o}"))} {(others.Count == 1 ? "is" : "are")} unset, and dev "
-                        + "makes only the app's role and the jobs role. Fix: set each login's Username and Password to the role it names, in the Host's "
+                        + "makes only the roles of the app, its jobs, sign-in and drains. Fix: set each login's Username and Password to the role it names, in the Host's "
                         + "appsettings.Development.json or its user secrets.");
                 }
             }

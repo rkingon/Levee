@@ -110,13 +110,14 @@ internal static class ContractWire
 
     /// <summary>
     /// The failure a problem says, as long as it agrees with itself and with the status it came with: a status, kind and
-    /// transience that disagree aren't the platform's own problem, and are <paramref name="unread"/>'s answer.
+    /// transience that disagree aren't the platform's own problem, and are <paramref name="unread"/>'s answer. A code answered
+    /// with a status of its own (quota.exceeded's 429) reads at its kind's too, as a platform from before answered it.
     /// </summary>
     public static Error ReadProblem(ProblemView problem, int status, TimeSpan? retryAfter, Func<string, Error> unread)
     {
         ArgumentNullException.ThrowIfNull(problem);
         ArgumentNullException.ThrowIfNull(unread);
-        var agrees = Enum.IsDefined(problem.Kind) && problem.Status == status && problem.Status == ProblemView.StatusOf(problem.Kind)
+        var agrees = Enum.IsDefined(problem.Kind) && problem.Status == status && (problem.Status == ProblemView.StatusOf(problem.Code, problem.Kind) || problem.Status == ProblemView.StatusOf(problem.Kind))
             && (problem.Kind is ErrorKind.Internal || problem.Transient == (problem.Kind is ErrorKind.Unavailable));
         return agrees
             ? Error.FromProblem(problem, retryAfter)

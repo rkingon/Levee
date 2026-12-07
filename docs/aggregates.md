@@ -232,9 +232,11 @@ firm, is what holds it, with no `HoldChildToRoot`. The start check takes it as i
 the child's policy reads is one of its key's to the root, so a child isolated on a column of its own that only shares
 the root's name (its own `id`) is refused.
 
-Then every aggregate the model maps is held by Levee's triggers, made from the context's model, in a migration after the ones
-that create or change its tables, so a write past the unit of work is held as the unit of work's own are ([What holds
-it](#database-guarantees)); the Host doesn't start until it's run:
+Then every aggregate the model maps is held by Levee's triggers, made from the context's model, in the migration that
+creates or changes its tables, after them, or in one after it, so a write past the unit of work is held as the unit of
+work's own are ([What holds it](#database-guarantees)); the Host doesn't start until it's run. It holds what exists as it
+runs, so a new app's first migration can add Levee's schema, create the tables and hold them, in that order;
+`UpgradeLeveeSchema()` before it is for an installation from before 0.9.0:
 
 <!-- snippet: hold-aggregates -->
 ```csharp

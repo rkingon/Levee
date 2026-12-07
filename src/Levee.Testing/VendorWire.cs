@@ -24,7 +24,50 @@ public sealed class VendorWire
     private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _last;
     private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _every;
 
+    private volatile bool _background;
+    private IServiceProvider? _host;
+
     internal VendorWire(string provider) => Provider = provider;
+
+    /// <summary>Whether this Host polls its sources on their schedule, as told during composition: held for the test to drive otherwise.</summary>
+    internal bool Background => _background;
+
+    /// <summary>The Host the wire is faked in, as it starts: what a driven poll runs in.</summary>
+    internal void Attach(IServiceProvider host) => _host = host;
+
+    /// <summary>
+    /// This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its
+    /// own whose tests share the poll's answers (<c>EveryTime()</c> on its page). Told during composition, where the schedule is made.
+    /// </summary>
+    public VendorWire PollsInBackground()
+    {
+        _background = true;
+        return this;
+    }
+
+    /// <summary>
+    /// One poll of <paramref name="connection"/> by <paramref name="source"/>, now: its lease, the vendor's read as the connection
+    /// (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a
+    /// webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
+    /// </summary>
+    public async Task<InboundPollEnd> PollAsync(string source, Guid connection, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        var host = _host ?? throw new InvalidOperationException(TestingChecks.WirePollUnstarted.Format(Provider, source));
+        var polled = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Poll is not null)
+            ?? throw new InvalidOperationException(TestingChecks.WirePollUnknown.Format(source,
+                string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Poll is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
+        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, ct) switch
+        {
+            PollEnd.Accepted => InboundPollEnd.Kept,
+            PollEnd.Gone => InboundPollEnd.Gone,
+            PollEnd.Held => InboundPollEnd.Held,
+            PollEnd.Lapsed => InboundPollEnd.Lapsed,
+            PollEnd.Failed => InboundPollEnd.Failed,
+            PollEnd.Refused => InboundPollEnd.Refused,
+            _ => InboundPollEnd.Lost,
+        };
+    }
 
     /// <summary>The provider it's the wire of, as its typed client's <c>[Provider("name")]</c> names it.</summary>
     internal string Provider { get; }
@@ -373,6 +416,8 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
+        services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(s => new WireAttached(wire, s));
         services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s =>
         {
             wire.Guard = () => s.GetService<IEndpointResolver>() is EndpointResolver ? s.GetService<EndpointGuard>() : null;
@@ -380,6 +425,43 @@ public static class VendorWireServiceCollectionExtensions
         });
         return wire;
     }
+}
+
+/// <summary>How a poll a test drove ended.</summary>
+public enum InboundPollEnd
+{
+    /// <summary>Its page kept and its cursor advanced; what it kept is processed on the Host's worker.</summary>
+    Kept,
+
+    /// <summary>No root, or one the source's <c>where</c> leaves out: nothing to poll.</summary>
+    Gone,
+
+    /// <summary>Another poll holds the connection, or it's backing off after a refusal.</summary>
+    Held,
+
+    /// <summary>Its lease ran out while it read: nothing kept.</summary>
+    Lapsed,
+
+    /// <summary>A failure that may pass: nothing kept, polled again from the same cursor.</summary>
+    Failed,
+
+    /// <summary>Refused, or the poll threw: backed off.</summary>
+    Refused,
+
+    /// <summary>Its lease, cursor or root changed while it read: nothing kept.</summary>
+    Lost,
+}
+
+/// <summary>The wire told the Host it's faked in as the Host starts, so a test's poll runs there.</summary>
+internal sealed class WireAttached(VendorWire wire, IServiceProvider host) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        wire.Attach(host);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>

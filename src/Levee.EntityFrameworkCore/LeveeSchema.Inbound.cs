@@ -72,6 +72,8 @@ public static partial class LeveeSchema
             end $levee$;
             -- The way each came in (0.9.0): a webhook's, or a poll's, whose processing needs its root and where but no key.
             alter table {{schema}}.{{InboundTable}} add column if not exists via text not null default 'webhook' check (via in ('webhook', 'poll'));
+            -- How many times a later copy took the place of the delivery after its record didn't read (0.9.0).
+            alter table {{schema}}.{{InboundTable}} add column if not exists {{InboundReopenedColumn}} integer not null default 0;
             create index if not exists {{InboundTable}}_job on {{schema}}.{{InboundTable}} (job_table, job_id) where job_id is not null;
             create index if not exists {{InboundTable}}_pending on {{schema}}.{{InboundTable}} (source) where state = 'pending';
             create table if not exists {{schema}}.{{InboundDecisionTable}} (
@@ -126,22 +128,44 @@ public static partial class LeveeSchema
               end $$;
             -- A delivery kept with its processing job in this transaction, a webhook's or a poll's alike; a duplicate (the same
             -- key in the same namespace, whichever way either came) keeps nothing new but when it was last received, and is
-            -- answered as the delivery it repeats.
+            -- answered as the delivery it repeats. A vendor-named delivery rejected because its record didn't read ran no hook,
+            -- so a later copy, verified as it arrived, takes its place and is processed afresh (0.9.0): what kept the first from
+            -- reading (the app's mapping, fixed since) needn't lose the event. Its row's lock decides which copy reopens it.
             create or replace function {{schema}}.levee_inbound_keep(p_jobs regclass, p_id uuid, p_source text, p_namespace text, p_key_kind text,
               p_key text, p_connection text, p_subject text, p_scope text, p_parent text, p_payload text, p_queue text, p_max_attempts integer, p_via text)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
-              declare r record;
+              declare v_id uuid;
               begin
                 insert into {{schema}}.{{InboundTable}} (id, source, namespace, key_kind, event_key, connection, subject, bound_scope, bound_parent, payload,
                   max_attempts, via)
                   values (p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent, p_payload, p_max_attempts, p_via)
-                  on conflict (source, namespace, key_kind, event_key) do update set last_received_at = clock_timestamp()
-                  returning id, xmax = 0 as inserted into r;
-                if r.inserted then
-                  perform {{schema}}.levee_inbound_enqueue(p_jobs, r.id, p_queue, p_max_attempts);
+                  on conflict (source, namespace, key_kind, event_key) do nothing
+                  returning id into v_id;
+                if v_id is not null then
+                  perform {{schema}}.levee_inbound_enqueue(p_jobs, v_id, p_queue, p_max_attempts);
+                  return jsonb_build_object('id', v_id, 'duplicate', false, 'reopened', false);
                 end if;
-                return jsonb_build_object('id', r.id, 'duplicate', not r.inserted);
+                update {{schema}}.{{InboundTable}} i set payload = p_payload, via = p_via, connection = p_connection, subject = p_subject,
+                    bound_scope = p_scope, bound_parent = p_parent, state = 'pending', attempts = 0, max_attempts = p_max_attempts, code = null,
+                    reason = null, settled_at = null, last_attempted_at = null, last_received_at = clock_timestamp(),
+                    {{InboundReopenedColumn}} = i.{{InboundReopenedColumn}} + 1
+                  where i.source = p_source and i.namespace = p_namespace and i.key_kind = p_key_kind and i.event_key = p_key
+                    and i.key_kind = 'vendor' and i.state = 'rejected'
+                  returning i.id into v_id;
+                if v_id is not null then
+                  perform {{schema}}.levee_inbound_enqueue(p_jobs, v_id, p_queue, p_max_attempts);
+                  return jsonb_build_object('id', v_id, 'duplicate', false, 'reopened', true);
+                end if;
+                update {{schema}}.{{InboundTable}} i set last_received_at = clock_timestamp()
+                  where i.source = p_source and i.namespace = p_namespace and i.key_kind = p_key_kind and i.event_key = p_key
+                  returning i.id into v_id;
+                -- Swept between the insert and here: kept as new after all.
+                if v_id is null then
+                  return {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent,
+                    p_payload, p_queue, p_max_attempts, p_via);
+                end if;
+                return jsonb_build_object('id', v_id, 'duplicate', true, 'reopened', false);
               end $$;
             -- A webhook's verified delivery.
             create or replace function {{schema}}.levee_inbound_accept(p_jobs regclass, p_id uuid, p_source text, p_namespace text, p_key_kind text,
@@ -219,10 +243,11 @@ public static partial class LeveeSchema
               declare v_kept jsonb;
               declare v_accepted integer := 0;
               declare v_duplicates integer := 0;
+              declare v_reopened jsonb := '[]';
               begin
                 perform {{schema}}.levee_inbound_poll_guard();
                 if ({{schema}}.levee_inbound_poll_held(p_source, p_namespace, p_claim, p_from)).source is null then
-                  return jsonb_build_object('held', false, 'accepted', 0, 'duplicates', 0);
+                  return jsonb_build_object('held', false, 'accepted', 0, 'duplicates', 0, 'reopened', v_reopened);
                 end if;
                 for e in select * from jsonb_array_elements(p_events) loop
                   v_kept := {{schema}}.levee_inbound_keep(p_jobs, (e ->> 'id')::uuid, p_source, p_namespace, e ->> 'kind', e ->> 'key', p_connection, p_subject,
@@ -232,11 +257,14 @@ public static partial class LeveeSchema
                   else
                     v_accepted := v_accepted + 1;
                   end if;
+                  if (v_kept ->> 'reopened')::boolean then
+                    v_reopened := v_reopened || to_jsonb(e ->> 'key');
+                  end if;
                 end loop;
                 update {{schema}}.{{InboundCursorTable}} c set cursor = p_next, claim = null, claimed_until = null, failures = 0, next_at = null,
                     at = clock_timestamp()
                   where c.source = p_source and c.namespace = p_namespace and c.claim = p_claim;
-                return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates);
+                return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates, 'reopened', v_reopened);
               end $$;
             -- A refused poll's connection backed off, fenced as an accept is: twice as long after each refusal in a row, from
             -- p_every to an hour (or p_every, if longer).
@@ -499,6 +527,9 @@ public static partial class LeveeSchema
 
     /// <summary>The job kind one connection's poll runs as, inserted by <c>levee_inbound_poll_due</c> alone.</summary>
     internal const string InboundPollJobKind = "levee_inbound_poll_connection";
+
+    /// <summary>The count of later copies that took a rejected delivery's place (0.9.0): an inbox without it keeps the copy as a duplicate.</summary>
+    internal const string InboundReopenedColumn = "reopened";
 
     /// <summary>What the runtime role is granted of a vendor's polls (0.9.0): every one of their functions it calls.</summary>
     internal static string[] InboundPollFunctions(string schema) =>

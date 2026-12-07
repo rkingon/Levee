@@ -370,6 +370,21 @@ private static async Task Until(Func<Task<bool>> done)
 ```
 <!-- end-snippet -->
 
+## Polls and a faked wire
+
+A source polled on a schedule ([Polled](inbound.md#polled)) would read its vendor in the background, in a Host every test of
+a collection shares, and take the next answer on the wire it reads through: one another test queued for its own send. So a
+Host with any vendor's wire faked (`AddLeveeVendorWire`) schedules no poll and runs none already queued. A test polls a
+connection when it means to, through the wire: it queues the poll's page as the vendor's answer, then
+`await pipeline.Acme.PollAsync("<source>", connection, ct)`, which takes the connection's lease, reads the vendor as the
+connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Held` while another poll holds it or
+it backs off after a refusal, `Refused`, `Gone`). What it kept is processed on the Host's worker, so the test then waits for
+what that commits, as a job's test does.
+
+A suite that wants the schedule itself (a poll every second, its page answered `EveryTime()`) tells the wire during
+composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
+server](#several-fixtures-one-server)), so its polls take no other fixture's answers.
+
 ## What holds it
 
 - **The build:** `Levee.Testing` in any project but a Test or TestSupport one fails the build (LEVEE002), so what ships

@@ -130,7 +130,8 @@ public sealed class VendorAnswersTests : IAsyncDisposable
     {
         _post.AnswersJson(HttpStatusCode.OK, """{"id":"l-1"}""")
             .AnswersJson(HttpStatusCode.OK, """{"id":"l-1"}""")
-            .AnswersJson(HttpStatusCode.NotFound, "{}");
+            .AnswersJson(HttpStatusCode.NotFound, "{}")
+            .Answers(HttpStatusCode.Accepted);
         var post = Client<AcmePostApi>();
 
         // Sent as production sends it: from an External operation's handler, its marker kept in memory.
@@ -139,11 +140,14 @@ public sealed class VendorAnswersTests : IAsyncDisposable
             var sent = await post.SendAsync(new AcmeLetterRequest("ada@example.test", "Your order shipped.", "order-1:shipped"), "order-1:shipped", Ct);
             var again = await post.SendAsync(new AcmeLetterRequest("ada@example.test", "Your order shipped.", "order-1:shipped"), "order-1:shipped", Ct);
             var none = await post.FindAsync("order-2:shipped", Ct);
+            var making = await post.FindAsync("order-3:shipped", Ct);
 
             Assert.Equal(("l-1", "l-1"), (sent.Value.Id, again.Value.Id));
             Assert.Same(Landing<AcmeLetter>.Absent, none.Value);
+            // Still being made: whether it landed can't be told yet.
+            Assert.Same(Landing<AcmeLetter>.Unknown, making.Value);
         }
-        Assert.Equal(["POST", "GET", "GET"], _post.Sent.Select(s => s.Method.Method));
+        Assert.Equal(["POST", "GET", "GET", "GET"], _post.Sent.Select(s => s.Method.Method));
         Assert.Equal("landed", Assert.Single(_once.Marks).State);
     }
 }

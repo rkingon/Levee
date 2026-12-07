@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -81,6 +83,68 @@ internal static partial class NewApp
     /// <summary>The files a repository starts with that the app's own add to rather than replace.</summary>
     private static readonly string[] Merged = [".gitignore", "nuget.config"];
 
+    /// <summary>Where the app writes its tool manifest, unless the repository has one, at either place .NET reads one from.</summary>
+    private static readonly string ToolManifest = Path.Combine(".config", "dotnet-tools.json");
+
+    /// <summary>
+    /// The manifest the app's tools go in: the repository's own, where it has one (<c>dotnet new tool-manifest</c> writes it at
+    /// the root), so there's never two; or why it can't take them (two already, one that isn't a manifest, a tool of the app's
+    /// pinned there at another version).
+    /// </summary>
+    internal static (string Path, string? Refused) Manifest(string root, string staged)
+    {
+        var there = new[] { Path.Combine(root, ToolManifest), Path.Combine(root, "dotnet-tools.json") }.Where(File.Exists).ToList();
+        if (there.Count > 1)
+        {
+            return (there[0], $"{ToolManifest} and dotnet-tools.json (two tool manifests; keep one)");
+        }
+        if (there is not [var found])
+        {
+            return (Path.Combine(root, ToolManifest), null);
+        }
+        var relative = Path.GetRelativePath(root, found);
+        if (Tools(File.ReadAllText(found)) is not { } theirs)
+        {
+            return (found, $"{relative} (it isn't a tool manifest)");
+        }
+        var pinned = Tools(File.ReadAllText(staged))!.Select(t => (t.Key, Version: (string?)t.Value?["version"]))
+            .Where(t => theirs.FirstOrDefault(o => string.Equals(o.Key, t.Key, StringComparison.OrdinalIgnoreCase)).Value?["version"] is { } version && (string?)version != t.Version)
+            .ToList();
+        return (found, pinned.Count > 0 ? $"{relative} (it pins {string.Join(", ", pinned.Select(t => t.Key))} at another version than this one's)" : null);
+    }
+
+    // The manifest's tools, each an object pinning a version, as dotnet tool restore reads them; null for anything else.
+    private static JsonObject? Tools(string manifest)
+    {
+        try
+        {
+            return JsonNode.Parse(manifest)?["tools"] is JsonObject tools
+                && tools.All(t => t.Value is JsonObject tool && tool["version"] is JsonValue version && version.TryGetValue<string>(out _))
+                ? tools : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The repository's manifest with each of the app's tools it doesn't have, after its own.</summary>
+    internal static string WithTools(string existing, string app)
+    {
+        var manifest = JsonNode.Parse(existing)!.AsObject();
+        var tools = (JsonObject)manifest["tools"]!;
+        var added = false;
+        foreach (var (name, tool) in Tools(app)!)
+        {
+            if (!tools.Any(t => string.Equals(t.Key, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                tools[name] = tool!.DeepClone();
+                added = true;
+            }
+        }
+        return added ? manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 }) + "\n" : existing;
+    }
+
     /// <summary>
     /// What stops the app <paramref name="staged"/> being written into <paramref name="root"/>, by its path there: a file or
     /// directory where the app writes one, a file where it needs a directory, another solution beside its own (the app is
@@ -97,6 +161,14 @@ internal static partial class NewApp
         {
             var relative = Path.GetRelativePath(staged, file);
             var there = Path.Combine(root, relative);
+            if (relative == ToolManifest)
+            {
+                if (Manifest(root, file).Refused is { } refused)
+                {
+                    collisions.Add(refused);
+                }
+                continue;
+            }
             for (var dir = Path.GetDirectoryName(there); dir is not null && dir.Length > root.Length; dir = Path.GetDirectoryName(dir))
             {
                 if (File.Exists(dir))
@@ -147,7 +219,8 @@ internal static partial class NewApp
         foreach (var file in Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             var relative = Path.GetRelativePath(staged, file);
-            var there = Path.Combine(root, relative);
+            var there = relative == ToolManifest ? Manifest(root, file).Path : Path.Combine(root, relative);
+            relative = Path.GetRelativePath(root, there);
             Directory.CreateDirectory(Path.GetDirectoryName(there)!);
             if (!File.Exists(there))
             {
@@ -156,7 +229,9 @@ internal static partial class NewApp
                 continue;
             }
             var before = File.ReadAllText(there);
-            var after = relative == "nuget.config" ? WithSources(before, File.ReadAllText(file)) : WithLines(before, File.ReadAllText(file));
+            var after = relative == "nuget.config" ? WithSources(before, File.ReadAllText(file))
+                : Path.GetFileName(there) == "dotnet-tools.json" ? WithTools(before, File.ReadAllText(file))
+                : WithLines(before, File.ReadAllText(file));
             if (after != before)
             {
                 File.WriteAllText(there, after);
@@ -396,7 +471,7 @@ internal static partial class NewApp
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web
                   shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.
-                - **Levee is pinned** at {{version}}, the tool (`.config/dotnet-tools.json`) and the packages
+                - **Levee is pinned** at {{version}}, the tool (the tool manifest, `dotnet-tools.json`) and the packages
                   (`Directory.Packages.props`) alike: move them together, to a version named exactly
                   (`dotnet tool update Levee.Cli --version <version>`), and the brief moves with them. Just after a
                   release, `--prerelease` can still resolve the version before it, from NuGet's local cache:

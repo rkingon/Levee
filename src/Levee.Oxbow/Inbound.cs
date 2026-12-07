@@ -114,10 +114,11 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         // Held across the hook's awaits: a Composition service it calls that sends as its own is refused, as a handler's send is.
         using (AmbientOperation.Deliver(caller, $"{source.Type.Name}.DeliverAsync"))
         {
-            var delivering = source.Deliver(services.ServiceProvider, body, delivery, send, ct);
+            var (delivering, unreadable) = source.Deliver(services.ServiceProvider, body, delivery, send, ct);
             if (delivering is null)
             {
-                await Settle("rejected", LeveeErrors.InboundUnreadable, $"The delivery didn't read as {source.Record.Name}.");
+                await Settle("rejected", LeveeErrors.InboundUnreadable, $"The delivery didn't read as {source.Record.Name}: {unreadable}.");
+                InboundLogs.Unreadable(log, source.Name, receipt.EventKey, source.Record.Name, unreadable!);
                 return;
             }
             delivered = await delivering;
@@ -216,7 +217,7 @@ internal sealed class SettleInboundWorker(Dispatcher dispatcher, IEnumerable<Inb
 /// A polled source's fan-out: its connections found as the platform, and a poll of each that's due enqueued by the inbox, unless
 /// one is still to run. Its cursors no root names any longer are swept as it finds them.
 /// </summary>
-internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, IServiceProvider services) : IWorker<PollInbound>
+internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundPollsHeld> held, IServiceProvider services) : IWorker<PollInbound>
 {
     /// <summary>Still to run, a fan-out blocks an equal one; once it has, it doesn't.</summary>
     internal static readonly IReadOnlyList<JobState> LiveStates =
@@ -224,8 +225,8 @@ internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, ISer
 
     public async Task WorkAsync(Job<PollInbound> job, CancellationToken cancellationToken)
     {
-        // A source removed since its periodic job ran last: nothing of it is polled here.
-        if (sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        // A source removed since its periodic job ran last: nothing of it is polled here. Nor where a test drives its polls.
+        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
         {
             await services.GetRequiredService<InboundPoller>().DueAsync(source, cancellationToken);
         }
@@ -233,11 +234,12 @@ internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, ISer
 }
 
 /// <summary>One connection's poll: a lease taken, the vendor read in no transaction, and its page kept with its cursor, or nothing.</summary>
-internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sources, IServiceProvider services) : IWorker<PollInboundConnection>
+internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundPollsHeld> held, IServiceProvider services)
+    : IWorker<PollInboundConnection>
 {
     public async Task WorkAsync(Job<PollInboundConnection> job, CancellationToken cancellationToken)
     {
-        if (sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
         {
             await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, cancellationToken);
         }

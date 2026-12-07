@@ -310,6 +310,16 @@ internal sealed class SqlEstimates(AppDbContext db) : IEstimates
 ```
 <!-- end-snippet -->
 
+## The root it read, by its id
+
+`IReadVersionedOperation<TId>` names the root by its id's type: the commit finds which aggregate to hold by `TId`, so `TId`
+keys one root of the context. A `Guid` does only while one root is keyed by a `Guid`; once a second is, the Host refuses to
+start, since which one was read can't be told. So a root a derived value is held to is keyed by a typed id of its own
+(`PlanId`, a `readonly record struct` over a `Guid` in Kernel, since the operation in Contracts names it and the aggregate in
+Domain is keyed by it), mapped with `HasConversion(id => id.Value, value => new PlanId(value))`. Its column stays `uuid`, so
+no migration moves; what changes is the code that names its key. An app scaffolded without a Kernel adds the project,
+referenced by Contracts and Domain. `IVersionedOperation<TId>` names the root it edits the same way.
+
 ## Its inputs
 
 `HasInputs(name, r => new { r.A, r.B })` names columns of the root's own row; `.WithParts(r => r.Steps, s => new { s.Hours })`
@@ -434,5 +444,7 @@ take (`JobOptions.Timeout`), and the queues' workers and rate (`QueueOptions.Max
 
 - [A derived value kept by Levee](decisions/a-derived-value-kept-by-levee.md): the value and its staleness in the app's own
   table and code, written to this page's pattern, with the pieces above.
+- [A version-held operation naming a root keyed by a shared `Guid`](decisions/a-roots-id-of-its-own-type.md): key the
+  root by a typed id of its own.
 - [A second version on the root](decisions/a-write-held-to-a-root-it-only-reads.md): the root keeps one; what a value reads
   is named in the model and fingerprinted ([its decision](decisions/a-recompute-held-to-the-inputs-it-read.md)).

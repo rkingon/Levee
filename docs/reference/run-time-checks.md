@@ -913,6 +913,18 @@ Shared gives each start a database of its own, named by Levee.Testing, and Datab
 …'s wire was told to give its last answer every time, and has none queued. Fix: queue the answer first, wire.Answers(...).EveryTime().
 ```
 
+### Wire poll unknown
+
+```text wrap
+No source named … is polled in this Host; those that are: …. Fix: name the source as its AddLeveeInbound<TSource, TRecord>("<your-source>", ...) does, one with o.PolledBy<TPoll>(every) or o.PollFrom<TRoot>(...).
+```
+
+### Wire poll unstarted
+
+```text wrap
+… was polled through …'s wire before the Host it's faked in started, so there's no Host to poll in. Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourWire>.PollAsync("…", <yourConnection>, ct).
+```
+
 ### Wire twice
 
 ```text wrap

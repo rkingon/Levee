@@ -117,6 +117,64 @@ public sealed partial class CliTests
         Assert.Contains("  create  Ledger.slnx", output, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A repository whose tool manifest is at its root (`dotnet new tool-manifest` on .NET 10): the app's tools go in it, never a
+    /// second at .config; one pinning the CLI at another version, or two manifests, are refused before anything is written.
+    /// </summary>
+    [Fact]
+    public async Task New_adds_its_tools_to_the_repositorys_own_manifest_and_refuses_one_it_cant_share()
+    {
+        var repo = Directory.CreateDirectory(Path.Combine(_dir, "tooled")).FullName;
+        var version = Levee.Cli.Cli.Version;
+        await File.WriteAllTextAsync(Path.Combine(repo, "dotnet-tools.json"), $$"""
+            {
+              "version": 1,
+              "isRoot": true,
+              "tools": {
+                "levee.cli": {
+                  "version": "{{version}}",
+                  "commands": ["dotnet-levee"],
+                  "rollForward": false
+                },
+                "dotnet-ef": {
+                  "version": "10.0.15",
+                  "commands": ["dotnet-ef"],
+                  "rollForward": false
+                }
+              }
+            }
+
+            """, TestContext.Current.CancellationToken);
+
+        var (code, output, error) = await Run(repo, "new", "Ledger", "--output", ".", "--no-build");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.False(File.Exists(Path.Combine(repo, ".config", "dotnet-tools.json")));
+        Assert.Contains("\"dotnet-ef\"", Read("tooled", "dotnet-tools.json"), StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet-tools.json", output, StringComparison.Ordinal);
+        Assert.Contains("the tool manifest, `dotnet-tools.json`", Read("tooled", "AGENTS.md"), StringComparison.Ordinal);
+
+        var pinned = Directory.CreateDirectory(Path.Combine(_dir, "pinned")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(pinned, "dotnet-tools.json"), """{ "version": 1, "isRoot": true, "tools": { "levee.cli": { "version": "0.0.1", "commands": ["dotnet-levee"] } } }""",
+            TestContext.Current.CancellationToken);
+        var two = Directory.CreateDirectory(Path.Combine(_dir, "two", ".config")).Parent!.FullName;
+        await File.WriteAllTextAsync(Path.Combine(two, "dotnet-tools.json"), """{ "version": 1, "tools": {} }""", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(two, ".config", "dotnet-tools.json"), """{ "version": 1, "tools": {} }""", TestContext.Current.CancellationToken);
+
+        var broken = Directory.CreateDirectory(Path.Combine(_dir, "broken")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(broken, "dotnet-tools.json"), """{ "version": 1, "tools": { "levee.cli": null } }""", TestContext.Current.CancellationToken);
+
+        var (_, _, refusedPin) = await Run(pinned, "new", "Ledger", "--output", ".", "--no-build");
+        var (_, _, refusedBroken) = await Run(broken, "new", "Ledger", "--output", ".", "--no-build");
+        var (_, _, refusedTwo) = await Run(two, "new", "Ledger", "--output", ".", "--no-build");
+
+        Assert.Contains("dotnet-tools.json (it pins levee.cli at another version than this one's)", refusedPin, StringComparison.Ordinal);
+        Assert.Contains("(two tool manifests; keep one)", refusedTwo, StringComparison.Ordinal);
+        Assert.Contains("dotnet-tools.json (it isn't a tool manifest)", refusedBroken, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(pinned, "Ledger.slnx")));
+        Assert.Equal(["dotnet-tools.json"], Directory.GetFiles(broken).Select(Path.GetFileName));
+    }
+
     [Fact]
     public async Task A_web_named_for_a_project_the_app_has_is_refused_before_anything_is_written()
     {

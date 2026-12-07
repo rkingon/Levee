@@ -261,7 +261,7 @@ internal static partial class ReferencePages
             {
                 var kind = code.Kind!.Value;
                 var transient = Transient(kind, code.Value);
-                into.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(kind)} | {transient} | {Cell(code.Means!)} |\n");
+                into.Append(CultureInfo.InvariantCulture, $"| `{code.Value}` | {kind} | {ProblemView.StatusOf(code.Value, kind)} | {transient} | {Cell(code.Means!)} |\n");
             }
         }
     }

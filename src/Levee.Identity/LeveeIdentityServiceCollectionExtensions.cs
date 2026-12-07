@@ -202,13 +202,18 @@ internal static class Stores
         .Configure<IdentityOptions>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).BuildServiceProvider();
 
     public static void Users(DbContextOptionsBuilder options, NpgsqlDataSource source) =>
-        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.UsersHistory, IdentitySchema.Name));
+        Quiet(options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.UsersHistory, IdentitySchema.Name)));
 
     public static void Server(DbContextOptionsBuilder options, NpgsqlDataSource source)
     {
-        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.ServerHistory, IdentitySchema.Name));
+        Quiet(options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.ServerHistory, IdentitySchema.Name)));
         options.UseOpenIddict();
     }
+
+    // Sign-in's own SQL (its sweep every ten minutes, each page's reads) is Levee's, not the app's to read at Information; a
+    // command that fails still logs.
+    private static DbContextOptionsBuilder Quiet(DbContextOptionsBuilder options) =>
+        options.ConfigureWarnings(w => w.Log((Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.CommandExecuted, LogLevel.Debug)));
 }
 
 /// <summary>

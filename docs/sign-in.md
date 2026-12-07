@@ -318,7 +318,9 @@ handler (`Via` and `Address`) and its passkey to Login's `Passkey` handler, as t
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
 none, and is kept), guests unused past their lifetime, promotions decided and not finished, tokens still held by guests that
-are gone, and OpenIddict's own expired tokens and authorizations.
+are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
+(EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
+fails logs as any does.
 
 ## Clients
 

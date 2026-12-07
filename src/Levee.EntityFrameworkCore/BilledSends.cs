@@ -258,3 +258,45 @@ internal static class BilledSendChecks
         };
     }
 }
+
+/// <summary>
+/// A job's mark that its run handed an unbilled send that changes a vendor over, committed beside the run's unit as a billed
+/// send's record is, before the send leaves: as Levee's bookkeeping of ends, held to the run's attempt and the caller it runs as.
+/// </summary>
+internal sealed class PostgresJobReach : IJobReach
+{
+    public async Task ReachAsync(OperationContext call, JobLink job, CancellationToken ct)
+    {
+        var (beside, schema, target) = await (call.Unit?.BesideAsync(ct)
+            ?? throw new InvalidOperationException($"{call.Descriptor.Name} sends from a job's run with no unit of work to mark its job beside."));
+        var connection = (NpgsqlConnection)beside;
+        await using (connection)
+        {
+            await connection.OpenAsync(ct);
+            await using var tx = await connection.BeginTransactionAsync(ct);
+            await PostgresBilledSendLedger.ScopeAsync(connection, tx, call.Scope, target, ct);
+            var caller = Enqueuer.Of(call.Principal);
+            await using var mark = new NpgsqlCommand($"""
+                select {schema}.levee_job_end_reach($5::regclass, $6, $7)
+                from (select set_config('levee.subject', $1, true), set_config('levee.system', $2, true), set_config('levee.caller_scope', $3, true),
+                  set_config('levee.job_end', $4, true)) as caller
+                """, connection, tx)
+            {
+                Parameters =
+                {
+                    new() { Value = caller.Subject }, new() { Value = caller.System ? "on" : "off" }, new() { Value = caller.Scope ?? "" },
+                    new() { Value = LeveeSchema.OwnJobEnds }, new() { Value = job.Table }, new() { Value = job.Id }, new() { Value = job.Attempted!.Value.ToUniversalTime() },
+                },
+            };
+            try
+            {
+                await mark.ExecuteNonQueryAsync(ct);
+            }
+            catch (PostgresException superseded) when (superseded.SqlState == "LVJ01")
+            {
+                throw new AttemptSuperseded(superseded);
+            }
+            await tx.CommitAsync(ct);
+        }
+    }
+}

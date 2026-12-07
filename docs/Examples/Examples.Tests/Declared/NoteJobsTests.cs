@@ -105,6 +105,18 @@ public sealed class NoteJobsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_years_review_that_didnt_go_out_is_recorded_in_the_tenant()
+    {
+        var ada = NewMember();
+
+        var recorded = await Dispatcher.SendAsync(new RecordReviewFailed(ada.Tenant, 2026, JobEnd.AttemptsSpent, "provider.unexpected_response", MayHaveReached: true), ada, Ct);
+        var notes = await Dispatcher.SendAsync(new ListNotes(ada.Tenant), ada, Ct);
+
+        Assert.True(recorded.IsSuccess, recorded.Error?.Message);
+        Assert.Equal("The review of 2026 may have been mailed (AttemptsSpent, provider.unexpected_response).", Assert.Single(notes.Value).Text);
+    }
+
+    [Fact]
     public async Task A_years_review_is_mailed_under_its_key()
     {
         var ada = NewMember();

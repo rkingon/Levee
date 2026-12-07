@@ -462,7 +462,9 @@ it, sealed, with the job that processes it. Then it answers:
 
 Never 4xx for the payload's shape: a payload that doesn't read as the source's record is kept and rejected, not refused
 back to a vendor that would retry it or give up on the endpoint. The record is read tolerantly, so a member the vendor adds
-reaches the hook.
+reaches the hook. Its members are read as camelCase, unless the source says how its vendor names them, `o.Naming` on its
+`AddLeveeInbound` (`JsonKnownNamingPolicy.SnakeCaseLower` for `message_id`), or a member says it, `[JsonPropertyName]`; a
+poll's record is written the same way before it's read back.
 
 A delivery's event id comes from what its signature covers (a signed header, a member of the signed body), never the
 bound record. One that names no event is kept and rejected, unless the source identifies deliveries by their body's hash
@@ -546,7 +548,12 @@ tenant's operation sees them.
 - **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code.
 - **Failed:** a failure that may pass, every time, until the source's `MaxAttempts` are spent (`inbound.attempts_spent`,
   the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt.
-- **Rejected:** a payload that doesn't read as the record, or names no event.
+- **Rejected:** a payload that doesn't read as the record, or names no event. One that doesn't read is logged at
+  `Warning`, with the source, its event id and what didn't read (a member it lacks, a member whose value isn't its type,
+  never a value). Its hook never ran, so a later copy of the same event (the vendor's retry, a poll's), verified as it
+  arrives, takes its place and is processed afresh, counted in `Reopened`: an event isn't lost to a record the app read
+  wrong, once the app reads it right. A copy that still doesn't read is rejected again; a copy of a delivery that ended any
+  other way is its duplicate.
 
 A delivery that didn't process keeps its payload for `ReplayFor`, sealed. A delivery whose job Oxbow ended before it
 settled (cancelled, discarded, pruned) is given a job again, its attempts carried, until they're spent: none is left
@@ -609,13 +616,19 @@ or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's re
 ## Testing it
 
 A test posts what the vendor would, through the Host's own route, so the signature is verified and the delivery kept and
-processed as in production: `LeveeStandardWebhook.Delivery(path, key, body, eventId)` (`Levee.Testing`) for a Standard
-Webhooks source, sent with the Host's test client; then it waits for what processing committed, as a job's test does
+processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` (`Levee.Testing`) for a Standard
+Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
 ([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
 held to a vector the vendor publishes, never one signed by the code under test.
 
+A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
+another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with
+the poll's page queued on the wire its read goes through, then waits for what processing commits
+([Testing](testing.md#polls-and-a-faked-wire)).
+
 ## Observed
 
+A delivery whose record didn't read, and a later copy that took its place, are each logged at `Warning`.
 `levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `unknown`,
 `unverified`, `unavailable`) and as its processing settled it (`processed`, `refused`, `failed`, `rejected`), tagged
 `levee.inbound.source` and `levee.inbound.outcome`: the names the app registered, never a connection's, so the series stay
@@ -742,7 +755,7 @@ How a delivery is verified and named (the source's `Verify` and `EventId`, with 
 Webhooks and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
 (`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), and each
-source's `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
+source's `Naming`, `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.
 
 ## Not here

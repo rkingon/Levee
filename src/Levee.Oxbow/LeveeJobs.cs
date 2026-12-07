@@ -131,8 +131,10 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                     o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
                         new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
                 }
-                // One fan-out per polled source, on the queue its deliveries are processed on, which some process works.
-                foreach (var polled in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => s.Options.Poll is not null))
+                // One fan-out per polled source, on the queue its deliveries are processed on, which some process works; none where a
+                // test's wire holds them, for the test to drive.
+                var held = InboundPollsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundPollsHeld>());
+                foreach (var polled in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !held && s.Options.Poll is not null))
                 {
                     var name = polled.Name;
                     o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(polled.Options.Poll!.Every), () => new PollInbound(name),
@@ -757,7 +759,7 @@ internal static class Run
                             throw new AttemptSuperseded(new JobAttemptSupersededException(current.Job));
                         }
                     }
-                    var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null);
+                    var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null, attempted: current.AttemptedAt);
                     Dispatcher.HoldToAttempt(principal, run);
                     var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat);
                     var value = input.Deserialize(type, LeveeJson.Options)

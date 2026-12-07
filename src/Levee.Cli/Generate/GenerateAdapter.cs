@@ -106,6 +106,12 @@ internal static partial class GenerateAdapter
             left.Add($"Reference {Path.GetFileName(adapters)} from each of {string.Join(", ", unreferenced.Select(Path.GetFileNameWithoutExtension))} that serves {port.Name}: it's composed wherever it's referenced.");
         }
         var hosts = Files.ProjectsOf(root, "Host");
+        // A port no setting selects is served by this adapter wherever it's composed, so the Host needs its address to start.
+        if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted)
+            && Address(hosted, name, $"https://{scaffold.AdapterName.Replace('_', '-')}.example/") is { } address)
+        {
+            plan.Edit(hosted, address);
+        }
         if (port.SelectedBy is { } setting)
         {
             var settings = hosts is [var host] ? Path.Combine(Path.GetDirectoryName(host)!, "appsettings.json") : null;

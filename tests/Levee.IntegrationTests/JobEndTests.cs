@@ -334,6 +334,109 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
     }
 
     /// <summary>
+    /// An unbilled keyed send the run handed over and never heard back from may have reached the meter, and the end says so; a
+    /// run that only read it reached nothing that matters to its end.
+    /// </summary>
+    [Theory]
+    [InlineData(EndWork.PinsThenRefuses, true)]
+    [InlineData(EndWork.EchoesThenRefuses, false)]
+    public async Task A_discard_says_whether_an_unbilled_send_its_run_handed_over_may_have_reached_its_vendor(EndWork work, bool reached)
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        for (var i = 0; i < 5; i++)
+        {
+            _wire.Then(_ => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "The answer was lost.")));
+        }
+
+        var job = await EnqueueAsync(host, ada, id, work, maxAttempts: 1);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", reached)], Ends.Of(id));
+        Assert.NotEmpty(_wire.Sent);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A mark that can't be kept sends nothing: the send answers the store unavailable, and the end says nothing reached the meter.</summary>
+    [Fact]
+    public async Task An_unbilled_keyed_send_whose_mark_cant_be_kept_is_never_handed_over()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        const string Reach = "function public.levee_job_end_reach(regclass, bigint, timestamptz)";
+        Ends.InHandler[id] = _ => postgres.ExecuteAsync($"revoke execute on {Reach} from app");
+        try
+        {
+            var job = await EnqueueAsync(host, ada, id, EndWork.PinsThenRefuses, maxAttempts: 1);
+
+            Assert.Equal("completed", await EndedAsync(job));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync($"grant execute on {Reach} to app");
+        }
+        Assert.Equal(LeveeErrors.StoreUnavailable, Ends.Pinned[id]);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal([(JobEnd.Refused, "probe.refused", false)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>The mark is Levee's bookkeeping, held to the running attempt and the caller it runs as: nothing else marks a job.</summary>
+    [Fact]
+    public async Task Only_the_running_attempt_as_its_caller_marks_its_job_as_having_reached_a_vendor()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var said = new List<string>();
+        Ends.InHandler[id] = async job =>
+        {
+            var attempted = DateTimeOffset.Parse(await postgres.TextAsync(
+                "select to_char(attempted_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') from oxbow_job where id = $1", job), System.Globalization.CultureInfo.InvariantCulture);
+            async Task<string> Mark(bool own, string subject, DateTimeOffset at)
+            {
+                await using var app = new NpgsqlConnection(postgres.App);
+                await app.OpenAsync(Ct);
+                await using var tx = await app.BeginTransactionAsync(Ct);
+                await using var mark = new NpgsqlCommand($"""
+                    select levee_job_end_reach('public.oxbow_job'::regclass, $4, $5)
+                    from (select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.subject', $2, true),
+                      set_config('levee.system', 'off', true), set_config('levee.caller_scope', '', true), set_config('levee.job_end', $3, true)) as caller
+                    """, app, tx)
+                {
+                    Parameters = { new() { Value = tenant }, new() { Value = subject }, new() { Value = own ? "levee" : "" }, new() { Value = job }, new() { Value = at } },
+                };
+                try
+                {
+                    await mark.ExecuteNonQueryAsync(Ct);
+                    await tx.CommitAsync(Ct);
+                    return "marked";
+                }
+                catch (PostgresException e)
+                {
+                    return e.SqlState;
+                }
+            }
+            said.Add(await Mark(own: false, ada.Subject, attempted));
+            said.Add(await Mark(own: true, $"mallory@{tenant}", attempted));
+            said.Add(await Mark(own: true, ada.Subject, attempted.AddSeconds(-1)));
+            said.Add(await Mark(own: true, ada.Subject, attempted));
+        };
+
+        var queued = await EnqueueAsync(host, ada, id, EndWork.Refused, maxAttempts: 1);
+
+        Assert.Equal("completed", await EndedAsync(queued));
+        Assert.Equal(["42501", "LVJ01", "LVJ01", "marked"], said);
+        Assert.Equal([(JobEnd.Refused, "probe.refused", true)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
     /// D3: whether an effect the job did once may have acted, as its marker says: pending once handed over, or landed before an
     /// unrelated failure, it may; unsent, or claimed and never handed over, it didn't.
     /// </summary>

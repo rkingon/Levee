@@ -93,7 +93,27 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
   as it does any call.
 - **Run for whoever enqueued it**, as a `JobPrincipal`, in the scope stored. An `IJobPrincipals` turns that subject back
   into the app's own principal; one restored as another subject, or a caller-scoped job whose caller is now scoped
-  elsewhere, is cancelled rather than moved.
+  elsewhere, is cancelled rather than moved. A member's job (`job.Member`) runs only restored as a member principal, so
+  an app whose members enqueue registers one in Composition (`services.AddScoped<IJobPrincipals, JobMembers>()`);
+  without it, their jobs and processes are cancelled:
+
+<!-- snippet: job-principals -->
+```csharp
+// A member's job, or a process a member started, runs as that member as they are now, held to their membership; the
+// platform's own runs as itself.
+internal sealed class JobMembers : IJobPrincipals
+{
+    public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) =>
+        ValueTask.FromResult<Principal>(job switch
+        {
+            { Member: true } => new Person(job.Subject), // held to their memberships as they are now
+            { System: false, Scope: { Length: > 0 } tenant } => new Member(job.Subject, tenant),
+            _ => job,
+        });
+}
+```
+<!-- end-snippet -->
+
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs
@@ -345,13 +365,42 @@ internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHand
   that crash, spent (repeated crashes, a database outage). Each is logged, and its discard sent through Oxbow's own
   hook, best-effort, under the same record: not guaranteed.
 
-A process ends the same way, declared on its input, which is what its job stores and what its discard is made from
-(`record DigestDue(...) : IDiscardedAs<RecordDigestFailed>`): its run returning records its success, under its attempt's
-lock, as its caller in the scope it was started in; its last attempt failing (a snooze is no attempt, and a superseded
-attempt's end is its rescuer's), or its caller no longer restored, records the end once and sends the discard, in that
-scope. The discard may be any scope kind, since a process runs where it was started, and is held there as it's sent. Each
-billed send its run makes names its job, so `MayHaveReached` says whether one may have reached its vendor. A process
-started before 0.9.0 has no discard.
+A process ends the same way, declared on its input, which is what its job stores and what its discard is made from:
+
+<!-- snippet: process-discard -->
+```csharp
+// Started from the tenant's own operation, so its end is recorded in the tenant, as the member who asked: once its attempts are
+// spent, the tenant is told once that its review didn't go out, or may have.
+internal sealed record YearDue(string Tenant, int Year) : IDiscardedAs<RecordReviewFailed>
+{
+    public RecordReviewFailed Discarded(JobDiscarded discarded) => new(Tenant, Year, discarded.End, discarded.ErrorCode, discarded.MayHaveReached);
+}
+
+internal sealed class RecordReviewFailedHandler(INotes notes) : IOperationHandler<RecordReviewFailed, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RecordReviewFailed operation, OperationContext context, CancellationToken ct)
+    {
+        var told = operation.MayHaveReached ? "may have been mailed" : "wasn't mailed";
+        await notes.AddAsync(Note.Create(context.NewId(), operation.Tenant, $"The review of {operation.Year} {told} ({operation.End}, {operation.Code}).", context.Now), ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+Its run returning records its success, under its attempt's lock, as its caller in the scope it was started in; its last
+attempt failing (a snooze is no attempt, and a superseded attempt's end is its rescuer's), or its caller no longer restored
+(or no longer able to open that scope as it returns, a member removed meanwhile), records the end once and sends the
+discard, in that scope. The discard may be any scope kind, since a process runs where it was started, and is held there as
+it's sent, so a process started from more than one scope kind declares a discard each of them can run. A process started
+before 0.9.0 has no discard.
+
+`MayHaveReached` is true when the run of the job (or of a process, any of its steps) may have reached a vendor with a send
+that acts there: a billed send it began, unless the vendor refused its credential; an effect done once that landed, or was
+handed over and never settled; or an unbilled send that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`,
+through a provider or a tenant's endpoint), marked on the job as it's handed to the wire, whatever came back, a 4xx
+included. An unbilled read never sets it, nor a send Levee refused before the wire (a deadline passed, a credential that won't open).
+The mark commits beside the run, before the send leaves, so a crash after it still counts.
 
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
 ([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
@@ -401,7 +450,9 @@ An operation is one transaction, so work that runs for minutes isn't one operati
 `IProcess<TInput>` in Application, started by an operation and run as a job, outside any transaction. Each step is an
 operation it sends, as the caller that started it and in the scope it was started in, so each commits on its own and
 nothing is held open while it waits. What changes anything, in the platform or at a vendor, is an operation it sends:
-a vendor's send is an `Effects.External` operation's, never the process's own.
+a vendor's send is an `Effects.External` operation's, never the process's own. So `IJobs.StartAsync` answers the job it
+inserted (`Enqueued`), not a `Result` as `EnqueueAsync` does: starting asks the access policy nothing, since what it may do is
+decided as each step is sent.
 
 <!-- snippet: process -->
 ```csharp
@@ -836,6 +887,8 @@ whether a job's operation declares a discard and what it writes, and whether job
 
 - [Oxbow's client-only mode](decisions/oxbow-client-only-mode.md) and [its control messages held to the
   queue](decisions/oxbow-control-messages-held-to-the-queue.md): Oxbow's to change.
+- [`StartAsync` answering a `Result`](decisions/start-answers-the-job-not-a-result.md): a start is never refused; each
+  step is authorized as it's sent.
 - [Hand a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): enqueue the handover as
   a job.
 - [Skip Oxbow's unknown-kind check where a process works some queues](decisions/every-worker-registered-in-every-process.md):

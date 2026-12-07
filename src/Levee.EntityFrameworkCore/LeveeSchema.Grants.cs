@@ -113,6 +113,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_job_end_succeed(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobEndFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.9.0 marks no job whose run reached a vendor unbilled until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
+                execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.7 keeps no vendor's deliveries until the owner upgrades it.
               if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';

@@ -44,7 +44,11 @@ public enum JobEnd
 }
 
 /// <summary>A job's row, by its table and id: what its end is recorded under, and what a billed send of its run names.</summary>
-internal sealed record JobLink(string Table, long Id);
+internal sealed record JobLink(string Table, long Id)
+{
+    /// <summary>The attempt a run's link is held to, where the run marks what it sent: null for a link read back from its end.</summary>
+    public DateTimeOffset? Attempted { get; init; }
+}
 
 /// <summary>
 /// What a job's run adds to its operation's call: its deadline, the job its billed sends name, what runs first in its unit

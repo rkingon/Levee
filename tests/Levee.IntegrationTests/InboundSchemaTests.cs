@@ -89,6 +89,77 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal("true", await OwnerAsync("select (last_received_at > received_at)::text from levee_inbound where id = $1", id));
     }
 
+    /// <summary>
+    /// A vendor-named delivery rejected as unreadable is taken over by the next copy, which is processed afresh under a job of its
+    /// own; a copy while that one is pending is its duplicate, and a body-hash delivery's rejection is never taken over.
+    /// </summary>
+    [Fact]
+    public async Task A_later_copy_takes_a_rejected_deliverys_place_once_and_a_copy_after_it_is_its_duplicate()
+    {
+        var id = Guid.CreateVersion7();
+        var ns = $"ns{Guid.NewGuid():N}";
+        await AcceptAsync(id, ns, "evt_1");
+        await OwnerAsync("update levee_inbound set state = 'rejected', code = 'inbound.unreadable', reason = 'r', attempts = 2, settled_at = clock_timestamp() where id = $1 returning ''", id);
+
+        var reopened = await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1", scope: "t2", subject: "connection/c2");
+        var again = await AcceptAsync(Guid.CreateVersion7(), ns, "evt_1");
+
+        Assert.Contains($"\"id\": \"{id}\"", reopened, StringComparison.Ordinal);
+        Assert.Contains("\"reopened\": true", reopened, StringComparison.Ordinal);
+        Assert.Contains("\"duplicate\": false", reopened, StringComparison.Ordinal);
+        Assert.Contains("\"duplicate\": true", again, StringComparison.Ordinal);
+        // Its place taken as the copy came: bound where the copy was, fresh attempts, one job more.
+        Assert.Equal("pending|0|1|t2|connection/c2|-", await OwnerAsync(
+            "select state || '|' || attempts || '|' || reopened || '|' || bound_scope || '|' || subject || '|' || coalesce(reason, '-') from levee_inbound where id = $1", id));
+        Assert.Equal("2", await OwnerAsync("select count(*)::text from oxbow_job where kind = 'levee_inbound' and args ->> 'receipt' = $1", id.ToString()));
+
+        var hashed = Guid.CreateVersion7();
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, 'sealed', 'default', 5)::text", Jobs, hashed, ns));
+        await OwnerAsync("update levee_inbound set state = 'rejected' where id = $1 returning ''", hashed);
+        var copy = await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, 'sealed', 'default', 5)::text", Jobs, Guid.CreateVersion7(), ns));
+        Assert.Contains("\"duplicate\": true", copy, StringComparison.Ordinal);
+    }
+
+    /// <summary>Two copies at once: the first takes the rejected delivery's place, and the second, waiting on its row, finds it pending.</summary>
+    [Fact]
+    public async Task Two_copies_at_once_reopen_a_rejected_delivery_once()
+    {
+        var id = Guid.CreateVersion7();
+        var ns = $"ns{Guid.NewGuid():N}";
+        await AcceptAsync(id, ns, "evt_1");
+        await OwnerAsync("update levee_inbound set state = 'rejected', settled_at = clock_timestamp() where id = $1 returning ''", id);
+        const string Accept = "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', 'evt_1', 'c1', 'connection/c1', 't1', null, 'sealed', 'default', 5)::text";
+
+        await using var first = new NpgsqlConnection(postgres.App);
+        await first.OpenAsync(Ct);
+        await using var holding = await first.BeginTransactionAsync(Ct);
+        await ScalarAsync(first, holding, "select set_config('levee.inbound', $1, true)", LeveeSchema.OwnInbound);
+        var reopened = await ScalarAsync(first, holding, Accept, Jobs, Guid.CreateVersion7(), ns);
+        var second = AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t, Accept, Jobs, Guid.CreateVersion7(), ns));
+        await Task.Delay(300, Ct);
+        Assert.False(second.IsCompleted);
+        await holding.CommitAsync(Ct);
+        var duplicate = await second;
+
+        Assert.Contains("\"reopened\": true", reopened, StringComparison.Ordinal);
+        Assert.Contains($"\"id\": \"{id}\"", duplicate, StringComparison.Ordinal);
+        Assert.Contains("\"duplicate\": true", duplicate, StringComparison.Ordinal);
+        Assert.Equal("1|2", await OwnerAsync(
+            "select i.reopened || '|' || (select count(*) from oxbow_job j where j.kind = 'levee_inbound' and j.args ->> 'receipt' = i.id::text) from levee_inbound i where i.id = $1", id));
+    }
+
+    [Fact]
+    public async Task The_apps_role_reaches_no_keep_of_a_delivery_but_through_an_accept()
+    {
+        var refused = await RefusedAsync(() => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5, 'webhook')::text",
+            Jobs, Guid.CreateVersion7())));
+
+        Assert.Equal("42501", refused.SqlState);
+    }
+
     [Fact]
     public async Task The_same_key_in_another_namespace_is_another_delivery()
     {

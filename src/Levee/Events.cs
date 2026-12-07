@@ -346,8 +346,8 @@ internal sealed record HttpArrival(string Route, string Method)
     /// <summary>The page and element the request says it came from (<see cref="UiFacts.Header"/>), well-formed or null.</summary>
     public ProductEventUi? Ui { get; init; }
 
-    /// <summary>The status Levee's endpoints answer it with: what a problem's kind is, or 200.</summary>
-    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Kind));
+    /// <summary>The status Levee's endpoints answer it with: the problem's, or 200.</summary>
+    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Code, error.Kind));
 }
 
 /// <summary>

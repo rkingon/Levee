@@ -9,7 +9,7 @@ namespace Levee;
 internal sealed class InboundSource(string name, Type type, Type record, InboundOptions options,
     Func<IServiceProvider, InboundEnvelope, InboundMaterial, DateTimeOffset, bool>? verify,
     Func<IServiceProvider, InboundEnvelope, string?>? eventId,
-    Func<IServiceProvider, ReadOnlyMemory<byte>, InboundDelivery, InboundSender, CancellationToken, Task<Result<Unit>>?> deliver,
+    Func<IServiceProvider, ReadOnlyMemory<byte>, InboundDelivery, InboundSender, CancellationToken, (Task<Result<Unit>>? Delivering, string? Unreadable)> deliver,
     Func<IServiceProvider, InboundPoll, CancellationToken, Task<Result<PolledPage>>>? poll)
 {
     public string Name { get; } = name;
@@ -53,9 +53,12 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
                 .ReadAsync(Name, root, key, accepting, keyed, locking: false, token), ct);
     }
 
-    /// <summary>The hook, its record read from <paramref name="body"/>; null when the body doesn't read as the record.</summary>
-    public Task<Result<Unit>>? Deliver(IServiceProvider services, ReadOnlyMemory<byte> body, InboundDelivery delivery, InboundSender send, CancellationToken ct) =>
-        deliver(services, body, delivery, send, ct);
+    /// <summary>
+    /// The hook, its record read from <paramref name="body"/>; or, when the body doesn't read as the record, why, in words that
+    /// carry none of its values: a delivery's payload is sealed, and what's said of it is logged and kept in the clear.
+    /// </summary>
+    public (Task<Result<Unit>>? Delivering, string? Unreadable) Deliver(IServiceProvider services, ReadOnlyMemory<byte> body, InboundDelivery delivery, InboundSender send,
+        CancellationToken ct) => deliver(services, body, delivery, send, ct);
 
     public static InboundSource Of<TSource, TRecord>(string name, InboundOptions options)
         where TSource : class, IInboundHook<TRecord>
@@ -76,11 +79,11 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
                 {
                     record = System.Text.Json.JsonSerializer.Deserialize<TRecord>(body.Span, json);
                 }
-                catch (System.Text.Json.JsonException)
+                catch (System.Text.Json.JsonException e)
                 {
-                    return null;
+                    return (null, Unreadable(body.Span, e, json, typeof(TRecord)));
                 }
-                return record is null ? null : services.GetRequiredService<TSource>().DeliverAsync(record, delivery, send, ct);
+                return record is null ? (null, "it's JSON null") : (services.GetRequiredService<TSource>().DeliverAsync(record, delivery, send, ct), null);
             },
             options.Poll is { Type: var poller } ? async (services, polled, ct) =>
             {
@@ -90,6 +93,39 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
                     ? Result<PolledPage>.Success(new PolledPage([.. page.Value.Events.Select(e => (e.EventId, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(e.Record, json)))], page.Value.Cursor))
                     : page.Error;
             } : null);
+    }
+
+    // Said from the record's contract and the body's shape, never the serializer's message, which a converter may fill with
+    // what it couldn't read; the body's own names (a map's keys) aren't repeated either.
+    private static string Unreadable(ReadOnlySpan<byte> body, System.Text.Json.JsonException e, System.Text.Json.JsonSerializerOptions json, Type record)
+    {
+        System.Text.Json.JsonDocument document;
+        try
+        {
+            document = System.Text.Json.JsonDocument.Parse(body.ToArray());
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return "it isn't JSON";
+        }
+        using (document)
+        {
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return "it isn't a JSON object";
+            }
+            var contract = json.GetTypeInfo(record).Properties;
+            var present = document.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(json.PropertyNameCaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var missing = contract.Where(p => (p.IsRequired || (json.RespectRequiredConstructorParameters && p.AssociatedParameter is { HasDefaultValue: false })) && !present.Contains(p.Name))
+                .Select(p => p.Name).ToList();
+            if (missing.Count > 0)
+            {
+                return $"it lacks {string.Join(", ", missing)}";
+            }
+            return contract.FirstOrDefault(p => e.Path == $"$.{p.Name}") is { } member
+                ? $"its {member.Name} didn't read as {member.PropertyType.Name}"
+                : $"a value didn't read (line {(e.LineNumber ?? 0) + 1}, byte {(e.BytePositionInLine ?? 0) + 1})";
+        }
     }
 
     private static System.Text.Json.JsonNamingPolicy? Naming(System.Text.Json.Serialization.JsonKnownNamingPolicy naming) => naming switch
@@ -136,8 +172,11 @@ internal interface IInbox
     /// <summary>Marks this transaction Levee's own bookkeeping of deliveries: never in a unit that runs a handler.</summary>
     Task OwnAsync(CancellationToken ct);
 
-    /// <summary>Keeps the delivery and makes its job; a duplicate keeps nothing new and names the delivery it repeats.</summary>
-    Task<(Guid Id, bool Duplicate)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key, string connection,
+    /// <summary>
+    /// Keeps the delivery and makes its job; a duplicate keeps nothing new and names the delivery it repeats, unless the one it
+    /// repeats was rejected as unreadable, which it takes the place of (reopened).
+    /// </summary>
+    Task<(Guid Id, bool Duplicate, bool Reopened)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key, string connection,
         string subject, string payload, string queue, int maxAttempts, CancellationToken ct);
 
     /// <summary>Holds a delivery's write to its job's attempt and the binding it was accepted under, or throws <see cref="AttemptSuperseded"/>.</summary>
@@ -174,7 +213,7 @@ internal interface IInbox
     /// The page a claim read, each event kept as a webhook's is, and the cursor advanced to <paramref name="next"/>: only while
     /// the claim is still this one's and live and the cursor what its poll started from; false, keeping nothing, otherwise.
     /// </summary>
-    Task<(bool Held, int Accepted, int Duplicates)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
+    Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
         IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject, string queue, int maxAttempts,
         CancellationToken ct);
 
@@ -278,13 +317,17 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         {
             // Inside the try: a ring that can't seal now is the inbox unavailable, answered 503 like a store that's down.
             var payload = InboxEntry.Payload(queue.seal, envelope.Body.Span);
-            var (_, duplicate) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
+            var (_, duplicate, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
             {
                 var inbox = unit.GetRequiredService<IInbox>();
                 await inbox.OwnAsync(token);
                 return await inbox.AcceptAsync(queue.Table, Guid.CreateVersion7(), source.Name, found.Binding, kind, key, connection, found.Caller.Subject, payload,
                     source.Options.Queue, source.Options.MaxAttempts, token);
             }, ct);
+            if (reopened)
+            {
+                InboundLogs.Reopened(log, source.Name, key);
+            }
             return duplicate ? InboundAnswer.Duplicate : InboundAnswer.Accepted;
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -312,6 +355,18 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s delivery couldn't be kept; the vendor is answered 503")]
     private static partial void LogAcceptFailed(ILogger logger, Exception exception, string source);
+}
+
+/// <summary>What's said of a delivery whose record didn't read, and of a later copy that took its place.</summary>
+internal static partial class InboundLogs
+{
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s delivery {EventId} didn't read as {Record}: {Reason}. It's kept rejected, and a later copy of it "
+        + "(the vendor's retry, a poll's) is processed in its place. Fix: read the record as the vendor names its members, "
+        + "o.Naming on the source's AddLeveeInbound or [JsonPropertyName] on the member")]
+    public static partial void Unreadable(ILogger logger, string source, string eventId, string record, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s delivery {EventId}, rejected as unreadable, came again: the copy takes its place and is processed")]
+    public static partial void Reopened(ILogger logger, string source, string eventId);
 }
 
 /// <summary>A Host with a source needs Levee's jobs, sealing, to keep and process what it accepts.</summary>

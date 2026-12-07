@@ -344,6 +344,19 @@ internal sealed class TransportEdge : DelegatingHandler
             call.Request.Unplace(request);
             throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, "a Host its credential names"));
         }
+        // Last, once nothing of Levee's own refuses it: a job's end then says a send that may have reached the vendor did.
+        if (call.Reach is { } reach)
+        {
+            try
+            {
+                await reach(cancellationToken);
+            }
+            catch (Exception e)
+            {
+                call.Request.Unplace(request);
+                throw e is AttemptSuperseded or OperationCanceledException ? e : new ReachUnmarkedException(e);
+            }
+        }
         call.Leaving();
         HttpResponseMessage response;
         try
@@ -464,6 +477,8 @@ internal static class AnswerBody
 
 /// <summary>An attempt its job's deadline stopped at the transport's edge, before anything of it was handed over.</summary>
 internal sealed class DeadlinePassedException() : Exception("The job's deadline passed before the attempt was handed to the transport.");
+
+internal sealed class ReachUnmarkedException(Exception inner) : Exception("The job's mark that its run may reach the vendor couldn't be kept, so nothing was handed to the transport.", inner);
 
 /// <summary>A test's fake of a tenant's endpoint's wire (Levee.Testing's), which vets each send's destination itself.</summary>
 internal interface IFakedEndpointWire;

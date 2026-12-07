@@ -88,6 +88,16 @@ internal interface IBilledSendLedger
 }
 
 /// <summary>
+/// A job's run marked as having handed an unbilled send that changes a vendor (<c>Acts.ByKey</c>, <c>Acts.Idempotently</c>) to
+/// the wire, so its end says it may have reached it: committed beside the run's unit, before the send leaves.
+/// </summary>
+internal interface IJobReach
+{
+    /// <summary>Committed, or thrown: <see cref="AttemptSuperseded"/> for an attempt no longer running, anything else when it couldn't be.</summary>
+    Task ReachAsync(OperationContext call, JobLink job, CancellationToken ct);
+}
+
+/// <summary>
 /// A provider's billed actions, registered by Levee.Http as its typed client is: what the database's start check knows a
 /// billed send will need recorded, before the first one is sent.
 /// </summary>
