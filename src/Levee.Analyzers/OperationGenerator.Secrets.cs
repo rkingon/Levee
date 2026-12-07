@@ -10,7 +10,7 @@ public sealed partial class OperationGenerator
     /// <summary>The path to the first [Secret] member of a contract type, at any depth and in any declared subtype, or null.</summary>
     /// <param name="whole">Inside a value its own converter writes: the wire's redaction can't see which members it writes, so
     /// every one it holds counts, by the rule <c>LeveeJson.FindSecret</c> counts them by (<c>SecretHolding</c>).</param>
-    private static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole = false)
+    internal static string? SecretIn(ITypeSymbol type, HashSet<ITypeSymbol> walk, string path, bool whole = false)
     {
         if (!walk.Add(type) || type is not INamedTypeSymbol named)
         {
@@ -78,7 +78,7 @@ public sealed partial class OperationGenerator
             .SelectMany(i => i.GetMembers().OfType<IPropertySymbol>())
             .Any(i => i.GetAttributes().Any(IsSecret) && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(i), property)));
 
-    private static HashSet<ITypeSymbol> Walked() => new(SymbolEqualityComparer.Default);
+    internal static HashSet<ITypeSymbol> Walked() => new(SymbolEqualityComparer.Default);
 
     /// <summary>
     /// What a type compiled elsewhere holds where this compilation can't look (a reference assembly keeps only what another

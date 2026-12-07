@@ -33,6 +33,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
             // in that household's tenant, and nothing else a member may do.

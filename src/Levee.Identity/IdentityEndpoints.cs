@@ -62,10 +62,28 @@ public static class IdentityEndpoints
         endpoints.MapMethods("/" + Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);
         endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
+        endpoints.MapGet(SignInPages.GuestReturn + ".js", (SignInMethods methods) => methods.Guest is null
+            ? Results.NotFound()
+            : Results.Text(GuestReturnScript, "text/javascript", System.Text.Encoding.UTF8)).AllowAnonymous();
         return endpoints;
     }
 
-    /// <summary>The authorization request's parameter a web sets to start a guest (<c>levee_guest=1</c>), with no page.</summary>
+    // A file of its own, never inline: the key moves from the address's fragment into the form, out of history, and is posted.
+    private const string GuestReturnScript = """
+        (() => {
+          const key = decodeURIComponent(location.hash.slice(1));
+          history.replaceState(null, '', location.pathname + location.search);
+          const form = document.getElementById('levee-guest-return');
+          if (!key || !form) { return; }
+          form.elements.Key.value = key;
+          form.submit();
+        })();
+        """;
+
+    /// <summary>
+    /// The authorization request's parameter a web sets to start a guest (<c>levee_guest=1</c>), with no page; or to take the
+    /// guest this browser just came back to by its link (<c>levee_guest=resume</c>), which never starts one.
+    /// </summary>
     internal const string GuestParameter = "levee_guest";
 
     // Who Identity's cookie says signed in, as recently as the client asks and as the account still is, becomes the caller's
@@ -76,7 +94,8 @@ public static class IdentityEndpoints
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         var ct = http.RequestAborted;
-        var wantsGuest = methods.Guest is not null && (string?)request[GuestParameter] == "1";
+        var asked = (string?)request[GuestParameter];
+        var wantsGuest = methods.Guest is not null && asked is "1" or "resume";
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var proved = Accounts.Proved(cookie);
         var recent = !request.HasPromptValue(PromptValues.Login)
@@ -93,7 +112,7 @@ public static class IdentityEndpoints
                 return await CallerAsync(users, identity.Value, options, user, guest, request.GetScopes());
             }
         }
-        else if (wantsGuest && !request.HasPromptValue(PromptValues.Login))
+        else if (wantsGuest && asked == "1" && !request.HasPromptValue(PromptValues.Login))
         {
             return await GuestAsync(http, users, guests, accounts, options, identity.Value, request);
         }
@@ -255,6 +274,7 @@ public static class IdentityEndpoints
                 return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
             }
             await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+            PendingLogin.End(http);
         }
         return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }

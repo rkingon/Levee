@@ -692,7 +692,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to whoever invites.
+…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Delivery unknown

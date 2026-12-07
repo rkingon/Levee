@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 /// password (its address confirmed by a code before it's kept, where one is declared). A guest on this browser becomes it.
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations) : PageModel
 {
     public SignInMethods Methods => methods;
 
@@ -60,7 +60,10 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             user.UserName = Name!.Trim();
         }
-        var made = guest is null ? await users.CreateAsync(user, password) : await users.UpdateAsync(user);
+        // Waiting on its code, it's a registration until the code comes, and removed if it never does.
+        var made = guest is not null ? await users.UpdateAsync(user)
+            : channel is not null ? await registrations.CreateAsync(user, password, ct)
+            : await users.CreateAsync(user, password);
         if (guest is not null && made.Succeeded)
         {
             made = await users.AddPasswordAsync(user, password);
@@ -84,6 +87,10 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         var outcome = guest is not null
             ? await accounts.PromoteAsync(HttpContext, guest, "pwd", "password:" + guest.Id, ct)
             : await accounts.SignInAsync(HttpContext, user, guest: null, "pwd", "password:" + user.Id, ct);
+        if (guest is not null && outcome == SignedIn.Lost)
+        {
+            await accounts.UndoAsync(guest.Id, "password:" + guest.Id);
+        }
         return Done(outcome);
     }
 
@@ -132,9 +139,14 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             return Page();
         }
         var proof = "passkey:" + Convert.ToBase64String(passkey.CredentialId);
-        return Done(guest is not null
+        var outcome = guest is not null
             ? await accounts.PromoteAsync(HttpContext, guest, "passkey", proof, ct)
-            : await accounts.SignInAsync(HttpContext, user, guest: null, "passkey", proof, ct));
+            : await accounts.SignInAsync(HttpContext, user, guest: null, "passkey", proof, ct);
+        if (guest is not null && outcome == SignedIn.Lost)
+        {
+            await accounts.UndoAsync(guest.Id, proof);
+        }
+        return Done(outcome);
     }
 
     private IActionResult Done(SignedIn outcome)
@@ -143,7 +155,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             return LocalRedirect(Addresses.Local(ReturnUrl));
         }
-        Error = outcome == SignedIn.Unpromoted
+        Error = outcome is SignedIn.Unpromoted or SignedIn.Lost
             ? "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment."
             : "This account can't sign in yet.";
         return Page();

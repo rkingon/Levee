@@ -1,7 +1,35 @@
 @page
 @model ExternalLoginModel
 @{
-    ViewData["Title"] = "Sign in";
+    ViewData["Title"] = Model.Confirming ? "Add a login" : "Sign in";
 }
-<p role="alert">@Model.Error</p>
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.Pending is { } pending && Model.Confirming)
+{
+    <p>Add @pending.Display@(pending.Account is { } account ? $" ({account})" : "") to this account, so it signs you in here?</p>
+    <form method="post" asp-page-handler="Confirm">
+        <input type="hidden" name="Nonce" value="@pending.Nonce" />
+        <input type="hidden" name="ReturnUrl" value="@pending.ReturnUrl" />
+        <button type="submit">Add it</button>
+    </form>
+    <form method="post" asp-page-handler="Decline">
+        <input type="hidden" name="ReturnUrl" value="@pending.ReturnUrl" />
+        <button type="submit">Don't add it</button>
+    </form>
+}
+else if (Model.Pending is { } unknown)
+{
+    <p>No account here uses this @unknown.Display login yet.</p>
+    <form method="post" asp-page-handler="New">
+        <input type="hidden" name="Nonce" value="@unknown.Nonce" />
+        <button type="submit">I'm new here</button>
+    </form>
+    <form method="post" asp-page-handler="Link">
+        <input type="hidden" name="Nonce" value="@unknown.Nonce" />
+        <button type="submit">I have an account: sign in to add @unknown.Display to it</button>
+    </form>
+}
 <p><a asp-page="Login" asp-route-returnUrl="@Model.ReturnUrl">Back to sign in</a></p>

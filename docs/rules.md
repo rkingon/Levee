@@ -741,12 +741,9 @@ endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
 
-The same holds a route of the Host's own, which no rule checks there, since a Host makes principals: a link's route in
-the Host reads the token, makes the `LinkPrincipal` there (or through the same delegate), and sends as it. A
-`SystemPrincipal` (or an `AnonymousPrincipal`) sending `GetSharedNote(token)` for the handler to compare authenticates in
-the operation, past the access policy, and reads a tenant's record as the system for anyone holding a string. Sign-in is
-the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
-request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
+The same holds a route of the Host's own, where [LEVEE045](#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)
+refuses the wrong shape: a link's route in the Host reads the token, makes the `LinkPrincipal` there (or through the same
+delegate), and sends as it.
 
 A vendor's webhook is the same: its caller is its signature. The delegate reads the body with
 `Request.LeveeRawBodyAsync(maxBytes, ct)`, looks up the connection's secret, verifies the signature over those bytes and
@@ -1702,6 +1699,37 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 <!-- end-snippet -->
+
+## LEVEE045: A link's token is turned into a principal where the app authenticates, never checked by a handler
+
+A Host makes principals, so a route of its own can send an operation as a `SystemPrincipal` or an `AnonymousPrincipal` it
+makes there, with a link's token (a share link's, a receipt's opened from an email) in the input for the handler to
+compare. The operation then authenticates, which the access policy never sees, and reads a tenant's record as the system
+for anyone holding a string. Sign-in is the one operation whose credential is its input, since establishing who the
+caller is is what it does, and it says so on its contract: `SignsIn = true`. So in a Host, a send of an operation whose
+input carries a `[Secret]`, at any depth, as a principal made where it's sent (a `new` or `with` of a principal, inline, a
+local of the same body, or a static or read-only field or property of the Host's initialized with one) is refused unless
+the operation is marked `SignsIn`. A principal the app's authentication made (`LeveeSignIn.Principal(http.User)`, a
+delegate's, a parameter) isn't judged.
+
+```csharp
+// Wrong: the Host makes the caller the system, and the operation checks the token
+app.MapGet("/shared/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
+    dispatcher.SendAsync(new GetSharedNote(token), new SystemPrincipal("links"), ct));
+
+// Right: the token is the caller, made where the app authenticates, scoped to its one note; the operation names the note
+app.MapGet("/shared/{token}", async (string token, ShareLinks links, Dispatcher dispatcher, CancellationToken ct) =>
+    await links.PrincipalAsync(token, ct) is LinkPrincipal link
+        ? Results.Ok(await dispatcher.SendAsync(new GetSharedNote(link.Note), link, ct))
+        : Results.NotFound());
+
+// Right: the operation that establishes who its caller is, declared so
+[Operation("sessions.redeem", "sign-in", Internal = true, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, SignsIn = true)]
+public sealed record RedeemSignIn([property: Secret] string Code) : IOperation<SessionView>;
+```
+
+What makes the `LinkPrincipal`, and the access policy that grants it its one note, is [LEVEE021](#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)'s
+shape. Levee.Identity's own sends (a code's delivery, a guest's promotion) are the provider's, not a Host's code.
 
 ## LEVEE101: Every operation has a handler
 

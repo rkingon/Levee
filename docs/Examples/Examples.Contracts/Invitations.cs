@@ -52,11 +52,13 @@ public sealed record RevokeInvitation(string Tenant, Guid Invitation) : IOperati
 }
 
 // begin-snippet: invitation-delivery
-// An invitation's email: the app's own, enqueued by Levee as a job with the invitation, as whoever invited, so it's sent only if
-// the invitation commits. Its link is the app's invitations page, plain: the address it was sent to is what's proved.
-[Operation("invitations.send", "owner", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
+// An invitation's email: the app's own, enqueued by Levee as a job with the invitation, so it's sent only if the invitation
+// commits, as the platform, so it's sent whatever becomes of whoever invited. Its link is the app's invitations page, plain: the
+// address it was sent to is what's proved.
+[Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires) : IOperation<Unit>;
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy)
+    : IOperation<Unit>;
 // end-snippet
 
 public sealed record TenantInvitation(Guid Id, [property: Personal] string Address, string Role, DateTimeOffset ExpiresAt, InvitationStatus Status);

@@ -324,7 +324,7 @@ there to write it with.
 **`Levee.IInvitations`**: Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number) and the role it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared `Joins = Join.Invited`, by a person one of whose verified addresses it names (`IVerifiedAddresses`); who holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 
 - `DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Declines the invitation `id` to one of the calling person's verified addresses: from an unscoped write a member sends. False when none of theirs is pending by that id.
-- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the caller.
+- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the platform (`InvitationSender.Subject`), its inviter named in its input.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: The partition's invitations, each with its state. From an operation in the partition, never a [Cached] one.
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!`: The invitations pending for the calling person's verified addresses, across every partition: from an unscoped read a member (`IMemberPrincipal`) sends, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the partition's invitation `id`: false when it has none of that id still pending. From a partition's write.
@@ -535,14 +535,19 @@ there to write it with.
 - `Role { get; init; } -> string!`
 - `State { get; init; } -> Levee.InvitationState`
 
-**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`. `InvitationDelivery.Id` is the invitation's, the same for each refresh of it.
+**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`, invited by `InvitationDelivery.InvitedBy` (their subject). `InvitationDelivery.Id` is the invitation's, the same for each refresh of it. It's sent as the platform (`InvitationSender.Subject`), so it goes whatever becomes of its inviter.
 
 - `Address { get; init; } -> string!`
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `Id { get; init; } -> System.Guid`
-- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void`
+- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void`
+- `InvitedBy { get; init; } -> string!`
 - `Partition { get; init; } -> string!`
 - `Role { get; init; } -> string!`
+
+**`Levee.InvitationSender`**: Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.
+
+- `const Subject = "levee.invitations" -> string!`: The subject of the `SystemPrincipal` each delivery is enqueued as, and of the job it runs as.
 
 **`Levee.InvitationState`**: Where an invitation is: pending until it's answered, revoked, or past its expiry.
 
@@ -815,6 +820,7 @@ there to write it with.
 - `Name { get; } -> string!`
 - `OperationAttribute(string! name, string! access) -> void`
 - `Platform { get; set; } -> bool`: Acts across every scope: its unit of work sees every tenant's rows. An operator's, declared, never the default (LEVEE106): what touches no one's rows is `OperationAttribute.Unscoped`.
+- `SignsIn { get; set; } -> bool`: Establishes who its caller is: a sign-in, sent from the Host as a principal made there, with the credential it checks in its input (a `SecretAttribute` member). Any other operation carrying a secret, sent that way, fails the build (LEVEE045): a link's token is the app's authentication's to turn into a principal, never a handler's to compare.
 - `Summary { get; set; } -> string!`
 - `Unscoped { get; set; } -> bool`: In no one's scope: its unit of work sees no tenant's rows, only what every scope shares (`LeveeSchema.Shared`). For what anyone may call that reads nothing of a tenant's: a health check, a public lookup.
 
@@ -1875,6 +1881,7 @@ there to write it with.
 **`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries.
 
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, one refresh shared by the requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
+- `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.
 - `const GuestPath = "/_levee/guest" -> string!`: Where a page links to start a guest (`?returnUrl=` a path of this web's): the provider makes one, with no page.
 - `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's view from it with no call to the platform, which still decides what the caller may do.
 - `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to `returnUrl` (a path of this web's, else its root). `GET /_levee/guest?returnUrl=` starts a guest (`LeveeSignIn.SignInAsGuest`).

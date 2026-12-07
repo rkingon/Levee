@@ -1,0 +1,24 @@
+@page
+@model GuestModel
+@{
+    ViewData["Title"] = "Come back to this later";
+}
+@if (!Model.IsGuest)
+{
+    <p>There's no guest on this browser to come back to.</p>
+}
+else if (Model.Link is { } link)
+{
+    <p>Keep this link: open it on another device, or here after clearing this browser, to carry on where you left off. Anyone
+        with it can do the same, so keep it to yourself. Making a new one ends this one.</p>
+    <p><input readonly value="@link" aria-label="Your link" /></p>
+}
+else
+{
+    <form method="post">
+        <input type="hidden" name="client_id" value="@Model.Client" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <p>A link to come back to what you've made, from another device, without signing up yet.</p>
+        <button type="submit">Make my link</button>
+    </form>
+}

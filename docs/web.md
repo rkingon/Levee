@@ -1192,6 +1192,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
   endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
   it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
+- **A guest's way back is a link too.** A guest's page links to `GET /_levee/guest/link?returnUrl=/<your-path>`
+  (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
+  cookie ([Sign-in](sign-in.md#guests)). Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
+  replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
 - **Who the session is, a person or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()` is
   `Caller.Person`, `Caller.Guest`, or null for no one (and for a session signed in before its provider named it, until it
   signs in again). What the caller may do is still the platform's to decide:

@@ -359,7 +359,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)",
-    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): it verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), which the access policy grants that one thing. Never a route sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for its handler: only sign-in, which establishes the caller, sends a credential in its input.",
+    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): it verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), which the access policy grants that one thing. Never a route sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for its handler (LEVEE045 in a Host): only sign-in, declared [Operation(..., SignsIn = true)], sends a credential in its input.",
     Index = "a Projection route whose delegate makes the token a principal; never a `SystemPrincipal` with the token in the input",
     Doc = "LEVEE021")]
 public static class LeveeProblems

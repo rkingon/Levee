@@ -76,6 +76,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
             // in that household's tenant, and nothing else a member may do.
@@ -620,9 +621,13 @@ internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<Found
   it stays, the membership included.
 - **A key that collides is taken.** A partition with a member, or in which any write was ever audited (a guest's, the
   platform's), is `scope.taken`, the founder's own included: two founding at once take turns, and one is refused. The
-  founder's retry under its idempotency key is answered as it was. A platform's write whose audit names no scope, a write
-  from before an installation kept per-partition counts, and a vendor send a failed founding made (its record kept apart
-  from the rollback) aren't seen, so a founding write's vendor work is a job it enqueues.
+  founder's retry under its idempotency key is answered as it was. Taken too is a partition anything was ever written in
+  that still shows: an audited write (one from before writes were counted included), a row of it in any table the
+  installation isolates (a platform's write, whose audit names no scope, a backfill's, raw SQL's), and a vendor send a
+  failed founding made, its record kept apart from the rollback, so a founding write's vendor work is a job it enqueues.
+  The rows are found through each isolated table's scope column, so one with no index on it makes a founding read the
+  table whole: index the column (`create index on <your_table> (<your_column>)`), as its policy reads it anyway. A platform
+  write with no audit scope whose rows are all gone left nothing to find.
 - **A person's alone.** Only an `IMemberPrincipal` joins: a guest verifies first, and a credential or the platform is
   `scope.member`. The access policy decides who may found, as for any operation; the role check doesn't apply, since the
   role is the one it joins as.
@@ -704,19 +709,24 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
 - **Its email is the app's.** `o.Membership(m => m.....Invitations(invite => new <YourSendInvitation>(...)))` names the
   app's internal, unscoped operation, its address `[property: Personal]`: Levee enqueues it as a job with each invitation
-  and each refresh, as whoever invited, so it's sent only if the invitation commits, through the app's port to its vendor,
-  and the policy grants it to whoever may invite. Its link is the app's invitations page, plain: no token, since the
+  and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
+  runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
+  (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
+  `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null`, which matches it both as it's
+  enqueued and as its job runs. A sender the policy refuses refuses the invitation. Its link is the app's invitations page, plain: no token, since the
   address is what's proved. Without it, invitations still work, and the invitee finds theirs once signed in.
 - **Kept a while.** An invitation that has ended or expired is removed 30 days on, in batches, as invitations are made or
   the jobs' sweep runs; the delivery job's input keeps the address as long as Oxbow keeps the job.
 
 <!-- snippet: invitation-delivery -->
 ```csharp
-// An invitation's email: the app's own, enqueued by Levee as a job with the invitation, as whoever invited, so it's sent only if
-// the invitation commits. Its link is the app's invitations page, plain: the address it was sent to is what's proved.
-[Operation("invitations.send", "owner", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
+// An invitation's email: the app's own, enqueued by Levee as a job with the invitation, so it's sent only if the invitation
+// commits, as the platform, so it's sent whatever becomes of whoever invited. Its link is the app's invitations page, plain: the
+// address it was sent to is what's proved.
+[Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires) : IOperation<Unit>;
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy)
+    : IOperation<Unit>;
 ```
 <!-- end-snippet -->
 
@@ -753,7 +763,8 @@ written in a partition, by a member whose role grants it.
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
   connection of its own, setting the scope settings, writing the audit, locating services, I/O in the core, calling the
   application from a Host, making or holding a principal outside where the app composes (LEVEE004, LEVEE005, LEVEE012,
-  LEVEE013, LEVEE018, LEVEE021). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
+  LEVEE013, LEVEE018, LEVEE021), or, in a Host, sending a secret's operation other than a sign-in as a principal made there
+  (LEVEE045). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
   declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
   secret isn't cached (LEVEE121); a parent's level only reads (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
@@ -828,8 +839,6 @@ How each decision is enforced (once, before the handler; isolation by the databa
   made from its claims by generated code ([Sign-in](sign-in.md)).
 - [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-through-the-identity-provider.md):
   OpenIddict's, a client registered for one scope key.
-- Open, for 0.9.0: [a Host route that sends a link's token for the operation to check](decisions/link-route-in-the-host.md): the
-  token is the caller, made a principal where the app authenticates ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
 - [An operation that answers who the caller is](decisions/who-the-caller-is.md): a web reads its cookie, a client the app's

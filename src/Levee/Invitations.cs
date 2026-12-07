@@ -9,7 +9,7 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations, taken by the handler of the partition's write: InviteAsync(address, role, expiresAt) (the address [property: Personal] on the contract; a role beyond the inviter's is access.beyond_issuer; re-inviting refreshes it), RevokeAsync(id), ListAsync(); the invitee's unscoped MineAsync() and DeclineAsync(id); accepting is their write in the partition, [Operation(..., Effects = Effects.Write, Joins = Join.Invited)], matched against IVerifiedAddresses (else scope.uninvited). Its email, an internal app operation, o.Membership(m => m....Invitations(invite => new <YourSendInvitation>(invite.Address, invite.Partition, invite.Role, invite.Expires))), is enqueued as a job with the invitation.",
+    Shape = "IInvitations, taken by the handler of the partition's write: InviteAsync(address, role, expiresAt) (the address [property: Personal] on the contract; a role beyond the inviter's is access.beyond_issuer; re-inviting refreshes it), RevokeAsync(id), ListAsync(); the invitee's unscoped MineAsync() and DeclineAsync(id); accepting is their write in the partition, [Operation(..., Effects = Effects.Write, Joins = Join.Invited)], matched against IVerifiedAddresses (else scope.uninvited). Its email, an internal app operation, o.Membership(m => m....Invitations(invite => new <YourSendInvitation>(invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), is enqueued as a job with the invitation, as the platform (InvitationSender.Subject), which the policy grants it.",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 public interface IInvitations
@@ -20,7 +20,7 @@ public interface IInvitations
     /// the same invitation refreshed. Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or
     /// phone number, and <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what its caller doesn't hold (a member,
     /// by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is
-    /// enqueued with it, as the caller.
+    /// enqueued with it, as the platform (<see cref="InvitationSender.Subject"/>), its inviter named in its input.
     /// </summary>
     Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
 
@@ -62,10 +62,20 @@ public enum InvitationState
 
 /// <summary>
 /// An invitation to deliver, as the app's declared operation is made from it: to <see cref="Address"/>, to join
-/// <see cref="Partition"/> as <see cref="Role"/>, until <see cref="Expires"/>. <see cref="Id"/> is the invitation's, the same for
-/// each refresh of it.
+/// <see cref="Partition"/> as <see cref="Role"/>, until <see cref="Expires"/>, invited by <see cref="InvitedBy"/> (their subject).
+/// <see cref="Id"/> is the invitation's, the same for each refresh of it. It's sent as the platform
+/// (<see cref="InvitationSender.Subject"/>), so it goes whatever becomes of its inviter.
 /// </summary>
-public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires);
+public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy);
+
+/// <summary>Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.</summary>
+public static class InvitationSender
+{
+    /// <summary>The subject of the <see cref="SystemPrincipal"/> each delivery is enqueued as, and of the job it runs as.</summary>
+    public const string Subject = "levee.invitations";
+
+    internal static SystemPrincipal Principal { get; } = new(Subject);
+}
 
 /// <summary>
 /// The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed,
@@ -153,7 +163,7 @@ internal sealed class InvitationDeliveryAtStart : IStartCheck
         {
             problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why));
         }
-        if (services.GetService(typeof(IJobs)) is null)
+        if (services.GetService(typeof(IPlatformJobs)) is null)
         {
             problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Membership", name));
         }
@@ -164,7 +174,7 @@ internal sealed class InvitationDeliveryAtStart : IStartCheck
     internal static string? Unmarked(MembershipRoles.InvitationSender delivery)
     {
         const string first = "first@example.test", second = "second@example.test";
-        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch));
+        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter"));
         if (made.GetType() != delivery.Operation)
         {
             return $"is made as {made.GetType().Name}, not the declared {delivery.Operation.Name}";
@@ -173,7 +183,7 @@ internal sealed class InvitationDeliveryAtStart : IStartCheck
         {
             return "is made without the invitation's address, so it would be sent to no one";
         }
-        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch));
+        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter"));
         var redacted = LeveeJson.Redact(made, delivery.Operation);
         return redacted.Contains(first, StringComparison.Ordinal) || redacted != LeveeJson.Redact(other, delivery.Operation)
             ? "keeps the address in a member the audit records whole"
@@ -191,7 +201,8 @@ internal static class InvitationChecks
 
     public static readonly StartupCheck DeliveryMisdeclared = new(Area,
         "{0}, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. "
-        + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to whoever invites.");
+        + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
+        + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
 
     public static readonly StartupCheck DeliveryUnmarked = new(Area,
         "{0}, named by LeveeOptions.Membership's Invitations, {1}. "

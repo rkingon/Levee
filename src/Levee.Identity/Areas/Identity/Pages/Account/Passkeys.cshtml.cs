@@ -5,8 +5,11 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Levee.Identity.Pages.Account;
 
-/// <summary>The signed-in account's passkeys: added, listed, removed, never the last way it has to sign in.</summary>
-internal sealed class PasskeysModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) : PageModel
+/// <summary>
+/// The signed-in person's passkeys: added, listed, removed, never the last way they have to sign in. A guest manages none: a
+/// passkey of a guest's is made by registering, which verifies it.
+/// </summary>
+internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests) : PageModel
 {
     public IReadOnlyList<UserPasskeyInfo> Passkeys { get; private set; } = [];
 
@@ -28,7 +31,7 @@ internal sealed class PasskeysModel(SignInMethods methods, SignInManager<Identit
 
     public async Task<IActionResult> OnPostOptionsAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PersonAsync() is not { } user)
         {
             return Challenge();
         }
@@ -40,7 +43,7 @@ internal sealed class PasskeysModel(SignInMethods methods, SignInManager<Identit
 
     public async Task<IActionResult> OnPostAddAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PersonAsync() is not { } user)
         {
             return Challenge();
         }
@@ -55,17 +58,9 @@ internal sealed class PasskeysModel(SignInMethods methods, SignInManager<Identit
 
     public async Task<IActionResult> OnPostRemoveAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PersonAsync() is not { } user)
         {
             return Challenge();
-        }
-        var passkeys = await users.GetPasskeysAsync(user);
-        var other = passkeys.Count > 1 || await users.HasPasswordAsync(user) && methods.PasswordsDeclared
-            || methods.Email is not null && user.EmailConfirmed || methods.Sms is not null && user.PhoneNumberConfirmed
-            || methods.ExternalDeclared && (await users.GetLoginsAsync(user)).Count > 0;
-        if (!other)
-        {
-            return await ShowAsync("This is the only way you have to sign in, so it stays.");
         }
         byte[] credentialId;
         try
@@ -76,13 +71,20 @@ internal sealed class PasskeysModel(SignInMethods methods, SignInManager<Identit
         {
             return await ShowAsync(null);
         }
-        await users.RemovePasskeyAsync(user, credentialId);
+        if (!await accounts.RemoveAsync(user, new Accounts.Way.Passkey(credentialId), HttpContext.RequestAborted))
+        {
+            return await ShowAsync("This is the only way you have to sign in, so it stays.");
+        }
         return RedirectToPage();
     }
 
+    /// <summary>The person signed in, never a guest.</summary>
+    private async Task<IdentityUser?> PersonAsync() =>
+        await users.GetUserAsync(User) is { } user && await guests.FindAsync(user.Id, HttpContext.RequestAborted) is not { Live: true } ? user : null;
+
     private async Task<IActionResult> ShowAsync(string? error)
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PersonAsync() is not { } user)
         {
             return Challenge();
         }

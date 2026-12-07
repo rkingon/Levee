@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 /// address, or makes one; a guest on this browser becomes it, or is merged into it.
 /// </summary>
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, SignInCodeStore codes,
-    CodeDeliveries deliveries) : PageModel
+    CodeDeliveries deliveries, Registrations registrations) : PageModel
 {
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
@@ -118,10 +118,10 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             if (flow.Pending is { } registering && registering != holder.Id && flow.Purpose == CodePurpose.SignIn)
             {
                 // A registration whose address an account already confirmed: that account is who proved it; the registration goes.
-                await DiscardAsync(registering, guest);
+                await DiscardAsync(registering, guest, ct);
             }
             await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof, ct), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof, ct, existing: true), flow);
         }
         if (await guests.ReservedAsync(proof, guest?.Id, ct))
         {
@@ -130,21 +130,34 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (guest is not null && (flow.Pending is null || flow.Pending == guest.Id))
         {
-            return Done(await accounts.PromoteAsync(HttpContext, guest, "otp", proof, ct), flow);
+            // A guest's password registration: the password it set is the account's too, beside the address this proves.
+            return Done(await accounts.PromoteAsync(HttpContext, guest, "otp", proof, ct, keeps: flow.Pending is null ? null : "password"), flow);
         }
-        var user = flow.Pending is { } pending ? await users.FindByIdAsync(pending) : null;
-        user = user is not null ? await accounts.ConfirmedAsync(user, flow.Channel, flow.Address) : await accounts.CreateAsync(flow.Channel, flow.Address, ct);
-        user ??= await accounts.HolderAsync(flow.Channel, flow.Address, ct);
+        // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
+        IdentityUser? user;
+        if (flow.Pending is { } pending)
+        {
+            user = await registrations.PendingAsync(pending, ct) && await users.FindByIdAsync(pending) is { } registered
+                ? await accounts.ConfirmedAsync(registered, flow.Channel, flow.Address) : null;
+            if (user is not null)
+            {
+                await registrations.EndAsync(user.Id, ct);
+            }
+        }
+        else
+        {
+            user = await accounts.CreateAsync(flow.Channel, flow.Address, ct) ?? await accounts.HolderAsync(flow.Channel, flow.Address, ct);
+        }
         return user is null
             ? Done(SignedIn.NotAllowed, flow)
             : Done(await accounts.SignInAsync(HttpContext, user, guest: null, "otp", proof, ct), flow);
     }
 
-    private async Task DiscardAsync(string registering, IdentityUser? guest)
+    private async Task DiscardAsync(string registering, IdentityUser? guest, CancellationToken ct)
     {
-        if (registering != guest?.Id && await users.FindByIdAsync(registering) is { EmailConfirmed: false, PhoneNumberConfirmed: false } abandoned)
+        if (registering != guest?.Id)
         {
-            await users.DeleteAsync(abandoned);
+            await registrations.DiscardAsync(registering, ct);
         }
     }
 
@@ -153,11 +166,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(flow.ReturnUrl);
+                return LocalRedirect(Accounts.Next(HttpContext, flow.ReturnUrl));
             case SignedIn.LockedOut:
                 Error = NoCode;
                 return Page();
-            case SignedIn.Unpromoted:
+            case SignedIn.Unpromoted or SignedIn.Lost:
                 Error = "What you made couldn't be kept just now, so you weren't signed in. Send a new code to try again.";
                 return Page();
             default:

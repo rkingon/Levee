@@ -129,6 +129,9 @@ public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subjec
 /// <summary>What the probes' senders were handed: each address's codes, in the order sent, and each promotion sent.</summary>
 internal static class Outbox
 {
+    /// <summary>Guests whose promotion fails the first time it's sent.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
+
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<string>> Codes = new();
 
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Promotions = new();
@@ -188,6 +191,10 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 {
     public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
     {
+        if (Outbox.FailingOnce.TryRemove(operation.Partition, out _))
+        {
+            throw new InvalidOperationException("The guest's work couldn't be kept this once.");
+        }
         await memberships.GrantAsync(operation.Member, "owner", ct);
         Outbox.Promotions.AddOrUpdate($"{operation.Partition}->{operation.Member}", 1, (_, n) => n + 1);
         return Unit.Value;
