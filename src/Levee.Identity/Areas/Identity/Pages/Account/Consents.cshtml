@@ -1,0 +1,25 @@
+@page
+@model ConsentsModel
+@{
+    ViewData["Title"] = "Connected apps";
+}
+@if (Model.Consents.Count == 0)
+{
+    <p>No app acts for you.</p>
+}
+else
+{
+    <ul>
+        @foreach (var consent in Model.Consents)
+        {
+            <li>
+                <strong>@consent.ClientName</strong> (<code>@consent.Client</code>) on @consent.Resource, in @consent.Scope:
+                @string.Join(", ", consent.Access). Allowed @consent.GrantedAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture).
+                <form method="post" asp-page-handler="Revoke">
+                    <input type="hidden" name="Id" value="@consent.Id" />
+                    <button type="submit" aria-label="Revoke @consent.ClientName">Revoke</button>
+                </form>
+            </li>
+        }
+    </ul>
+}

@@ -84,6 +84,7 @@ public sealed class SignInRuleTests
         [SignedIn(Caller.Client)] public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
         [SignedIn(Caller.Platform)] internal sealed record Staff(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
         [SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+        [SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
         """;
 
     [Fact]
@@ -99,6 +100,8 @@ public sealed class SignInRuleTests
         Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Access(user) is { } access => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
         // A guest's scope is its own subject, or the token is no one's; a guest is no credential's, so it carries no access words.
         Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
+        // A delegate: its member, the partition and the words they consented to, and the client acting, each once.
+        Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
     }
 
@@ -139,6 +142,14 @@ public sealed class SignInRuleTests
         "Visitor is marked [SignedIn(Caller.Guest)], but it isn't an IGuestPrincipal. Fix: internal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;")]
     [InlineData("Composition", "[SignedIn(Caller.Person)] public record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
         "Member is marked [SignedIn(Caller.Person)], but it isn't a principal the mapping can make")]
+    [InlineData("Composition", "[SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IMemberPrincipal, IScopedPrincipal, IAccessLimitedPrincipal;",
+        "Connector is marked [SignedIn(Caller.Delegate)], but it isn't an IDelegatePrincipal. Fix: internal sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;")]
+    [InlineData("Composition", "[SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal { public string Client => \"\"; }",
+        "Connector is marked [SignedIn(Caller.Delegate)], but it has no constructor taking the subject, the scope key, the client and the access words")]
+    [InlineData("Composition", "[SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal { string IDelegatePrincipal.Client => \"someone-else\"; }",
+        "Connector is marked [SignedIn(Caller.Delegate)], but its Client isn't the positional parameter's own property")]
+    [InlineData("Composition", "[SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal { string IScopedPrincipal.ScopeKey => \"elsewhere\"; }",
+        "Connector is marked [SignedIn(Caller.Delegate)], but its ScopeKey isn't the positional parameter's own property")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)
     {
         var output = await Compile(role, code);

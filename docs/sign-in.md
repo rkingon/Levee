@@ -340,6 +340,8 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
   who approves it ([below](#a-device)).
 - **A native app:** `NativeClientAsync(owner, id, displayName, redirect, guests, ct)`, a public client with no secret, the
   authorization code flow with PKCE through the system browser ([below](#a-native-app)).
+- **A third-party client** (an MCP connector) isn't the Tool's: it's known by its metadata document, or registers itself,
+  and acts for a member who consents to it ([below](#third-party-clients)).
 
 Each is made again on every run, its secret the one given, so rotating one is a deploy.
 
@@ -545,6 +547,40 @@ internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttest
 A web's guest link (`levee_guest`) is a web's alone: a public client starts its guest by the grant, where its attestation
 is asked.
 
+## Third-party clients
+
+An app that serves MCP lets Claude's and ChatGPT's connectors, and any MCP client, act for a member, as the [MCP
+authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) has it. It's
+opt-in: `o.ThirdPartyClients()` on `AddLeveeIdentity`, with `o.Issuer` set to the Host's public origin, and a mark on
+each endpoint a client may be issued a token for, `app.MapMcp("/mcp").LeveeResource("<YourName>", "<your.access>")`. An app
+that takes none has no consent page, no metadata route and no client but the Tool's.
+
+- **The resource:** a request on a marked endpoint with no credential the Host takes is 401, `WWW-Authenticate` naming
+  its metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`); every URL there and in discovery (RFC 8414 and
+  OpenID's) is the issuer's, never the host a request names. A token is issued for one resource (RFC 8707's `resource`,
+  its URL the issuer's origin and the endpoint's path) and taken there alone, in the `Authorization` header: on `/ops`, on
+  another resource, or in the address, it's 401. A refresh that names fewer words is issued only those.
+  Levee's own tokens are taken on a marked endpoint as everywhere.
+- **The client:** a client id that's an `https` URL is its metadata document, fetched as [a tenant's
+  endpoint](connections.md#a-tenants-endpoint) is sent to (no private address, judged as it connects; no redirect; 5 KB at
+  most) and kept while its cache allows. Its `redirect_uris` are held exactly; it authenticates with PKCE (S256) alone.
+  `t.DynamicRegistration()` lets a client register itself at `connect/register` (RFC 7591), off by default: anyone may
+  then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
+  `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
+- **The consent:** the member signs in as the app signs people in, and Levee's consent page (on `_LeveeIdentityLayout`)
+  names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none),
+  each as its operations' summaries say, and the member's partitions to choose from. It grants only words the member's
+  role there grants (`access.beyond_issuer` otherwise, as `invalid_scope`), and is answered once.
+- **The token:** the app's `[SignedIn(Caller.Delegate)]` record, `(string Subject, string ScopeKey, string Client,
+  IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
+  held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
+  and still to their membership. The audit names the member and, in `client`, the client. An MCP tool it wasn't consented
+  to is 403 `insufficient_scope`, naming the word. Without the record, a delegate's token is no one.
+- **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
+  unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write): its tokens are
+  refused from then on, its refresh tokens with them. A member removed from the partition is refused there at once, and
+  their consent goes as its refresh token is next presented.
+
 ## Resource servers
 
 A service that receives Levee's tokens but isn't the Host (they're encrypted for the Host alone) checks each at
@@ -572,6 +608,7 @@ What a token carries lives out its lifetime at the Host, which validates it loca
 - **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
   (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
+- **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once.
 - **A guest's token** is the exception, read against its guest as it's used: once the guest is promoted or merged away, a
   token still claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
 
@@ -660,14 +697,16 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 
 ## What holds it
 
-- **The dispatcher:** a credential's caller (a key, a registered client) runs only what it was given, in its own scope key,
-  whatever the policy grants (`access.not_granted`, `scope.violation`); a key is issued only what its issuer holds.
+- **The dispatcher:** a credential's caller (a key, a registered client, a delegate) runs only what it was given, in its own
+  scope key, whatever the policy grants (`access.not_granted`, `scope.violation`); a key is issued only what its issuer
+  holds, and a consent only what its member's role grants.
 - **The build:** Identity's and OpenIddict's managers and stores, wherever an operation runs
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape, two of a kind, or outside
   where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
-- **At start:** a store connecting as the app's role, or mapping anything but its library's entities
+- **At start:** third-party clients with no https issuer, a resource marked for a word no operation declares, or marked
+  where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it
@@ -695,6 +734,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
+- **Third-party clients:** whether to take them, the resources marked and their words, dynamic registration, and their
+  limits and lifetime (`LeveeThirdPartyClients`).
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
   `GuestsPerDevicePerHour`, `GuestLifetime`.
 - **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none.
@@ -714,3 +755,5 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   operations.
 - [Authenticator-app codes as a second factor](decisions/authenticator-app-codes-held.md): a declared code after the
   password, or a passkey.
+- [An MCP server on a Host apart from the identity provider](decisions/an-mcp-server-apart-from-the-identity-provider.md):
+  mark it on the Host that runs Levee.Identity.

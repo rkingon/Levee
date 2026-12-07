@@ -19,4 +19,20 @@ public sealed class LeveeIdentityOptions
 
     /// <summary>How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.</summary>
     public SignInMethods SignIn { get; } = new();
+
+    /// <summary>Third-party clients a member consents to, when the app takes them; null when it doesn't.</summary>
+    internal LeveeThirdPartyClients? ThirdParty { get; private set; }
+
+    /// <summary>
+    /// Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks
+    /// (<c>.LeveeResource(...)</c>): their consent page, their metadata routes, client metadata documents and, where
+    /// <paramref name="configure"/> allows it, dynamic registration. Needs <see cref="Issuer"/>: every URL a client is told is
+    /// the issuer's, never a request's own host.
+    /// </summary>
+    public LeveeIdentityOptions ThirdPartyClients(Action<LeveeThirdPartyClients>? configure = null)
+    {
+        ThirdParty = new();
+        configure?.Invoke(ThirdParty);
+        return this;
+    }
 }

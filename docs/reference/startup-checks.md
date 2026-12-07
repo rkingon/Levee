@@ -775,6 +775,12 @@ AddLeveeIdentity declares external logins and the Host adds none, so the sign-in
 AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
+### Issuer unset
+
+```text wrap
+AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+```
+
 ### Operation misdeclared
 
 ```text wrap
@@ -797,6 +803,18 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Unknown word
+
+```text wrap
+The resource … is marked for '…', which no operation declares, so a client consented to it could do nothing it names. Fix: mark it for the access words its operations declare, .LeveeResource("…", "<your.access>").
+```
+
+### Untaken
+
+```text wrap
+The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
 ```
 
 ## Settings

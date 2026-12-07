@@ -367,3 +367,34 @@ static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingE
 static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
 Levee.InboundDeliveryView.Reopened.get -> int
 Levee.InboundDeliveryView.Reopened.init -> void
+Levee.Caller.Delegate = 4 -> Levee.Caller
+const Levee.LeveeClaims.Client = "levee_client" -> string!
+Levee.IDelegatePrincipal
+Levee.IDelegatePrincipal.Client.get -> string!
+Levee.IConsents
+Levee.IConsents.MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Consent!>!>!
+Levee.IConsents.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.Consent
+Levee.Consent.<Clone>$() -> Levee.Consent!
+Levee.Consent.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Consent.Access.init -> void
+Levee.Consent.Client.get -> string!
+Levee.Consent.Client.init -> void
+Levee.Consent.ClientName.get -> string!
+Levee.Consent.ClientName.init -> void
+Levee.Consent.Consent(System.Guid Id, string! Client, string! ClientName, string! Scope, string! Resource, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset GrantedAt) -> void
+Levee.Consent.Deconstruct(out System.Guid Id, out string! Client, out string! ClientName, out string! Scope, out string! Resource, out System.Collections.Generic.IReadOnlyList<string!>! Access, out System.DateTimeOffset GrantedAt) -> void
+Levee.Consent.Equals(Levee.Consent? other) -> bool
+Levee.Consent.GrantedAt.get -> System.DateTimeOffset
+Levee.Consent.GrantedAt.init -> void
+Levee.Consent.Id.get -> System.Guid
+Levee.Consent.Id.init -> void
+Levee.Consent.Resource.get -> string!
+Levee.Consent.Resource.init -> void
+Levee.Consent.Scope.get -> string!
+Levee.Consent.Scope.init -> void
+override Levee.Consent.Equals(object? obj) -> bool
+override Levee.Consent.GetHashCode() -> int
+override Levee.Consent.ToString() -> string!
+static Levee.Consent.operator !=(Levee.Consent? left, Levee.Consent? right) -> bool
+static Levee.Consent.operator ==(Levee.Consent? left, Levee.Consent? right) -> bool

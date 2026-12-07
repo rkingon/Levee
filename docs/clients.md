@@ -520,7 +520,9 @@ with Levee's version).
 
 ## MCP
 
-`Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents. Like `/ops`, it's an internal surface.
+`Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents. Like `/ops`, it's an internal surface; a
+third-party MCP client (a connector) reaches it as a member who consented to it, once the Host marks it a resource
+([Sign-in](sign-in.md#third-party-clients)).
 
 - **One tool per operation a client may call**: not internal, answering once. Its name is the operation's with each dot
   an underscore (`notes.create` is `notes_create`); two operations that would share a name, or one over 64 characters,

@@ -98,6 +98,7 @@ there to write it with.
 **`Levee.Caller`**: Who a token Levee's identity provider issued was issued to, as its `levee_caller` claim names it.
 
 - `Client = 1 -> Levee.Caller`: A server's client, bound to the one scope it was registered for: an `IScopedPrincipal`.
+- `Delegate = 4 -> Levee.Caller`: A third-party client a member consented to, acting for them: an `IDelegatePrincipal`, held to the partition the member chose and the access words they consented to.
 - `Guest = 3 -> Levee.Caller`: A visitor who hasn't verified who they are, held to a partition of its own (its subject): an `IGuestPrincipal`. Verifying makes it a person, and what it made moves to them in the operation the app declares.
 - `Person = 0 -> Levee.Caller`: A person, signed in with a password, a passkey or an external login: an `IMemberPrincipal`.
 - `Platform = 2 -> Levee.Caller`: The platform's own client (a back-office server), registered as the platform's.
@@ -129,6 +130,17 @@ there to write it with.
 - `override Kind { get; } -> Levee.SubjectKind`: No person's: a vendor's account, recorded as the platform acting, so no drain counts its deliveries as a customer's.
 - `Parent { get; } -> string!`
 - `Source { get; } -> string!`: The inbound source the delivery came to, as it's registered.
+
+**`Levee.Consent`**: A consent as it's listed.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The access words consented to.
+- `Client { get; init; } -> string!`: The client's id: its metadata document's URL, or the one registration issued it.
+- `ClientName { get; init; } -> string!`: The name the client gave itself.
+- `Consent(System.Guid Id, string! Client, string! ClientName, string! Scope, string! Resource, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset GrantedAt) -> void`
+- `GrantedAt { get; init; } -> System.DateTimeOffset`: When the person consented.
+- `Id { get; init; } -> System.Guid`: The consent's id, which revokes it.
+- `Resource { get; init; } -> string!`: The resource its tokens are for.
+- `Scope { get; init; } -> string!`: The partition it acts in.
 
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
 
@@ -293,9 +305,18 @@ there to write it with.
 - `RaiseAsync(string! kind, string? key, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: As `IChangeSignals.RaiseAsync`, into `scope`: a platform operation's, changing one scope's rows.
 - `WatchAsync(string! kind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.ChangeSignal!>!>!`: The signals of `kind` in the subscription's own scope (every scope's, for a platform subscription), as they commit: called from a subscription's handler, scoped by what the dispatcher authorized it for. It returns once Levee is listening, so watch, then read what's there, then follow the signals, and nothing that commits between is missed. A signal whose `ChangeSignal.Key` is null means anything of the kind may have changed (the listening connection dropped and came back, say): read again.
 
+**`Levee.IConsents`**: The third-party clients a person signed in has let act for them (Levee.Identity's consents): each held to one of their partitions and the access words they consented to. Listed and revoked by the person's own operations, unscoped; a revoked consent's tokens are refused at once, its refresh tokens with them.
+
+- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Consent!>!>!`: The calling person's consents, newest first. From their unscoped read, never a [Cached] one.
+- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the calling person's consent `id`, and every token issued under it, at once: false when they hold no such consent. From their unscoped write; it's the identity store's, so it holds whether or not the write commits.
+
 **`Levee.ICredentialOpenings`**: Told of every sealed credential Levee opens or tries to (at a send, and as a vendor's delivery is accepted), after it's judged, and never awaited by what opened it: every hook in turn, in one DI scope per opening, within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or overruns is logged, and the send stands; an opening told as a process stops may be lost.
 
 - `OpenedAsync(Levee.CredentialOpening! opening, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+
+**`Levee.IDelegatePrincipal`**: A third-party client acting for a member who consented to it: the member's subject, held to the one partition they chose (`IScopedPrincipal.ScopeKey`) and the access words they consented to (`IAccessLimitedPrincipal.Access`), and still to their membership there. `IDelegatePrincipal.Client` is the client's id, which the audit keeps beside the member.
+
+- `Client { get; } -> string!`
 
 **`Levee.IDiscardedAs<TDiscard>`**: The operation a job of this one sends, once, when Levee ends the job without its success: its attempts spent on a transient failure, a refusal that won't pass, or its deadline (`JobOptions.Deadline`). Declared on the job's operation, which writes; `TDiscard` is an internal write in the same scope kind (LEVEE123), made here from what the job's input says and how it ended, and sent as the job's caller in the job's scope.
 
@@ -681,7 +702,8 @@ there to write it with.
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
-- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `client`, `platform` or `guest`.
+- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `client`, `platform`, `guest` or `delegate`.
+- `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for; a guest's, its own partition.
 - `const Subject = "sub" -> string!`: Who the token was issued to, an opaque id: a user's or a client's.
@@ -1305,6 +1327,7 @@ there to write it with.
 
 - `AppVersion { get; init; } -> string?`
 - `At { get; init; } -> System.DateTimeOffset`
+- `Client { get; init; } -> string?`: The third-party client that acted for `LeveeAuditRecord.Subject`, a delegate's (`IDelegatePrincipal.Client`); null for anyone else.
 - `Credential { get; init; } -> string?`: How the principal was established (`Principal.Credential`).
 - `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `job`, `process`, `operation`, `app`.
 - `Events { get; init; } -> string?`: The product events its handler tracked, which commit with it.
@@ -1492,6 +1515,7 @@ there to write it with.
 - `LeveeIdentityOptions() -> void`
 - `RefreshTokenLifetime { get; set; } -> System.TimeSpan`: How long a refresh token lasts unused: how long a session outlives its last request.
 - `SignIn { get; } -> Levee.Identity.SignInMethods!`: How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing.
+- `ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null) -> Levee.Identity.LeveeIdentityOptions!`: Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks (`.LeveeResource(...)`): their consent page, their metadata routes, client metadata documents and, where `configure` allows it, dynamic registration. Needs `LeveeIdentityOptions.Issuer`: every URL a client is told is the issuer's, never a request's own host.
 
 **`Levee.Identity.LeveeIdentityServiceCollectionExtensions`**: Sign-in, composed into the Host the same way in every app: ASP.NET Core Identity keeps the users (hashing and its rehash, lockout, two-factor, passkeys, external logins), OpenIddict issues and validates the tokens (authorization code with PKCE, refresh, client credentials), and their tables are a context of each library's own on the identity role, so no connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 
@@ -1508,6 +1532,19 @@ there to write it with.
 - `static ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A resource server that checks the tokens presented to it at the introspection endpoint (`connect/introspect`), any access token this Host issued; it gets no token of its own. Made, or brought to these values.
 - `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
 - `static WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A web that signs people in through the provider: the authorization code flow with PKCE, refresh tokens, and signing out, redirected to `redirect` (its `/signin-oidc`) and `signedOut` (its `/signout-callback-oidc`), the paths `AddLeveeSignIn` answers at. Made, or brought to these values.
+
+**`Levee.Identity.LeveeResourceExtensions`**: A resource a third-party client a member consents to may be issued a token for (an MCP server), marked where it's mapped: its metadata (RFC 9728) is served, a request without a credential it takes is answered 401 with where that metadata is, and a token issued for it is taken there and nowhere else.
+
+- `static LeveeResource<TBuilder>(this TBuilder builder, string! name, params string![]! access) -> TBuilder`
+
+**`Levee.Identity.LeveeThirdPartyClients`**: What of third-party clients is the app's to choose. A client is known by its metadata document (an `https` client id the provider fetches) or, where the app allows it, by registering itself; either is a public client, a member's consent away from acting for them.
+
+- `DynamicRegistration() -> Levee.Identity.LeveeThirdPartyClients!`: Lets any client register itself at `connect/register` (RFC 7591): off by default, since anyone may then make a client that names itself whatever it likes; the MCP authorization specification keeps it for clients that have no metadata document.
+- `LeveeThirdPartyClients() -> void`
+- `MetadataClientsPerHour { get; set; } -> int`: How many clients the provider learns of by their metadata documents in an hour, across the Host.
+- `MetadataDocuments { get; set; } -> bool`: Whether a client id that's an `https` URL is fetched as the client's metadata document. On by default.
+- `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
+- `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
 **`Levee.Identity.SignInCode`**: A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.
 

@@ -44,14 +44,14 @@ internal static class SignInPages
         ("/Account/AccessDenied", m => m.Any),
     ];
 
-    public static void Compose(RazorPagesOptions options, SignInMethods methods)
+    /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
+    public static IReadOnlyList<string> ThirdParty { get; } = ["/Account/Consent", "/Account/Consents"];
+
+    public static void Compose(RazorPagesOptions options, SignInMethods methods, bool thirdParty)
     {
-        foreach (var (page, routed) in All)
+        foreach (var page in All.Where(p => !p.Routed(methods)).Select(p => p.Page).Concat(thirdParty ? [] : ThirdParty))
         {
-            if (!routed(methods))
-            {
-                options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
-            }
+            options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
         }
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Password");

@@ -73,6 +73,14 @@ public static class IdentityEndpoints
         endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
         endpoints.MapPost("/" + GuestProof, (Delegate)GuestProofAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
+        if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
+        {
+            ResourceMetadata.Map(endpoints);
+            if (thirdParty.Registers)
+            {
+                endpoints.MapPost("/" + ThirdParty.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
+            }
+        }
         endpoints.MapGet(SignInPages.GuestReturn + ".js", (SignInMethods methods) => methods.Guest is null
             ? Results.NotFound()
             : Results.Text(GuestReturnScript, "text/javascript", System.Text.Encoding.UTF8)).AllowAnonymous();
@@ -106,6 +114,12 @@ public static class IdentityEndpoints
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         var ct = http.RequestAborted;
+        // A third-party client never reaches a person's or a guest's token: only a member's consent, and only while the app takes them.
+        if (await applications.FindByClientIdAsync(request.ClientId!, ct) is { } application
+            && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
+        {
+            return await ThirdPartyAsync(http, request, application, users, signIn, guests, methods, time);
+        }
         var asked = (string?)request[GuestParameter];
         // A web's alone: a public client (a native app) starts its guest by the guest grant, where its attestation is asked.
         var wantsGuest = methods.Guest is not null && asked is "1" or "resume"
@@ -137,6 +151,37 @@ public static class IdentityEndpoints
         // Back here once signed in, with every parameter it came with (a form's too) but the prompt to sign in again, now answered.
         var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
             .Where(p => p.Key is not (Parameters.Prompt or GuestParameter));
+        return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
+            [IdentityConstants.ApplicationScheme]);
+    }
+
+    private static async Task<IResult> ThirdPartyAsync(HttpContext http, OpenIddictRequest request, object application, UserManager<IdentityUser> users,
+        SignInManager<IdentityUser> signIn, GuestStore guests, SignInMethods methods, TimeProvider time)
+    {
+        if (http.RequestServices.GetService<Delegates>() is not { } delegates)
+        {
+            return Refused(Errors.UnauthorizedClient, "This server takes no third-party clients.");
+        }
+        if (request.HasPromptValue(PromptValues.None))
+        {
+            return Refused(Errors.ConsentRequired, "A member consents to a third-party client on the provider's page.");
+        }
+        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var proved = Accounts.Proved(cookie);
+        var recent = !request.HasPromptValue(PromptValues.Login)
+            && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
+        if (recent && cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
+            && await guests.FindAsync(user.Id, http.RequestAborted) is not { Live: true } && await signIn.CanSignInAsync(user))
+        {
+            return await delegates.AuthorizeAsync(http, request, application, user);
+        }
+        if (!methods.Any)
+        {
+            return Refused(Errors.LoginRequired, "No one is signed in, and no one signs in here.");
+        }
+        var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
+            .Where(p => p.Key is not (Parameters.Prompt or ThirdParty.ConsentField or ThirdParty.DecisionField or ThirdParty.PartitionField
+                or "__RequestVerificationToken"));
         return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
             [IdentityConstants.ApplicationScheme]);
     }
@@ -185,6 +230,16 @@ public static class IdentityEndpoints
                 || (users.SupportsUserSecurityStamp && issued.GetClaim(identity.Value.ClaimsIdentity.SecurityStampClaimType) != await users.GetSecurityStampAsync(user)))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+            }
+            // A delegate's token and a third-party client go together, or neither is honored.
+            var application = request.ClientId is { } clientId ? await applications.FindByClientIdAsync(clientId, http.RequestAborted) : null;
+            var thirdParty = application is not null && ThirdParty.Kind(await applications.GetPropertiesAsync(application, http.RequestAborted)) is not null;
+            if (thirdParty || issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate))
+            {
+                return thirdParty && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate)
+                    && http.RequestServices.GetService<Delegates>() is { } delegates && await signIn.CanSignInAsync(user)
+                    ? await delegates.RedeemAsync(request, issued, user, http.RequestAborted)
+                    : Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
             // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
             var row = await guests.FindAsync(subject, http.RequestAborted);
@@ -380,7 +435,7 @@ public static class IdentityEndpoints
         return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 
-    private static IResult Refused(string error, string description) =>
+    internal static IResult Refused(string error, string description) =>
         Results.Forbid(new(new Dictionary<string, string?>
         {
             [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,

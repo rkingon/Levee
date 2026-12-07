@@ -10,3 +10,5 @@ Levee.EntityFrameworkCore.InputsBuilder<TRoot>.WithParts<TPart>(System.Linq.Expr
 Levee.EntityFrameworkCore.LeveeInputsExtensions
 static Levee.EntityFrameworkCore.LeveeInputsExtensions.HasInputs<TRoot>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<TRoot!>! root, string! name, System.Linq.Expressions.Expression<System.Func<TRoot!, object?>!>! members) -> Levee.EntityFrameworkCore.InputsBuilder<TRoot!>!
 static Levee.EntityFrameworkCore.LeveeInputsExtensions.InputsOfAsync<TRoot>(this Microsoft.EntityFrameworkCore.DbContext! db, TRoot! root, string! name, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!
+Levee.EntityFrameworkCore.LeveeAuditRecord.Client.get -> string?
+Levee.EntityFrameworkCore.LeveeAuditRecord.Client.init -> void

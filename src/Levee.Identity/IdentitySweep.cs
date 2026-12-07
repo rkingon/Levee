@@ -76,6 +76,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await ResumeAsync(scope.ServiceProvider, now, ct);
             await scope.ServiceProvider.GetRequiredService<Registrations>().SweepAsync(now, ct);
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
+            await ForgetClientsAsync(scope.ServiceProvider, ct);
             ct.ThrowIfCancellationRequested();
             await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(now.AddDays(-1), ct);
             await scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(now.AddDays(-1), ct);
@@ -162,6 +163,27 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         await using var forget = new NpgsqlCommand("delete from identity.levee_guests where (deleted_at < $1 or promoted_at < $1)", connection);
         forget.Parameters.Add(new() { Value = now.AddHours(-1) });
         await forget.ExecuteNonQueryAsync(ct);
+    }
+
+    // Third-party clients no one has used for their lifetime, and consents asked for and never answered: gone, with what they held.
+    private static async Task ForgetClientsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        if (services.GetService<LeveeIdentityOptions>()?.ThirdParty is not { } thirdParty)
+        {
+            return;
+        }
+        var store = services.GetRequiredService<ThirdPartyStore>();
+        var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
+        await store.SweepAsync(ct);
+        foreach (var clientId in await store.UnusedAsync(thirdParty.UnusedClientLifetime, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await applications.FindByClientIdAsync(clientId, ct) is { } application && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
+            {
+                await applications.DeleteAsync(application, ct);
+            }
+            await store.ForgetAsync(clientId, ct);
+        }
     }
 
     [LoggerMessage(LogLevel.Warning, "Sign-in's sweep failed; it runs again in ten minutes.")]
