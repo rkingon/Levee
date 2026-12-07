@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee;
 
@@ -28,6 +30,10 @@ public interface IProcess<in TInput>
 }
 
 /// <summary>Who a process runs as and where, and its one way into the app.</summary>
+[Brief("Work outside the platform that runs for minutes (a CLI, a build, a model's loop)",
+    Shape = "A port marked [Port(RunsLong = true)], each method taking a CancellationToken, its adapter scoped; called only from a process: await context.LongStepAsync<<YourPort>, <YourResult>>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct). Never from a handler.",
+    Index = "`[Port(RunsLong = true)]`, called from `context.LongStepAsync`",
+    Doc = "docs/jobs.md#A step that runs for minutes")]
 public sealed class ProcessContext
 {
     private readonly Dispatcher _dispatcher;
@@ -35,13 +41,15 @@ public sealed class ProcessContext
     private readonly bool _sealed;
     private readonly ProcessRun? _run;
     private readonly Func<CancellationToken, Task>? _heartbeat;
+    private readonly LongSteps? _long;
 
     // dispatcher: what it sends through, as its principal, which holds it to its scope and its attempt; step: runs a step whose
     // result is recorded under its name, or answers the one recorded (the job's own); sealedResults: whether what it records
-    // is sealed at rest, as a sealed process's input is; run: what keys the writes its steps send, null where nothing does.
+    // is sealed at rest, as a sealed process's input is; run: what keys the writes its steps send, null where nothing does;
+    // longSteps: what a long step needs of the run, null where none may run.
     internal ProcessContext(Principal principal, string? scope, int attempt, Dispatcher dispatcher,
         Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> step, bool sealedResults, ProcessRun? run = null,
-        Func<CancellationToken, Task>? heartbeat = null)
+        Func<CancellationToken, Task>? heartbeat = null, LongSteps? longSteps = null)
     {
         Principal = principal;
         Scope = scope;
@@ -51,6 +59,7 @@ public sealed class ProcessContext
         _sealed = sealedResults;
         _run = run;
         _heartbeat = heartbeat;
+        _long = longSteps;
     }
 
     /// <summary>The caller that started it, restored.</summary>
@@ -83,19 +92,125 @@ public sealed class ProcessContext
     /// <param name="name">What the step does, unique in the process: its result's identity, and its sends' keys', so renaming it runs it again.</param>
     /// <param name="run">The step: an operation sent (<see cref="SendAsync{TResult}"/>), or a port's call that only reads.</param>
     /// <param name="ct">Passed to <paramref name="run"/>.</param>
-    public async Task<Result<T>> StepAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
+    public Task<Result<T>> StepAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
         where T : notnull
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(run);
+        if (!_sealed && LeveeJson.FindSecret(typeof(T), LeveeJson.Options) is { } declared)
+        {
+            throw new InvalidOperationException(ProcessChecks.StepSecret.Format(name, declared));
+        }
+        return RecordAsync(name, run, ct);
+    }
+
+    /// <summary>
+    /// A step that runs for minutes outside the platform (a CLI, a build, a model's loop): <paramref name="run"/> calls
+    /// <typeparamref name="TPort"/>, a port marked <see cref="PortAttribute.RunsLong"/>, whose adapter is resolved for this step
+    /// alone and disposed as it ends. Recorded as <see cref="StepAsync{T}"/> is, so a later run gets its result back and doesn't
+    /// call the port again; and a write it sends (<see cref="SendAsync{TResult}"/>) is keyed by it, as a step's is. No transaction
+    /// is open while it runs. It tells the queue the run is alive as it goes, so a node that dies mid-step stops telling it and
+    /// the run is rescued, and it's cancelled with the run (its timeout, the node's shutdown), whatever <paramref name="ct"/> is.
+    /// A run that's rescued may call the port again while the first still runs, and either's result may be the one recorded: what
+    /// it does outside is keyed, or harmless to do twice. Its result never carries a <see cref="SecretAttribute"/>, sealed or not.
+    /// </summary>
+    /// <param name="name">What the step does, unique in the process: its result's identity, so renaming it runs it again.</param>
+    /// <param name="run">The step: the port's call, handed the port and the step's token.</param>
+    /// <param name="ct">Linked with the run's own.</param>
+    public async Task<Result<T>> LongStepAsync<TPort, T>(string name, Func<TPort, CancellationToken, Task<Result<T>>> run, CancellationToken ct)
+        where TPort : class
+        where T : notnull
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(run);
+        // A handler handed this context would hold its transaction open for the whole run.
+        if (AmbientOperation.InCall)
+        {
+            throw new InvalidOperationException(ProcessChecks.LongStepInCall.Format(name, typeof(TPort).Name));
+        }
+        var port = typeof(TPort).GetCustomAttributes(typeof(PortAttribute), inherit: false).OfType<PortAttribute>().FirstOrDefault();
+        if (port is not { RunsLong: true })
+        {
+            throw new InvalidOperationException(ProcessChecks.LongStepUnmarked.Format(name, typeof(TPort).Name));
+        }
+        if (port.Many)
+        {
+            throw new InvalidOperationException(ProcessChecks.LongStepMany.Format(name, typeof(TPort).Name));
+        }
+        if (typeof(TPort).GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRepository<>)))
+        {
+            throw new InvalidOperationException(ProcessChecks.LongStepRepository.Format(name, typeof(TPort).Name));
+        }
+        // Sealed or not: a long step's adapter is where a credential is opened, and what it answers is kept for every later run.
+        if (LeveeJson.FindSecret(typeof(T), LeveeJson.Options) is { } declared)
+        {
+            throw new InvalidOperationException(ProcessChecks.LongStepSecret.Format(name, declared));
+        }
+        if (_long is not { } steps || _run is not { } processRun)
+        {
+            throw new InvalidOperationException($"Long step {name} runs in a process whose run can't resolve its port or hold it to its attempt.");
+        }
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, steps.Ran);
+        return await RecordAsync(name, async token =>
+        {
+            // Alive from before its adapter is made until after it's disposed: a slow constructor or shutdown is the step's too.
+            using var beating = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var heartbeats = BeatAsync(steps.HeartbeatEvery, beating.Token);
+            try
+            {
+                await using var services = OwnedScope.Of(steps.Services.GetRequiredService<IServiceScopeFactory>(), steps.Log, name);
+                var adapter = services.ServiceProvider.GetRequiredService<TPort>();
+                var step = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token));
+                try
+                {
+                    return await run(adapter, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    step.End();
+                }
+            }
+            finally
+            {
+                await beating.CancelAsync().ConfigureAwait(false);
+                await heartbeats.ConfigureAwait(false);
+            }
+        }, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>Tells the queue the run is alive every <paramref name="every"/>, until <paramref name="ct"/> ends it.</summary>
+    private async Task BeatAsync(TimeSpan every, CancellationToken ct)
+    {
+        if (_heartbeat is null)
+        {
+            return;
+        }
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(every, ct).ConfigureAwait(false);
+                await _heartbeat(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            // A heartbeat that fails (the database unreachable for a moment) is tried again next time: missing one at worst lets
+            // the rescuer take a run that's alive, whose writes its attempt's lock then refuses.
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private async Task<Result<T>> RecordAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
+        where T : notnull
+    {
         // Before it acts: a step whose result can't be recorded, or read back once it is, would act again on every run.
         if (OperationCatalog.Unreadable(typeof(T)) is { } unreadable)
         {
             throw new InvalidOperationException($"Step {name}'s result {typeof(T).Name} isn't one a step can record and read back: {unreadable}");
-        }
-        if (!_sealed && LeveeJson.FindSecret(typeof(T), LeveeJson.Options) is { } declared)
-        {
-            throw new InvalidOperationException(ProcessChecks.StepSecret.Format(name, declared));
         }
         try
         {
@@ -192,7 +307,7 @@ public sealed class ProcessContext
     /// <summary>
     /// Tells the queue this run is alive, for a step that computes for minutes without sending: once a run has heartbeat, it's
     /// rescued only after Oxbow's <c>RescueStuckJobsAfter</c> passes without one. A step heartbeats as it starts, and never
-    /// again on its own. It doesn't extend the run's timeout (<see cref="JobOptions.Timeout"/>). Throttled: call it as often as
+    /// again on its own; a long step (<see cref="LongStepAsync{TPort, T}"/>) heartbeats as it runs. It doesn't extend the run's timeout (<see cref="JobOptions.Timeout"/>). Throttled: call it as often as
     /// is convenient.
     /// </summary>
     public Task HeartbeatAsync(CancellationToken ct) => _heartbeat?.Invoke(ct) ?? Task.CompletedTask;
@@ -200,6 +315,83 @@ public sealed class ProcessContext
     /// <summary>Ends this run and runs the process again after <paramref name="delay"/>, from the top.</summary>
     [DoesNotReturn]
     public void Snooze(TimeSpan delay) => throw new ProcessSnoozed(delay, Principal.Subject);
+}
+
+/// <summary>What a process's run hands its long steps: its services, where it's held, its token, and how often it tells the queue it's alive.</summary>
+internal sealed record LongSteps(IServiceProvider Services, WorkScope? Scope, TimeSpan HeartbeatEvery, ILogger Log, CancellationToken Ran);
+
+/// <summary>
+/// The long step running (<see cref="ProcessContext.LongStepAsync{TPort, T}"/>), flowing with what its port's call runs: what a
+/// credential is opened for, in a short read of its own, for exactly this step. That read holds itself to the attempt as a
+/// process's write does (<see cref="ProcessRun.Enlist"/>, which throws <see cref="AttemptSuperseded"/> once a rescuer has taken
+/// the run), and opens it only into <see cref="Adapter"/>, the instance resolved for this step. Never one inside a call the step
+/// sent, nor once the step has ended, however it ended.
+/// </summary>
+internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, object adapter, string step, ProcessRun run, CancellationToken token)
+{
+    private static readonly AsyncLocal<LongStep?> Ambient = new();
+
+    // Ended rather than unset: a task the adapter left running captured the AsyncLocal's value, and would otherwise go on presenting it.
+    private volatile bool _ended;
+
+    /// <summary>
+    /// The long step running here; null in a call it sent (a handler, a check), in work Levee detached from it, once it's been
+    /// cancelled (its run's timeout, the node's shutdown), and once it's ended.
+    /// </summary>
+    public static LongStep? Current => Ambient.Value is { _ended: false } current && !current.Token.IsCancellationRequested && !AmbientOperation.InCall
+        ? current
+        : null;
+
+    /// <summary>Who the process runs as: the instance its run restored, its credential's limits and confinement on it.</summary>
+    public Principal Caller { get; } = caller;
+
+    /// <summary>Where it's held: a tenant's, no one's (<see cref="WorkScope.Unscoped"/>), or null for the platform's.</summary>
+    public WorkScope? Scope { get; } = scope;
+
+    /// <summary>The port marked <see cref="PortAttribute.RunsLong"/> the step calls.</summary>
+    public Type Port { get; } = port;
+
+    /// <summary>The adapter resolved for this step alone.</summary>
+    public object Adapter { get; } = adapter;
+
+    /// <summary>The adapter's name (<see cref="AdapterAttribute"/>); null for an unnamed one.</summary>
+    public string? AdapterName { get; } = adapter.GetType().GetCustomAttributes(typeof(AdapterAttribute), inherit: false).OfType<AdapterAttribute>().FirstOrDefault()?.Name;
+
+    /// <summary>The step's name in its process.</summary>
+    public string Step { get; } = step;
+
+    /// <summary>
+    /// Its process's run, whose <see cref="ProcessRun.Enlist"/> holds a transaction to the attempt: run first in a short
+    /// transaction of the credential's own, never a read unit's (whose <c>SET TRANSACTION READ ONLY</c> refuses the attempt's
+    /// lock), which reads only the credential and ends before the adapter goes on.
+    /// </summary>
+    public ProcessRun Run { get; } = run;
+
+    /// <summary>The step's token: the run's, and the process's own, linked.</summary>
+    public CancellationToken Token { get; } = token;
+
+    public static LongStep Enter(LongStep step)
+    {
+        Ambient.Value = step;
+        return step;
+    }
+
+    /// <summary>Runs <paramref name="work"/> with no long step current, for work Levee starts that acts for no step.</summary>
+    internal static T Without<T>(Func<T> work)
+    {
+        var outer = Ambient.Value;
+        Ambient.Value = null;
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            Ambient.Value = outer;
+        }
+    }
+
+    public void End() => _ended = true;
 }
 
 /// <summary>

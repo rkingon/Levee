@@ -786,3 +786,69 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```text wrap
 … names a parent (IParentScopedOperation) but runs …, so the parent it names is never what it's held to. Fix: declare it [Operation("<your.name>", "<your-access>", Level = ScopeLevel.Parent)] with no other scope, or take IParentScopedOperation off …
 ```
+
+## LEVEE142: A port that runs long is called only from a long step
+
+```text wrap
+… holds … as …, and … runs for minutes outside the platform ([Port(RunsLong = true)]): held, it's called wherever its holder runs, an operation's handler holding its transaction for the whole call, or a process outside any step. Fix: hold nothing of it; call it from a process's long step: await context.LongStepAsync<…, <YourResult>>("<your-step>", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
+```
+
+```text wrap
+… calls ….… outside a long step, and … runs for minutes outside the platform ([Port(RunsLong = true)]). Fix: call it in the long step's lambda, on the port it hands, or in a helper the lambda hands the port to.
+```
+
+```text wrap
+… makes ….… a delegate, which whatever holds it may call outside the long step, in an operation's handler holding its transaction. Fix: call it in the long step's lambda, on the port it hands.
+```
+
+```text wrap
+….… takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
+… passes … as ….…'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed: (port, ct) => port.…(<YourArguments>, ct)
+```
+
+## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
+
+```text wrap
+… is a repository marked to run long, and a repository's aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: drop RunsLong from ….
+```
+
+```text wrap
+… registers … by hand, and … serves …, which runs long: the lifetime given here is the one each step resolves, a singleton shared by every step running at once. Fix: register nothing of it: the generated composition registers its [Adapter], scoped.
+```
+
+```text wrap
+… runs long step …, and … …, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. Fix: run it from the process's own RunAsync, the process sealed or internal.
+```
+
+```text wrap
+Long step … calls …, which isn't marked to run long, so its adapter is made outside the unit of work it expects. Fix: mark it [Port(RunsLong = true)] on … if its calls run for minutes outside the platform; otherwise call it from the handler of an operation a step sends.
+```
+
+```text wrap
+Long step … calls …, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: read or change them in the handler of an operation a step sends.
+```
+
+```text wrap
+… is a set of adapters (Many) that runs long, and a long step resolves one adapter, for itself alone. Fix: a port per adapter, [Port(RunsLong = true)] without Many.
+```
+
+```text wrap
+… serves …, which runs long, and … too, so whatever holds … calls the same adapter outside a long step. Fix: split it: an adapter for … alone, another for ….
+```
+
+```text wrap
+… serves …, which runs long, as a singleton, so every long step running at once shares it and what it holds (a process it started, a credential opened into it). Fix: drop Lifetime = AdapterLifetime.Singleton from its [Adapter].
+```
+
+```text wrap
+… makes ProcessContext.LongStepAsync a delegate, a step the catalog can't find, whose result levee diff never holds across a deploy. Fix: call context.LongStepAsync directly.
+```
+
+## LEVEE144: A long step's result carries no secret
+
+```text wrap
+Long step … answers …, which carries a secret (…), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
+```

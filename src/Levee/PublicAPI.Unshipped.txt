@@ -1,1 +1,4 @@
 #nullable enable
+Levee.PortAttribute.RunsLong.get -> bool
+Levee.PortAttribute.RunsLong.set -> void
+Levee.ProcessContext.LongStepAsync<TPort, T>(string! name, System.Func<TPort!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! run, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!

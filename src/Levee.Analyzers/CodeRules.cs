@@ -22,7 +22,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     private static readonly ImmutableHashSet<string> TransactionObjectMembers = ImmutableHashSet.Create(
         "Commit", "CommitAsync", "Rollback", "RollbackAsync", "Save", "SaveAsync", "Release", "ReleaseAsync");
 
-    private static readonly ImmutableHashSet<string> LocatorMembers = ImmutableHashSet.Create(
+    internal static readonly ImmutableHashSet<string> LocatorMembers = ImmutableHashSet.Create(
         "GetService", "GetRequiredService", "GetServices", "GetKeyedService", "GetRequiredKeyedService", "GetKeyedServices", "CreateScope",
         "CreateAsyncScope", "CreateInstance", "GetServiceOrCreateInstance", "CreateFactory");
 
@@ -161,10 +161,16 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
     {
         var invocation = (IInvocationOperation)context.Operation;
         // A step's result, which its job keeps and reads back on every later run.
-        if (invocation.TargetMethod is { Name: "StepAsync", TypeArguments.Length: 1 } stepping && stepping.ContainingType.ToDisplayString() == "Levee.ProcessContext"
-            && Stored(stepping.TypeArguments[0], context.Compilation) is { } step)
+        var stepped = invocation.TargetMethod switch
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.StoredShape, invocation.Syntax.GetLocation(), $"The step's result {stepping.TypeArguments[0].Name}", step));
+            { Name: "StepAsync", TypeArguments.Length: 1 } => invocation.TargetMethod.TypeArguments[0],
+            { Name: "LongStepAsync", TypeArguments.Length: 2 } => invocation.TargetMethod.TypeArguments[1],
+            _ => null,
+        };
+        if (stepped is not null && invocation.TargetMethod.ContainingType.ToDisplayString() == "Levee.ProcessContext"
+            && Stored(stepped, context.Compilation) is { } step)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.StoredShape, invocation.Syntax.GetLocation(), $"The step's result {stepped.Name}", step));
         }
         if (ReflectionMembers.Contains(invocation.TargetMethod.Name) && OnReflected(context, role, invocation.TargetMethod.Name, Reflected(invocation)))
         {

@@ -33,6 +33,28 @@ internal static class ProcessChecks
         + "Oxbow's AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(<yourSettings>.UniqueKeySecret)), whose key "
         + "hashes the write; or send the secret in a write of its own, outside the process.");
 
+    public static readonly RunTimeCheck LongStepInCall = new(Area,
+        "Long step {0}, calling {1}, was started where an operation's call runs (its handler, a check, or a task one left running), whose "
+        + "transaction and connection it would hold for the whole run. Fix: call context.LongStepAsync from the process's own RunAsync, "
+        + "never from what it sends.");
+
+    public static readonly RunTimeCheck LongStepUnmarked = new(Area,
+        "Long step {0} calls {1}, which isn't a port marked to run long, so it's resolved and run outside the unit of work its "
+        + "adapter expects. Fix: mark it [Port(RunsLong = true)] if its calls run for minutes outside the platform; otherwise call it "
+        + "from an operation's handler, which a step sends (context.StepAsync).");
+
+    public static readonly RunTimeCheck LongStepMany = new(Area,
+        "Long step {0} calls {1}, a set of adapters (Many), and a long step's adapter is one, resolved for it alone. Fix: a port of its "
+        + "own for each adapter a long step runs, [Port(RunsLong = true)] without Many.");
+
+    public static readonly RunTimeCheck LongStepRepository = new(Area,
+        "Long step {0} calls {1}, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. "
+        + "Fix: read or change them in an operation's handler, which a step sends (context.StepAsync).");
+
+    public static readonly RunTimeCheck LongStepSecret = new(Area,
+        "Long step {0}'s result {1} is a secret, and what a long step answers is kept for every later run, sealed or not, beside the "
+        + "adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.");
+
     public static readonly RunTimeCheck PageStuck = new(Area,
         "Page {1} of {0} answered not done, with the cursor it was sent as its next: the walk would read the same page forever. "
         + "Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.");
