@@ -93,7 +93,7 @@ internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServer
             && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject
             && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
         {
-            http.Items[Named] = new Hint(subject, [.. principal.GetAudiences()]);
+            http.Items[Named] = new Hint(subject, principal.GetClaim(LeveeClaims.SessionId), [.. principal.GetAudiences()]);
         }
         return ValueTask.CompletedTask;
     }
@@ -101,10 +101,10 @@ internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServer
     private static Hint? Of(HttpContext http) => http.Items.TryGetValue(Named, out var hint) ? hint as Hint : null;
 
     /// <summary>
-    /// The hint's subject, when the request is bound to a client the hint was issued to: its <c>client_id</c>, else the client
-    /// whose signed-out address it returns to.
+    /// The hint's subject and session, when the request is bound to a client the hint was issued to: its <c>client_id</c>, else
+    /// the client whose signed-out address it returns to.
     /// </summary>
-    public static async Task<string?> BoundAsync(HttpContext http, IOpenIddictApplicationManager applications)
+    public static async Task<(string Subject, string? Session)?> BoundAsync(HttpContext http, IOpenIddictApplicationManager applications)
     {
         if (Of(http) is not { } hint || http.GetOpenIddictServerRequest() is not { } request)
         {
@@ -112,7 +112,7 @@ internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServer
         }
         if (request.ClientId is { Length: > 0 } client)
         {
-            return hint.Audiences.Contains(client, StringComparer.Ordinal) ? hint.Subject : null;
+            return hint.Audiences.Contains(client, StringComparer.Ordinal) ? (hint.Subject, hint.Session) : null;
         }
         if (request.PostLogoutRedirectUri is not { Length: > 0 } back)
         {
@@ -122,13 +122,13 @@ internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServer
         {
             if (await applications.GetClientIdAsync(application, http.RequestAborted) is { } id && hint.Audiences.Contains(id, StringComparer.Ordinal))
             {
-                return hint.Subject;
+                return (hint.Subject, hint.Session);
             }
         }
         return null;
     }
 
-    private sealed record Hint(string Subject, IReadOnlyList<string> Audiences);
+    private sealed record Hint(string Subject, string? Session, IReadOnlyList<string> Audiences);
 }
 
 /// <summary>

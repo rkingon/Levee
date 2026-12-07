@@ -103,6 +103,26 @@ public sealed class SignInRuleTests
     }
 
     [Theory]
+    [InlineData("public override SubjectKind Kind => SubjectKind.Operator;")]
+    [InlineData("public override SubjectKind Kind { get => SubjectKind.Operator; }")]
+    [InlineData("public override SubjectKind Kind { get { return SubjectKind.Operator; } }")]
+    public async Task Staff_and_a_session_id_are_mapped_from_the_token(string kind)
+    {
+        var output = await Compile("Composition", $$"""
+            [SignedIn(Caller.Person)] public sealed record Member(string Subject, string SessionId) : Principal(Subject), IMemberPrincipal;
+            [SignedIn(Caller.Staff)] public sealed record Operator(string Subject) : Principal(Subject) { {{kind}} }
+            [SignedIn(Caller.Guest)] public sealed record Visitor(string ScopeKey, string SessionId, string Subject) : Principal(Subject), IGuestPrincipal;
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
+        var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
+        // A record that takes the session id is made only from a token that carries one.
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("Composition")]
     [InlineData("Host")]
     public async Task An_app_with_no_sign_in_gets_no_mapping_and_no_rule(string role)
@@ -139,6 +159,23 @@ public sealed class SignInRuleTests
         "Visitor is marked [SignedIn(Caller.Guest)], but it isn't an IGuestPrincipal. Fix: internal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;")]
     [InlineData("Composition", "[SignedIn(Caller.Person)] public record Member(string Subject) : Principal(Subject), IMemberPrincipal;",
         "Member is marked [SignedIn(Caller.Person)], but it isn't a principal the mapping can make")]
+    [InlineData("Composition", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject) : Principal(Subject), IMemberPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }",
+        "Operator is marked [SignedIn(Caller.Staff)], but it's an IMemberPrincipal, and staff hold no membership")]
+    [InlineData("Composition", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }",
+        "Operator is marked [SignedIn(Caller.Staff)], but it's an IAccessLimitedPrincipal")]
+    [InlineData("Composition", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject) : Principal(Subject);",
+        "Operator is marked [SignedIn(Caller.Staff)], but its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did. "
+        + "Fix: internal sealed record Operator(string Subject) : Principal(Subject) { public override SubjectKind Kind => SubjectKind.Operator; }")]
+    [InlineData("Host", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject) : Principal(Subject) { public override SubjectKind Kind => SubjectKind.User; }",
+        "Operator is marked [SignedIn(Caller.Staff)], but its Kind isn't SubjectKind.Operator")]
+    [InlineData("Host", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject) : Principal(Subject) { public override SubjectKind Kind => System.DateTime.Now.Second > 1 ? SubjectKind.Operator : SubjectKind.User; }",
+        "Operator is marked [SignedIn(Caller.Staff)], but its Kind isn't SubjectKind.Operator")]
+    [InlineData("Composition", "[SignedIn(Caller.Person)] public sealed record Member(string Subject, string Session) : Principal(Subject), IMemberPrincipal;",
+        "Member is marked [SignedIn(Caller.Person)], but it has no constructor taking the subject alone, (string Subject), or the subject and the session id, (string Subject, string SessionId)")]
+    [InlineData("Composition", "[SignedIn(Caller.Guest)] public sealed record Visitor(string Subject) : Principal(Subject), IGuestPrincipal { public string ScopeKey => Subject; }",
+        "Visitor is marked [SignedIn(Caller.Guest)], but it has no constructor taking the subject and the scope key, (string Subject, string ScopeKey), or the subject, the scope key and the session id")]
+    [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access, string SessionId) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;",
+        "Integration is marked [SignedIn(Caller.Client)], but it has no constructor taking the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access). Fix")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)
     {
         var output = await Compile(role, code);

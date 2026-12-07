@@ -377,14 +377,25 @@ public sealed partial class IdentityHostTests
     public async Task A_large_answer_still_links_and_one_too_large_to_keep_vouches_for_nothing()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, Vouching, services: TestProviderAdded);
+        var time = new ShiftedTime();
+        await using var app = await HostAsync(db, Vouching, services: s =>
+        {
+            TestProviderAdded(s);
+            s.AddSingleton<TimeProvider>(time);
+        });
         var (fits, address) = (Guid.NewGuid().ToString("N"), Address());
         var (over, another) = (Guid.NewGuid().ToString("N"), Address());
 
-        // Past one cookie's size once protected, under what's kept; then past what's kept.
+        // Too large for the pending login's one cookie, under what's kept: linked, then vouched once a sign-in brings it.
         var large = await NewAccountAsync(app, fits, $"Ada|{address}|true|pad:30");
+        var linked = await VerifiedOfAsync(app, large);
+        // Past what's kept at all.
         var tooLarge = await NewAccountAsync(app, over, $"Ada|{another}|true|pad:200");
+        time.Shift += TimeSpan.FromSeconds(2);
+        await SignInWithAsync(app, fits, $"Ada|{address}|true|pad:30");
+        await SignInWithAsync(app, over, $"Ada|{another}|true|pad:200");
 
+        Assert.Empty(linked);
         Assert.Equal([address.ToUpperInvariant()], await VerifiedOfAsync(app, large));
         Assert.Empty(await VerifiedOfAsync(app, tooLarge));
     }

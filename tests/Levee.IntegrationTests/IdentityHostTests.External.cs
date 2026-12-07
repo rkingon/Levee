@@ -20,7 +20,7 @@ public sealed partial class IdentityHostTests
     /// <summary>
     /// A provider that answers at once, as whoever the browser's <c>X-Test-Login</c> names: <c>key|name</c>, and then the
     /// email it gives, whether it says it's verified, and <c>split</c> (the flag and the email on two identities) or
-    /// <c>pad:N</c> (N more claims of 64 characters).
+    /// <c>pad:N</c> (N more claims of 64 characters); with what its <c>X-Test-Claims</c> adds.
     /// </summary>
     private sealed class TestProvider(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
@@ -32,6 +32,11 @@ public sealed partial class IdentityHostTests
             var said = Request.Headers["X-Test-Login"].ToString().Split('|');
             var (key, name) = said.Length >= 2 ? (said[0], said[1]) : ("nobody", "Nobody");
             var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, key), new(ClaimTypes.Name, name)], Scheme.Name);
+            // What else the provider says of them (X-Test-Claims: type=value;type=value), as a hosted domain or a group would be.
+            foreach (var claim in Request.Headers["X-Test-Claims"].ToString().Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                identity.AddClaim(new(claim[..claim.IndexOf('=', StringComparison.Ordinal)], claim[(claim.IndexOf('=', StringComparison.Ordinal) + 1)..]));
+            }
             var principal = new ClaimsPrincipal(identity);
             if (said.Length >= 4)
             {

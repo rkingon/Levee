@@ -68,4 +68,38 @@ static Levee.Identity.GuestPromotion.operator !=(Levee.Identity.GuestPromotion? 
 static Levee.Identity.GuestPromotion.operator ==(Levee.Identity.GuestPromotion? left, Levee.Identity.GuestPromotion? right) -> bool
 static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
 static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+Levee.Identity.ExternalSignIn
+Levee.Identity.ExternalSignIn.<Clone>$() -> Levee.Identity.ExternalSignIn!
+Levee.Identity.ExternalSignIn.Claims.get -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!
+Levee.Identity.ExternalSignIn.Claims.init -> void
+Levee.Identity.ExternalSignIn.Deconstruct(out string! Provider, out System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void
+Levee.Identity.ExternalSignIn.Equals(Levee.Identity.ExternalSignIn? other) -> bool
+Levee.Identity.ExternalSignIn.ExternalSignIn(string! Provider, System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void
+Levee.Identity.ExternalSignIn.Provider.get -> string!
+Levee.Identity.ExternalSignIn.Provider.init -> void
+Levee.Identity.SignInAttempt
+Levee.Identity.SignInAttempt.<Clone>$() -> Levee.Identity.SignInAttempt!
+Levee.Identity.SignInAttempt.Client.get -> string!
+Levee.Identity.SignInAttempt.Client.init -> void
+Levee.Identity.SignInAttempt.Deconstruct(out string! Subject, out string! Client, out string! Method, out Levee.Identity.ExternalSignIn? Login) -> void
+Levee.Identity.SignInAttempt.Equals(Levee.Identity.SignInAttempt? other) -> bool
+Levee.Identity.SignInAttempt.Guest.get -> bool
+Levee.Identity.SignInAttempt.Login.get -> Levee.Identity.ExternalSignIn?
+Levee.Identity.SignInAttempt.Login.init -> void
+Levee.Identity.SignInAttempt.Method.get -> string!
+Levee.Identity.SignInAttempt.Method.init -> void
+Levee.Identity.SignInAttempt.SignInAttempt(string! Subject, string! Client, string! Method, Levee.Identity.ExternalSignIn? Login) -> void
+Levee.Identity.SignInAttempt.Subject.get -> string!
+Levee.Identity.SignInAttempt.Subject.init -> void
+Levee.Identity.SignInMethods.Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!
+override Levee.Identity.ExternalSignIn.Equals(object? obj) -> bool
+override Levee.Identity.ExternalSignIn.GetHashCode() -> int
+override Levee.Identity.ExternalSignIn.ToString() -> string!
+override Levee.Identity.SignInAttempt.Equals(object? obj) -> bool
+override Levee.Identity.SignInAttempt.GetHashCode() -> int
+override Levee.Identity.SignInAttempt.ToString() -> string!
+static Levee.Identity.ExternalSignIn.operator !=(Levee.Identity.ExternalSignIn? left, Levee.Identity.ExternalSignIn? right) -> bool
+static Levee.Identity.ExternalSignIn.operator ==(Levee.Identity.ExternalSignIn? left, Levee.Identity.ExternalSignIn? right) -> bool
+static Levee.Identity.SignInAttempt.operator !=(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool
+static Levee.Identity.SignInAttempt.operator ==(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool

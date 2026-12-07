@@ -2,6 +2,7 @@
 const Levee.LeveeClaims.Access = "levee_access" -> string!
 const Levee.LeveeClaims.Caller = "levee_caller" -> string!
 const Levee.LeveeClaims.Scope = "levee_scope" -> string!
+const Levee.LeveeClaims.SessionId = "sid" -> string!
 const Levee.LeveeClaims.Subject = "sub" -> string!
 const Levee.LeveeErrors.AccessBeyondIssuer = "access.beyond_issuer" -> string!
 const Levee.LeveeErrors.AccessNotGranted = "access.not_granted" -> string!
@@ -38,6 +39,7 @@ Levee.Caller.Client = 1 -> Levee.Caller
 Levee.Caller.Guest = 3 -> Levee.Caller
 Levee.Caller.Person = 0 -> Levee.Caller
 Levee.Caller.Platform = 2 -> Levee.Caller
+Levee.Caller.Staff = 4 -> Levee.Caller
 Levee.IAccessLimitedPrincipal
 Levee.IAccessLimitedPrincipal.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
 Levee.IApiKeys
@@ -372,3 +374,8 @@ static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingE
 static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
 Levee.InboundDeliveryView.Reopened.get -> int
 Levee.InboundDeliveryView.Reopened.init -> void
+Levee.SignInAs
+Levee.SignInAs.Guest = 3 -> Levee.SignInAs
+Levee.SignInAs.Person = 1 -> Levee.SignInAs
+Levee.SignInAs.Refused = 0 -> Levee.SignInAs
+Levee.SignInAs.Staff = 2 -> Levee.SignInAs

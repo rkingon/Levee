@@ -40,8 +40,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>How the cookie's sign-in was proved: <c>pwd</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>.</summary>
     public const string Method = "levee.amr";
 
-    /// <summary>Which sign-in the cookie is: a new one each time anyone signs in, so two in the same second are told apart.</summary>
+    /// <summary>
+    /// Which sign-in the cookie is: a new one each time anyone signs in, so two in the same second are told apart; the tokens'
+    /// session id (<c>sid</c>).
+    /// </summary>
     public const string SignInId = "levee.sign_in";
+
+    public const string GuestMethod = "guest";
 
     /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
@@ -79,7 +84,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// person, takes a login this browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, CancellationToken ct,
-        bool existing = false)
+        bool existing = false, string? login = null)
     {
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
@@ -96,11 +101,17 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 return SignedIn.Unpromoted;
             }
         }
-        var signedIn = await CookieAsync(http, user, method);
+        var signedIn = await CookieAsync(http, user, method, login: login);
         if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
         {
-            (pending with { Subject = user.Id, SignIn = signedIn }).Keep(http);
-            http.Items[PendingLogin.Bound] = true;
+            if ((pending with { Subject = user.Id, SignIn = signedIn }).Keep(http))
+            {
+                http.Items[PendingLogin.Bound] = true;
+            }
+            else
+            {
+                PendingLogin.End(http);
+            }
         }
         else
         {
@@ -122,7 +133,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// verified it. A credential (a passkey, a login, a password) is the caller's to attach before; an address is confirmed
     /// after the app's operation commits, under the reservation the decision holds.
     /// </summary>
-    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null)
+    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null,
+        string? login = null)
     {
         PendingLogin.End(http);
         if (await guests.DecideAsync(guest.Id, guest.Id, proof, ct, keeps) is not { } decided)
@@ -145,7 +157,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return SignedIn.Unpromoted;
         }
         var promoted = await users.FindByIdAsync(guest.Id) ?? guest;
-        await CookieAsync(http, promoted, method);
+        await CookieAsync(http, promoted, method, login: login);
         return SignedIn.Yes;
     }
 
@@ -364,19 +376,27 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
-    public Task GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime) => CookieAsync(http, guest, "guest", lifetime);
+    public Task<string> GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime) => CookieAsync(http, guest, GuestMethod, lifetime);
 
     /// <summary>Whether the cookie's sign-in was proved within <see cref="FreshFor"/>, by a person, not a guest.</summary>
     public bool Fresh(AuthenticateResult cookie) =>
-        Proved(cookie) is { At: var at, Method: not "guest" } && time.GetUtcNow() - at <= FreshFor;
+        Proved(cookie) is { At: var at, Method: not GuestMethod } && time.GetUtcNow() - at <= FreshFor;
 
-    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null)
+    /// <summary>
+    /// The account's cookie; <paramref name="login"/> the external login that proved it (<see cref="SignInEvidence"/>), which
+    /// Identity's renewal of the ticket keeps with the rest of its properties.
+    /// </summary>
+    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null)
     {
         var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
         properties.Items[AuthTime] = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         properties.Items[Method] = method;
         var id = Guid.NewGuid().ToString("N");
         properties.Items[SignInId] = id;
+        if (login is not null)
+        {
+            properties.Items[SignInEvidence.Login] = login;
+        }
         await signIn.SignInAsync(user, properties, method);
         return id;
     }

@@ -27,6 +27,8 @@ public sealed class SignInMethods
 
     internal GuestPromoter? Guest { get; private set; }
 
+    internal SignInDecider? Decider { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
@@ -128,7 +130,23 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// Who signs into which of the app's clients, and as what: <paramref name="decide"/> makes the app's internal, unscoped
+    /// read from each attempt, which Levee sends as the system and which answers <see cref="SignInAs"/>. It's asked as a
+    /// person or a guest signs into a client (authorizing, approving a device) and again for every token issued (the code
+    /// exchanged, each refresh): a refusal, or an answer other than the kind the session was issued as, ends that session.
+    /// Undeclared, every account signs in as a person and every guest as a guest, and no one as staff.
+    /// </summary>
+    public SignInMethods Decides<TOperation>(Func<SignInAttempt, TOperation> decide) where TOperation : IOperation<SignInAs>
+    {
+        ArgumentNullException.ThrowIfNull(decide);
+        Decider = new(typeof(TOperation), attempt => decide(attempt));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+
+    internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
@@ -142,3 +160,21 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 /// verified address or credential already belonged to).
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
+
+/// <summary>
+/// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)
+/// is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of
+/// that sign-in: <c>pwd</c>, <c>pwd+otp</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>, or empty for a
+/// session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
+/// </summary>
+public sealed record SignInAttempt(string Subject, string Client, string Method, ExternalSignIn? Login)
+{
+    /// <summary>A guest's attempt, admitted only as <see cref="SignInAs.Guest"/>.</summary>
+    public bool Guest => Method == Accounts.GuestMethod;
+}
+
+/// <summary>
+/// The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and
+/// value alone, issued by the scheme, as they were at that sign-in.
+/// </summary>
+public sealed record ExternalSignIn(string Provider, IReadOnlyList<System.Security.Claims.Claim> Claims);
