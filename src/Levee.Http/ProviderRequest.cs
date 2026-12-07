@@ -330,6 +330,14 @@ public sealed class ProviderRequest
     internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null, string? token = null,
         ProviderBody? written = null)
     {
+        var snapshot = Snapshotted(baseAddress, wire, action, provider, sendId, token, written);
+        snapshot.Streamed = _streamed is not null && _taken is null;
+        return snapshot;
+    }
+
+    private ProviderSnapshot Snapshotted(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId, string? token,
+        ProviderBody? written)
+    {
         if (token is not null && Authenticated)
         {
             throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(provider, action.Name));

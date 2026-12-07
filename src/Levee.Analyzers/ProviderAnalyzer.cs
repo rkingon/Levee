@@ -29,6 +29,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
     private const string ProviderRequest = "Levee.Http.ProviderRequest";
     private const string ProviderReply = "Levee.Http.ProviderReply";
+    private const string ProviderEvent = "Levee.Http.ProviderEvent";
     private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string WithKey = "WithIdempotencyKey";
@@ -39,7 +40,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
-            Descriptors.VendorReadTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
+            Descriptors.VendorReadTransient, Descriptors.VendorEventTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
             Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient);
 
@@ -151,8 +152,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
+            ProviderEvent when method.Name == "Read" => method.TypeArguments[0],
+            // Each event read as the record it names; the overload with a read of its own maps them to what it answers.
+            ProviderReply when method.Name == "Events" && method.Parameters.Length == 0 => method.TypeArguments[0],
             // The overloads with a read of the action's own read their bodies with Read: what they answer needn't be one.
-            _ when IsSend(method, client) && ReadsRecord(method) => method.TypeArguments[0],
+            _ when IsSend(method, client) && (ReadsRecord(method) || StreamsRecord(method)) => method.TypeArguments[0],
             _ => null,
         };
         if (body is not null && !VendorBodies.Admits(body.ToDisplayString(), body is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class },
@@ -174,6 +178,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// <c>ProviderReply</c> (the lambda an action hands <c>SendAsync</c>, one kept in a local, a method or local function
     /// handed as a method group, a helper it calls with the reply). Levee answers what's transient before the read runs, so
     /// what it's handed is the vendor's answer, the same next time. A wait the vendor names (the overload with one) is held.
+    /// An event's read (whatever takes a <c>ProviderEvent</c>) is held the same: a vendor breaking its stream off says so with
+    /// <c>BrokeOff</c>, Levee's own code, which no operation declares.
     /// </summary>
     private static void OnReadTransient(OperationAnalysisContext context, INamedTypeSymbol client, SdkCalls sdkCalls)
     {
@@ -186,23 +192,26 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        var reads = false;
+        // The innermost read it's in says which: an event's read inside a reply's is the event's.
+        string? read = null;
         var sdk = false;
         ISymbol? within = null;
-        for (var at = invocation.Parent; at is not null && !reads && !sdk; at = at.Parent)
+        for (var at = invocation.Parent; at is not null && read is null && !sdk; at = at.Parent)
         {
-            (reads, sdk, within) = at switch
+            (read, sdk, within) = at switch
             {
-                IAnonymousFunctionOperation lambda => (TakesReply(lambda.Symbol), SdkCall(lambda, client), within ?? lambda.Symbol),
-                ILocalFunctionOperation local => (TakesReply(local.Symbol), false, within ?? local.Symbol),
-                _ => (false, false, within),
+                IAnonymousFunctionOperation lambda => (ReadOf(lambda.Symbol), SdkCall(lambda, client), within ?? lambda.Symbol),
+                ILocalFunctionOperation local => (ReadOf(local.Symbol), false, within ?? local.Symbol),
+                _ => ((string?)null, false, within),
             };
         }
+        read ??= context.ContainingSymbol is IMethodSymbol containing ? ReadOf(containing) : null;
         var action = Caller(context.ContainingSymbol);
         var named = $"{action?.ContainingType?.Name}.{action?.Name}";
-        if (reads || context.ContainingSymbol is IMethodSymbol containing && TakesReply(containing))
+        if (read is not null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(read == ProviderEvent ? Descriptors.VendorEventTransient : Descriptors.VendorReadTransient,
+                invocation.Syntax.GetLocation(), named));
         }
         else if (sdk)
         {
@@ -257,7 +266,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() == ProviderReply);
+    private static string? ReadOf(IMethodSymbol method) =>
+        method.Parameters.Select(p => p.Type.ToDisplayString()).FirstOrDefault(t => t is ProviderReply or ProviderEvent);
 
     /// <summary>
     /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
@@ -506,6 +516,18 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
         && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
         && SymbolEqualityComparer.Default.Equals(result.TypeArguments[0], method.TypeArguments[0]);
+
+    /// <summary>
+    /// A send whose 2xx is read as events, each one of the vendor's records: it answers <c>Task&lt;Result&lt;ProviderStream&lt;T&gt;&gt;&gt;</c>
+    /// of its own type argument, with no read of the action's own.
+    /// </summary>
+    private static bool StreamsRecord(IMethodSymbol method) =>
+        method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Name == "read")
+        && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
+        && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
+        && result.TypeArguments[0] is INamedTypeSymbol { TypeArguments.Length: 1 } stream
+        && stream.OriginalDefinition.ToDisplayString() == "Levee.Http.ProviderStream<TEvent>"
+        && SymbolEqualityComparer.Default.Equals(stream.TypeArguments[0], method.TypeArguments[0]);
 
     /// <summary>
     /// A send of the typed client's: a method of <c>ProviderClient&lt;T&gt;</c> whose action the compiler names (its

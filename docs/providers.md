@@ -555,6 +555,65 @@ A value the app's type refuses (a rate of zero) is the vendor breaking its contr
 `Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)` from the adapter, not the domain's validation error, which
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
 
+## A streamed answer
+
+An answer read as it arrives (a model's tokens, server-sent events) is a send of its own, `StreamAsync`: each event's data
+is read as the vendor's record as it comes, and the action answers a `ProviderStream<T>` to enumerate once.
+
+<!-- snippet: provider-stream -->
+```csharp
+// A model's tokens, read as they arrive: a whole answer would wait out the model.
+[ProviderAction("replies.stream", Acts.Reads)]
+public Task<Result<ProviderStream<AcmeDelta>>> ReplyAsync(AcmePrompt prompt, CancellationToken ct) =>
+    acme.StreamAsync<AcmeDelta>(ProviderRequest.Post("replies", prompt), ct);
+```
+<!-- end-snippet -->
+
+A vendor whose events differ by name reads each itself: `e.Read<T>()` its data, `e.Skip()` one it passes over, `e.End()`
+its last word (`e.DataIs("[DONE]")` compares a sentinel), `e.BrokeOff(why)` an error it sends mid-answer. With
+`endsWithEvent: true`, an answer that stops before its last word was cut off.
+
+<!-- snippet: provider-stream-events -->
+```csharp
+// An error Acme sends mid-answer is its break, and its last word ends the answer even with the connection left open.
+[ProviderAction("messages.stream", Acts.Reads)]
+public Task<Result<ProviderStream<AcmeDelta>>> MessagesAsync(AcmePrompt prompt, CancellationToken ct) =>
+    acme.StreamAsync(ProviderRequest.Post("messages", prompt), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Events<AcmeDelta>(e => e.Name switch
+        {
+            "delta" => e.Read<AcmeDelta>(),
+            "error" => e.BrokeOff("Acme's model is overloaded"),
+            "stop" => e.End(),
+            _ => e.Skip(),
+        }, endsWithEvent: true),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The port says only that its values arrive over time, `Task<Result<IAsyncEnumerable<T>>>`, and the adapter maps each event
+as it's read:
+
+<!-- snippet: provider-stream-adapter -->
+```csharp
+// Mapped outside the read, so the stream the action answered is the one its reader lets go of.
+[Adapter]
+internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
+{
+    public async Task<Result<IAsyncEnumerable<string>>> ReplyAsync(string prompt, CancellationToken ct) =>
+        (await acme.ReplyAsync(new AcmePrompt(prompt), ct)).Map(stream => stream.Select(delta => delta.Text));
+}
+```
+<!-- end-snippet -->
+
+The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is,
+since what the vendor did can't be undone. A failure past the first event is thrown from the enumeration as
+`OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had
+returned it. The stream's call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped
+early, the stream disposed, or nothing read for its idle timeout). An action done once (`Acts.Once`) isn't streamed: no
+read of whether it landed can answer a stream.
+
 ## Failures
 
 A read never answers `Unavailable` without the wait the vendor names: what it's handed came after Levee answered what's
@@ -565,6 +624,8 @@ transient, so a refusal is `Error.Validation`, `reply.CredentialRefused(...)` or
 | A 429 | `provider.rate_limited`, with the vendor's `Retry-After` | Unavailable | yes |
 | A 408, a 5xx, a timeout, the vendor unreached, an answer cut off, a provider's handler failing before anything left | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
 | An answer the action doesn't read (a status, a body that isn't its record, a redirect, a body past `MaxAnswerBytes`) | `provider.unexpected_response` | Conflict | no |
+| A stream that breaks off, goes quiet past `StreamIdleTimeout`, ends before its last word or is `e.BrokeOff(...)` | `provider.unavailable` | Unavailable | yes |
+| A stream past `MaxStreamBytes`, or an event its read refuses | `provider.unexpected_response` | Conflict | no |
 | The vendor refusing the call's credential (`reply.CredentialRefused`, a client-credentials client or token refused) | `provider.credential_refused` | Forbidden | no |
 | A connection's sealed credential that doesn't open under its own row, or opens to what the send can't carry (a member missing, a control character in a header), nothing sent | `provider.credential_unreadable` | Forbidden | no |
 | The key ring unable to reach the key a connection's sealed credential is sealed under, nothing sent | `provider.credential_unavailable` | Unavailable | yes |
@@ -589,7 +650,10 @@ so a body that stalls is the attempt's failure. An answer is read only so far, `
 `provider.unexpected_response`, never tried again, since sending it again gets the same answer. The cap holds for every
 provider, a tenant's endpoint's and a token endpoint's included, and for a body a handler of the app's answers itself; a
 billed send's record keeps the vendor's status, since the vendor answered. The total timeout is the call's one deadline:
-the client's own `HttpClient.Timeout` is off, whatever its registration sets. `ProviderOptions` sets them per
+the client's own `HttpClient.Timeout` is off, whatever its registration sets. A streamed answer is held to them up to its first byte; after
+it, to `StreamIdleTimeout` (30 seconds with nothing reaching its reader, a vendor's keep-alive included) and
+`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. A model slow to its first token raises
+`AttemptTimeout`. `ProviderOptions` sets them per
 deployment, checked as the client is registered.
 
 An attempt is retried for what may succeed if sent again now: a 5xx or 408 that names no wait, a transport's failure, an
@@ -600,9 +664,9 @@ the call: it's answered with the wait, and its caller (a job) comes back then ([
 ### What an attempt is
 
 A call is one send of an action: one span, one billed record, one `attempts` count. An attempt is one message Levee's
-retries make of it, through the provider's handlers, to the wire; it ends with its answer read whole, so its timeout and
-its retry cover a body that stalls. Levee's retries are a call's only attempts. A handler of the app's that sends one
-attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
+retries make of it, through the provider's handlers, to the wire; it ends with its answer read whole (a streamed one's
+first bytes), so its timeout and its retry cover a body that stalls. Levee's retries are a call's only attempts. A handler
+of the app's that sends one attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
 keyed action under its one key), refused at the wire where it may not be sent again once it may have reached the vendor
 (a billed action, one done once). A send after a refused credential is a call of its own, recorded as a retry of the
 first; a job's next run is a call of the job's. An SDK's call is one request, so one call ([below](#a-vendor-reached-by-its-sdk)).
@@ -935,6 +999,7 @@ adapter's own around the action, and no second call to it.
 
 - each attempt, at Information: provider, action, attempt, status, length read (or how it failed), time, the call's id
   and its operation. An attempt its authentication fails before anything leaves is an attempt too;
+- a streamed answer as it's let go of, at Information: its events and bytes read, and its time;
 - a call that failed, by its code, never its message: at Warning when the code is Levee's (the vendor failing), at
   Information when it's the action's (a refusal the vendor documents);
 - a body its record wouldn't read, at Warning: the record's name and the exception's type.
@@ -1001,7 +1066,9 @@ public AcmePaymentsTests()
 Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
 provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
 test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
-connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short). A
+connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short);
+`Streams(status, events => ...)`, server-sent events, each `Event(record, name)` or `EventData(json, name)`, then
+`BreaksOff()` or `GoesIdle()` where the stream doesn't end. A
 retry is a send, and a send with no answer left is thrown, naming it: an answer that repeated unasked would stand in for
 a send nobody meant, a retry the test didn't count or a billed action sent twice. One that's meant to repeat says so,
 `.EveryTime()` on the last answer queued: a vendor down for the whole call is
@@ -1024,6 +1091,35 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
     }
     Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
     Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
+}
+```
+<!-- end-snippet -->
+
+A streamed answer is tested as it's read, its break included:
+
+<!-- snippet: vendor-wire-stream -->
+```csharp
+[Fact]
+public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_reader()
+{
+    _acme.Streams(HttpStatusCode.OK, events => events.Event(new AcmeDelta("Hel")).Event(new AcmeDelta("lo")))
+        .Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").BreaksOff());
+    var replies = _services.GetRequiredService<IReplies>();
+
+    var whole = new List<string>();
+    await foreach (var piece in (await replies.ReplyAsync("Hi", Ct)).Value.WithCancellation(Ct))
+    {
+        whole.Add(piece);
+    }
+    var cut = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+    {
+        await foreach (var _ in (await replies.ReplyAsync("Hi", Ct)).Value.WithCancellation(Ct))
+        {
+        }
+    });
+
+    Assert.Equal("Hello", string.Concat(whole));
+    Assert.Equal(LeveeErrors.ProviderUnavailable, cut.Error.Code);
 }
 ```
 <!-- end-snippet -->
@@ -1122,7 +1218,7 @@ its refusal is the rule's message rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`), the base address, the authentication
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`, `StreamIdleTimeout`, `MaxStreamBytes`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.

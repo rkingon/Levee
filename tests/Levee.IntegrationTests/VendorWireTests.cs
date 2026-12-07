@@ -57,6 +57,9 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
         parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), _ => throw new InvalidOperationException("The read's bug."),
             c => OrderedAsync(sendId, c), ct);
 
+    [ProviderAction("parts.feed", Acts.Reads)]
+    public Task<Result<ProviderStream<PartRecord>>> FeedAsync(CancellationToken ct) => parts.StreamAsync<PartRecord>(ProviderRequest.Get("parts/feed"), ct);
+
     [ProviderAction("parts.ordered", Acts.Reads)]
     public Task<Result<Landing<PartRecord>>> OrderedAsync(string sendId, CancellationToken ct) =>
         parts.SendAsync<Landing<PartRecord>>(ProviderRequest.Get($"orders/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
@@ -166,6 +169,59 @@ public sealed class VendorWireTests
             request.RequestUri = new UriBuilder(request.RequestUri!) { Path = "/v2/items/p-1/stock", Query = $"sig={Secret}" }.Uri;
             return base.SendAsync(request, cancellationToken);
         }
+    }
+
+    private static async Task<List<string>> Read(ProviderStream<PartRecord> stream)
+    {
+        var seen = new List<string>();
+        await foreach (var part in stream.WithCancellation(Ct))
+        {
+            seen.Add($"{part.PartNumber}:{part.UnitPrice}");
+        }
+        return seen;
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_is_its_events_as_the_providers_wire_writes_them_each_send_reading_them_afresh()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).EventData("{\"part_number\":\n\"p-2\",\"unit_price\":3}", "part")).EveryTime();
+        var parts = services.GetRequiredService<PartsApi>();
+
+        await using var first = (await parts.FeedAsync(Ct)).Value;
+        await using var second = (await parts.FeedAsync(Ct)).Value;
+
+        Assert.Equal(["p-1:2", "p-2:3"], await Read(first));
+        Assert.Equal(["p-1:2", "p-2:3"], await Read(second));
+        Assert.Equal("text/event-stream", wire.Sent[0].Header("Accept"));
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_that_breaks_off_or_goes_quiet_hands_over_its_whole_events_first()
+    {
+        var (services, wire) = Compose(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(200));
+        await using var _ = services;
+        wire.Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).BreaksOff())
+            .Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).GoesIdle());
+        var parts = services.GetRequiredService<PartsApi>();
+
+        foreach (var ending in new[] { "breaks off", "goes quiet" })
+        {
+            await using var stream = (await parts.FeedAsync(Ct)).Value;
+            var seen = new List<string>();
+            var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+            {
+                await foreach (var part in stream.WithCancellation(Ct))
+                {
+                    seen.Add(part.PartNumber);
+                }
+            });
+
+            Assert.Equal(["p-1"], seen);
+            Assert.True(failed.Error.Code == LeveeErrors.ProviderUnavailable, ending);
+        }
+        Assert.Equal(2, wire.Sent.Count);
     }
 
     [Fact]

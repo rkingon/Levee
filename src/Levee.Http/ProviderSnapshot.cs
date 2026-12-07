@@ -50,6 +50,9 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
 
+    /// <summary>Whether its answer is streamed as server-sent events, which it asks for.</summary>
+    public bool Streamed { get; set; }
+
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
     {
@@ -62,7 +65,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         }
         else
         {
-            message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Streamed ? "text/event-stream" : "application/json"));
         }
         foreach (var (name, value) in headers)
         {

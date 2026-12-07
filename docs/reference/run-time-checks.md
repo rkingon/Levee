@@ -1495,6 +1495,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 … … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
 ```
 
+### Stream dropped
+
+```text wrap
+… …'s read opened its answer's events and answered something else: nothing reads them, and the call can't end as they do. Fix: answer what reply.Events(...) answers, and map its events in the adapter, outside the read: (await <yourApi>.<YourAction>(<yourArguments>, ct)).Map(stream => stream.Select(<yourMapping>)).
+```
+
 ### Taken key other
 
 ```text wrap

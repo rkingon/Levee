@@ -582,6 +582,8 @@ public sealed partial class ProviderTests
 
         public void Write(string text) => _chunks.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
 
+        public void Write(byte[] bytes) => _chunks.Writer.TryWrite(bytes);
+
         public void Fail(Exception failure) => _chunks.Writer.TryWrite(failure);
 
         public void End() => _chunks.Writer.TryComplete();

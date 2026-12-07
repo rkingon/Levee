@@ -940,8 +940,9 @@ public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, 
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body
-`SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, the 2xx body
+`SendAsync<T>(request, ct)` reads, or a streamed answer's events: `StreamAsync<T>(request, ct)`, `reply.Events<T>()`,
+`ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
 (the wire writes it as an array) or names its own `[JsonConverter]`, a class with settable members or a record struct
@@ -985,7 +986,8 @@ rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next
 `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
 and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
 overload with one. A key or a client the vendor refuses is `reply.CredentialRefused(why)` (`provider.credential_refused`),
-told apart from an answer the platform didn't expect, `reply.Unexpected(why)`.
+told apart from an answer the platform didn't expect, `reply.Unexpected(why)`. An event's read is held the same: a vendor
+that breaks its stream off, saying so in an event, is `e.BrokeOff(why)` (`provider.unavailable`, Levee's own).
 
 ```csharp
 // Wrong: Acme refused the key; a retry is refused again, and billed again

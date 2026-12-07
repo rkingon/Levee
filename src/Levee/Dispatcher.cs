@@ -229,6 +229,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    /// <summary>A failure as its contract holds it: one it doesn't declare is logged, or answered as the bug it is where a test refuses them.</summary>
+    private Error HeldToContract(OperationDescriptor descriptor, Error error)
+    {
+        if (descriptor.Declares(error.Code))
+        {
+            return error;
+        }
+        if (options.RefuseUndeclaredErrors)
+        {
+            // A test switch: the answer names what to declare, where production would only log it.
+            var undeclared = Unexpected(new InvalidOperationException($"{descriptor.Name} failed with {error.Code}, which its contract doesn't declare."), descriptor);
+            return undeclared with
+            {
+                Message = $"{descriptor.Name} failed with '{error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
+            };
+        }
+        LogUndeclaredError(log, descriptor.Name, error.Code);
+        return error;
+    }
+
     private Error Unexpected(Exception exception, OperationDescriptor descriptor)
     {
         var trace = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
@@ -666,7 +686,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             Result<object?> result;
             using (AmbientOperation.Enter(context, caller))
             {
-                result = await handle(operation, context, ct);
+                try
+                {
+                    result = await handle(operation, context, ct);
+                }
+                // A failure no result could carry (a vendor's stream that broke off as the handler read it): held as one returned.
+                catch (OperationFailedException e)
+                {
+                    result = e.Error;
+                }
             }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
             {
@@ -674,20 +702,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (!result.IsSuccess)
             {
-                if (!descriptor.Declares(result.Error.Code))
-                {
-                    if (options.RefuseUndeclaredErrors)
-                    {
-                        // A test switch: the answer names what to declare, where production would only log it.
-                        var undeclared = Unexpected(new InvalidOperationException($"{descriptor.Name} failed with {result.Error.Code}, which its contract doesn't declare."), descriptor);
-                        return undeclared with
-                        {
-                            Message = $"{descriptor.Name} failed with '{result.Error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
-                        };
-                    }
-                    LogUndeclaredError(log, descriptor.Name, result.Error.Code);
-                }
-                return result;
+                return HeldToContract(descriptor, result.Error);
             }
             // Written once and read back, before the commit: a result its own contract can't read is a bug the write rolls back
             // with. A keyed write's first answer and every replay are that one wire, however the handler's result enumerates or

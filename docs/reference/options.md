@@ -154,6 +154,8 @@ A provider's timeouts and retries: how a deployment tunes its calls. What the ve
 | `Retries` | `int` | `3` | How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`Billed`) only after an attempt that failed before the wire. |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | The wait before the first retry, doubled for each one after it, with jitter. |
 | `MaxAnswerBytes` | `long` | `4 * 1024 * 1024` | The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `ProviderUnexpectedResponse`, never read whole, never tried again. |
+| `StreamIdleTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | The longest a streamed answer goes, once its first bytes are read, with nothing reaching its reader: a vendor gone quiet, or a reader that let go. Past it, the stream is `ProviderUnavailable`. |
+| `MaxStreamBytes` | `long` | `16 * 1024 * 1024` | The most of a streamed answer read, from 1 KiB to 1 GiB, in place of `MaxAnswerBytes`: past it, the stream is `ProviderUnexpectedResponse`. |
 
 ## Levee.Mcp
 

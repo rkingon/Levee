@@ -272,6 +272,10 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ```
 
 ```text wrap
+…'s read of an event answers Error.Unavailable, which no operation declares, and an event comes after its stream's first byte, so nothing within the call sends it again: a vendor breaking its answer off is Levee's own failure, provider.unavailable, transient as a connection broken off is. Fix: the vendor breaking its stream off, saying so, <yourEvent>.BrokeOff("<your-reason>"); an event the action doesn't read, <yourEvent>.Unexpected("<your-reason>"); one the vendor documents as a refusal of the input, Error.Validation("<your-area>.<your-reason>", "<your-message>")
+```
+
+```text wrap
 … is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: ….SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct); if it changes nothing at the vendor, declare it [ProviderAction("…", Acts.Reads)]
 ```
 

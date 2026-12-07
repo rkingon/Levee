@@ -1754,6 +1754,8 @@ there to write it with.
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
+- `StreamAsync<TEvent>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderStream<TEvent>!>>!`
+- `StreamAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `Transport() -> System.Net.Http.HttpClient!`: The provider's pipeline as an `HttpClient`, for its vendor's SDK alone: handed straight to the SDK (its constructor, or returned from its HTTP client factory), never kept or sent through. Each request the SDK makes goes through this client as the action whose SDK call is running (`ProviderClient.SendAsync`), with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
 
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
@@ -1778,18 +1780,32 @@ there to write it with.
 
 - `virtual Invoke(Levee.Http.ProviderCredential? refused, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderCredential!>>!`
 
+**`Levee.Http.ProviderEvent`**: One server-sent event of a vendor's streamed answer, handed to its action's read: its name and its data, read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
+
+- `BrokeOff(string? why = null) -> Levee.Error!`: The vendor broke its answer off, saying so in an event (an `error` event of an overloaded model): `LeveeErrors.ProviderUnavailable`, transient, ending the stream as a connection that broke off does.
+- `DataIs(string! sentinel) -> bool`: Whether its data is exactly `sentinel` (a vendor's `[DONE]`): compared, never read as text.
+- `End() -> Levee.Error!`: The event is the answer's last word (a vendor's `[DONE]`): the stream ends there, whatever follows it.
+- `Name { get; } -> string!`: The event's `event` field, or `message` where it names none, as the spec reads it.
+- `Read<T>() -> Levee.Result<T>`
+- `Skip() -> Levee.Error!`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
+- `Unexpected(string? why = null) -> Levee.Error!`: An event the action doesn't read: `LeveeErrors.ProviderUnexpectedResponse`, ending the stream.
+
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
 - `AttemptTimeout { get; set; } -> System.TimeSpan`: One attempt's time, to its answer's last byte.
 - `MaxAnswerBytes { get; set; } -> long`: The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `LeveeErrors.ProviderUnexpectedResponse`, never read whole, never tried again.
+- `MaxStreamBytes { get; set; } -> long`: The most of a streamed answer read, from 1 KiB to 1 GiB, in place of `ProviderOptions.MaxAnswerBytes`: past it, the stream is `LeveeErrors.ProviderUnexpectedResponse`.
 - `ProviderOptions() -> void`
 - `Retries { get; set; } -> int`: How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`ProviderActionAttribute.Billed`) only after an attempt that failed before the wire.
 - `RetryDelay { get; set; } -> System.TimeSpan`: The wait before the first retry, doubled for each one after it, with jitter.
+- `StreamIdleTimeout { get; set; } -> System.TimeSpan`: The longest a streamed answer goes, once its first bytes are read, with nothing reaching its reader: a vendor gone quiet, or a reader that let go. Past it, the stream is `LeveeErrors.ProviderUnavailable`.
 - `TotalTimeout { get; set; } -> System.TimeSpan`: A call's whole time, every attempt and the waits between them included, to its answer's last byte.
 
 **`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
 
 - `CredentialRefused(string? why = null) -> Levee.Error!`: The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it disabled, as its documentation says): `LeveeErrors.ProviderCredentialRefused`, never transient, the call's span and its billed send's record saying so. Where the request's credential is had by an exchange (`ProviderRequest.WithCredential`), it's had again and the request sent once more, which this read then reads.
+- `Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
+- `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Result<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`
@@ -1815,6 +1831,11 @@ there to write it with.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
 - `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, where its `Acts.ByKey` action names: its header, or its query parameter, which this adds; or its body's member, which the body carries itself and this is held to; for an `Acts.Once` action, its marker's, sent nowhere. What makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.
+
+**`Levee.Http.ProviderStream<TEvent>`**: A vendor's answer read as it arrives: its server-sent events, each read by its action as it comes, enumerated once. Its first bytes were read within the call's attempt, so a failure before them was retried; after them nothing is sent again, and a failure is thrown from the enumeration as `OperationFailedException` with Levee's code: the vendor broke off or went quiet past `ProviderOptions.StreamIdleTimeout` (`LeveeErrors.ProviderUnavailable`), the answer ran past `ProviderOptions.MaxStreamBytes` or sent an event its read refused (its read's error). The reader's cancellation is thrown. Its call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped early, the stream disposed, or nothing read for its idle timeout).
+
+- `DisposeAsync() -> System.Threading.Tasks.ValueTask`: Lets go of the answer: its call ends as its content ended, or let go of, if nothing ended it before.
+- `GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TEvent>!`
 
 **`Levee.Http.TokenEndpointAuthentication`**: How a client authenticates at a token endpoint (RFC 6749 §2.3.1).
 
@@ -2004,6 +2025,13 @@ there to write it with.
 - `Dispose() -> void`
 - `TestOutputLogs(System.Action<string!>! write) -> void`: Each line the Host logs, to `write`: the running test's output, as its framework names it (xunit's `line => TestContext.Current.TestOutputHelper?.WriteLine(line)`), and nowhere outside a test. Work the test didn't start (a job the Host's worker runs) has no test to write to.
 
+**`Levee.Testing.VendorEvents`**: A streamed answer as a test writes it (`VendorWire.Streams`): its events in order, then how it stops. Each send it answers reads it afresh, so one queued `EveryTime()` streams the same events to each.
+
+- `BreaksOff() -> Levee.Testing.VendorEvents!`: After its events, the connection breaks off, as a transport's does mid-answer.
+- `Event<TRecord>(TRecord! record, string? name = null) -> Levee.Testing.VendorEvents!`
+- `EventData(string! data, string? name = null) -> Levee.Testing.VendorEvents!`: An event whose data is `data` as it's written: the vendor's JSON as its documentation shows it, or a sentinel (`[DONE]`).
+- `GoesIdle() -> Levee.Testing.VendorEvents!`: After its events, nothing more: neither an end nor a byte, until the reader lets go of it (its idle timeout).
+
 **`Levee.Testing.VendorSend`**: One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
 
 - `Action { get; } -> string!`: The action sent, as its `[ProviderAction("name")]` names it.
@@ -2030,6 +2058,7 @@ there to write it with.
 - `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
 - `PollsInBackground() -> Levee.Testing.VendorWire!`: This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its own whose tests share the poll's answers (`EveryTime()` on its page). Told during composition, where the schedule is made.
 - `Sent { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!`: Every send it was handed, oldest first: each attempt of each call, as it reached the wire.
+- `Streams(System.Net.HttpStatusCode status, System.Action<Levee.Testing.VendorEvents!>! events) -> Levee.Testing.VendorWire!`: The next send is answered `status` with a stream of server-sent events (`text/event-stream`), as `events` writes them: each record as the provider's wire writes it, in the order written, then the stream's end, its break or its silence.
 - `TimesOut() -> Levee.Testing.VendorWire!`: The next send is never answered: it waits until the attempt's timeout (`Calls:AttemptTimeout`, set short in the test's configuration) or its caller gives up.
 - `Unreachable() -> Levee.Testing.VendorWire!`: The next send never reaches the vendor's answer: the connection fails, as a transport's does.
 

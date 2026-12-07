@@ -1,14 +1,16 @@
 ---
-status: open
+status: built
 release: next
 from: app-a
 ---
 
 # A vendor's answer read as it arrives
 
-Open, slotted into [0.11.0](../roadmap.md#0110): a provider action whose answer is a stream (server-sent events, a
-model's tokens), held to an idle timeout and a byte cap rather than the call's total timeout and `MaxAnswerBytes`, its
-failures Levee's and its logs the exchange's shape.
+Built: an action sends with `StreamAsync` and answers a `ProviderStream<T>` of the vendor's server-sent events, each read
+into its record as it comes ([A streamed answer](../providers.md#a-streamed-answer)). It's sent again only before its
+first byte, then held to `StreamIdleTimeout` and `MaxStreamBytes` in place of the call's total timeout and
+`MaxAnswerBytes`; a failure mid-stream is Levee's code, thrown from the enumeration, and its logs are the exchange's shape.
+`VendorWire.Streams` fakes one in a test.
 
-**Why:** a model's answer streams, and the provider client reads a whole answer within 30 seconds and 4 MiB, so an app
-that streams one calls the vendor around `Levee.Http`, with none of what it holds.
+**Why:** a model's answer streams, and the provider client read a whole answer within 30 seconds and 4 MiB, so an app
+that streamed one called the vendor around `Levee.Http`, with none of what it holds.
