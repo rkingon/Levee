@@ -7,7 +7,7 @@ from: the maintainer
 # A recompute held to the inputs it read
 
 Built: the model names the members a derived value reads, `e.HasInputs("estimate", p => p.Rate).WithParts(p => p.Steps, s =>
-s.Hours)`, and the read's adapter takes their fingerprint, `await db.InputsOfAsync(plan, "estimate", ct)`, read in one statement
+s.Hours)`, and the read's adapter takes their fingerprint, `await db.InputsOfAsync(campaign, "estimate", ct)`, read in one statement
 with the root's version and its child rows' (a root that moved since it loaded is stale; child rows loaded in part are a bug).
 An `IReadVersionedOperation<TId>` carries it as `ReadInputs`: its commit takes the root `for share` and, where its version moved,
 compares the inputs as they're stored then, refusing `store.stale` only when they moved. A root seen at another version as it

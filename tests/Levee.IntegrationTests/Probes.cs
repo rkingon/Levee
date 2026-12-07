@@ -172,34 +172,34 @@ internal sealed class TaxIdJson : System.Text.Json.Serialization.JsonConverter<T
 }
 
 [Operation("probe.pull_credit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record PullCredit(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
+public sealed record VerifyIdentity(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
 /// <summary>Takes the tax id in, and pulls the credit file in a job of its own.</summary>
 [Operation("probe.pull_credit_later", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record PullCreditLater(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
+public sealed record VerifyIdentityLater(string Tenant, [property: Secret] TaxId TaxId) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-internal sealed class PullCreditHandler : IOperationHandler<PullCredit, Unit>
+internal sealed class VerifyIdentityHandler : IOperationHandler<VerifyIdentity, Unit>
 {
     public static System.Collections.Concurrent.ConcurrentDictionary<string, string> Read { get; } = new(StringComparer.Ordinal);
 
-    public Task<Result<Unit>> HandleAsync(PullCredit operation, OperationContext context, CancellationToken ct)
+    public Task<Result<Unit>> HandleAsync(VerifyIdentity operation, OperationContext context, CancellationToken ct)
     {
         Read[operation.Tenant] = operation.TaxId.Digits();
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }
 
-internal sealed class PullCreditLaterHandler(IJobs jobs) : IOperationHandler<PullCreditLater, Unit>
+internal sealed class VerifyIdentityLaterHandler(IJobs jobs) : IOperationHandler<VerifyIdentityLater, Unit>
 {
-    public async Task<Result<Unit>> HandleAsync(PullCreditLater operation, OperationContext context, CancellationToken ct)
+    public async Task<Result<Unit>> HandleAsync(VerifyIdentityLater operation, OperationContext context, CancellationToken ct)
     {
-        var queued = await jobs.EnqueueAsync(new PullCredit(operation.Tenant, operation.TaxId), null, ct);
+        var queued = await jobs.EnqueueAsync(new VerifyIdentity(operation.Tenant, operation.TaxId), null, ct);
         return queued.IsSuccess ? Unit.Value : queued.Error;
     }
 }

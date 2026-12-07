@@ -9,7 +9,7 @@ namespace Examples.Tests;
 
 /// <summary>
 /// The estimate backfill through the Host's own composition and access policy: started by the platform, its pages and each
-/// plan's recompute run as the system job it continues as.
+/// campaign's recompute run as the system job it continues as.
 /// </summary>
 [Collection(PipelineFixture.Name)]
 public sealed class EstimateBackfillTests(PipelineFixture pipeline)
@@ -34,23 +34,23 @@ public sealed class EstimateBackfillTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_backfill_recomputes_a_plan_with_no_estimate_of_this_engine_in_its_own_tenant()
+    public async Task A_backfill_recomputes_a_campaign_with_no_estimate_of_this_engine_in_its_own_tenant()
     {
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
-        var plan = Guid.CreateVersion7();
-        // A plan from before estimates: no estimate of any engine yet.
+        var campaign = Guid.CreateVersion7();
+        // A campaign from before estimates: no estimate of any engine yet.
         await OwnerAsync($"""
-            insert into plans ("Id", "Tenant", "Name", "Rate", "Budget") values ('{plan}', '{ada.Tenant}', 'the roof', 100, 1000)
+            insert into campaigns ("Id", "Tenant", "Name", "Rate", "Allowance") values ('{campaign}', '{ada.Tenant}', 'spring launch', 100, 1000)
             """);
 
         var started = await Dispatcher.SendAsync(new StartEstimateBackfill(), new SystemPrincipal("estimate-backfill"), Ct);
         Assert.True(started.IsSuccess, started.Error?.Message);
-        await Until(async () => (await Dispatcher.SendAsync(new CurrentEstimate(plan, ada.Tenant), ada, Ct)).IsSuccess);
+        await Until(async () => (await Dispatcher.SendAsync(new CurrentEstimate(campaign, ada.Tenant), ada, Ct)).IsSuccess);
 
-        var estimate = await Dispatcher.SendAsync(new CurrentEstimate(plan, ada.Tenant), ada, Ct);
+        var estimate = await Dispatcher.SendAsync(new CurrentEstimate(campaign, ada.Tenant), ada, Ct);
         Assert.Equal(new EstimateView(estimate.Value.Cost, Quick: false, Stale: false), estimate.Value);
         Assert.Equal($"{EstimateEngine.Version}/{EstimateEngine.Policy}", await OwnerAsync(
-            $"select engine || '/' || policy from plan_estimates where plan_id = '{plan}' and not quick"));
+            $"select engine || '/' || policy from campaign_estimates where campaign_id = '{campaign}' and not quick"));
     }
 
     [Fact]
@@ -59,11 +59,11 @@ public sealed class EstimateBackfillTests(PipelineFixture pipeline)
         var system = new JobPrincipal("estimate-backfill", System: true);
         var tenant = $"acme-{Guid.NewGuid():N}";
 
-        var read = await Dispatcher.SendAsync(new ReadPlan(Guid.CreateVersion7(), tenant), system, Ct);
-        var revised = await Dispatcher.SendAsync(new RevisePlan(Guid.CreateVersion7(), tenant, 100, 1000), system, Ct);
+        var read = await Dispatcher.SendAsync(new ReadCampaign(Guid.CreateVersion7(), tenant), system, Ct);
+        var revised = await Dispatcher.SendAsync(new ReviseCampaign(Guid.CreateVersion7(), tenant, 100, 1000), system, Ct);
 
-        // Let through, to find no such plan; refused before anything runs.
-        Assert.Equal("plan.missing", read.Error?.Code);
+        // Let through, to find no such campaign; refused before anything runs.
+        Assert.Equal("campaign.missing", read.Error?.Code);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (revised.Error!.Kind, revised.Error.Code));
     }
 

@@ -18,12 +18,12 @@ internal static partial class GenerateAdapter
 
     public static async Task WriteAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
     {
-        var name = args.Positional(1, "the vendor's name (AcmePrices)");
+        var name = args.Positional(1, "the vendor's name (AcmeRates)");
         if (!TypeName().IsMatch(name))
         {
-            throw new CliException($"'{name}' isn't a vendor's name: PascalCase, like AcmePrices.");
+            throw new CliException($"'{name}' isn't a vendor's name: PascalCase, like AcmeRates.");
         }
-        var portName = args.Required("port", "the port it serves, as Application declares it (IHomePrices)");
+        var portName = args.Required("port", "the port it serves, as Application declares it (IShippingRates)");
         if (args.Required("transport", "how the vendor is reached: http, through Levee.Http's provider client") is not "http")
         {
             throw new CliException("--transport is http: a vendor's API over HTTP, through Levee.Http's provider client, is the one Levee scaffolds.");
@@ -415,10 +415,10 @@ internal static partial class GenerateAdapter
         ? $"{Unticked(type.Name)}<{string.Join(", ", type.GetGenericArguments().Select(Shown))}>"
         : type.Name;
 
-    /// <summary>A port's name without its interface's I: IHomePrices is HomePrices.</summary>
+    /// <summary>A port's name without its interface's I: IShippingRates is ShippingRates.</summary>
     private static string Bare(string port) => port.Length > 1 && port[0] == 'I' && char.IsUpper(port[1]) ? port[1..] : port;
 
-    /// <summary>AcmePrices is acme_prices: a provider's and an adapter's name, as operations are named.</summary>
+    /// <summary>AcmeRates is acme_prices: a provider's and an adapter's name, as operations are named.</summary>
     private static string Snake(string pascal) =>
         string.Concat(pascal.Select((c, i) => char.IsUpper(c) ? (i > 0 && !char.IsUpper(pascal[i - 1]) ? "_" : "") + char.ToLowerInvariant(c) : c.ToString()));
 

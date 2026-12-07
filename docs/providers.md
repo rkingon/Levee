@@ -15,10 +15,10 @@ The port, in Application, says what's needed and never that HTTP exists:
 <!-- snippet: port -->
 ```csharp
 // What's needed, not where it comes from: a setting names the adapter, never inferred.
-[Port(SelectedBy = "Providers:HomePrices")]
-public interface IHomePrices
+[Port(SelectedBy = "Providers:ShippingRates")]
+public interface IShippingRates
 {
-    Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct);
+    Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct);
 }
 ```
 <!-- end-snippet -->
@@ -32,12 +32,12 @@ The vendor's API, in the Adapter project, as the vendor writes it: a class marke
 [Provider("acme", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
 {
-    [ProviderAction("prices.find", Acts.Reads)]
-    public Task<Result<AcmePrice>> PriceAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(zip3)}"), ct);
+    [ProviderAction("rates.find", Acts.Reads)]
+    public Task<Result<AcmeRate>> RateAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"rates/{Uri.EscapeDataString(zip3)}"), ct);
 }
 
-internal sealed record AcmePrice(string Zip3, decimal MedianPrice);
+internal sealed record AcmeRate(string Zip3, decimal Cost);
 ```
 <!-- end-snippet -->
 
@@ -54,12 +54,12 @@ leaves the project:
 ```csharp
 // The anti-corruption layer: the app's value in, the vendor's record mapped into the app's own type.
 [Adapter("acme")]
-internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
+internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 {
-    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        (await acme.PriceAsync(area.Value, ct)).Bind<HomePrice>(price => price.MedianPrice > 0
-            ? new HomePrice(area, price.MedianPrice)
-            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a median price of zero."));
+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        (await acme.RateAsync(area.Value, ct)).Bind<ShippingRate>(rate => rate.Cost > 0
+            ? new ShippingRate(area, rate.Cost)
+            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a rate of zero."));
 }
 ```
 <!-- end-snippet -->
@@ -70,8 +70,8 @@ and asked for only where the port's setting chose the adapter ([Settings](shape.
 <!-- snippet: provider-settings -->
 ```csharp
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 ```
 <!-- end-snippet -->
@@ -339,8 +339,8 @@ a charge. Declare the action by what it does, and `Billed = true`, on any kind (
 <!-- snippet: provider-billed -->
 ```csharp
 [ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
+public Task<Result<AcmeRate>> QuoteAsync(string zip3, CancellationToken ct) =>
+    acme.SendAsync<AcmeRate>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
 ```
 <!-- end-snippet -->
 
@@ -419,8 +419,8 @@ connection's id, never the credential:
 // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
 // send's record names its connection.
 [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
+public Task<Result<AcmeRate>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
+    acme.SendAsync<AcmeRate>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
 ```
 <!-- end-snippet -->
 
@@ -497,7 +497,7 @@ one, `ProviderCredential.Headers(connectionId, (name, value), ...)`, sent by the
 // Acme reads a connection's account and its key from two headers: one credential, one connection on the record.
 internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
 {
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
+    public Task<Result<AcmeRate>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
         acme.LookupAsync(zip3, ProviderCredential.Headers(connection.Id, ("X-Acme-Account", connection.Account), ("X-Acme-Key", connection.Key)), ct);
 }
 ```
@@ -544,7 +544,7 @@ member sent twice, a number as a string, an enum by number, or what isn't JSON i
 member the record doesn't name is skipped, since vendors add fields without notice; a field renamed is still a required
 one missing.
 
-A value the app's type refuses (a median price of zero) is the vendor breaking its contract, answered
+A value the app's type refuses (a rate of zero) is the vendor breaking its contract, answered
 `Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)` from the adapter, not the domain's validation error, which
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
 
@@ -811,7 +811,7 @@ adapter's own around the action, and no second call to it.
 - a body its record wouldn't read, at Warning: the record's name and the exception's type.
 
 To see what a vendor was sent, read its own request log, by the call's id or the key. Each call is a client span of the
-`Levee` activity source under its operation's (`acme prices.find`), tagged `levee.provider`, `levee.provider.action`,
+`Levee` activity source under its operation's (`acme rates.find`), tagged `levee.provider`, `levee.provider.action`,
 `levee.provider.call`, `levee.operation`, `levee.provider.attempts` and, where the request names one, `levee.provider.connection`, a failure's `levee.error.kind` and
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
 no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A send whose credential the vendor refused is
@@ -856,7 +856,7 @@ public AcmePaymentsTests()
 {
     var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
-        ["Providers:HomePrices"] = "embedded",
+        ["Providers:ShippingRates"] = "embedded",
         ["Providers:Payments"] = "acme",
         ["AcmePay:Url"] = "https://pay.acme.test/",
         ["AcmePay:Key"] = "key-1",
@@ -928,13 +928,13 @@ written `[secret]`, so no assertion's message holds either.
 `dotnet levee generate adapter` writes the shape above for a port and a vendor, from the port's own signatures:
 
 ```sh
-dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads           # the diff it would write
-dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads --write   # written
+dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads           # the diff it would write
+dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads --write   # written
 ```
 
 It builds the Application project and reads the port from it, then writes in the Adapter project the typed client (an
 action per port method, each answered by a vendor's record), the adapter, and its setup (the base address from
-`AcmePrices:Url`, a bearer key from `AcmePrices:Key`, options from `AcmePrices:Calls`); in the Test project, a test of
+`AcmeRates:Url`, a bearer key from `AcmeRates:Key`, options from `AcmeRates:Calls`); in the Test project, a test of
 the port as the app composes it over the vendor's wire, faked ([above](#testing-an-adapter)). It adds `Levee.Http`,
 `Levee.Testing` to the Test project, and the project references, and the
 port's setting to the Host's `appsettings.json` when nothing of it is there and the port has no default.
@@ -947,7 +947,7 @@ mark shown. `once` writes each action's landed read too, a 404 taken for none, a
 (`AddLeveeOnceRecorder()`) and sends again one left unanswered ([its decision](decisions/scaffolding-adapters-whose-actions-act.md)).
 
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten
-(`Unwritten<HomePrice>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
+(`Unwritten<ShippingRate>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
 mapped to the value it means. The command lists what's left, which needs the vendor's documentation: each action's
 request and answer, the mapping, where a key goes, what a landed read finds, how the vendor authenticates if not by a
 bearer key, whether it bills each call (`--billed`), and what each test holds.

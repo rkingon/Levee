@@ -14,7 +14,7 @@ namespace Levee.EntityFrameworkCore;
 public static class LeveeInputsExtensions
 {
     /// <summary>
-    /// Names <paramref name="members"/> (<c>r => new { r.Rate, r.Budget }</c>, columns of the root's own row) as the inputs a value
+    /// Names <paramref name="members"/> (<c>r => new { r.Rate, r.Allowance }</c>, columns of the root's own row) as the inputs a value
     /// derived from <typeparamref name="TRoot"/> reads, under <paramref name="name"/>, unique on the root.
     /// </summary>
     public static InputsBuilder<TRoot> HasInputs<TRoot>(this EntityTypeBuilder<TRoot> root, string name, Expression<Func<TRoot, object?>> members)

@@ -19,7 +19,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Providers:HomePrices"] = "embedded",
+            ["Providers:ShippingRates"] = "embedded",
             ["Providers:Payments"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",

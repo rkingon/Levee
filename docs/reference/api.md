@@ -992,7 +992,7 @@ there to write it with.
 - `Many { get; set; } -> bool`: A set, not a choice: every adapter serves it, and the application takes them all (`IEnumerable<TPort>`): integrations, channels, modules. Whatever routes among them is the application's.
 - `OfferedBy { get; set; } -> string?`: For a set (`PortAttribute.Many`) of named adapters: the setting listing those this deployment offers (`Texting:Offered` = `sandbox, acme`, or an array), so one it doesn't offer is neither registered nor asked for its settings, and `IAdapters` names only those offered. Unset, it offers none. A name the set doesn't have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
 - `PortAttribute() -> void`
-- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:HomePrices` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
+- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:ShippingRates` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
 
 **`Levee.PortSelection`**: Called by the generated composition for every port bound by a setting. The setting is read as the port is first resolved, so a process that never uses a port (a Tool reusing the app's composition) needn't set it; a Host checks every one as it starts.
 

@@ -16,7 +16,7 @@ namespace Levee;
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
-    /// The setting whose value names the adapter that serves this port (<c>Providers:HomePrices</c> = <c>s3</c>), so
+    /// The setting whose value names the adapter that serves this port (<c>Providers:ShippingRates</c> = <c>s3</c>), so
     /// which source answers is configuration, never code. Without it, the port has exactly one adapter.
     /// </summary>
     public string? SelectedBy { get; set; }

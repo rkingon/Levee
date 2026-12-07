@@ -21,7 +21,7 @@ public sealed partial class ProviderTests
         })
         {
             _transport.Then(answer);
-            outcomes.Add(await vendor.PriceAsync("p", Ct));
+            outcomes.Add(await vendor.RateAsync("p", Ct));
         }
 
         Assert.All(outcomes, o => Assert.Equal((LeveeErrors.ProviderUnavailable, true), (o.Error!.Code, o.Error.Transient)));
@@ -63,7 +63,7 @@ public sealed partial class ProviderTests
         var ledger = new Ledger(_transport) { Refusal = Error.Unavailable(LeveeErrors.StoreUnavailable, "The database couldn't be reached; try again.") };
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", Ct));
 
         Assert.Equal(LeveeErrors.StoreUnavailable, quote.Error!.Code);
         Assert.Empty(_transport.Sent);
@@ -76,7 +76,7 @@ public sealed partial class ProviderTests
         var ledger = new Ledger(_transport);
         _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
 
-        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: true, Attempts: 1),
@@ -90,7 +90,7 @@ public sealed partial class ProviderTests
         var unreadable = new KeyUnreadable();
 
         var quote = await Charging(() => Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable),
-            more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+            more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: false, Attempts: 3),
@@ -110,7 +110,7 @@ public sealed partial class ProviderTests
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", cancel.Token)));
+            Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", cancel.Token)));
 
         Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Cancelled, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
     }
@@ -134,8 +134,8 @@ public sealed partial class ProviderTests
         var ledger = new Ledger(_transport, outside: false);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
-        var unrecorded = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(ledger: false).PriceAsync("p", Ct));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", Ct));
+        var unrecorded = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(ledger: false).RateAsync("p", Ct));
 
         Assert.StartsWith("vendor price is billed, and is sent outside any operation's handler", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: send it from the handler of the operation that needs it", refused.Message, StringComparison.Ordinal);
@@ -150,7 +150,7 @@ public sealed partial class ProviderTests
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var quote = await Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct);
+        var quote = await Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).RateAsync("p", Ct);
 
         Assert.True(quote.IsSuccess);
         Assert.Equal((null, null, 0), Assert.Single(ledger.Started) is var (_, operation, scope, before) ? (operation, scope, before) : default);
@@ -160,7 +160,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_billed_send_from_a_handler_with_nothing_to_record_it_is_refused_before_anything_leaves()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(ledger: false).PriceAsync("p", Ct)));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => Vendor(ledger: false).RateAsync("p", Ct)));
 
         Assert.StartsWith("vendor price is billed, and was sent from probe.charge's handler where nothing records it", refused.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
@@ -190,7 +190,7 @@ public sealed partial class ProviderTests
     {
         _transport.Throws(new HttpRequestException(error)).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
-        var quote = await Vendor().PriceAsync("p", Ct);
+        var quote = await Vendor().RateAsync("p", Ct);
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, true), (quote.Error!.Code, quote.Error.Transient));
         Assert.Single(_transport.Sent);
@@ -204,7 +204,7 @@ public sealed partial class ProviderTests
         _transport.Then(HttpStatusCode.BadGateway).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() =>
-            Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger).ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).PriceAsync("p", Ct)));
+            Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger).ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).RateAsync("p", Ct)));
 
         Assert.StartsWith("vendor price is billed, and a handler of the provider's sent one attempt of it to the vendor twice", refused.Message, StringComparison.Ordinal);
         Assert.Single(_transport.Sent);
@@ -219,7 +219,7 @@ public sealed partial class ProviderTests
         var ledger = new Ledger(_transport);
 
         var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
-            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Cached("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Cached("""{"part_number":"p","price":2}""")))).RateAsync("p", Ct));
 
         Assert.True(quote.IsSuccess);
         Assert.Empty(_transport.Sent);
@@ -234,7 +234,7 @@ public sealed partial class ProviderTests
         _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
 
         var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
-            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new FallsBack("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new FallsBack("""{"part_number":"p","price":2}""")))).RateAsync("p", Ct));
 
         Assert.True(quote.IsSuccess);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.ProviderUnavailable, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
@@ -248,7 +248,7 @@ public sealed partial class ProviderTests
         _transport.Then(HttpStatusCode.ServiceUnavailable);
 
         var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)
-            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Masks("""{"part_number":"p","price":2}""")))).PriceAsync("p", Ct));
+            .ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Masks("""{"part_number":"p","price":2}""")))).RateAsync("p", Ct));
 
         Assert.True(quote.IsSuccess);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 503, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
@@ -272,7 +272,7 @@ public sealed partial class ProviderTests
     {
         var unreadable = new KeyUnreadable();
 
-        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable)).PriceAsync("p", Ct);
+        var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => unreadable)).RateAsync("p", Ct);
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Equal(3, unreadable.Attempts);

@@ -68,9 +68,9 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Isolation("restore_attempts", "Tenant")}
                 create table operators ("Id" uuid primary key, "Subject" text not null unique, "AddedAt" timestamptz not null);
                 {LeveeSchema.Shared("operators")}
-                create table plans ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Rate" numeric not null,
-                  "Budget" numeric not null);
-                {LeveeSchema.Isolation("plans", "Tenant")}
+                create table campaigns ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Rate" numeric not null,
+                  "Allowance" numeric not null);
+                {LeveeSchema.Isolation("campaigns", "Tenant")}
                 create table tenant_webhooks ("Id" uuid primary key, "Tenant" text not null, "Endpoint" text not null, "SecretA" bytea, "SecretB" bytea,
                   "NewestSecretIsB" boolean not null);
                 {LeveeSchema.Isolation("tenant_webhooks", "Tenant")}
@@ -93,7 +93,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Agent:Name"] = "ops-agent",
-            ["Providers:HomePrices"] = "fixed",
+            ["Providers:ShippingRates"] = "fixed",
             ["Providers:Payments"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",

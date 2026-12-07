@@ -22,8 +22,8 @@ public sealed record CheckAcmeConnection(Guid Connection, string Tenant) : IOper
 }
 // end-snippet
 
-[Operation("acme.price", "member", Summary = "The median price in an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
-public sealed record FindAccountPrice(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
+[Operation("acme.rate", "member", Summary = "The shipping rate to an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
+public sealed record FindAccountRate(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }

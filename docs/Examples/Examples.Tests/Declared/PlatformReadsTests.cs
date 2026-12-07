@@ -54,11 +54,11 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     {
         var ada = NewMember();
         Assert.True(TaxId.TryParse("123-45-6789", out var taxId));
-        var applicant = Guid.CreateVersion7();
+        var person = Guid.CreateVersion7();
 
-        var pulled = await Dispatcher.SendAsync(new PullCredit(applicant, ada.Tenant, taxId), ada, Ct);
+        var pulled = await Dispatcher.SendAsync(new VerifyIdentity(person, ada.Tenant, taxId), ada, Ct);
 
-        Assert.Equal(new CreditPulled(applicant, "6789"), pulled.Value);
+        Assert.Equal(new IdentityVerified(person, "6789"), pulled.Value);
     }
 
     [Fact]

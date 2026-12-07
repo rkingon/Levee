@@ -735,7 +735,7 @@ public sealed record PriceLine(string Tenant, Guid Order, uint Version, bool Unt
 [Port]
 public interface IPartsVendor
 {
-    Task<int> PriceAsync(Guid order, CancellationToken ct);
+    Task<int> RateAsync(Guid order, CancellationToken ct);
 }
 
 /// <summary>A paid call, counted per order.</summary>
@@ -746,7 +746,7 @@ internal sealed class CountingVendor : IPartsVendor
 
     public static int Calls(Guid order) => Priced.GetValueOrDefault(order);
 
-    public Task<int> PriceAsync(Guid order, CancellationToken ct) => Task.FromResult(Priced.AddOrUpdate(order, 1, (_, n) => n + 1));
+    public Task<int> RateAsync(Guid order, CancellationToken ct) => Task.FromResult(Priced.AddOrUpdate(order, 1, (_, n) => n + 1));
 }
 
 internal sealed class PriceLineHandler(IOrders orders, IPartsVendor vendor) : IOperationHandler<PriceLine, Unit>
@@ -757,11 +757,11 @@ internal sealed class PriceLineHandler(IOrders orders, IPartsVendor vendor) : IO
         {
             // Read only, to price: what's held is the load, whatever follows it.
             await orders.ReadAsync(operation.Order, ct);
-            await vendor.PriceAsync(operation.Order, ct);
+            await vendor.RateAsync(operation.Order, ct);
             return Unit.Value;
         }
         var order = await orders.FindAsync(operation.Order, ct);
-        order.Add(context.NewId(), await vendor.PriceAsync(operation.Order, ct));
+        order.Add(context.NewId(), await vendor.RateAsync(operation.Order, ct));
         return Unit.Value;
     }
 }

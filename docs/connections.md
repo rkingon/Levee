@@ -147,9 +147,9 @@ sends:
 ```csharp
 // What's needed from the tenant's own account: the port takes its sealed credential, which only the adapter opens.
 [Port]
-public interface IAccountPrices
+public interface IAccountRates
 {
-    Task<Result<decimal>> MedianAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct);
+    Task<Result<decimal>> RateAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct);
 
     Task<Result<decimal>> BalanceAsync(string ledgerAccount, Sealed<AcmeLedgerClient> client, CancellationToken ct);
 }
@@ -159,11 +159,11 @@ public interface IAccountPrices
 <!-- snippet: connection-read -->
 ```csharp
 // The connection loaded in the operation that sends: its credential goes down the port as it is, opened by the adapter.
-internal sealed class FindAccountPriceHandler(ITenantConnections connections, IAccountPrices prices) : IOperationHandler<FindAccountPrice, decimal>
+internal sealed class FindAccountRateHandler(ITenantConnections connections, IAccountRates rates) : IOperationHandler<FindAccountRate, decimal>
 {
-    public async Task<Result<decimal>> HandleAsync(FindAccountPrice operation, OperationContext context, CancellationToken ct) =>
+    public async Task<Result<decimal>> HandleAsync(FindAccountRate operation, OperationContext context, CancellationToken ct) =>
         await connections.FindAsync(operation.Connection, ct) is { Enabled: true } connection
-            ? await prices.MedianAsync(new Zip3(operation.Zip3), connection.Account, ct)
+            ? await rates.RateAsync(new Zip3(operation.Zip3), connection.Account, ct)
             : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
 }
 ```
@@ -176,11 +176,11 @@ there is a member of the credential, by name, which Levee reads from the opened 
 ```csharp
 // The tenant's account goes where Acme reads it, opened as it's sent: what goes in each header is a member of the account, by name,
 // and the send is recorded as this connection.
-internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedgerApi ledger) : IAccountPrices
+internal sealed class AcmeAccountRates(AcmeLookupsApi lookups, AcmeTenantLedgerApi ledger) : IAccountRates
 {
-    public async Task<Result<decimal>> MedianAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct) =>
+    public async Task<Result<decimal>> RateAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct) =>
         (await lookups.LookupAsync(area.Value, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct))
-            .Map(price => price.MedianPrice);
+            .Map(rate => rate.Cost);
 
     public async Task<Result<decimal>> BalanceAsync(string ledgerAccount, Sealed<AcmeLedgerClient> client, CancellationToken ct) =>
         (await ledger.BalanceAsync(ledgerAccount, ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Available);

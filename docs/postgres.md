@@ -52,7 +52,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
-        modelBuilder.MapPlans();
+        modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();

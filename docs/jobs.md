@@ -656,11 +656,11 @@ run after some of its processes finished, a run started by hand) starts it again
 its digest recorded for that tenant and day, stops it there.
 
 It lists tenants, which an operation reads at once. A run over every row of a large table (every note, every
-plan) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
+campaign) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
 
 ## A backfill, a page at a time
 
-Recomputing or migrating every row (a new engine's estimate for every plan, a value filled in) is one job per row,
+Recomputing or migrating every row (a new engine's estimate for every campaign, a value filled in) is one job per row,
 on a queue of its own, enqueued a page at a time by a process. One operation that reads every row holds one transaction
 open over all of them and queues them all at once; a loop outside a step queues them again on every rerun.
 `context.EachPageAsync` walks the rows a page at a time, each page a step sending an operation of the app's, and answers
@@ -675,7 +675,7 @@ internal sealed class EstimateBackfill : IProcess<EstimateBackfillDue>
     public async Task RunAsync(EstimateBackfillDue due, ProcessContext context, CancellationToken ct)
     {
         // Each page a step: a run that ends between pages resumes at the next, and a page's jobs are queued once.
-        var queued = await context.EachPageAsync("stale plans", Guid.Empty, after => new QueueStaleEstimates(after, due.Engine, due.Policy), ct);
+        var queued = await context.EachPageAsync("stale campaigns", Guid.Empty, after => new QueueStaleEstimates(after, due.Engine, due.Policy), ct);
         if (!queued.IsSuccess)
         {
             if (queued.Error.Kind == ErrorKind.Unavailable)
@@ -696,7 +696,7 @@ whether it was the last page, as a record of its own implementing `IPageQueued<T
 <!-- snippet: backfill-page-operation -->
 ```csharp
 // One page of the walk: what it read past the cursor, queued. Its answer is the app's record, recorded as the step's result.
-[Operation("plans.queue_stale_estimates", "system", Summary = "Queues the recompute of a page of plans whose estimate isn't current.",
+[Operation("campaigns.queue_stale_estimates", "system", Summary = "Queues the recompute of a page of campaigns whose estimate isn't current.",
     Internal = true, Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record QueueStaleEstimates(Guid After, int Engine, int Policy) : IOperation<EstimatesQueued>;
 
@@ -715,11 +715,11 @@ internal sealed class QueueStaleEstimatesHandler(IEstimates estimates, IJobs job
         // Keyset: past the cursor, by id, so a page reads only its own rows and one transaction holds no more than a page.
         var stale = await estimates.StaleAsync(operation.After, operation.Engine, operation.Policy, Page, ct);
         var queued = 0;
-        foreach (var plan in stale)
+        foreach (var campaign in stale)
         {
-            // One job per plan, the same recompute its own writes start, for its inputs as they are, on the backfill's queue,
+            // One job per campaign, the same recompute its own writes start, for its inputs as they are, on the backfill's queue,
             // whose workers set the pace. Unique skips one still queued or running.
-            var started = await jobs.StartAsync(new EstimateDue(plan.Id.Value, plan.Tenant, Inputs: null, operation.Engine, operation.Policy),
+            var started = await jobs.StartAsync(new EstimateDue(campaign.Id.Value, campaign.Tenant, Inputs: null, operation.Engine, operation.Policy),
                 new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
             queued += started.Duplicate ? 0 : 1;
         }
@@ -749,7 +749,7 @@ internal sealed class StartEstimateBackfillHandler(IJobs jobs) : IOperationHandl
 ```
 <!-- end-snippet -->
 
-- **Each page is a step,** named for the walk and its number (`stale plans:1`, `stale plans:2`, ...), so a run
+- **Each page is a step,** named for the walk and its number (`stale campaigns:1`, `stale campaigns:2`, ...), so a run
   that ends between pages (a crash, a rescue, a timeout, a snooze) resumes at its next page: those done are answered from
   their records, and one whose write committed before its step was recorded is answered what it committed, so no page's
   jobs are queued twice (`A_run_that_dies_after_a_page_committed_resumes_at_the_next_and_queues_none_twice`). Renaming
@@ -761,7 +761,7 @@ internal sealed class StartEstimateBackfillHandler(IJobs jobs) : IOperationHandl
   fails on anything else, as on any step's failure. A page that isn't done and doesn't move its cursor is a bug, thrown before the
   same page is read again.
 - **Done is the page's to say.** A job a page queues is `Unique`, so a walk started again while its jobs wait queues
-  nothing new; once they've run, `Unique` says nothing, so a page reads only the rows still to do (here, plans with
+  nothing new; once they've run, `Unique` says nothing, so a page reads only the rows still to do (here, campaigns with
   no estimate of this engine and policy), and a walk run again after its jobs ran queues nothing
   (`A_backfill_run_again_queues_nothing_new_while_its_jobs_wait_or_once_theyve_run`).
 - **The rate is the queue's.** The walk queues as fast as it reads; the jobs run as fast as their queue lets them:
@@ -771,7 +771,7 @@ internal sealed class StartEstimateBackfillHandler(IJobs jobs) : IOperationHandl
 
 <!-- snippet: backfill-queues -->
 ```csharp
-// A plan's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the plan
+// A campaign's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the campaign
 // whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more than two a second
 // across them all, whatever the walk queued.
 public static void WorkEstimates(this OxbowOptions o)

@@ -116,7 +116,7 @@ public sealed partial class ProviderTests
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
 
-        var billed = await Record.ExceptionAsync(() => InAJobDue(() => vendor.PriceAsync("p", Ct), discarding: true));
+        var billed = await Record.ExceptionAsync(() => InAJobDue(() => vendor.RateAsync("p", Ct), discarding: true));
         var changes = await Record.ExceptionAsync(() => InAJobDue(() => vendor.OrderAsync(Ordered, "k1", Ct), discarding: true));
         var read = await InAJobDue(() => vendor.LookupAsync("p", Ct), discarding: true);
 

@@ -16,7 +16,7 @@ record's printing is generated with it left out (so a record holding one is `par
 message never shows its value, a secret has no default and no second name (a parameter differing by case, a port's
 setting), and a project whose `appsettings*.json` sets one fails its build (LEVEE037), `appsettings.Development.json`
 and a test's too.
-An adapter's record names its adapter (`Adapter = typeof(AcmeHomePrices)`) and is asked for only where its port's
+An adapter's record names its adapter (`Adapter = typeof(AcmeShippingRates)`) and is asked for only where its port's
 setting chose it. LEVEE120 holds the shape, and LEVEE039 refuses a setting read by name (the configuration's indexer,
 `GetValue`, a section's `Bind`, `GetConnectionString`, an environment variable) everywhere but where the app composes: an
 `[AdapterSetup]`, and in a Composition, Host or Tool its entry point and the methods that take a builder or the service
