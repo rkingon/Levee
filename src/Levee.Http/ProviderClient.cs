@@ -130,10 +130,13 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A send, held to reads where a once marker's read is running, and for an <see cref="Acts.Once"/> action, its marker ended
-    /// once as the call ends, from what the wire said of its last send.
+    /// Every send's one way in, a typed action's and a request taken from what isn't one (<see cref="ProviderRequest.TakenAsync"/>,
+    /// as <paramref name="action"/>, declared or <see cref="ProviderAction.Bounded"/>): held to reads where a once marker's read
+    /// is running, then routed, recorded, sent and told as every send is; for an <see cref="Acts.Once"/> action, its marker
+    /// ended once as the call ends, from what the wire said of its last send. Each request a taken send's maker makes is a
+    /// call of its own, so a maker that retries (an SDK's own policy) is set not to: Levee's retries are the call's.
     /// </summary>
-    private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
+    internal async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
         if (Reconciling.Active && action.Acts != Acts.Reads)
@@ -452,10 +455,12 @@ public sealed class ProviderClient<TClient>
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
+        OpenAnswer? opened = null;
         try
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
             {
+                Answer = request.StreamCap is { } cap ? AnswerRead.Stream(cap) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes),
                 Deadline = deadline,
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,
@@ -483,7 +488,7 @@ public sealed class ProviderClient<TClient>
             OnceState? landing = null;
             try
             {
-                var (result, tokenRefused) = await ExchangeAsync(call, read, token, ct);
+                (var result, var tokenRefused, opened) = await ExchangeAsync(call, read, token, end => Ending(call, end, activity, before), ct);
                 ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
                 var refused = tokenRefused || (rehad && ProviderCall.RefusedCredential(result));
                 if (once is not null)
@@ -500,7 +505,7 @@ public sealed class ProviderClient<TClient>
                 {
                     call.Rehad();
                 }
-                else
+                else if (opened is null)
                 {
                     call.Ended(result);
                 }
@@ -526,16 +531,52 @@ public sealed class ProviderClient<TClient>
                     // Thrown past the wire's answer (a handler's, the read's, the caller's cancellation): what the wire said stands.
                     once.Last = landing ?? Landing(call, credentialRefused: false);
                 }
+                request.Seen?.Saw(call);
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, running);
                 }
             }
         }
+        catch when (opened is not null)
+        {
+            // Never handed on: its call ends here, as its answer is let go.
+            opened.Dispose();
+            throw;
+        }
         finally
         {
-            Telemetry.Stop(activity, before, _log);
+            // An answer handed on open ends its call itself (Ending).
+            if (opened is null)
+            {
+                Telemetry.Stop(activity, before, _log);
+            }
         }
+    }
+
+    /// <summary>How an answer handed on open ended its call: its span's outcome told and the span stopped, once, wherever it ends.</summary>
+    private void Ending(ProviderCall call, AnswerEnd end, Activity? activity, Activity? before)
+    {
+        if (end.Cancelled)
+        {
+            call.Cancelled();
+        }
+        else if (end.Failure is { } failure)
+        {
+            if (call.Failure(failure) is { } error)
+            {
+                call.Ended(Result<Unit>.Failure(error));
+            }
+            else
+            {
+                call.Faulted();
+            }
+        }
+        else
+        {
+            call.Ended(Result<Unit>.Success(Unit.Value));
+        }
+        Telemetry.Stop(activity, before, _log);
     }
 
     /// <summary>
@@ -648,8 +689,13 @@ public sealed class ProviderClient<TClient>
     /// Refused: the vendor answered 401 to a token that may be had again, so the action's read isn't handed it; a 401 to one
     /// had afresh is the client refused, answered without the read too.
     /// </summary>
-    private async Task<(Result<TResponse> Result, bool Refused)> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read,
-        BearerToken? token, CancellationToken ct)
+    /// <remarks>
+    /// A streamed call's 2xx is handed to the read unread, to take with <see cref="ProviderReply.Open"/>: then the response
+    /// isn't disposed here, and its end is told to <paramref name="ending"/> as it comes. Any other answer of a streamed call
+    /// is read whole, to its cap, as a refusal's body is a record.
+    /// </remarks>
+    private async Task<(Result<TResponse> Result, bool Refused, OpenAnswer? Opened)> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read,
+        BearerToken? token, Action<AnswerEnd> ending, CancellationToken ct)
     {
         using var message = call.Request.Message();
         message.Options.Set(ProviderCall.Key, call);
@@ -660,14 +706,15 @@ public sealed class ProviderClient<TClient>
         }
         catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested) && call.Failure(e) is { } failure)
         {
-            return (failure, false);
+            return (failure, false, null);
         }
         // Past the send's own failures: whatever the action's read throws is its bug, never the vendor's.
-        using (response)
+        OpenAnswer? opened = null;
+        try
         {
             if (call.Refused(response) is { } refused)
             {
-                return (refused, false);
+                return (refused, false, null);
             }
             // The vendor's own 401, as the wire saw it: one a handler of the app's made is no refusal of the token.
             if (token is not null && call.WireStatus == 401)
@@ -678,13 +725,30 @@ public sealed class ProviderClient<TClient>
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
                     return token.Again
-                        ? (call.CredentialRefused(response.StatusCode, "its client-credentials token, which is had again"), true)
-                        : (call.CredentialRefused(response.StatusCode, "a client-credentials token had afresh"), false);
+                        ? (call.CredentialRefused(response.StatusCode, "its client-credentials token, which is had again"), true, null)
+                        : (call.CredentialRefused(response.StatusCode, "a client-credentials token had afresh"), false, null);
                 }
             }
+            if (call.Answer.Streamed && (int)response.StatusCode is >= 200 and < 300)
+            {
+                var content = response.Content as CappedContent
+                    ?? throw new System.Diagnostics.UnreachableException("A streamed call's answer is held capped by the provider's handlers.");
+                content.Ending = ending;
+                var reply = new ProviderReply(call, response);
+                var answered = read(reply);
+                opened = reply.Opened;
+                return (answered, false, opened);
+            }
             // Bounded here too: a handler of the app's may have answered, or replaced the body, after the wire's read.
-            var body = await AnswerBody.ReadAsync(response.Content, _provider.Options.MaxAnswerBytes, ct);
-            return body is null ? (call.TooLarge(_provider.Options.MaxAnswerBytes), false) : (read(new ProviderReply(call, response, body)), false);
+            var body = await call.Answer.ReadAsync(response.Content, ct);
+            return body is null ? (call.TooLarge(call.Answer.Cap), false, null) : (read(new ProviderReply(call, response, body)), false, null);
+        }
+        finally
+        {
+            if (opened is null)
+            {
+                response.Dispose();
+            }
         }
     }
 

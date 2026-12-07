@@ -597,6 +597,16 @@ attempt's timeout. A keyed action carries its one key on every attempt; a billed
 [above](#a-send-the-vendor-bills-for). A rate limit, or any answer naming its wait (`Retry-After`), isn't waited out inside
 the call: it's answered with the wait, and its caller (a job) comes back then ([Jobs & processes](jobs.md)).
 
+### What an attempt is
+
+A call is one send of an action: one span, one billed record, one `attempts` count. An attempt is one message Levee's
+retries make of it, through the provider's handlers, to the wire; it ends with its answer read whole, so its timeout and
+its retry cover a body that stalls. Levee's retries are a call's only attempts. A handler of the app's that sends one
+attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
+keyed action under its one key), refused at the wire where it may not be sent again once it may have reached the vendor
+(a billed action, one done once). A send after a refused credential is a call of its own, recorded as a retry of the
+first; a job's next run is a call of the job's.
+
 Any other resilience handler is taken out of the provider's pipeline (one added to its builder, or every client's from
 `ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`, as Aspire's service defaults add), since it
 would wait out a vendor's `Retry-After` inside the call. No redirect is followed, since one followed would carry the
@@ -985,6 +995,7 @@ name) is named before anything is written, with what chooses it (`--project`, `-
   with no path credential, an exchange that answers no credential, an `Acts.Once` action sent without its read or another with one, an
   action that acts sent from a marker's read ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
+  an attempt a handler hands to the wire twice where it may not be sent again;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
   tenant's credential under a read kept for every tenant. Each is thrown, or answered, before anything leaves.

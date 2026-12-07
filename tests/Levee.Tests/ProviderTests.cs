@@ -12,7 +12,7 @@ namespace Levee.Tests;
 
 /// <summary>A vendor's API as a test needs it, with shapes the build would refuse (a test project's isn't held) to prove the client refuses them too.</summary>
 [Provider("vendor", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
-internal sealed class Vendor(ProviderClient<Vendor> vendor)
+internal sealed partial class Vendor(ProviderClient<Vendor> vendor)
 {
     [ProviderAction("lookup", Acts.Reads)]
     public Task<Result<Quote>> LookupAsync(string part, CancellationToken ct) =>

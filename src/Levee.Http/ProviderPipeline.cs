@@ -54,7 +54,7 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
                 UseJitter = true,
                 // An answer that names its wait is answered with it, so its caller (a job) comes back then.
                 ShouldRetryAfterHeader = false,
-                ShouldHandle = args => ValueTask.FromResult(Retryable(args.Outcome) && !Charged(args.Context)),
+                ShouldHandle = args => ValueTask.FromResult(Retryable(args.Outcome) && args.Context.Properties.GetValue(ProviderRetries.Call, null!) is { MaySendAgain: true }),
             });
         }
         return pipeline.AddTimeout(options.AttemptTimeout).Build();
@@ -73,14 +73,6 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         { Exception: HttpRequestException or IOException or TimeoutRejectedException } => true,
         _ => false,
     };
-
-    /// <summary>
-    /// A billed action's attempt that may have reached the vendor may have been charged: sent again, it's a charge the app
-    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again. One
-    /// done once may have acted, which only its marker's read may say.
-    /// </summary>
-    private static bool Charged(ResilienceContext context) =>
-        context.Properties.GetValue(ProviderRetries.Call, null!) is { } call && (call.Action.Billed || call.Action.Acts == Acts.Once) && call.MayHaveReached;
 }
 
 /// <summary>
@@ -109,12 +101,12 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
                 try
                 {
                     var response = await base.SendAsync(message, attempt.CancellationToken);
-                    // Read again past the app's handlers, under the attempt's own time: a body one of them answers is held as the wire's is.
+                    // Held again past the app's handlers, under the attempt's own time: a body one of them answers is held as the wire's is.
                     if (!ProviderCall.AnswersItself(response.StatusCode))
                     {
                         try
                         {
-                            await AnswerBody.HoldAsync(response, call.Provider.Options.MaxAnswerBytes, attempt.CancellationToken);
+                            await call.Answer.HoldAsync(response, attempt.CancellationToken);
                         }
                         catch
                         {
@@ -157,8 +149,9 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
 }
 
 /// <summary>
-/// The provider's innermost handler: an answer the action will read is read whole within the attempt, so an attempt's
-/// timeout and its retry cover a body that stalls or breaks off.
+/// The provider's innermost handler: an answer the action will read is held as its call reads it (<see cref="AnswerRead"/>),
+/// read whole within the attempt where it's read whole, so an attempt's timeout and its retry cover a body that stalls or
+/// breaks off.
 /// <para>
 /// The transport is held as it's first sent through, since that's the one the call goes out on, whatever a factory filter
 /// that ran after Levee's put there: a <see cref="SocketsHttpHandler"/> follows no redirect and writes no trace, an
@@ -187,7 +180,7 @@ internal sealed class ProviderWire : DelegatingHandler
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
             {
-                await AnswerBody.HoldAsync(response, call.Provider.Options.MaxAnswerBytes, cancellationToken);
+                await call.Answer.HoldAsync(response, cancellationToken);
             }
             return response;
         }
@@ -317,16 +310,14 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new DeadlinePassedException();
         }
-        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records, or an act
-        // the marker doesn't hold.
-        var handoffs = call.HandOff();
-        if (handoffs > 1 && call.Action.Billed)
+        // An attempt is handed over once where it may not be sent again: a handler of the app's that resends it sends a charge
+        // nothing records, an act the marker doesn't hold, or what an exchange already spent.
+        if (call.HandOff() > 1 && call.Action.Resend == Resend.BeforeTheWire)
         {
-            throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
-        }
-        if (handoffs > 1 && call.Action.Acts == Acts.Once)
-        {
-            throw new InvalidOperationException(ProviderChecks.OnceHandedTwice.Format(call.Provider.Name, call.Action.Name));
+            var check = call.Action.Billed ? ProviderChecks.BilledHandedTwice
+                : call.Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice
+                : ProviderChecks.HandedTwice;
+            throw new InvalidOperationException(check.Format(call.Provider.Name, call.Action.Name));
         }
         // A run that lost its claim (its lease ran out, and another took the marker) hands nothing over.
         if (call.Once is { } once && !await once.HandAsync(cancellationToken))
@@ -377,7 +368,291 @@ internal sealed class TransportEdge : DelegatingHandler
     }
 }
 
-/// <summary>An answer whose body runs past what its provider reads (<see cref="ProviderOptions.MaxAnswerBytes"/>): its read stopped there.</summary>
+/// <summary>
+/// How a call's answer is held, and so where its attempt ends: read whole and capped within the attempt (its timeout and its
+/// retry cover the body), or streamed, its first bytes read within the attempt and the rest left as it arrives, capped as
+/// it's read, so a body that breaks off before its first byte is the attempt's failure and one after it the reader's,
+/// never sent again. Set by whoever makes the call (<see cref="ProviderRequest.Streamed"/>); whole unless it says.
+/// </summary>
+internal sealed record AnswerRead(bool Streamed, long Cap)
+{
+    public static AnswerRead Whole(long cap) => new(false, cap);
+
+    public static AnswerRead Stream(long cap) => new(true, cap);
+
+    /// <summary>The answer held as it's read: buffered whole, or its first bytes kept and the rest capped; over the cap, thrown.</summary>
+    public async Task HoldAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (!Streamed)
+        {
+            await AnswerBody.HoldAsync(response, Cap, ct);
+            return;
+        }
+        if (response.Content is CappedContent)
+        {
+            return;
+        }
+        if (response.Content.Headers.ContentLength > Cap)
+        {
+            throw new AnswerTooLargeException(Cap);
+        }
+        response.Content = await CappedContent.PrimedAsync(response.Content, Cap, ct);
+    }
+
+    /// <summary>The body read whole, up to the cap; null past it.</summary>
+    public Task<byte[]?> ReadAsync(HttpContent content, CancellationToken ct) => AnswerBody.ReadAsync(content, Cap, ct);
+}
+
+/// <summary>How a streamed answer's read ended: at its end, by its reader's cancellation, or by a failure.</summary>
+internal sealed record AnswerEnd(Exception? Failure = null, bool Cancelled = false);
+
+/// <summary>
+/// A streamed answer's content: the bytes its attempt read, then what arrives as it arrives, thrown past its cap rather
+/// than read on. Whatever the content it wraps is (the transport's, or one an app's handler wrote that only writes itself),
+/// it's copied through a pipe that holds no more than its bound ahead of the reader, so nothing is read further than the
+/// reader asks. Its end is told once (<see cref="Ending"/>), however it comes: the last byte read, a read's failure, or
+/// its disposal, which disposing the response it's on does, so a holder that only ever sees the response ends it too.
+/// </summary>
+internal sealed class CappedContent : HttpContent
+{
+    private const int Ahead = 64 * 1024;
+
+    private readonly HttpContent _read;
+    private readonly Stream _body;
+    private readonly CancellationTokenSource _stop;
+    private readonly long _cap;
+    private ReadOnlyMemory<byte> _first;
+    private long _counted;
+    private int _opened;
+    private int _ended;
+
+    private CappedContent(HttpContent read, Stream body, ReadOnlyMemory<byte> first, long cap, CancellationTokenSource stop)
+    {
+        (_read, _body, _first, _cap, _stop) = (read, body, first, cap, stop);
+        foreach (var (name, values) in read.Headers)
+        {
+            Headers.TryAddWithoutValidation(name, values);
+        }
+    }
+
+    /// <summary>Told once as the answer's read ends; null where nobody holds it open.</summary>
+    public Action<AnswerEnd>? Ending { get; set; }
+
+    /// <summary>
+    /// <paramref name="read"/>'s first bytes read under the attempt's <paramref name="ct"/> (to its first byte, or its end),
+    /// so a failure before then is the attempt's; the rest left to arrive.
+    /// </summary>
+    public static async Task<CappedContent> PrimedAsync(HttpContent read, long cap, CancellationToken ct)
+    {
+        var pipe = new System.IO.Pipelines.Pipe(new System.IO.Pipelines.PipeOptions(pauseWriterThreshold: Ahead, resumeWriterThreshold: Ahead / 2,
+            useSynchronizationContext: false));
+        var stop = new CancellationTokenSource();
+        var copied = new Copied(pipe.Reader.AsStream());
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await read.CopyToAsync(pipe.Writer.AsStream(leaveOpen: true), stop.Token);
+            }
+            catch (Exception e)
+            {
+                // Told after what arrived before it, which a pipe completed with it would drop.
+                copied.Failure = e;
+            }
+            await pipe.Writer.CompleteAsync();
+        }, CancellationToken.None);
+        var body = copied;
+        try
+        {
+            var first = new byte[16 * 1024];
+            var length = await body.ReadAsync(first, ct);
+            return length > cap ? throw new AnswerTooLargeException(cap) : new CappedContent(read, body, first.AsMemory(0, length), cap, stop) { _counted = length };
+        }
+        catch
+        {
+            await stop.CancelAsync();
+            await body.DisposeAsync();
+            stop.Dispose();
+            throw;
+        }
+    }
+
+    // Read once: what arrives isn't kept, so a second reader would start where the first stopped.
+    protected override Stream CreateContentReadStream(CancellationToken cancellationToken) =>
+        Interlocked.Exchange(ref _opened, 1) == 0 ? new CappedStream(this) : throw new InvalidOperationException("A streamed answer is read once, as it arrives.");
+
+    protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) => Task.FromResult(CreateContentReadStream(cancellationToken));
+
+    protected override Task<Stream> CreateContentReadStreamAsync() => CreateContentReadStreamAsync(CancellationToken.None);
+
+    protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+    {
+        await using var read = CreateContentReadStream(cancellationToken);
+        await read.CopyToAsync(stream, cancellationToken);
+    }
+
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            End(new AnswerEnd());
+            _stop.Cancel();
+            _body.Dispose();
+            _read.Dispose();
+            _stop.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    /// <summary>Its read ended by its holder's own reason, before the holder cancels or disposes it.</summary>
+    public void Fail(Exception cause) => End(new AnswerEnd(cause));
+
+    private void End(AnswerEnd end)
+    {
+        if (Interlocked.Exchange(ref _ended, 1) == 0)
+        {
+            Ending?.Invoke(end);
+        }
+    }
+
+    private int Kept(Span<byte> buffer)
+    {
+        var kept = Math.Min(buffer.Length, _first.Length);
+        _first.Span[..kept].CopyTo(buffer);
+        _first = _first[kept..];
+        return kept;
+    }
+
+    private int Counted(int read)
+    {
+        if (read == 0)
+        {
+            End(new AnswerEnd());
+            return 0;
+        }
+        _counted += read;
+        return _counted > _cap ? throw new AnswerTooLargeException(_cap) : read;
+    }
+
+    private Exception Failed(Exception e, CancellationToken ct)
+    {
+        End(e is OperationCanceledException && ct.IsCancellationRequested ? new AnswerEnd(Cancelled: true) : new AnswerEnd(e));
+        return e;
+    }
+
+    /// <summary>The pipe's reading end, its copy's failure thrown where its bytes run out.</summary>
+    private sealed class Copied(Stream piped) : Stream
+    {
+        private volatile Exception? _failure;
+
+        public Exception? Failure { set => _failure = value; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Ended(piped.Read(buffer, offset, count));
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Ended(await piped.ReadAsync(buffer, cancellationToken));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        private int Ended(int read) => read == 0 && _failure is { } failure ? throw failure : read;
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                piped.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class CappedStream(CappedContent content) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty)
+            {
+                return 0;
+            }
+            if (content.Kept(buffer) is var kept and > 0)
+            {
+                return kept;
+            }
+            try
+            {
+                return content.Counted(content._body.Read(buffer));
+            }
+            catch (Exception e)
+            {
+                throw content.Failed(e, CancellationToken.None);
+            }
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty)
+            {
+                return 0;
+            }
+            if (content.Kept(buffer.Span) is var kept and > 0)
+            {
+                return kept;
+            }
+            try
+            {
+                return content.Counted(await content._body.ReadAsync(buffer, cancellationToken));
+            }
+            catch (Exception e)
+            {
+                throw content.Failed(e, cancellationToken);
+            }
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
+
+/// <summary>An answer whose body runs past what its call reads (<see cref="AnswerRead.Cap"/>): its read stopped there.</summary>
 internal sealed class AnswerTooLargeException(long max) : Exception($"The answer's body is over {max} bytes.")
 {
     public long Max { get; } = max;

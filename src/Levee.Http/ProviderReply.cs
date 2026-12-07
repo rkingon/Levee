@@ -11,13 +11,38 @@ public sealed class ProviderReply
 {
     private readonly ProviderCall _call;
     private readonly HttpResponseMessage _response;
-    private readonly byte[] _body;
+    private readonly byte[]? _body;
 
     internal ProviderReply(ProviderCall call, HttpResponseMessage response, byte[] body)
     {
         _call = call;
         _response = response;
         _body = body;
+    }
+
+    /// <summary>A streamed call's 2xx, its body still arriving: taken with <see cref="Open"/>, never read whole.</summary>
+    internal ProviderReply(ProviderCall call, HttpResponseMessage response)
+    {
+        _call = call;
+        _response = response;
+    }
+
+    /// <summary>The answer the read took to read as it arrives, which ends its call as it's read to its end, fails or is disposed; null where none was.</summary>
+    internal OpenAnswer? Opened { get; private set; }
+
+    /// <summary>
+    /// A streamed call's answer, taken by its read to hand on still arriving: its call isn't ended as the send returns but as
+    /// the answer is read to its end, fails or is disposed, whoever holds it (its <see cref="OpenAnswer.Response"/> alone).
+    /// </summary>
+    internal OpenAnswer Open()
+    {
+        if (_body is not null || Opened is not null)
+        {
+            throw new InvalidOperationException(Opened is null
+                ? $"{_call.Provider.Name} {_call.Action.Name}'s answer is read whole: only a streamed call's 2xx is opened."
+                : $"{_call.Provider.Name} {_call.Action.Name}'s answer is opened once.");
+        }
+        return Opened = new OpenAnswer(_response);
     }
 
     public HttpStatusCode Status => _response.StatusCode;
@@ -45,10 +70,11 @@ public sealed class ProviderReply
             return (T)(object)Unit.Value;
         }
         VendorRecords.Hold(typeof(T));
+        var body = _body ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name}'s answer is streamed: its read takes it as it arrives, never whole.");
         T? value;
         try
         {
-            value = JsonSerializer.Deserialize<T>(_body, _call.Provider.Wire);
+            value = JsonSerializer.Deserialize<T>(body, _call.Provider.Wire);
         }
         // Whatever reading it throws (the wire's refusal, a converter's, a record's constructor refusing a value) was thrown
         // by what the vendor sent, and its message and path may quote it: no body is logged, so neither is that. The caller
@@ -79,4 +105,29 @@ public sealed class ProviderReply
     /// more, which this read then reads.
     /// </summary>
     public Error CredentialRefused(string? why = null) => _call.CredentialRefused(Status, why);
+}
+
+/// <summary>
+/// A vendor's answer handed on while it still arrives (a stream read as it comes, an SDK's response): its status, its
+/// headers, and its body, capped as it's read. Disposing it, or its <see cref="Response"/>, ends its call.
+/// </summary>
+internal sealed class OpenAnswer(HttpResponseMessage response) : IDisposable
+{
+    private Stream? _body;
+
+    public HttpStatusCode Status => response.StatusCode;
+
+    /// <summary>The response itself, for a holder that hands one on: disposing it ends the call as disposing this does.</summary>
+    public HttpResponseMessage Response => response;
+
+    /// <summary>The body as it arrives, read once.</summary>
+    public Stream Body => _body ??= response.Content.ReadAsStream();
+
+    /// <summary>
+    /// Ends its call failed by <paramref name="cause"/>, the holder's own reason it stops reading (its idle timeout, as a
+    /// <see cref="Polly.Timeout.TimeoutRejectedException"/>), told before it cancels the read, which would end it cancelled.
+    /// </summary>
+    public void Fail(Exception cause) => ((CappedContent)response.Content).Fail(cause);
+
+    public void Dispose() => response.Dispose();
 }
