@@ -92,6 +92,11 @@
     "mcp": {
       "to": "clients"
     },
+    "inbound": {
+      "fragments": {
+        "polled-or-held-open": "inbound/#polled"
+      }
+    },
     "derived": {
       "fragments": {
         "why-not-insertion-order": "derived/#which-estimate-is-the-newest"
@@ -119,7 +124,8 @@
         "planned-001-alpha3": "decisions/#built",
         "planned-001-alpha4": "decisions/#built",
         "planned-001-alpha5": "decisions/#built",
-        "planned-001-alpha6": "decisions/#built"
+        "planned-001-alpha6": "decisions/#built",
+        "open": "decisions/#built"
       }
     },
     "reference/needs": {

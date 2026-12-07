@@ -89,6 +89,10 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select * from public.levee_membership_" + "found('owner')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.joining', 'found', true)");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_invitation_accept() refused the join");""", null)]
+    // A once marker is IExternalEffects' and Levee.Http's alone: the app's SQL would land, take over or settle one no read or operator spoke for.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_once_settle(gen_random_uuid(), true)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_once_" + "end(gen_random_uuid(), null, 'landed')");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_once_claim() refused the marker");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

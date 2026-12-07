@@ -320,7 +320,8 @@ internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHand
   the same lock, and a success committed first stands.
 - **Decided once, then delivered.** `JobDiscarded` is frozen as the end is recorded: why (`JobEnd`), the last failure's
   code and kind (codes, never a message), how many attempts ran, and whether a billed send of the job's may have reached
-  its vendor (one with no outcome, or one handed to the wire, its credential not refused). The discard is made from it
+  its vendor (one with no outcome, or one handed to the wire, its credential not refused) or an effect it did once may
+  have acted (its marker landed, or pending once handed over). The discard is made from it
   and the job's input once, kept (sealed where jobs seal) and sent as the job's caller in the scope the job was
   authorized in; its unit records it delivered as it commits, so a run that finds it delivered sends nothing.
 - **A refusal is final.** A discard refused for good (the access policy, an admission, a refusal of its handler's, or
@@ -356,6 +357,43 @@ A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSc
 ([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
 before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
 that works a queue is upgraded before any producer enqueues one.
+
+## An effect done once
+
+A job runs at least once, so what it does outside the platform runs again after a crash or a lost answer. A vendor's
+action through `Levee.Http` is held by its kind ([Vendor calls](providers.md#every-action-is-sent-again)); an effect
+outside it (a printer's SDK, a message over SMTP) is held by `IExternalEffects.OnceAsync`, from the handler of an
+operation declaring `Effects.External`, under the send id the deciding operation made:
+
+<!-- snippet: effect-once -->
+```csharp
+// The printer's SDK holds a print to no key: a marker of Levee's does. A run that finds it may have printed asks the
+// printer's log, which the maker documents as complete, and prints again only where it says none.
+internal sealed class PrintReceiptHandler(IExternalEffects effects, IReceiptPrinter printer) : IOperationHandler<PrintReceipt, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(PrintReceipt operation, OperationContext context, CancellationToken ct) =>
+        effects.OnceAsync("receipts.print", operation.SendId,
+            c => printer.PrintAsync(operation.Tenant, operation.OrderId, operation.SendId, c),
+            async c => (await printer.PrintedAsync(operation.SendId, c)).Map(printed => printed switch
+            {
+                true => Landing.Of(Unit.Value),
+                false => Landing<Unit>.Absent,
+                null => Landing<Unit>.Unknown,
+            }), ct);
+}
+```
+<!-- end-snippet -->
+
+Its marker commits before the act runs, in a transaction of its own, as an `Acts.Once` action's does, and ends landed
+when the act succeeds. A run that finds it landed answers success and does nothing; one that finds another run holding
+it answers `effect.in_flight`. An act that failed, or a run that stopped mid-act, may have acted: the next run runs the
+read, acting again only where it answers `Landing<Unit>.Absent`. Without a read, or where it answers `Unknown`, the run
+answers `effect.may_have_acted`, never retried. Its way out is one of two: the job ends, and its discard
+([above](#a-job-that-ends-unfinished)) is told `MayHaveReached`; or an operator lists the markers still pending
+(`IExternalEffects.PendingAsync`, from a platform operation) and settles one as the vendor's side says
+(`SettleAsync(marker, landed, ct)`, from a platform write, so it's audited), and the next run does nothing or acts.
+The act runs under a token cancelled at its lease, five minutes; it's refused from a discard and past the job's
+deadline. A marker ended is kept 30 days, then swept with the expired keys, once its job's end is recorded.
 
 ## Long-running work
 
@@ -782,7 +820,8 @@ internal sealed class Charge : IProcess<ChargeDue>
   streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
   a process sending what may not run again; a process started with a deadline; a discard that sends a write; a backfill's
-  page that isn't done and doesn't move its cursor.
+  page that isn't done and doesn't move its cursor; an effect done once outside an External operation's handler, from a
+  discard, or from a marker's read; a marker settled outside a platform write.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and
   scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
   under its attempt's lock, taken in its own transaction; so does a job's success, and a job's end is recorded once, through

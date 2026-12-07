@@ -21,6 +21,7 @@ internal sealed partial class ProviderCall
     private readonly TimeProvider _time;
     private int _attempts;
     private int _reached;
+    private int _everReached;
     private int _status;
     private int _handoffs;
     private int _wireStatus;
@@ -64,6 +65,18 @@ internal sealed partial class ProviderCall
     /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
     public DateTimeOffset? Deadline { get; init; }
 
+    /// <summary>Where each attempt is published as a product event, when the app drains them; null costs nothing.</summary>
+    public ObservedEvents? Events { get; init; }
+
+    /// <summary>The call whose handler sends it, as the dispatcher observed it; null outside any handler.</summary>
+    public ProviderCaller? Caller { get; init; }
+
+    /// <summary>The call of an <see cref="Acts.Once"/> action it's a send of, whose claim is held as each attempt is handed over.</summary>
+    public OnceRun? Once { get; init; }
+
+    /// <summary>Whether any attempt of it was handed to the wire.</summary>
+    public bool EverReached => Volatile.Read(ref _everReached) == 1;
+
     /// <summary>Whether its deadline has passed: the attempt goes no further than the transport's edge.</summary>
     public bool PastDeadline() => Deadline is { } due && _time.GetUtcNow() > due;
 
@@ -98,7 +111,11 @@ internal sealed partial class ProviderCall
     /// </summary>
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
 
-    public void Leaving() => Volatile.Write(ref _reached, 1);
+    public void Leaving()
+    {
+        Volatile.Write(ref _reached, 1);
+        Volatile.Write(ref _everReached, 1);
+    }
 
     /// <summary>
     /// The status the vendor itself answered the current attempt with, as its headers arrived at the last handler before the
@@ -143,6 +160,7 @@ internal sealed partial class ProviderCall
                 ["levee.provider.elapsed_ms"] = elapsed,
             }));
             LogAnswered(_log, Provider.Name, Action.Name, attempt, (int)status, length, elapsed, Id, Operation);
+            Meter(attempt, $"{(int)status / 100}xx", (int)status, null, elapsed);
         });
     }
 
@@ -176,7 +194,30 @@ internal sealed partial class ProviderCall
             ["levee.provider.elapsed_ms"] = elapsed,
         }));
         LogFailed(_log, Provider.Name, Action.Name, attempt, kind, elapsed, Id, Operation);
+        var failed = Failure(failure) ?? Error.Internal(Id);
+        Meter(attempt, failed.Code, null, failed, elapsed);
     });
+
+    /// <summary>
+    /// An attempt as a product event, under its caller: the shape of the exchange, its endpoint's origin and never its path,
+    /// held in the process like every observed event. Nothing is built where nothing drains them.
+    /// </summary>
+    private void Meter(int attempt, string outcome, int? status, Error? error, long elapsed)
+    {
+        if (Events is not { } events)
+        {
+            return;
+        }
+        events.Publish(ObservedFacts.Provider(Caller, new ProductEventProvider(Provider.Name, Action.Name, outcome)
+        {
+            Call = Id,
+            Attempt = attempt,
+            Status = status,
+            Connection = Request.Connection,
+            Origin = Request.Endpoint?.Origin,
+        }, _time.GetUtcNow().AddMilliseconds(-elapsed), status, error, elapsed, (Activity ?? Activity.Current)?.TraceId.ToHexString(),
+            events.AppVersion));
+    }
 
     /// <summary>The statuses Levee answers itself, from the status and headers alone: the action never reads their bodies.</summary>
     public static bool AnswersItself(HttpStatusCode status) => (int)status is 429 or 408 or >= 500;
@@ -206,6 +247,8 @@ internal sealed partial class ProviderCall
     public Error? Failure(Exception exception) => exception switch
     {
         DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
+        OnceClaimLostException => OnceAnswers.InFlight(Named),
+        AnswerTooLargeException e => TooLarge(e.Max),
         _ when DestinationRefusedException.In(exception) is { } refused => Error.Forbidden(LeveeErrors.ProviderDestinationRefused,
             $"{Named} wasn't sent: the tenant's endpoint, {Request.Endpoint?.Origin}, resolved to an address that's {refused.Why}, which the platform doesn't send to."),
         TimeoutRejectedException or OperationCanceledException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
@@ -213,6 +256,10 @@ internal sealed partial class ProviderCall
         IOException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} broke off.", null),
         _ => null,
     };
+
+    /// <summary>An answer whose body runs past what its provider reads: never read whole, and repeating it can't help.</summary>
+    public Error TooLarge(long max) =>
+        Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named}'s answer is over {max} bytes, more than {Provider.Name}'s answers are read to, which isn't its contract.");
 
     /// <summary>An answer the action doesn't read: <paramref name="why"/>, or its status when it says nothing else.</summary>
     public Error Unexpected(HttpStatusCode status, string? why) =>

@@ -59,7 +59,8 @@ public sealed record RevokeInvitation(string Tenant, Guid Invitation) : IOperati
 // address it was sent to is what's proved.
 [Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy)
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy,
+    string SendId)
     : IOperation<Unit>;
 // end-snippet
 

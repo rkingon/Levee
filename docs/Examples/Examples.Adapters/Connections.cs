@@ -69,6 +69,13 @@ internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedger
 }
 // end-snippet
 
+// A page of one of Acme's feeds, read with the tenant's account as its prices are.
+internal sealed class AcmeFeeds(AcmeLookupsApi lookups) : IAcmeFeeds
+{
+    public Task<Result<Examples.Contracts.AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct) =>
+        lookups.FeedAsync(feed, cursor, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
+}
+
 // begin-snippet: connection-basic
 // A vendor that takes HTTP Basic: the username and password are two of the account's members, encoded as it's sent and
 // never kept encoded.

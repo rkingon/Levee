@@ -22,6 +22,7 @@ public sealed class ProviderRequest
     private string? _connection;
     private TenantEndpoint? _endpoint;
     private OpenedEndpoint? _opened;
+    private OnceRun? _once;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -51,6 +52,7 @@ public sealed class ProviderRequest
         _connection = _connection,
         _endpoint = _endpoint,
         _opened = _opened,
+        _once = _once,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -125,6 +127,20 @@ public sealed class ProviderRequest
     /// <summary>The endpoint it was aimed at, opened, or null.</summary>
     internal OpenedEndpoint? Opened => _opened;
 
+    /// <summary>The request as one call of an <see cref="Acts.Once"/> action sends it, every send of the call under one marker.</summary>
+    internal ProviderRequest Probed(OnceRun once)
+    {
+        var probed = Copy();
+        probed._once = once;
+        return probed;
+    }
+
+    /// <summary>The call of an <see cref="Acts.Once"/> action it's sent in, or null.</summary>
+    internal OnceRun? OnceRun => _once;
+
+    /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
+    internal string? Key => _key;
+
     /// <summary>The same request with <paramref name="name"/>=<paramref name="value"/> on its query, escaped.</summary>
     public ProviderRequest WithQuery(string name, string value)
     {
@@ -144,9 +160,9 @@ public sealed class ProviderRequest
     /// <summary>
     /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, where its <see cref="Acts.ByKey"/>
     /// action names: its header, or its query parameter, which this adds; or its body's member, which the body carries
-    /// itself and this is held to. What makes every send of it one act at the vendor. Taken from what the
-    /// operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a
-    /// new act each run. The request it's called on is unchanged: send what it returns.
+    /// itself and this is held to; for an <see cref="Acts.Once"/> action, its marker's, sent nowhere. What makes every send of
+    /// it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made
+    /// where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
     /// </summary>
     public ProviderRequest WithIdempotencyKey(string key)
     {
@@ -202,13 +218,13 @@ public sealed class ProviderRequest
     /// </summary>
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened,
+        _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened,
+        _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
     };
 
     /// <summary>
@@ -358,6 +374,7 @@ public sealed class ProviderRequest
         var id = action.Acts switch
         {
             Acts.ByKey => key!.Value,
+            Acts.Once => _key!,
             Acts.Reads => $"msg_{Guid.CreateVersion7():N}",
             _ => throw new InvalidOperationException(ProviderChecks.SignedUnkeyedWrite.Format(provider, action.Name, action.Acts)),
         };
@@ -483,6 +500,9 @@ public sealed class ProviderRequest
 
     private HeldKey? Keyed(ProviderAction action, string provider) => (action.Key, _key) switch
     {
+        // Its marker's, never the vendor's.
+        (null, null) when action.Acts == Acts.Once => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
+        (null, _) when action.Acts == Acts.Once => null,
         ({ Place: KeyPlace.Header, Name: var header }, _) when _headers.Any(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)) =>
             throw new InvalidOperationException(ProviderChecks.KeyHeaderSetByHand.Format(provider, action.Name, header)),
         ({ Place: KeyPlace.Query, Name: var parameter }, _) when _query.Any(q => q.Key == parameter) || PathQueries(parameter) =>

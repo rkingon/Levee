@@ -104,9 +104,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
+        var caller = AmbientOperation.Caller;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
         observed.SentBy = sentBy;
+        observed.Caller = caller;
         return observed;
     }
 
@@ -549,11 +551,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
+                FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
-            var keeping = await KeepingAsync(descriptor, operation, scope, principal, unit, services.ServiceProvider, ct);
+            var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
+            var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
                 if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
@@ -568,7 +572,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 return spent;
             }
             // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
-            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, ct) is { } answered)
+            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, caller, ct) is { } answered)
             {
                 await unit.CommitAsync(ct);
                 return answered;
@@ -641,7 +645,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
             Result<object?> result;
-            using (AmbientOperation.Enter(context))
+            using (AmbientOperation.Enter(context, caller))
             {
                 result = await handle(operation, context, ct);
             }
@@ -672,7 +676,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // kept is what the caller got, a sequence that enumerates once included.
             var typed = result.Value;
             string? unmarked = null;
-            string? keep = null;
+            JsonElement? keep = null;
             if (wire is null && claimed is null && keeping is null && !(descriptor.Audited || observed.Drained || KeepsResults))
             {
                 ContractWire.Check(descriptor, result.Value);
@@ -686,7 +690,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     unit.Keep(claimed, !claimed.Replayable ? null : seal is null ? written.GetRawText() : seal.Seal(written.GetRawText()));
                 }
                 typed = copy;
-                keep = keeping is null ? null : written.GetRawText();
+                keep = keeping is null ? null : written;
                 // Written once: what nothing in its shape marks is kept as the wire wrote it, not written again for the audit.
                 unmarked = LeveeJson.FindMarked(descriptor.ResultType, LeveeJson.Options) is null ? written.GetRawText() : null;
                 result = Result<object?>.Success(wire is not null ? written : copy);
@@ -717,9 +721,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             await unit.CommitAsync(ct);
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
-            if (keeping is { } keeper && keep is not null && !context.ReadsBeyondItsPartition)
+            if (keeping is { } keeper && keep is { } keptResult && !context.ReadsBeyondItsPartition)
             {
-                await KeepAsync(descriptor, keeper, keep);
+                await KeepAsync(descriptor, keeper, keptResult, context.BilledSends);
             }
             return result;
         }

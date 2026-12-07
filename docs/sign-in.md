@@ -25,7 +25,8 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // what they made once they verify.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .Passkeys()
-        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
     .AddLeveeApiKeys();
 ```
@@ -85,10 +86,11 @@ and, for guests, the one write that moves what a guest made to the member it bec
 <!-- snippet: sign-in-operations -->
 ```csharp
 // A sign-in code's delivery: the app's own, sent by Levee as the system: the address personal, the code a secret the
-// audit never keeps.
+// audit never keeps, the send id made where sign-in composes.
 [Operation("sign_in.send_email_code", "sign-in", Summary = "Emails a one-time sign-in code.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
+public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires, [property: Personal] string SendId)
+    : IOperation<Unit>;
 
 // A guest's work kept: sent once, in the guest's own partition, as it becomes a member.
 [Operation("sign_in.keep_guest_work", "sign-in", Summary = "Moves what a guest made to the member it became.", Internal = true,
@@ -104,10 +106,10 @@ public sealed record KeepGuestWork(string Partition, string Member) : IOperation
 ```csharp
 internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler<SendSignInEmail, Unit>
 {
-    // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
+    // Sent inline: a person is waiting at the page.
     public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
-            $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+            operation.SendId, ct);
 }
 
 internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperationHandler<KeepGuestWork, Unit>

@@ -257,6 +257,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} is held to its key, and the request it sends isn't written in the send with one: a request kept in a local, handed in or made elsewhere could carry none, and every send of it (Levee's retry, a job's, a process's next run, a run after a crash) would be a new act at the vendor. Fix: build the request in the send, its key on it, made of the action's own parameters: {1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct); if it changes nothing at the vendor, declare it [ProviderAction(\"{2}\", Acts.Reads)]");
 
+    public static readonly DiagnosticDescriptor OnceUnprobed = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} acts once (Acts.Once), and sends without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind, and the send is thrown. Fix: {1}.SendAsync(<yourRequest>, ct => <yourLandedRead>(<yourSendId>, ct), ct)");
+
     public static readonly DiagnosticDescriptor KeyDiscarded = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} puts an idempotency key on a request it doesn't send there: a keyed request is written in the send, so nothing between can drop it or send another (a ProviderRequest is never changed in place). Fix: write the request, its key on it, as the request SendAsync is passed: {1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey({2}), ct)");
@@ -271,7 +275,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those, and the caller passes in what the operation was asked");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those");
 
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -284,6 +288,10 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor KeyCulture = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} sends an idempotency key made of {1}, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string <yourKeyPart>)");
+
+    public static readonly DiagnosticDescriptor KeyUnmarked = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} sends an idempotency key made of {1}, which reads no parameter marked as a send id, so nothing holds its callers to carry one made where the send is decided. Fix: mark the parameter the key is made of, {2}, and the port's the adapter passes it from");
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",
@@ -669,6 +677,18 @@ internal static class Descriptors
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
         "{0} is marked [SignedIn(Caller.{1})], but {2}. Fix: {3}");
 
+    public static readonly DiagnosticDescriptor SendIdMade = Rule(
+        "LEVEE130", "A send id is made where the send is decided",
+        "{0} passes {1} as {2}'s send id {3}, and it isn't one {0} was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed, never written; an adapter passes on the one its port marks");
+
+    public static readonly DiagnosticDescriptor SendIdInHandler = Rule(
+        "LEVEE130", "A send id is made where the send is decided",
+        "{0} passes {1} as {2}'s send id {3}, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in {4}, made by the operation that decides to send, and pass {5}.<YourSendId>");
+
+    public static readonly DiagnosticDescriptor SendIdRewritten = Rule(
+        "LEVEE130", "A send id is made where the send is decided",
+        "{0} passes on its send id {1}, which it {2}, so it may no longer be the one it was handed. Fix: take it as a parameter marked as one, [SendId] {3} {1}, and pass it on as handed, never written; an adapter passes on the one its port marks");
+
     public static readonly DiagnosticDescriptor LinkCheckedByHandler = Rule(
         "LEVEE045", "A link's token is turned into a principal where the app authenticates, never checked by a handler",
         "{0} sends {1}, whose input carries a secret ({2}), as {3}, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. "
@@ -686,6 +706,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129",
+        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130",
     ];
 }

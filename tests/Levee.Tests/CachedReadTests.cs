@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Tests;
@@ -221,6 +222,49 @@ public sealed class CachedReadTests
         var refused = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([descriptor]));
 
         Assert.StartsWith($"probe.wrong is [Cached], but {why}", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true, "it's a scope's read")]
+    [InlineData(true, false, "it's each caller's own")]
+    [InlineData(false, false, "it's a scope's read and each caller's own")]
+    public void The_catalog_refuses_a_read_kept_across_scopes_that_isnt_unscoped_and_shared(bool unscoped, bool shared, string why)
+    {
+        var descriptor = new OperationDescriptor<Board, BoardView>("probe.wrong", "", "member", Effects.Read, Idempotency.Safe, platform: false, @internal: false,
+            metadata: [new CachedAttribute { Seconds = 60, Shared = shared, AcrossScopes = true }], errors: [], callerScoped: !unscoped, unscoped: unscoped,
+            resultNullable: false, ScopeLevel.Partition);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([descriptor]));
+
+        Assert.StartsWith($"probe.wrong is [Cached], but it's kept AcrossScopes, one result for every caller in every scope, and {why}. Fix: remove AcrossScopes",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A key holds the format its value is written in, and a value that isn't this one's shape is read as a miss.</summary>
+    [Fact]
+    public async Task A_kept_value_of_another_shape_is_a_miss()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        var (key, _, _) = Assert.Single(_kept.Sets);
+        await _kept.SetAsync(key, $$"""{"tag":"{{tag}}","run":1,"subject":"ada"}""", TimeSpan.FromSeconds(60), local: false, CancellationToken.None);
+
+        var again = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Assert.Equal(2, again.Value.Run);
+    }
+
+    [Fact]
+    public async Task A_result_is_kept_with_the_sends_its_fill_billed()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        var kept = JsonDocument.Parse(await _kept.GetAsync(Assert.Single(_kept.Sets).Key, CancellationToken.None) ?? "").RootElement;
+        Assert.Equal((tag, 0), (kept.GetProperty("result").GetProperty("tag").GetString(), kept.GetProperty("saved").GetArrayLength()));
     }
 }
 

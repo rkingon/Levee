@@ -170,12 +170,42 @@ public sealed class MessageTests
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
         // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
-        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
-        Assert.Contains("(string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
+        Assert.Contains("([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
         Assert.Contains("the entity's id alone only for an action meant once per entity, ever", made, StringComparison.Ordinal);
         Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
         Assert.Contains("{1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct)", missing, StringComparison.Ordinal);
         Assert.DoesNotContain("orderId", made + missing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendor_key_of_no_send_id_is_told_to_mark_it_where_its_carried()
+    {
+        var fix = Fix("LEVEE023", "reads no parameter marked as a send id");
+
+        Assert.StartsWith("Fix: mark the parameter the key is made of, {2}, and the port's the adapter passes it from", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_send_id_made_on_its_way_is_told_to_pass_on_the_one_it_was_handed()
+    {
+        var made = Fix("LEVEE130", "and it isn't one {0} was handed");
+        var rewritten = Fix("LEVEE130", "which it {2}");
+        var handler = Fix("LEVEE130", "made in the handler that sends");
+
+        Assert.StartsWith("Fix: take it as a parameter marked as one, [SendId] {4} {5}, and pass it on as handed, never written", made, StringComparison.Ordinal);
+        Assert.Contains("an adapter passes on the one its port marks", made, StringComparison.Ordinal);
+        // One fix for both: what's passed on is a marked parameter, as handed.
+        Assert.StartsWith("Fix: take it as a parameter marked as one, [SendId] {3} {1}, and pass it on as handed, never written", rewritten, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: carry it in {4}, made by the operation that decides to send, and pass {5}.<YourSendId>", handler, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_action_done_once_sent_without_its_read_is_told_to_send_it_with_its_read()
+    {
+        var fix = Fix("LEVEE023", "sends without the read that says whether an earlier send of its key landed");
+
+        Assert.StartsWith("Fix: {1}.SendAsync(<yourRequest>, ct => <yourLandedRead>(<yourSendId>, ct), ct)", fix, StringComparison.Ordinal);
     }
 
     [Fact]

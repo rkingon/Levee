@@ -143,6 +143,57 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         }
     }
 
+    /// <summary>Whether its handler fills a read kept across scopes (<see cref="CachedAttribute.AcrossScopes"/>), whose answer is everyone's.</summary>
+    internal bool FillsAcrossScopes { get; init; }
+
+    /// <summary>
+    /// The read kept across scopes it runs under, however many sends up, or null: nothing under it reads or keeps a cached
+    /// read's result, and nothing under it is sent with a tenant's credential.
+    /// </summary>
+    internal OperationContext? AcrossScopesFill
+    {
+        get
+        {
+            for (var context = this; context is not null; context = context.SentBy)
+            {
+                if (context.FillsAcrossScopes)
+                {
+                    return context;
+                }
+            }
+            return null;
+        }
+    }
+
+    private readonly List<SavedSend> _billed = [];
+
+    /// <summary>
+    /// A billed send it made, once its record committed: kept with its result and every read's it's part of, however many
+    /// sends up, so a call they answer from what was kept is told what it saved.
+    /// </summary>
+    internal void Billed(SavedSend send)
+    {
+        for (var context = this; context is not null; context = context.SentBy)
+        {
+            lock (context._billed)
+            {
+                context._billed.Add(send);
+            }
+        }
+    }
+
+    /// <summary>The billed sends it and what it sent made, in order.</summary>
+    internal IReadOnlyList<SavedSend> BilledSends
+    {
+        get
+        {
+            lock (_billed)
+            {
+                return [.. _billed];
+            }
+        }
+    }
+
     /// <summary>The caller as the app's own principal type.</summary>
     public TPrincipal PrincipalAs<TPrincipal>()
         where TPrincipal : Principal =>
@@ -296,6 +347,12 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
 
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
+
+    /// <summary>
+    /// The scope a record kept beside the operation (a billed send, a once marker) is under: its key, <c>""</c> for an unscoped
+    /// operation's, null for a platform's.
+    /// </summary>
+    internal string? LedgerKey => Platform ? null : Key ?? "";
 
     /// <summary>Where it is, by kind, as a span tags it and a request's hash tells a platform's from an unscoped one's.</summary>
     internal string Kind => Platform ? "platform" : Unscoped ? "unscoped" : Parent is not null ? "parent" : "scoped";

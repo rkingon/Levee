@@ -11,14 +11,14 @@ namespace Levee;
 /// <summary>
 /// A vendor's deliveries to the platform (an inbound text, a payment's event), declared once in a Projection: how one is
 /// verified, which event it is, and what it sends through the pipeline. Levee keeps each verified delivery before the vendor
-/// is answered, then processes it as the connection it came for, through <see cref="DeliverAsync"/>, at least once.
+/// is answered, then processes it as the connection it came for, through <see cref="IInboundHook{TRecord}.DeliverAsync"/>, at least once.
 /// </summary>
 /// <typeparam name="TRecord">The vendor's payload, read tolerantly: a member the vendor adds still reaches the hook.</typeparam>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync sending through its InboundSender: DecideAsync for a deciding read, WriteAsync(step, write) for each write), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...) and mapped with MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\"). The delivery is kept before the vendor gets 2xx, then processed as the connection's principal, bound where accepted. Never a signature checked in the operation, nor operations sent from the request.",
+    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync sending through its InboundSender: DecideAsync for a deciding read, WriteAsync(step, write) for each write), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...). The delivery is kept before the vendor gets 2xx, then processed as the connection's principal, bound where accepted. Never a signature checked in the operation, nor operations sent from the request.",
     Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`",
     Doc = "docs/inbound.md")]
-public interface IInboundSource<in TRecord>
+public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
     where TRecord : class
 {
     /// <summary>
@@ -34,7 +34,15 @@ public interface IInboundSource<in TRecord>
     /// also whether the account the envelope names is the connection's.
     /// </summary>
     bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now);
+}
 
+/// <summary>
+/// What a vendor's delivery does in the platform, whichever way it came in: a webhook's source (<see cref="IInboundSource{TRecord}"/>)
+/// is one. A vendor with no webhook implements this alone, its connections polled (<see cref="InboundOptions.PollFrom"/>).
+/// </summary>
+public interface IInboundHook<in TRecord>
+    where TRecord : class
+{
     /// <summary>
     /// What the delivery does in the platform, sent through <paramref name="send"/> as its connection: run again until it
     /// succeeds, refuses, or its attempts are spent, so each write is a named step answered what it committed. A refusal ends
@@ -173,10 +181,40 @@ public sealed class InboundOptions
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(secret);
         Root = new InboundRoot(typeof(TRoot), typeof(TKey), [.. keys], secret, text, where, account);
+        Roots++;
     }
 
-    /// <summary>The root <see cref="ConnectFrom"/> names, as given: held to its shape where the source is registered.</summary>
+    /// <summary>
+    /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, for a vendor with no webhook: its connections
+    /// are polled (<see cref="PolledBy{TPoll}"/>), each bound and its caller made as <see cref="ConnectFrom"/> does, with no key.
+    /// </summary>
+    /// <param name="where">Which roots are polled (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and its cursor is dropped.</param>
+    public void PollFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
+        where TRoot : class, IAggregateRoot
+    {
+        Root = new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null);
+        Roots++;
+    }
+
+    /// <summary>
+    /// Each connection the root names (<see cref="ConnectFrom"/>'s, or <see cref="PollFrom"/>'s) polled every
+    /// <paramref name="every"/> by <typeparamref name="TPoll"/>, an <see cref="IInboundPoll{TRecord}"/> of the source's record:
+    /// what it reads is kept under the event keys a webhook's deliveries are, so a delivery both bring is one.
+    /// </summary>
+    public void PolledBy<TPoll>(TimeSpan every)
+        where TPoll : class => Poll = new InboundPolling(typeof(TPoll), every);
+
+    /// <summary>The root <see cref="ConnectFrom"/> or <see cref="PollFrom"/> names, as given: held to its shape where the source is registered.</summary>
     internal InboundRoot? Root { get; private set; }
+
+    /// <summary>How many roots were named: more than one is two connections.</summary>
+    internal int Roots { get; private set; }
+
+    /// <summary>The poll <see cref="PolledBy{TPoll}"/> names; null for a webhook alone.</summary>
+    internal InboundPolling? Poll { get; private set; }
+
+    /// <summary>How long a poll holds its connection: it's cancelled before this passes, and another may take the connection after.</summary>
+    internal TimeSpan PollLease { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.</summary>
     public int MaxAttempts { get; set; } = 10;
@@ -287,17 +325,20 @@ internal static class ConnectionSubject
     public static string Of(string source, string row, Guid connection) => $"connection/{Uri.EscapeDataString(source)}/{row}/{connection:D}";
 }
 
-/// <summary>A root a source connects from, as <see cref="InboundOptions.ConnectFrom"/> named it.</summary>
-internal sealed class InboundRoot(Type type, Type key, IReadOnlyList<LambdaExpression> keySelections, LambdaExpression secretSelection, InboundKeyText text,
+/// <summary>A root a source connects from, as <see cref="InboundOptions.ConnectFrom"/> named it, or, with no key, <see cref="InboundOptions.PollFrom"/>.</summary>
+internal sealed class InboundRoot(Type type, Type? key, IReadOnlyList<LambdaExpression> keySelections, LambdaExpression? secretSelection, InboundKeyText text,
     LambdaExpression? where, LambdaExpression? accountSelection)
 {
     public Type Type { get; } = type;
 
-    public Type Key { get; } = key;
+    public Type? Key { get; } = key;
+
+    /// <summary>Polled alone: no webhook reaches it, and nothing of it is opened.</summary>
+    public bool Keyless => Key is null;
 
     public IReadOnlyList<LambdaExpression> KeySelections { get; } = keySelections;
 
-    public LambdaExpression SecretSelection { get; } = secretSelection;
+    public LambdaExpression? SecretSelection { get; } = secretSelection;
 
     public InboundKeyText Text { get; } = text;
 
@@ -315,6 +356,10 @@ internal sealed class InboundRoot(Type type, Type key, IReadOnlyList<LambdaExpre
     /// <summary>Each selection a member, never computed: held as the source is registered, so the app doesn't compose.</summary>
     public void Hold(string source)
     {
+        if (Key is null || SecretSelection is null)
+        {
+            return;
+        }
         if (KeySelections.Count == 0)
         {
             throw new ArgumentException(InboundChecks.RootKeyNotASlot.Format(source, "nothing", Key.Name, Type.Name));
@@ -381,13 +426,21 @@ internal interface IInboundRoots
 {
     /// <summary>
     /// The connection the root keyed <paramref name="key"/> is; null when there's none (no row, one <c>where</c> leaves out,
-    /// no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>.
+    /// or, as a webhook's, no key set, or no usable key as one is accepted). Its keys are opened only when <paramref name="accepting"/>;
+    /// they're required only when <paramref name="keyed"/>. When <paramref name="locking"/>, the row is held for share until
+    /// the transaction ends, before anything of it is read, so it can't change under what's decided from it.
     /// </summary>
-    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, CancellationToken ct);
+    Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct);
+
+    /// <summary>Every connection of the root <c>where</c> takes, key set or not: what a poll's fan-out reaches.</summary>
+    Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct);
 }
 
+/// <summary>How a source's connections are polled, as <see cref="InboundOptions.PolledBy{TPoll}"/> named it.</summary>
+internal sealed record InboundPolling(Type Type, TimeSpan Every);
+
 [Brief("A vendor's deliveries kept before they're answered, then processed as the connection, each write once",
-    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection the app's aggregate root, its webhook key a [Credential] record sealed on it (two slots while a rotation overlaps), the route's {connection} its key; Levee reads the root, binds each delivery where its table's isolation puts it (scope, parent or platform), makes its caller (ConnectionInScope, ConnectionUnderParent or system), and opens the keys on accepting a delivery. A key in the app's settings is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
+    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection the app's aggregate root, its webhook key a [Credential] record sealed on it, the route's {connection} its key; Levee reads the root, binds each delivery where its table's isolation puts it (scope, parent or platform), makes its caller (ConnectionInScope, ConnectionUnderParent or system), and opens the keys on accepting a delivery. A key in the app's settings is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
     Doc = "docs/inbound.md")]
 public static class LeveeInboundServiceCollectionExtensions
@@ -397,7 +450,7 @@ public static class LeveeInboundServiceCollectionExtensions
     /// over a key ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> accepts its deliveries.
     /// </summary>
     public static IServiceCollection AddLeveeInbound<TSource, TRecord>(this IServiceCollection services, string name, Action<InboundOptions> configure)
-        where TSource : class, IInboundSource<TRecord>
+        where TSource : class, IInboundHook<TRecord>
         where TRecord : class
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -409,26 +462,62 @@ public static class LeveeInboundServiceCollectionExtensions
         {
             throw new ArgumentException(InboundChecks.NoConnect.Format(name), nameof(configure));
         }
-        if (options.Connect is not null && options.Root is not null)
+        if ((options.Connect is not null && options.Root is not null) || options.Roots > 1)
         {
             throw new ArgumentException(InboundChecks.ConnectTwice.Format(name), nameof(configure));
         }
+        if (options.Root is not { Keyless: true } && !typeof(IInboundSource<TRecord>).IsAssignableFrom(typeof(TSource)))
+        {
+            throw new ArgumentException(InboundChecks.WebhookUnverified.Format(name, typeof(TSource).Name, typeof(TRecord).Name), nameof(configure));
+        }
         options.Root?.Hold(name);
         if (options.MaxAttempts < 1 || options.MaxBytes < 1 || options.Retain <= TimeSpan.Zero || options.ReplayFor <= TimeSpan.Zero
-            || string.IsNullOrWhiteSpace(options.Queue))
+            || string.IsNullOrWhiteSpace(options.Queue) || options.Poll is { Every: var every } && every < TimeSpan.FromSeconds(1))
         {
             throw new ArgumentException(InboundChecks.OutOfBounds.Format(name), nameof(configure));
         }
+        Polled<TRecord>(name, options);
         if (services.Any(s => s.ServiceType == typeof(InboundSource) && s.ImplementationInstance is InboundSource { Name: var taken }
                 && (taken == name || ((InboundSource)s.ImplementationInstance).Type == typeof(TSource))))
         {
             throw new ArgumentException(InboundChecks.Twice.Format(name, typeof(TSource).Name), nameof(name));
         }
         services.TryAddScoped<TSource>();
+        if (options.Poll is { } poll)
+        {
+            services.TryAdd(ServiceDescriptor.Scoped(poll.Type, poll.Type));
+            services.TryAddSingleton<InboundPoller>();
+        }
         services.AddSingleton(InboundSource.Of<TSource, TRecord>(name, options));
         services.TryAddSingleton<InboundAcceptor>();
         StartChecks.Add(services, InboundAtStart.Instance);
         return services;
+    }
+
+    /// <summary>A poll fits its source, or a root polled alone has one: each held as the source is registered.</summary>
+    private static void Polled<TRecord>(string name, InboundOptions options)
+        where TRecord : class
+    {
+        if (options.Poll is not { } poll)
+        {
+            if (options.Root is { Keyless: true })
+            {
+                throw new ArgumentException(InboundChecks.PolledByNothing.Format(name, options.Root.Type.Name), nameof(options));
+            }
+            return;
+        }
+        if (options.Connect is not null)
+        {
+            throw new ArgumentException(InboundChecks.PollFromSettings.Format(name), nameof(options));
+        }
+        if (options.IdentifyByBody)
+        {
+            throw new ArgumentException(InboundChecks.PollByBody.Format(name), nameof(options));
+        }
+        if (!typeof(IInboundPoll<TRecord>).IsAssignableFrom(poll.Type))
+        {
+            throw new ArgumentException(InboundChecks.PollOfAnother.Format(name, poll.Type.Name, typeof(TRecord).Name), nameof(options));
+        }
     }
 }
 

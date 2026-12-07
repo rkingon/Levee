@@ -76,10 +76,11 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
 
     /// <summary>
     /// A billed action's attempt that may have reached the vendor may have been charged: sent again, it's a charge the app
-    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again.
+    /// never sees, so its failure is answered and its caller's retry, a run the app records, is the one that sends again. One
+    /// done once may have acted, which only its marker's read may say.
     /// </summary>
     private static bool Charged(ResilienceContext context) =>
-        context.Properties.GetValue(ProviderRetries.Call, null!) is { Action.Billed: true } call && call.MayHaveReached;
+        context.Properties.GetValue(ProviderRetries.Call, null!) is { } call && (call.Action.Billed || call.Action.Acts == Acts.Once) && call.MayHaveReached;
 }
 
 /// <summary>
@@ -108,6 +109,19 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
                 try
                 {
                     var response = await base.SendAsync(message, attempt.CancellationToken);
+                    // Read again past the app's handlers, under the attempt's own time: a body one of them answers is held as the wire's is.
+                    if (!ProviderCall.AnswersItself(response.StatusCode))
+                    {
+                        try
+                        {
+                            await AnswerBody.HoldAsync(response, call.Provider.Options.MaxAnswerBytes, attempt.CancellationToken);
+                        }
+                        catch
+                        {
+                            response.Dispose();
+                            throw;
+                        }
+                    }
                     call.Answered(number, response, since);
                     return response;
                 }
@@ -173,7 +187,7 @@ internal sealed class ProviderWire : DelegatingHandler
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
             {
-                await response.Content.LoadIntoBufferAsync(cancellationToken);
+                await AnswerBody.HoldAsync(response, call.Provider.Options.MaxAnswerBytes, cancellationToken);
             }
             return response;
         }
@@ -242,7 +256,8 @@ internal sealed class ProviderWire : DelegatingHandler
 /// Directly before the transport, after every handler of the provider's and any wrapper of its primary handler: where what
 /// leaves is held. A request leaves only for its provider's origin, by its address and by any <c>Host</c> it names (a
 /// shared ingress routes by it), so no handler can point it, and its credentials, elsewhere; with its key, its send id,
-/// its per-call credential and its client-credentials token as they were taken; and a billed attempt is handed over once.
+/// its per-call credential and its client-credentials token as they were taken; and a billed attempt, or one done once
+/// under its claim, is handed over once.
 /// Each attempt leaves without the headers .NET's own propagator writes, whoever set them (ASP.NET Core's header
 /// propagation copying a caller's, a handler of the app's): a vendor is a third party, the trace's id would join its logs
 /// to the platform's, and baggage is whatever a caller or the app put there.
@@ -302,10 +317,21 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new DeadlinePassedException();
         }
-        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records.
-        if (call.HandOff() > 1 && call.Action.Billed)
+        // One record, one send: a handler of the app's that sends the attempt again sends a charge nothing records, or an act
+        // the marker doesn't hold.
+        var handoffs = call.HandOff();
+        if (handoffs > 1 && call.Action.Billed)
         {
             throw new InvalidOperationException(ProviderChecks.BilledHandedTwice.Format(call.Provider.Name, call.Action.Name));
+        }
+        if (handoffs > 1 && call.Action.Acts == Acts.Once)
+        {
+            throw new InvalidOperationException(ProviderChecks.OnceHandedTwice.Format(call.Provider.Name, call.Action.Name));
+        }
+        // A run that lost its claim (its lease ran out, and another took the marker) hands nothing over.
+        if (call.Once is { } once && !await once.HandAsync(cancellationToken))
+        {
+            throw new OnceClaimLostException();
         }
         foreach (var field in Fields)
         {
@@ -335,6 +361,104 @@ internal sealed class TransportEdge : DelegatingHandler
         }
         call.WireAnswered(response.StatusCode);
         return response;
+    }
+}
+
+/// <summary>An answer whose body runs past what its provider reads (<see cref="ProviderOptions.MaxAnswerBytes"/>): its read stopped there.</summary>
+internal sealed class AnswerTooLargeException(long max) : Exception($"The answer's body is over {max} bytes.")
+{
+    public long Max { get; } = max;
+}
+
+/// <summary>An answer's body, read only so far: an unbounded read is a bug against any vendor, trusted or not.</summary>
+internal static class AnswerBody
+{
+    /// <summary>
+    /// The body, read whole if it's at most <paramref name="max"/> bytes; null, and read no further, past it. Copied into a
+    /// bounded destination as the content writes itself, so no content of anyone's buffers more first.
+    /// </summary>
+    public static async Task<byte[]?> ReadAsync(HttpContent content, long max, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > max)
+        {
+            return null;
+        }
+        using var body = new Bounded(max);
+        try
+        {
+            await content.CopyToAsync(body, ct);
+        }
+        catch (Exception e) when (Bounded.Overflowed(e))
+        {
+            return null;
+        }
+        return body.ToArray();
+    }
+
+    /// <summary>A destination that refuses a byte past its bound.</summary>
+    private sealed class Bounded(long max) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Hold(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Hold(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Hold(1);
+            base.WriteByte(value);
+        }
+
+        private void Hold(int more)
+        {
+            if (Length + more > max)
+            {
+                throw new OverflowException();
+            }
+        }
+
+        /// <summary>Whether a copy failed for the bound, however the content wrapped what the destination threw.</summary>
+        public static bool Overflowed(Exception e) => e is OverflowException || (e.InnerException is { } inner && Overflowed(inner));
+    }
+
+    /// <summary>The response's body read up to <paramref name="max"/> and put back buffered, with the headers it came with; past it, thrown.</summary>
+    public static async Task HoldAsync(HttpResponseMessage response, long max, CancellationToken ct)
+    {
+        var body = await ReadAsync(response.Content, max, ct) ?? throw new AnswerTooLargeException(max);
+        response.Content = Buffered(response.Content, body);
+    }
+
+    private static ByteArrayContent Buffered(HttpContent read, byte[] body)
+    {
+        var buffered = new ByteArrayContent(body);
+        foreach (var (name, values) in read.Headers)
+        {
+            if (!name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            {
+                buffered.Headers.TryAddWithoutValidation(name, values);
+            }
+        }
+        read.Dispose();
+        return buffered;
     }
 }
 

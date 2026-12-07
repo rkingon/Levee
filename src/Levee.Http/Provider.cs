@@ -11,7 +11,7 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A vendor's API over HTTP",
-    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Acts.Idempotently or Acts.ByKey), its records mapped into the app's types. Never its own HttpClient.",
+    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 public sealed class ProviderAttribute(string name) : Attribute
@@ -25,16 +25,17 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// <summary>
 /// On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent
 /// again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once,
-/// so what an action does is something a repeat does nothing twice to: there's no kind to hold to one send. The method that
-/// sends is the action it sends as: no call restates it.
+/// so what an action does is something a repeat does nothing twice to, or, where the vendor holds it to nothing, is held to
+/// one send by a marker of Levee's (<see cref="Acts.Once"/>). The method that sends is the action it sends as: no call
+/// restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor call that's billed per request",
-    Shape = "[ProviderAction(..., Billed = true)], with SendIdHeader = \"...\" where the vendor takes a request id: Levee records each send before it leaves, in its own transaction under the operation's scope, and its outcome after, so no rollback or crash loses a charge; IBilledSends reads them. Sent only from an operation's handler; an adapter's test registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends, a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")) and reads IBilledSends; a development stand-in, never reaching Levee.Http, proves nothing. Resent only after an attempt that never reached the wire; one the vendor may have answered is transient. A refused credential's send keeps Failure provider.credential_refused; Levee's next send names it (BilledSend.RetryOf). No record of the app's.",
+    Shape = "[ProviderAction(..., Billed = true)], with SendIdHeader = \"...\" where the vendor takes a request id: Levee records each send before it leaves, in its own transaction under the operation's scope, and its outcome after, so no rollback or crash loses a charge; IBilledSends reads them. Sent only from an operation's handler; an adapter's test registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends, a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")) and reads IBilledSends. Resent only after an attempt that never reached the wire; one the vendor may have answered is transient. A refused credential's send keeps Failure provider.credential_refused; Levee's next send names it (BilledSend.RetryOf). No record of the app's.",
     Index = "`[ProviderAction(..., Billed = true)]`: each send recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]
 [Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
-    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; the handler that calls the port passes operation.SendId through, never builds a key of the entity's id where it sends; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a [SendId] parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
     Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
     Doc = "docs/providers.md#What a key names")]
 [Brief("A vendor that reads an action's idempotency key from a query parameter or a member of the body, not a header",
@@ -106,4 +107,13 @@ public enum Acts
     /// operation declaring <see cref="Effects.External"/>.
     /// </summary>
     ByKey,
+
+    /// <summary>
+    /// Changes the vendor's state, and the vendor holds it to no key (a message, a call to a legacy API): Levee holds it to one
+    /// send per key instead, a marker committed before anything leaves. A run that finds the marker sends nothing until a read
+    /// of the vendor's (the landed callback) says the earlier send landed, which it answers, or is absent, which sends it
+    /// again; sent with <c>SendAsync(request.WithIdempotencyKey(sendId), landed, ct)</c>, the key on the marker alone. Sent
+    /// only from an operation declaring <see cref="Effects.External"/>.
+    /// </summary>
+    Once,
 }

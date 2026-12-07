@@ -164,7 +164,7 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 ### Connect twice
 
 ```text wrap
-The inbound source … sets both Connect and ConnectFrom: a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed; Connect alone, for one the app's settings hold.
+The inbound source … names its connection twice (two of Connect, ConnectFrom and PollFrom): a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold.
 ```
 
 ### Decision unreadable
@@ -182,13 +182,19 @@ The inbound source …'s connection … couldn't open its webhook key: the key r
 ### No connect
 
 ```text wrap
-The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; or o.Connect = (services, connection, ct) => ..., for one the app's settings hold.
+The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; or o.Connect = (services, connection, ct) => ..., for one the app's settings hold; or o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>), for a vendor with no webhook.
 ```
 
 ### No connection
 
 ```text wrap
 The webhook … for … names no {connection}: a delivery is verified and kept as the connection its route names. Fix: name it in the route, /webhooks/<vendor>/{connection}.
+```
+
+### Not a webhook
+
+```text wrap
+… is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. Fix: drop MapLeveeWebhook<…>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).
 ```
 
 ### Not registered
@@ -200,7 +206,7 @@ The webhook … for … names no {connection}: a delivery is verified and kept a
 ### Out of bounds
 
 ```text wrap
-The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, and Queue named. Fix: set each within them, or leave it at its default.
+The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. Fix: set each within them, or leave it at its default.
 ```
 
 ### Outside handler
@@ -219,6 +225,36 @@ The inbound source …'s connection is bound under the parent …, but its calle
 
 ```text wrap
 The inbound source …'s connection is bound to the platform, but its caller, a …, isn't the system: a vendor account the platform holds acts for no tenant or member. Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal("<vendor account>")), where the app composes.
+```
+
+### Poll by body
+
+```text wrap
+The inbound source … is polled, but tells deliveries apart by their body's hash (IdentifyByBody): a polled event re-encoded wouldn't be the webhook's delivery it is. Fix: name each event by the vendor's id, in EventId and in each InboundPolled, and drop IdentifyByBody; or poll a source that names its events.
+```
+
+### Poll from settings
+
+```text wrap
+The inbound source … is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. Fix: connect from the connection's root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...) beside PolledBy, or o.PollFrom<<YourRoot>>(where: ...) for a vendor with no webhook.
+```
+
+### Poll of another
+
+```text wrap
+The inbound source … is polled by …, which isn't an IInboundPoll<…>: what it reads wouldn't be the source's record. Fix: implement IInboundPoll<…> in …, its PollAsync answering an InboundPage<…>.
+```
+
+### Poll writes
+
+```text wrap
+… was sent from a vendor's poll, but it writes: a poll reads the vendor, and what it finds is kept and then processed. Fix: send a read from PollAsync with poll.ReadAsync(...), and the write from the source's DeliverAsync with WriteAsync(step, ...).
+```
+
+### Polled by nothing
+
+```text wrap
+The inbound source … polls from …, but names no poll: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.
 ```
 
 ### Read writes
@@ -266,7 +302,7 @@ The inbound source … connects from …, but no store of Levee's reads it here.
 ### Sent as another
 
 ```text wrap
-…, sent by a vendor's delivery, sent … as a …, not as the delivery's caller: it would commit outside the delivery's binding and attempt, and run again if the delivery does. Fix: send it from the delivery's hook with InboundSender.WriteAsync(step, ...), as the connection, or keep it in …'s own transaction.
+…, run for a vendor's delivery, sent … as a …, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; or keep the write in its handler's own transaction.
 ```
 
 ### Twice
@@ -281,6 +317,12 @@ The inbound source … (…) is registered twice, by name or by type: a delivery
 The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
+### Webhook unverified
+
+```text wrap
+The inbound source … takes webhooks, but … is an IInboundHook<…>, not an IInboundSource<…>: nothing would verify or name a delivery. Fix: implement IInboundSource<…> in … (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.
+```
+
 ### Write is read
 
 ```text wrap
@@ -288,6 +330,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 ```
 
 ## Jobs
+
+### At parent level
+
+```text wrap
+… is done once, and was done from …, which runs at its caller's parent's level: a marker is kept under a partition's scope, and this has none. Fix: do it from the partition's write the route hands the work to.
+```
 
 ### Discard null
 
@@ -319,6 +367,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
 ```
 
+### From discard
+
+```text wrap
+IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard records what became of its job, and what it does is its own unit's. Fix: do nothing outside the platform from a discard; what must be done is a job of its own the discard's handler enqueues.
+```
+
 ### Guest unrestored
 
 ```text wrap
@@ -337,6 +391,12 @@ A member (IMemberPrincipal) … it, and the app's IJobPrincipals restored them a
 No IProcess<…> is registered to run what this starts. Fix: implement it in Application, where the generated registration finds it.
 ```
 
+### No unit
+
+```text wrap
+… did something once from where no unit of work keeps its marker beside it (a subscription's). Fix: do it from an operation's handler, declared Effects.External.
+```
+
 ### Not from handler
 
 ```text wrap
@@ -347,6 +407,12 @@ No IProcess<…> is registered to run what this starts. Fix: implement it in App
 
 ```text wrap
 … can't run as a job: jobs run at least once, and it declares that repeating it isn't safe (Idempotency.None). Fix: declare what a repeat does, Idempotent (it leaves the same state) or Conflicts (it's refused), as LEVEE105 says.
+```
+
+### Outside external
+
+```text wrap
+IExternalEffects.OnceAsync(…) …: an effect outside the platform is declared in the catalog. Fix: call it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)].
 ```
 
 ### Page stuck
@@ -371,6 +437,12 @@ A process of … is started with a deadline, and a process's steps are operation
 
 ```text wrap
 … can't start a process: its input … is a secret, and a process's input is stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
+```
+
+### Settled outside platform
+
+```text wrap
+IExternalEffects.… was called from …, …: a marker is settled by the platform's operator, in a write the audit records. Fix: call it from an operator's operation declared [Operation(..., Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]….
 ```
 
 ### Started by parent
@@ -431,6 +503,18 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 
 ```text wrap
 … is given a timeout of …, and a run's timeout is finite and positive: a millisecond up to JobOptions.MaxTimeout. Fix: give it how long one run may take (new JobOptions { Timeout = TimeSpan.FromMinutes(<minutes>) }); a run that computes for longer heartbeats (ProcessContext.HeartbeatAsync) and is held to a timeout that outlasts it.
+```
+
+### Unrecordable
+
+```text wrap
+… is done once, and was done from …'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which keeps each marker; a test of an adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).
+```
+
+### While reconciling
+
+```text wrap
+… was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.
 ```
 
 ## Operations & the pipeline
@@ -1079,6 +1163,24 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
 ```
 
+### Once handed twice
+
+```text wrap
+… … acts once, and a handler of the provider's sent one attempt of it to the vendor twice: the vendor acts on each, and the marker holds one. Fix: send each attempt once from the provider's handlers (base.SendAsync once).
+```
+
+### Once unprobed
+
+```text wrap
+… … acts once (Acts.Once), and was sent without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind. Fix: send it with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
+```
+
+### Once unrecordable
+
+```text wrap
+… … acts once, and was sent from …'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).
+```
+
 ### Path to endpoint provider
 
 ```text wrap
@@ -1089,6 +1191,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 …'s primary handler is an HttpClientHandler, which writes the current trace and its baggage (a caller's among them) into every request to the vendor, by .NET's propagator for the whole process, and can't be told not to for one client. Fix: configure it as a SocketsHttpHandler, ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { <YourSettings> }): a client certificate goes in its SslOptions, a proxy in its Proxy.
+```
+
+### Probed not once
+
+```text wrap
+… … acts …, and was sent with a read of whether it landed, which only an Acts.Once action is sent with. Fix: send it SendAsync(<yourRequest>, ct); if the vendor holds it to no key, declare it [ProviderAction("…", Acts.Once)].
 ```
 
 ### Read outside operation
@@ -1143,6 +1251,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
+```
+
+### Tenants sent across scopes
+
+```text wrap
+… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it; or take AcrossScopes off …, so each scope's caller is answered its own.
 ```
 
 ### Token changed

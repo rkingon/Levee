@@ -321,10 +321,11 @@ public sealed partial class Dispatcher
         var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
         current.Context = context;
         current.Follow = end.Follow;
+        var caller = new ProviderCaller(context.Principal, context.Scope, context.Descriptor.Name, facts.Entry, facts.Credential);
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
         // pulls it's the reader's code that runs.
         IAsyncEnumerator<object?> items;
-        using (AmbientOperation.Enter(context))
+        using (AmbientOperation.Enter(context, caller))
         {
             items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
         }
@@ -335,7 +336,7 @@ public sealed partial class Dispatcher
                 bool more;
                 try
                 {
-                    using (AmbientOperation.Enter(context))
+                    using (AmbientOperation.Enter(context, caller))
                     {
                         more = await items.MoveNextAsync();
                     }
@@ -369,7 +370,7 @@ public sealed partial class Dispatcher
         }
         finally
         {
-            using (AmbientOperation.Enter(context))
+            using (AmbientOperation.Enter(context, caller))
             {
                 try
                 {

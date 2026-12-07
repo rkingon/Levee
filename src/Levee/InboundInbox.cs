@@ -7,9 +7,10 @@ namespace Levee;
 
 /// <summary>A source as registered: its name, its type, its options, and how its record is read and its hook called.</summary>
 internal sealed class InboundSource(string name, Type type, Type record, InboundOptions options,
-    Func<IServiceProvider, InboundEnvelope, InboundMaterial, DateTimeOffset, bool> verify,
-    Func<IServiceProvider, InboundEnvelope, string?> eventId,
-    Func<IServiceProvider, ReadOnlyMemory<byte>, InboundDelivery, InboundSender, CancellationToken, Task<Result<Unit>>?> deliver)
+    Func<IServiceProvider, InboundEnvelope, InboundMaterial, DateTimeOffset, bool>? verify,
+    Func<IServiceProvider, InboundEnvelope, string?>? eventId,
+    Func<IServiceProvider, ReadOnlyMemory<byte>, InboundDelivery, InboundSender, CancellationToken, Task<Result<Unit>>?> deliver,
+    Func<IServiceProvider, InboundPoll, CancellationToken, Task<Result<PolledPage>>>? poll)
 {
     public string Name { get; } = name;
 
@@ -19,18 +20,24 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
 
     public InboundOptions Options { get; } = options;
 
-    public bool Verify(IServiceProvider services, InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => verify(services, envelope, material, now);
+    /// <summary>Whether a webhook reaches it: a source that verifies, whose connection isn't a root polled alone.</summary>
+    public bool Webhook => verify is not null && Options.Root is not { Keyless: true };
 
-    public string? EventId(IServiceProvider services, InboundEnvelope envelope) => eventId(services, envelope);
+    public bool Verify(IServiceProvider services, InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => verify!(services, envelope, material, now);
+
+    public string? EventId(IServiceProvider services, InboundEnvelope envelope) => eventId!(services, envelope);
+
+    /// <summary>One poll of a connection, its records written as a webhook's body would be.</summary>
+    public Task<Result<PolledPage>> PollAsync(IServiceProvider services, InboundPoll polled, CancellationToken ct) => poll!(services, polled, ct);
 
     private static readonly SystemPrincipal Reader = new("levee.inbound");
 
     /// <summary>
     /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the root Levee reads, in a
-    /// read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when <paramref name="accepting"/>.
-    /// Null when there's none; a throw when it can't be read now.
+    /// read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when <paramref name="accepting"/>,
+    /// and required only when <paramref name="keyed"/> (a webhook's). Null when there's none; a throw when it can't be read now.
     /// </summary>
-    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, bool accepting, CancellationToken ct)
+    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, bool accepting, bool keyed, CancellationToken ct)
     {
         if (Options.Root is not { } root)
         {
@@ -43,7 +50,7 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         }
         return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", (unit, token) =>
             (unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(Name, root.Type.Name)))
-                .ReadAsync(Name, root, key, accepting, token), ct);
+                .ReadAsync(Name, root, key, accepting, keyed, locking: false, token), ct);
     }
 
     /// <summary>The hook, its record read from <paramref name="body"/>; null when the body doesn't read as the record.</summary>
@@ -51,16 +58,17 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         deliver(services, body, delivery, send, ct);
 
     public static InboundSource Of<TSource, TRecord>(string name, InboundOptions options)
-        where TSource : class, IInboundSource<TRecord>
+        where TSource : class, IInboundHook<TRecord>
         where TRecord : class
     {
         var json = new System.Text.Json.JsonSerializerOptions(LeveeJson.Answers)
         {
             PropertyNamingPolicy = Naming(options.Naming),
         };
+        var verifies = typeof(IInboundSource<TRecord>).IsAssignableFrom(typeof(TSource));
         return new(name, typeof(TSource), typeof(TRecord), options,
-            (services, envelope, material, now) => services.GetRequiredService<TSource>().Verify(envelope, material, now),
-            (services, envelope) => services.GetRequiredService<TSource>().EventId(envelope),
+            verifies ? (services, envelope, material, now) => ((IInboundSource<TRecord>)services.GetRequiredService<TSource>()).Verify(envelope, material, now) : null,
+            verifies ? (services, envelope) => ((IInboundSource<TRecord>)services.GetRequiredService<TSource>()).EventId(envelope) : null,
             (services, body, delivery, send, ct) =>
             {
                 TRecord? record;
@@ -73,7 +81,15 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
                     return null;
                 }
                 return record is null ? null : services.GetRequiredService<TSource>().DeliverAsync(record, delivery, send, ct);
-            });
+            },
+            options.Poll is { Type: var poller } ? async (services, polled, ct) =>
+            {
+                var page = await ((IInboundPoll<TRecord>)services.GetRequiredService(poller)).PollAsync(polled, ct);
+                // Written as the webhook's body is read back, so the hook reads a polled record as it reads a delivered one.
+                return page.IsSuccess
+                    ? Result<PolledPage>.Success(new PolledPage([.. page.Value.Events.Select(e => (e.EventId, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(e.Record, json)))], page.Value.Cursor))
+                    : page.Error;
+            } : null);
     }
 
     private static System.Text.Json.JsonNamingPolicy? Naming(System.Text.Json.Serialization.JsonKnownNamingPolicy naming) => naming switch
@@ -98,10 +114,13 @@ internal interface IInboundQueue
     ResultSeal? Seal { get; }
 }
 
-/// <summary>A delivery as the inbox keeps it.</summary>
+/// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c> or <c>poll</c>.</summary>
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
-    string? Scope, string? Parent, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt)
+    string? Scope, string? Parent, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
 {
+    /// <summary>A webhook's connection still needs a key to be its connection; a poll's needs only its root and <c>where</c>.</summary>
+    public bool Keyed => Via != "poll";
+
     // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as.
     public bool Binds(Principal caller, InboundBinding binding) =>
         caller.Subject == Subject && binding.Namespace == Namespace && binding.Scope == Scope && binding.Parent == Parent
@@ -140,6 +159,48 @@ internal interface IInbox
     Task<string> RequeueAsync(Guid receipt, string jobs, string queue, CancellationToken ct);
 
     Task SweepAsync(string source, TimeSpan retain, TimeSpan replay, CancellationToken ct);
+
+    /// <summary>
+    /// The namespaces of the source's connections due a poll, of those its roots name now, each given a poll job unless one is
+    /// still to run: a cursor no root names any longer (gone, left out by <c>where</c>, or reassigned) is swept.
+    /// </summary>
+    Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
+        CancellationToken ct);
+
+    /// <summary>The connection's lease, unless another poll holds it or it's backing off: null then.</summary>
+    Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>
+    /// The page a claim read, each event kept as a webhook's is, and the cursor advanced to <paramref name="next"/>: only while
+    /// the claim is still this one's and live and the cursor what its poll started from; false, keeping nothing, otherwise.
+    /// </summary>
+    Task<(bool Held, int Accepted, int Duplicates)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
+        IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject, string queue, int maxAttempts,
+        CancellationToken ct);
+
+    /// <summary>A refused poll backing its connection off, fenced as an accept is; false when the claim isn't this one's.</summary>
+    Task<bool> PollRefusedAsync(string source, string @namespace, PollClaim claim, TimeSpan every, CancellationToken ct);
+
+    /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection.</summary>
+    Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct);
+}
+
+/// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
+internal sealed record PollClaim(Guid Token, string? Cursor);
+
+/// <summary>A poll's page, each record written as a webhook's body is, and the cursor the next poll starts from.</summary>
+internal sealed record PolledPage(IReadOnlyList<(string EventId, byte[] Body)> Events, string? Cursor);
+
+/// <summary>
+/// What names a delivery in the inbox and how it's kept, for a webhook's and a poll's alike: the same
+/// <c>(source, namespace, key_kind, event_key)</c>, so what both bring is one delivery, and the same sealed body.
+/// </summary>
+internal static class InboxEntry
+{
+    public static (string Kind, string Key) Key(string? eventId, ReadOnlySpan<byte> body, bool byBody) =>
+        eventId is not null && !byBody ? ("vendor", eventId) : ("body_hash", Convert.ToHexStringLower(SHA256.HashData(body)));
+
+    public static string Payload(ResultSeal seal, ReadOnlySpan<byte> body) => seal.Seal(Convert.ToBase64String(body));
 }
 
 /// <summary>What the vendor is answered.</summary>
@@ -180,7 +241,7 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         Connected? found;
         try
         {
-            found = await source.ConnectAsync(services.ServiceProvider, dispatcher, connection, accepting: true, ct);
+            found = await source.ConnectAsync(services.ServiceProvider, dispatcher, connection, accepting: true, keyed: true, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -212,14 +273,11 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         {
             return InboundAnswer.Unverified;
         }
-        var id = source.EventId(services.ServiceProvider, envelope);
-        var (kind, key) = id is not null && !source.Options.IdentifyByBody
-            ? ("vendor", id)
-            : ("body_hash", Convert.ToHexStringLower(SHA256.HashData(envelope.Body.Span)));
+        var (kind, key) = InboxEntry.Key(source.EventId(services.ServiceProvider, envelope), envelope.Body.Span, source.Options.IdentifyByBody);
         try
         {
             // Inside the try: a ring that can't seal now is the inbox unavailable, answered 503 like a store that's down.
-            var payload = queue.seal.Seal(Convert.ToBase64String(envelope.Body.Span));
+            var payload = InboxEntry.Payload(queue.seal, envelope.Body.Span);
             var (_, duplicate) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's delivery", async (unit, token) =>
             {
                 var inbox = unit.GetRequiredService<IInbox>();
@@ -288,11 +346,42 @@ internal static class InboundChecks
     public static readonly RunTimeCheck NoConnect = new(Area,
         "The inbound source {0} has no Connect: nothing reads the connection a delivery names. "
         + "Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; "
-        + "or o.Connect = (services, connection, ct) => ..., for one the app's settings hold.");
+        + "or o.Connect = (services, connection, ct) => ..., for one the app's settings hold; "
+        + "or o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>), for a vendor with no webhook.");
 
     public static readonly RunTimeCheck ConnectTwice = new(Area,
-        "The inbound source {0} sets both Connect and ConnectFrom: a delivery would be read as two connections. "
-        + "Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed; Connect alone, for one the app's settings hold.");
+        "The inbound source {0} names its connection twice (two of Connect, ConnectFrom and PollFrom): a delivery would be read as two connections. "
+        + "Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; "
+        + "PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold.");
+
+    public static readonly RunTimeCheck WebhookUnverified = new(Area,
+        "The inbound source {0} takes webhooks, but {1} is an IInboundHook<{2}>, not an IInboundSource<{2}>: nothing would verify or name a delivery. "
+        + "Fix: implement IInboundSource<{2}> in {1} (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) "
+        + "with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.");
+
+    public static readonly RunTimeCheck PolledByNothing = new(Area,
+        "The inbound source {0} polls from {1}, but names no poll: nothing would read its connections. "
+        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
+
+    public static readonly RunTimeCheck PollFromSettings = new(Area,
+        "The inbound source {0} is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. "
+        + "Fix: connect from the connection's root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...) beside PolledBy, or o.PollFrom<<YourRoot>>(where: ...) for a vendor with no webhook.");
+
+    public static readonly RunTimeCheck PollByBody = new(Area,
+        "The inbound source {0} is polled, but tells deliveries apart by their body's hash (IdentifyByBody): a polled event re-encoded wouldn't be the webhook's delivery it is. "
+        + "Fix: name each event by the vendor's id, in EventId and in each InboundPolled, and drop IdentifyByBody; or poll a source that names its events.");
+
+    public static readonly RunTimeCheck PollOfAnother = new(Area,
+        "The inbound source {0} is polled by {1}, which isn't an IInboundPoll<{2}>: what it reads wouldn't be the source's record. "
+        + "Fix: implement IInboundPoll<{2}> in {1}, its PollAsync answering an InboundPage<{2}>.");
+
+    public static readonly RunTimeCheck PollWrites = new(Area,
+        "{0} was sent from a vendor's poll, but it writes: a poll reads the vendor, and what it finds is kept and then processed. "
+        + "Fix: send a read from PollAsync with poll.ReadAsync(...), and the write from the source's DeliverAsync with WriteAsync(step, ...).");
+
+    public static readonly RunTimeCheck NotAWebhook = new(Area,
+        "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "
+        + "Fix: drop MapLeveeWebhook<{0}>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).");
 
     public static readonly RunTimeCheck RootKeyNotASlot = new(Area,
         "The inbound source {0}'s ConnectFrom names {1} as a webhook key, which isn't one of {3}'s own Sealed<{2}> properties, each once: Levee opens "
@@ -324,7 +413,7 @@ internal static class InboundChecks
         + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
 
     public static readonly RunTimeCheck OutOfBounds = new(Area,
-        "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, and Queue named. "
+        "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. "
         + "Fix: set each within them, or leave it at its default.");
 
     public static readonly RunTimeCheck Twice = new(Area,
@@ -356,8 +445,9 @@ internal static class InboundChecks
         "Step {0}'s decision {1} isn't one a delivery can record and read back: {2}. Fix: decide on a record of the contract language.");
 
     public static readonly RunTimeCheck SentAsAnother = new(Area,
-        "{0}, sent by a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would commit outside the delivery's binding and attempt, and run again if the delivery does. "
-        + "Fix: send it from the delivery's hook with InboundSender.WriteAsync(step, ...), as the connection, or keep it in {0}'s own transaction.");
+        "{0}, run for a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. "
+        + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; "
+        + "or keep the write in its handler's own transaction.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
@@ -385,15 +475,15 @@ public sealed partial class Dispatcher
     internal static void BindToDelivery(Principal principal, InboundBinding binding) => Bound.AddOrUpdate(principal, binding);
 
     /// <summary>
-    /// A delivery's handler sends only as the delivery's caller: one sent as anyone else (a record a Composition class sends
-    /// as the system) would commit with none of the delivery's holds (its binding, its attempt, its step's key). A bug,
-    /// thrown before its handler runs.
+    /// A delivery's hook, its handlers and the streams they open send only as the delivery's caller: one sent as anyone else
+    /// (a record a Composition class sends as the system) would run with none of the delivery's holds (its binding, its
+    /// attempt, its step's key). A bug, thrown before its handler runs.
     /// </summary>
     private static void HoldToDelivery(OperationDescriptor descriptor, Observation observed, Principal principal)
     {
-        if (observed.SentBy is { } sender && Bound.TryGetValue(sender.Principal, out _) && !ReferenceEquals(sender.Principal, principal))
+        if (observed.Caller is ({ } caller, var name) && Bound.TryGetValue(caller, out _) && !ReferenceEquals(caller, principal))
         {
-            throw new InvalidOperationException(InboundChecks.SentAsAnother.Format(sender.Descriptor.Name, descriptor.Name, principal.GetType().Name));
+            throw new InvalidOperationException(InboundChecks.SentAsAnother.Format(name, descriptor.Name, principal.GetType().Name));
         }
     }
 

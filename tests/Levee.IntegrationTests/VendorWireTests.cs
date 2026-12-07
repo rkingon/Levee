@@ -46,6 +46,19 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
     [ProviderAction("parts.quote", Acts.Reads, Billed = true)]
     public Task<Result<PartRecord>> QuoteAsync(string number, CancellationToken ct) =>
         parts.SendAsync<PartRecord>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(number)}"), ct);
+
+    [ProviderAction("parts.order", Acts.Once)]
+    public Task<Result<PartRecord>> OrderAsync(PartReservation order, string sendId, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), c => OrderedAsync(sendId, c), ct);
+
+    [ProviderAction("parts.ordered", Acts.Reads)]
+    public Task<Result<Landing<PartRecord>>> OrderedAsync(string sendId, CancellationToken ct) =>
+        parts.SendAsync<Landing<PartRecord>>(ProviderRequest.Get($"orders/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<PartRecord>().Map(p => Landing.Of(p)),
+            HttpStatusCode.NotFound => Landing<PartRecord>.Absent,
+            _ => Landing<PartRecord>.Unknown,
+        }, ct);
 }
 
 internal sealed record PartRecord(string PartNumber, decimal UnitPrice);
@@ -441,6 +454,31 @@ public sealed class VendorWireTests
         Assert.Single(wire.Sent);
         var send = Assert.Single(billed!.Sends);
         Assert.Equal((BilledOutcome.Failed, true), (send.Outcome, send.MayHaveReached));
+    }
+
+    /// <summary>An adapter's test of an action done once: sent inside an operation as production sends it, its marker kept in memory.</summary>
+    [Fact]
+    public async Task An_action_done_once_is_marked_by_the_recorder_and_its_resend_answers_its_read()
+    {
+        OnceRecorder? once = null;
+        var (services, wire) = Compose(more: s => once = s.AddLeveeOnceRecorder());
+        await using var _ = services;
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4m)).Answers(HttpStatusCode.OK, new PartRecord("p-1", 4m));
+        var parts = services.GetRequiredService<PartsApi>();
+
+        Result<PartRecord> first, again;
+        using (AdapterOperation.Enter())
+        {
+            first = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+            again = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+        }
+        var outside = await Record.ExceptionAsync(() => parts.OrderAsync(new PartReservation("p-1", 1), "order-2", Ct));
+
+        Assert.Equal((4m, 4m), (first.Value.UnitPrice, again.Value.UnitPrice));
+        Assert.Equal([("POST", "orders"), ("GET", "orders/order-1")], wire.Sent.Select(s => (s.Method.Method, s.Path)));
+        Assert.Null(wire.Sent[0].Key);
+        Assert.Equal(("parts parts.order", "order-1", "landed"), (once!.Marks.Single().Effect, once.Marks.Single().Key, once.Marks.Single().State));
+        Assert.IsType<InvalidOperationException>(outside);
     }
 
     [Fact]

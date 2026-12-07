@@ -110,6 +110,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.AddWorker<SettleJobEnds, SettleJobEndsWorker>();
         oxbow.AddWorker<InboundJob, InboundJobWorker>();
         oxbow.AddWorker<SettleInbound, SettleInboundWorker>();
+        oxbow.AddWorker<PollInbound, PollInboundWorker>();
+        oxbow.AddWorker<PollInboundConnection, PollInboundConnectionWorker>();
         oxbow.AddDiscardHandler<JobEndHook>();
         var services = oxbow.Services;
         oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
@@ -128,6 +130,13 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                 {
                     o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
                         new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                }
+                // One fan-out per polled source, on the queue its deliveries are processed on, which some process works.
+                foreach (var polled in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => s.Options.Poll is not null))
+                {
+                    var name = polled.Name;
+                    o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(polled.Options.Poll!.Every), () => new PollInbound(name),
+                        new InsertOptions { Queue = polled.Options.Queue, MaxAttempts = 1, Unique = new UniqueOptions { ByArgs = true, ByState = PollInboundWorker.LiveStates } });
                 }
             }
         });

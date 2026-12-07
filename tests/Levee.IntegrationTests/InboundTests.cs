@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -22,8 +23,10 @@ namespace Levee.IntegrationTests;
 public sealed record InboundNote(string Id, string Tenant, string Text, string? Fail = null);
 
 /// <summary>A Standard Webhooks source whose delivery writes a note, as the connection, in the step "note".</summary>
-internal sealed class NoteSource : IInboundSource<InboundNote>
+internal sealed class NoteSource(Dispatcher dispatcher) : IInboundSource<InboundNote>
 {
+    private static readonly SystemPrincipal Recorder = new("recorder");
+
     public static readonly ConcurrentDictionary<Guid, int> Ran = new();
 
     /// <summary>Notes whose "always" failure has passed: what a fix deployed before a replay does.</summary>
@@ -51,11 +54,16 @@ internal sealed class NoteSource : IInboundSource<InboundNote>
             "enqueue-elsewhere" => Ended(await send.WriteAsync("enqueue", new EnqueueNoteElsewhere(note.Tenant, note.Text, Guid.Parse(note.Id)), ct)),
             "nested-as-system" => Ended(await send.WriteAsync("nested", new WriteNoteAsRecorder(note.Tenant, Guid.Parse(note.Text)), ct)),
             "watch-as-system" => Ended(await send.WriteAsync("watch", new WatchNotesAsRecorder(note.Tenant), ct)),
+            // What a Composition service the hook calls does when it sends as its own: the system, outside any handler.
+            "hook-as-system" => Ended(await dispatcher.SendAsync(new CreateNote(Guid.Parse(note.Text), note.Tenant, "as the recorder"), Recorder, ct)),
+            // A stream's item counts notes in the tenant the text names, as the delivery's caller or another member of its tenant.
+            "stream-caller" => Ended(await send.WriteAsync("stream", new ReadCountedNotes(note.Tenant, "caller", note.Text), ct)),
+            "stream-another" => Ended(await send.WriteAsync("stream", new ReadCountedNotes(note.Tenant, "another", note.Text), ct)),
             _ => Unit.Value,
         };
     }
 
-    private static Result<Unit> Ended(Result<Unit> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
+    private static Result<Unit> Ended<T>(Result<T> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
 }
 
 /// <summary>Enqueues a note into another tenant: what a caller the policy lets anywhere may try from a delivery bound to one.</summary>
@@ -107,6 +115,50 @@ internal sealed class WatchNotesAsRecorderHandler(Dispatcher dispatcher) : IOper
     {
         var opened = await dispatcher.SubscribeAsync(new WatchNotes(operation.Tenant), Recorder, ct);
         return opened.IsSuccess ? Unit.Value : opened.Error;
+    }
+}
+
+/// <summary>Reads a stream, as the delivery's caller, whose item counts notes in <c>Where</c> as <c>As</c>: what it answered is kept in <see cref="Counted"/>.</summary>
+[Operation("probe.inbound_read_stream", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ReadCountedNotes(string Tenant, string As, string Where) : IOperation<Unit>, IScopedOperation
+{
+    public static readonly ConcurrentDictionary<string, string> Counted = new();
+
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadCountedNotesHandler(Dispatcher dispatcher) : IOperationHandler<ReadCountedNotes, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ReadCountedNotes operation, OperationContext context, CancellationToken ct)
+    {
+        var opened = await dispatcher.SubscribeAsync(new CountNotesAs(operation.Tenant, operation.As, operation.Where), context.Principal, ct);
+        if (!opened.IsSuccess)
+        {
+            return opened.Error;
+        }
+        await foreach (var answered in opened.Value.WithCancellation(ct))
+        {
+            ReadCountedNotes.Counted[operation.Tenant] = answered;
+        }
+        return Unit.Value;
+    }
+}
+
+/// <summary>One item: notes counted in <c>Where</c> as the stream's caller, or as another member of its tenant; "ok" or the refusal's code.</summary>
+[Operation("probe.inbound_count_as", "member")]
+public sealed record CountNotesAs(string Tenant, string As, string Where) : ISubscription<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class CountNotesAsHandler(Dispatcher dispatcher) : ISubscriptionHandler<CountNotesAs, string>
+{
+    public async IAsyncEnumerable<string> SubscribeAsync(CountNotesAs subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var principal = subscription.As == "caller" ? context.Principal : new Member($"another@{subscription.Tenant}", subscription.Tenant);
+        var counted = await dispatcher.SendAsync(new CountNotes(subscription.Where), principal, ct);
+        yield return counted.IsSuccess ? "ok" : counted.Error.Code;
     }
 }
 
@@ -168,10 +220,14 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
 
     public void Dispose() => _keys.Delete(recursive: true);
 
-    private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false)
+    private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false, Logs? logs = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -519,6 +575,57 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, fail: "watch-as-system"), "evt_watch"), Ct);
 
         Assert.StartsWith("failed|", await SettledAsync("evt_watch"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_delivery_whose_hook_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        using var logs = new Logs();
+        await using var app = await StartAsync(maxAttempts: 1, logs: logs);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var recorded = Guid.CreateVersion7();
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: recorded.ToString(), fail: "hook-as-system"), "evt_hook"), Ct);
+
+        Assert.StartsWith("failed|", await SettledAsync("evt_hook"), StringComparison.Ordinal);
+        Assert.Equal(0, await NotesAsync(recorded));
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.StartsWith(
+            "NoteSource.DeliverAsync, run for a vendor's delivery, sent notes.create as a SystemPrincipal", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task A_streams_item_that_sends_as_another_caller_in_the_same_scope_is_refused()
+    {
+        using var logs = new Logs();
+        await using var app = await StartAsync(logs: logs);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: tenant, fail: "stream-another"), "evt_stream_another"), Ct);
+
+        Assert.Equal("processed", await SettledAsync("evt_stream_another"));
+        Assert.Equal(LeveeErrors.Internal, ReadCountedNotes.Counted[tenant]);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message.StartsWith(
+            "probe.inbound_count_as, run for a vendor's delivery, sent notes.count as a Member", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task A_streams_item_sent_as_the_deliverys_caller_reads_where_it_was_accepted_and_nowhere_else()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var (elsewhereConnection, elsewhere, elsewhereKey) = Connect();
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: tenant, fail: "stream-caller"), "evt_stream_here"), Ct);
+        await http.SendAsync(Signed(elsewhereConnection, elsewhereKey, Note(Guid.CreateVersion7(), elsewhere, text: tenant, fail: "stream-caller"),
+            "evt_stream_elsewhere"), Ct);
+
+        Assert.Equal("processed", await SettledAsync("evt_stream_here"));
+        Assert.Equal("processed", await SettledAsync("evt_stream_elsewhere"));
+        Assert.Equal("ok", ReadCountedNotes.Counted[tenant]);
+        Assert.Equal(LeveeErrors.ScopeViolation, ReadCountedNotes.Counted[elsewhere]);
     }
 
     [Fact]

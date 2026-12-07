@@ -66,9 +66,9 @@ internal static class Cli
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
             "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView) or a generic of types (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
-        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
+        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads|idempotently|bykey|once [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
-            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.",
+            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. An action that acts is tested inside AdapterOperation.Enter(), bykey and once keyed on the send id the port marks [SendId]. Previews the diff until --write; never overwrites.",
             async (a, call) =>
             {
                 await GenerateAdapter.WriteAsync(a, call.Directory, call.Output, call.Cancelled);

@@ -90,7 +90,7 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
 
     [ProviderAction("faulty", Acts.Reads)]
     public Task<Result<Quote>> FaultyAsync(CancellationToken ct) =>
-        vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), _ => throw new IOException("the read's own bug"), ct);
+        vendor.SendAsync<Quote>(ProviderRequest.Get("parts/x"), (ProviderReply _) => throw new IOException("the read's own bug"), ct);
 
     [ProviderAction("stamp", Acts.Reads)]
     public Task<Result<Unit>> StampAsync(Flaky body, CancellationToken ct) => vendor.SendAsync<Unit>(ProviderRequest.Post("stamps", body), ct);

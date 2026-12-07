@@ -333,6 +333,64 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
+    /// <summary>
+    /// D3: whether an effect the job did once may have acted, as its marker says: pending once handed over, or landed before an
+    /// unrelated failure, it may; unsent, or claimed and never handed over, it didn't.
+    /// </summary>
+    [Theory]
+    [InlineData("'pending', now()", true)]
+    [InlineData("'landed', now()", true)]
+    [InlineData("'unsent', now()", false)]
+    [InlineData("'pending', null", false)]
+    public async Task A_discard_says_whether_an_effect_the_job_did_once_may_have_acted(string marker, bool reached)
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        Ends.InHandler[id] = job => postgres.ExecuteAsync($"""
+            insert into levee_once (id, scope, effect, key, state, handed_at, at, job_table, job_id)
+            values (gen_random_uuid(), '{tenant}', 'probe.remind', '{id}', {marker}, now(), 'public.oxbow_job', {job})
+            """);
+
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", reached)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// D5: a landed marker past its keeping, swept before its job's discard is decided, is kept until the job's end is
+    /// recorded, so the discard says the effect may have acted; swept after, it goes.
+    /// </summary>
+    [Fact]
+    public async Task A_marker_past_its_keeping_outlives_the_sweep_until_its_jobs_end_is_recorded()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        const string Sweep = "do $$ begin perform set_config('levee.platform', 'on', true); perform levee_idempotency_sweep_processes('public.oxbow_job'::regclass); end $$";
+        Ends.InHandler[id] = async job =>
+        {
+            await postgres.ExecuteAsync($"""
+                insert into levee_once (id, scope, effect, key, state, handed_at, at, ended_at, expires_at, job_table, job_id)
+                values (gen_random_uuid(), '{tenant}', 'probe.remind', '{id}', 'landed', now() - interval '31 days', now() - interval '31 days',
+                  now() - interval '31 days', now() - interval '1 day', 'public.oxbow_job', {job})
+                """);
+            await postgres.ExecuteAsync(Sweep);
+        };
+
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", true)], Ends.Of(id));
+        await postgres.ExecuteAsync(Sweep);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_once where key = $1", id.ToString()));
+        await host.StopAsync(Ct);
+    }
+
     /// <summary>The meter answered, then the operation refused and rolled back: the send's record stays, linked to the job, and may have reached.</summary>
     [Fact]
     public async Task A_billed_send_answered_before_its_operation_rolled_back_may_have_reached()

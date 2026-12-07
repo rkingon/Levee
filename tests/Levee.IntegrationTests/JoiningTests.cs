@@ -132,7 +132,8 @@ public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<Postg
         var db = await DatabaseAsync();
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
-        var (platform, before, moded, varying, billed, typed) = (Unique("platform"), Unique("before"), Unique("moded"), Unique("varying"), Unique("billed"), Unique("typed"));
+        var (platform, before, moded, varying, billed, marked, typed) = (Unique("platform"), Unique("before"), Unique("moded"), Unique("varying"), Unique("billed"), Unique("marked"),
+            Unique("typed"));
         await OwnerAsync(db.Owner, $"""
             create table mode_notes (id uuid primary key, scope text not null);
             {LeveeSchema.Isolation("mode_notes", "scope")}
@@ -163,19 +164,31 @@ public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<Postg
             await send.ExecuteNonQueryAsync(Ct);
             await tx.CommitAsync(Ct);
         }
+        // A once marker, claimed beside a founding that then failed, as the ledger claims it.
+        await using (var app = new NpgsqlConnection(db.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var tx = await app.BeginTransactionAsync(Ct);
+            await using var claim = new NpgsqlCommand($"""
+                select set_config('levee.scope', '{marked}:live', true), set_config('levee.platform', 'off', true);
+                select levee_once_claim('{marked}:live', 'post letters.send', 'k', null, null, interval '1 minute', null, null);
+                """, app, tx);
+            await claim.ExecuteNonQueryAsync(Ct);
+            await tx.CommitAsync(Ct);
+        }
         Assert.Equal(0L, await OwnerScalarAsync(db, $"""
             select count(*) from levee_read_generation where partition in ('{platform}', '{before}', '{moded}')
             """));
 
         var founded = new List<string?>();
-        foreach (var workspace in new[] { platform, before, moded, varying, billed })
+        foreach (var workspace in new[] { platform, before, moded, varying, billed, marked })
         {
             founded.Add((await dispatcher.SendAsync(new FoundWorkspace(workspace, "mine now"), new Person("zed"), Ct)).Error?.Code);
         }
         // A key no uuid column could hold: the typed table names none of its rows, and the founding goes on.
         var clean = await dispatcher.SendAsync(new FoundWorkspace(typed, "first"), new Person("zed"), Ct);
 
-        Assert.Equal([LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken], founded);
+        Assert.Equal([LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken], founded);
         Assert.True(clean.IsSuccess, clean.Error?.Message);
         Assert.Equal("zed:owner", await MembersAsync(db, typed));
     }

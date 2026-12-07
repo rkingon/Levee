@@ -109,23 +109,23 @@ internal sealed record AcmeRefusal(string Code);
 internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
 {
     // begin-snippet: key-send
-    // The job's operation hands the send id to the adapter, which keys on it.
+    // The send id the job's operation hands the port, passed on by the adapter as handed: every method it's carried by marks it.
     [ProviderAction("charges.create", Acts.ByKey)]
-    public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
     // end-snippet
 
     // begin-snippet: provider-key-query
     // Acme's refunds read their key from the query: Levee puts it there.
     [ProviderAction("refunds.create", Acts.ByKey, KeyQuery = "idempotency_key")]
-    public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeRefund>> RefundAsync(string charge, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeRefund>(ProviderRequest.Post($"charges/{Uri.EscapeDataString(charge)}/refunds").WithIdempotencyKey(sendId), ct);
     // end-snippet
 
     // begin-snippet: provider-key-member
     // Acme's transfers read their key from the body's request_id: the body carries it, the key WithIdempotencyKey is handed.
     [ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
-    public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
     // end-snippet
 }
@@ -140,12 +140,15 @@ internal sealed record AcmeTransferRequest(string Account, decimal Amount, strin
 
 internal sealed record AcmeTransfer(string Id);
 
+// begin-snippet: send-id-adapter
+// The adapter passes on the send id its port's method marks, as handed, to the action that keys on it.
 [Adapter("acme")]
 internal sealed class AcmePayments(AcmePayApi acme) : IPayments
 {
     public async Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct) =>
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
+// end-snippet
 
 [Settings("AcmePay", Adapter = typeof(AcmePayments))]
 internal sealed partial record AcmePaySettings(Uri Url, [property: Secret] string Key);

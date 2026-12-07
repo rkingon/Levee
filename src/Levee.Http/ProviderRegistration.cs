@@ -99,6 +99,26 @@ internal static class ProviderChecks
         "{0}.{1} acts {2} and names where a key goes, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take {4} off.");
 
+    public static readonly StartupCheck OnceKeyPlaced = new("Vendor calls",
+        "{0}.{1} acts Once and names where a key goes, {2}: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. "
+        + "Fix: take {3} off; if the vendor reads a key there, declare it [ProviderAction(\"<your-action>\", Acts.ByKey)] instead.");
+
+    public static readonly RunTimeCheck OnceUnprobed = new("Vendor calls",
+        "{0} {1} acts once (Acts.Once), and was sent without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind. "
+        + "Fix: send it with its read, SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).");
+
+    public static readonly RunTimeCheck ProbedNotOnce = new("Vendor calls",
+        "{0} {1} acts {2}, and was sent with a read of whether it landed, which only an Acts.Once action is sent with. "
+        + "Fix: send it SendAsync(<yourRequest>, ct); if the vendor holds it to no key, declare it [ProviderAction(\"{1}\", Acts.Once)].");
+
+    public static readonly RunTimeCheck OnceHandedTwice = new("Vendor calls",
+        "{0} {1} acts once, and a handler of the provider's sent one attempt of it to the vendor twice: the vendor acts on each, and the marker holds one. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once).");
+
+    public static readonly RunTimeCheck OnceUnrecordable = new("Vendor calls",
+        "{0} {1} acts once, and was sent from {2}'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. "
+        + "Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).");
+
     public static readonly StartupCheck KeyPlacedTwice = new("Vendor calls",
         "{0}.{1} names its key in more than one place, {2}: a key goes where the vendor reads it, once. "
         + "Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], "
@@ -145,6 +165,11 @@ internal static class ProviderChecks
     public static readonly RunTimeCheck BilledAtParentLevel = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. "
         + "Fix: send it from the partition's write the route hands the work to, which records it under that partition.");
+
+    public static readonly RunTimeCheck TenantsSentAcrossScopes = new("Vendor calls",
+        "{0} {1} carries {2} and was sent under {3}, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential "
+        + "answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration "
+        + "authenticates it; or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "
@@ -280,6 +305,9 @@ internal static class ProviderActions<TClient>
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
 
+    /// <summary>The names of the actions done once.</summary>
+    public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];
+
     /// <summary>The names of the actions the vendor bills for.</summary>
     public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
@@ -288,7 +316,7 @@ internal static class ProviderActions<TClient>
             ? action
             : throw new InvalidOperationException(
                 $"{(method.Length == 0 ? "A method" : method)} sends through ProviderClient<{typeof(TClient).Name}> but isn't one of {typeof(TClient).Name}'s actions: "
-                + "mark it [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, so what it does at the vendor is declared, once, where it's sent.");
+                + "mark it [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently, Acts.ByKey or Acts.Once, so what it does at the vendor is declared, once, where it's sent.");
 
     private static Dictionary<string, ProviderAction> Declared()
     {
@@ -323,6 +351,10 @@ internal static class ProviderActions<TClient>
             [(KeyPlace.Header, nameof(declared.KeyHeader), declared.KeyHeader), (KeyPlace.Query, nameof(declared.KeyQuery), declared.KeyQuery),
                 (KeyPlace.Member, nameof(declared.KeyMember), declared.KeyMember)];
         var places = named.Where(p => p.Name is not null).ToList();
+        if (declared.Acts == Acts.Once && places is [var marked, ..])
+        {
+            throw new InvalidOperationException(ProviderChecks.OnceKeyPlaced.Format(typeof(TClient).Name, method, $"{marked.Property} = \"{marked.Name}\"", marked.Property));
+        }
         if (declared.Acts != Acts.ByKey && places is [var unkeyed, ..])
         {
             throw new InvalidOperationException(ProviderChecks.KeyHeaderUnkeyed.Format(typeof(TClient).Name, method, declared.Acts, $"{unkeyed.Property} = \"{unkeyed.Name}\"",

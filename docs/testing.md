@@ -402,5 +402,3 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
-- [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open, for 0.9.0;
-  until then the action is declared by hand, its test entering `AdapterOperation.Enter()` (above).

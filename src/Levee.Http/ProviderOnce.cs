@@ -1,0 +1,46 @@
+namespace Levee.Http;
+
+/// <summary>
+/// One call of an <see cref="Acts.Once"/> action: its read of whether an earlier send landed, and its marker once claimed,
+/// carried by its request through every send of the call, so a resend after a refused credential is under the same claim.
+/// Its end is recorded once, as the call ends, from the last send's evidence at the wire.
+/// </summary>
+internal abstract class OnceRun
+{
+    private IOnceLedger? _ledger;
+    private OperationContext? _call;
+    private TimeSpan _lease;
+    private int _ended;
+
+    /// <summary>The marker as this call holds it; null until it's claimed.</summary>
+    public OnceHeld? Held { get; private set; }
+
+    /// <summary>What the last send's wire said of it: what the marker ends as.</summary>
+    public OnceState? Last { get; set; }
+
+    public void Open(IOnceLedger ledger, OperationContext call, OnceHeld held, TimeSpan lease)
+    {
+        (_ledger, _call, Held, _lease) = (ledger, call, held, lease);
+    }
+
+    /// <summary>The claim held as an attempt is handed to the transport: false once it's lost, and nothing may be handed over.</summary>
+    public async Task<bool> HandAsync(CancellationToken ct) => Held is { } held && await _ledger!.HandAsync(held, _lease, _call!, ct);
+
+    /// <summary>The marker's end, once, as the call ends: unsent where no send said otherwise.</summary>
+    public async Task EndAsync()
+    {
+        if (Held is { } held && Interlocked.Exchange(ref _ended, 1) == 0)
+        {
+            await _ledger!.EndAsync(held.Id, held.Claim, Last ?? OnceState.Unsent, _call!);
+        }
+    }
+}
+
+/// <summary>An <see cref="Acts.Once"/> call whose read answers what the action answers, <typeparamref name="T"/>.</summary>
+internal sealed class OnceRun<T>(Func<CancellationToken, Task<Result<Landing<T>>>> landed) : OnceRun
+{
+    public Func<CancellationToken, Task<Result<Landing<T>>>> Landed { get; } = landed;
+}
+
+/// <summary>An attempt of an <see cref="Acts.Once"/> action whose claim was lost before it was handed to the transport: nothing of it was.</summary>
+internal sealed class OnceClaimLostException() : Exception("The once marker's claim was lost before the attempt was handed to the transport.");

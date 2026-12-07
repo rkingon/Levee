@@ -1,14 +1,14 @@
-// fires: nothing
+// fires: LEVEE130
 // role: Application
 using Examples.Contracts;
 using Levee;
 
-namespace Examples.Wrong.KeyMadeWhereSent;
+namespace Examples.Wrong.Levee130;
 
 [Port]
 public interface IFollowerMail
 {
-    Task<Result<Unit>> SendAsync(Guid note, string tenant, string sendId, CancellationToken ct);
+    Task<Result<Unit>> SendAsync(Guid note, string tenant, [SendId] string sendId, CancellationToken ct);
 }
 
 internal sealed class NotifyFollowersHandler(IFollowerMail mail) : IOperationHandler<NotifyFollowers, Unit>

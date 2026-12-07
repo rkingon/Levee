@@ -67,7 +67,8 @@ internal sealed class ParentElsewhereException() : Exception("The caller is held
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
-    IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null) : IUnitOfWorkFactory
+    IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
+    IEnumerable<OnceActions>? once = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -183,12 +184,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unrecordable);
         }
+        if (await OnceChecks.MissingAsync(db, once ?? [], ct) is { } unmarked)
+        {
+            refusals.Add(unmarked);
+        }
         if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct,
                 [.. (ending?.Processes ?? []).Order(StringComparer.Ordinal)]) is { } unending)
         {
             refusals.Add(unending);
         }
-        if (await InboxChecksAtStart.MissingAsync(db, [.. (inbound ?? []).Select(s => s.Name).Order(StringComparer.Ordinal)], ct) is { } unkept)
+        if (await InboxChecksAtStart.MissingAsync(db, [.. (inbound ?? []).Select(s => s.Name).Order(StringComparer.Ordinal)],
+                inbound?.Any(s => s.Options.Poll is not null) == true, ct) is { } unkept)
         {
             refusals.Add(unkept);
         }
