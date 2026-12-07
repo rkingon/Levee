@@ -300,14 +300,73 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         // As 0.9.0's levee_quota_take wrote it: s:<subject>, in the window on the epoch's multiples of its length.
         await postgres.ExecuteAsync($"""
             insert into levee_quota (name, key, window_start, expires_at, count)
-            select 'probe.stamps', 's:{ada.Subject}', w, w + interval '3600 seconds', 1
-            from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s;
+            select n, k, w, w + interval '3600 seconds', 1
+            from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s,
+              (values ('probe.stamps', 's:{ada.Subject}'), ('probe.lookups', 'c:{tenant}')) as kept(n, k);
             {LeveeSchema.Upgrade()}
             {LeveeSchema.Grants("app")}
             """);
 
         Assert.True((await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).IsSuccess);
         Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).Error?.Code);
+        Assert.True((await dispatcher.SendAsync(new CountStamps(tenant), ada, Ct)).IsSuccess);
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new CountStamps(tenant), ada, Ct)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_members_key_is_the_HMAC_of_its_name_place_scope_and_digest_by_the_schemas_secret()
+    {
+        var name = $"probe.known_{Guid.CreateVersion7():N}";
+        var digest = System.Security.Cryptography.SHA256.HashData("ada@example.com"u8);
+        var secret = Convert.FromHexString(await postgres.TextAsync("select encode(secret, 'hex') from levee_quota_secret"));
+
+        await TakeValueAsync([], name, "unscoped", digest);
+        await TakeValueAsync([("levee.platform", "on")], name, "platform", digest);
+        await TakeValueAsync([("levee.scope", "t-one")], name, "scope", digest);
+        await TakeValueAsync([("levee.scope", "t-two")], name, "scope", digest);
+
+        string Expected(string where, string scope) => "v:" + Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA256.HashData(secret,
+            (byte[])[.. System.Text.Encoding.UTF8.GetBytes(name), 0, .. System.Text.Encoding.UTF8.GetBytes(where), 0, .. System.Text.Encoding.UTF8.GetBytes(scope), 0, .. digest]));
+        Assert.Equal(
+            new[] { Expected("unscoped", ""), Expected("platform", ""), Expected("scope", "t-one"), Expected("scope", "t-two") }.Order(StringComparer.Ordinal),
+            (await postgres.TextAsync("select string_agg(key, ',' order by key collate \"C\") from levee_quota where name = $1", name)).Split(','));
+    }
+
+    [Theory]
+    [InlineData("", "scope", 32)]
+    [InlineData("", "platform", 32)]
+    [InlineData("levee.platform", "unscoped", 32)]
+    [InlineData("levee.scope", "unscoped", 32)]
+    [InlineData("levee.scope", "platform", 32)]
+    [InlineData("", "unscoped", 31)]
+    [InlineData("", "unscoped", 0)]
+    public async Task A_members_count_taken_elsewhere_than_it_says_or_of_no_digest_is_refused_and_counts_nothing(string setting, string where, int length)
+    {
+        var name = $"probe.refused_{Guid.CreateVersion7():N}";
+        (string, string)[] settings = setting switch { "levee.platform" => [(setting, "on")], "levee.scope" => [(setting, "t-one")], _ => [] };
+
+        await Assert.ThrowsAsync<PostgresException>(() => TakeValueAsync(settings, name, where, length == 0 ? null : new byte[length]));
+
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_quota where name = $1", name));
+    }
+
+    /// <summary>levee_quota_take_value as the runtime role, in a transaction with <paramref name="settings"/> as a unit of work sets them.</summary>
+    private async Task TakeValueAsync((string Name, string Value)[] settings, string name, string where, byte[]? digest)
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+        foreach (var (setting, value) in settings)
+        {
+            await using var set = new NpgsqlCommand("select set_config($1, $2, true)", app, tx) { Parameters = { new() { Value = setting }, new() { Value = value } } };
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var take = new NpgsqlCommand("select levee_quota_take_value($1, $2, $3, 5, 3600)", app, tx)
+        {
+            Parameters = { new() { Value = name }, new() { Value = where }, new() { Value = (object?)digest ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea } },
+        };
+        await take.ExecuteScalarAsync(Ct);
+        await tx.CommitAsync(Ct);
     }
 
     private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host)
