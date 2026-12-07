@@ -8,9 +8,9 @@ namespace Levee;
 /// revoked in the scope's own write; the Host's identity provider takes a client's token request against its row, and every
 /// token it was issued against it as it's used, so a client revoked stops at once.
 /// </summary>
-[Brief("A tenant's server that takes OAuth tokens, registered by the tenant (a client issued and revoked in its scope)",
-    Shape = "IRegisteredClients in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words) answers the client id and its secret once, as the contract's result, the secret [property: Secret]; RevokeAsync(id) from a scope's write, ListAsync() from its read, never [Cached]. Its token, from connect/token by client credentials, is a [SignedIn(Caller.Client)] record's, as an API key's is.",
-    Index = "`IRegisteredClients` in the scope's write",
+[Brief("A caller bound to one tenant by its credentials (an API key or an OAuth client issued to it)",
+    Shape = "IRegisteredClients in a scope's write, as IApiKeys: IssueAsync(operation.Id, access words) answers the client id and its [property: Secret] secret once; RevokeAsync(id), ListAsync() (never [Cached]). Its token, by client credentials at connect/token, makes the same [SignedIn(Caller.Client)] record.",
+    Index = "`IRegisteredClients` for an OAuth client",
     Doc = "docs/sign-in.md#Registered clients")]
 public interface IRegisteredClients
 {
