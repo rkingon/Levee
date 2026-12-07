@@ -106,7 +106,7 @@ public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperati
 | `source` | Where it's read | What it holds | Guarantee |
 |---|---|---|---|
 | `committed` | the audit (`levee_audit`), written in the write's own transaction | every write that committed, and the events its handler tracked | complete: none lost, none invented, replayable from any point |
-| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close | best effort: an overflow is counted while the process lives; a crash loses the buffer's tail and its count |
+| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close, a vendor's sends | best effort: an overflow is counted while the process lives; a crash loses the buffer's tail and its count |
 
 The committed half is the analytics half: ten updates are ten records are ten events, intermediate states included, which
 a sync of the tables (reverse ETL) never sees. The observed half is telemetry-grade: an overflow is counted (an
@@ -139,6 +139,20 @@ A committed write keeps them on its audit record (`ui`), so `ui` is null on ever
 call no web sent. `app_version` is the release that wrote the
 event, kept on the audit record as a fact of when it happened: the event's schema version, so a consumer reading an old
 event knows the contract it was written under after that contract has changed.
+
+### A vendor's sends
+
+Every attempt `Levee.Http` makes of a provider's action is an observed event of its own as it ends, `provider.attempt`,
+named `<provider> <action>`: a provider's, a tenant's endpoint's and a client-credentials token endpoint's alike. It's
+under the call whose handler sent it, as the dispatcher saw that call come in: its operation, scope, subject and kind,
+`entry` and `credential` (a job's run is `job`, a stream's is how it was opened). Its `provider` says which action of
+which provider, the connection its credential names, a tenant's endpoint's origin (never its path), which attempt of its
+call it was, the status it was answered and its `outcome`: the status's class (`2xx`, `4xx`, `5xx`), or Levee's code for
+how it failed unanswered (`provider.unavailable`). Its `call` is the call's id, a billed send's own, which its record
+(`IBilledSends`) and the vendor's logs carry too. A token's exchange is metered as the send whose wait started it. A
+kept read that answers a call ([Caching](caching.md#kept-for-every-tenant)) tells it one event per billed send its fill
+made, `outcome: saved`, `saved_from` that send's id. Nothing is written to the database for any of them, and where no
+drain takes observed events none is built.
 
 ## In the catalog
 

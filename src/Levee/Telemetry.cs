@@ -167,6 +167,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The handler that sent it, if one did: told when this reads beyond what that handler's kept result is under.</summary>
     public OperationContext? SentBy { get; set; }
 
+    /// <summary>Who it was sent for, read as it was sent: a delivery's caller holds what it sends to itself (<see cref="AmbientOperation.Caller"/>).</summary>
+    public (Principal Principal, string Name)? Caller { get; set; }
+
     /// <summary>A [Cached] read's: whether a kept result answered it. Null for a read nothing keeps.</summary>
     public bool? CacheHit { get; private set; }
 

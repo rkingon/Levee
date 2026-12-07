@@ -475,6 +475,18 @@ Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has 
 … a discard, and …: each job's end is recorded there before its discard is sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
+### Not installed
+
+```text wrap
+… done once, and …: each marker is kept there before its effect is done, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Overgranted
+
+```text wrap
+The runtime role may write … past its writers (insert, update, delete or truncate), so a marker could be forged, settled or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
 ### Several discards
 
 ```text wrap
@@ -868,6 +880,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Once key placed
+
+```text wrap
+….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
 ### Overgranted

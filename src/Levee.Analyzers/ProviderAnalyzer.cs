@@ -11,8 +11,9 @@ namespace Levee.Analyzers;
 /// holds or uses a type that sends HTTP, but a provider's registration setting its client's properties (in a Web, LEVEE012:
 /// nothing does, but the LeveeClient's registration setting its client's); a
 /// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
-/// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action sends
-/// a request that carries its key, written in the send and made of what it was handed, and no other action sends one; and a vendor's
+/// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action (or one
+/// done once, sent with its read of whether it landed) sends a request that carries its key, written in the send and made of
+/// what it was handed, a send id among it, and no other action sends one; and a vendor's
 /// body is a record class of the vendor's written as an object (<see cref="VendorBodies"/>).
 /// </summary>
 /// <remarks>
@@ -20,7 +21,7 @@ namespace Levee.Analyzers;
 /// sender, so a way in nobody listed (a client the container hands back, an older client injected) is held all the same.
 /// A keyed request and its key are held by how they're written, not followed: the request built in the send, its key made
 /// of the action's parameters, taken by value and never written in the action, so each is what it was handed. What a caller
-/// passes those parameters is the caller's: what the operation was asked.
+/// passes the send id is held where it's passed (<see cref="SendIdAnalyzer"/>).
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ProviderAnalyzer : DiagnosticAnalyzer
@@ -32,13 +33,15 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string WithKey = "WithIdempotencyKey";
 
-    // Levee.Http.Acts' ByKey.
+    // Levee.Http.Acts' ByKey and Once: the two held to a key.
     private const int ByKey = 2;
+    private const int Once = 3;
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
-            Descriptors.VendorReadTransient, Descriptors.KeyMissing,
-            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture);
+            Descriptors.VendorReadTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
+            Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
+            Descriptors.KeyUnmarked);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -145,8 +148,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
-            // The overload with a read of the action's own reads its bodies with Read: what it answers needn't be one.
-            _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && method.Parameters.Length == 3 => method.TypeArguments[0],
+            // The overloads with a read of the action's own read their bodies with Read: what they answer needn't be one.
+            _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && !method.Parameters.Any(p => p.Name == "read") => method.TypeArguments[0],
             _ => null,
         };
         if (body is not null && !VendorBodies.Admits(body.ToDisplayString(), body is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class },
@@ -255,8 +258,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A key put on a request: only by a keyed action, only on the request it sends, written in the send, and in the key
-    /// language (<see cref="Refused"/>). Each is held by what the code is where it's written, not by where
+    /// A key put on a request: only by a keyed action, only on the request it sends, written in the send, in the key
+    /// language (<see cref="Refused"/>), and reading a parameter marked <c>[SendId]</c>. Each is held by what the code is where it's written, not by where
     /// a value came from, so there's no way round it the rule doesn't see.
     /// </summary>
     private static void OnKey(OperationAnalysisContext context, INamedTypeSymbol client)
@@ -268,7 +271,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
         var caller = Caller(context.ContainingSymbol);
         var named = $"{caller?.ContainingType?.Name}.{caller?.Name}";
-        if (Acts(caller) is { } acts && acts != ByKey)
+        var unneeded = Acts(caller) is { } acts && acts is not (ByKey or Once);
+        if (unneeded)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named, ActionName(caller)));
         }
@@ -281,6 +285,9 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
+        var read = key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+            .Where(p => SymbolEqualityComparer.Default.Equals(p.Parameter.ContainingSymbol, caller))
+            .GroupBy(p => p.Parameter, SymbolEqualityComparer.Default).Select(g => g.First()).ToList();
         if (Refused(key, caller) is var (part, why))
         {
             var (owner, member) = part switch
@@ -291,10 +298,15 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             };
             context.ReportDiagnostic(Diagnostic.Create(why, part.Syntax.GetLocation(), named, part.Syntax.ToString(), owner, member));
         }
+        // Held by the mark, which crosses compilations: the port's caller can't be seen from here, only told what it carries.
+        else if (!unneeded && !read.Any(p => SendIdAnalyzer.Holds(p.Parameter)))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnmarked, key.Syntax.GetLocation(), named, key.Syntax.ToString(),
+                read.Select(p => $"[SendId] {p.Parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {p.Parameter.Name}").FirstOrDefault()
+                    ?? "[SendId] string <yourSendId>"));
+        }
         var body = Body(invocation);
-        foreach (var parameter in key.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
-            .Where(p => SymbolEqualityComparer.Default.Equals(p.Parameter.ContainingSymbol, caller))
-            .GroupBy(p => p.Parameter, SymbolEqualityComparer.Default).Select(g => g.First()))
+        foreach (var parameter in read)
         {
             var how = parameter.Parameter.RefKind != RefKind.None ? $"takes by {parameter.Parameter.RefKind.ToString().ToLowerInvariant()}"
                 : Writes(body, parameter.Parameter, caller) ? "writes" : null;
@@ -306,7 +318,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>The whole body a key is written in: its member's, lambdas and local functions in it included.</summary>
-    private static IOperation Body(IOperation operation)
+    internal static IOperation Body(IOperation operation)
     {
         while (operation.Parent is { } parent)
         {
@@ -321,7 +333,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// <c>ref</c> taken to it (a ref local, a ref return), through which anything could. Where in the body doesn't matter:
     /// a key made of a parameter is the value it was handed only if nothing in the action can change it.
     /// </summary>
-    private static bool Writes(IOperation body, IParameterSymbol parameter, ISymbol? member)
+    internal static bool Writes(IOperation body, IParameterSymbol parameter, ISymbol? member)
     {
         foreach (var operation in body.DescendantsAndSelf())
         {
@@ -378,19 +390,27 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         return member is IMethodSymbol { RefKind: not RefKind.None };
     }
 
-    /// <summary>A keyed action's send of a request not written in it with its key: one kept, handed in or made elsewhere could be any.</summary>
+    /// <summary>
+    /// A keyed action's send of a request not written in it with its key: one kept, handed in or made elsewhere could be any. An
+    /// action done once is keyed too, and sent with the read that says whether an earlier send landed.
+    /// </summary>
     private static void OnKeyedSend(OperationAnalysisContext context, INamedTypeSymbol client)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        if (!IsSend(invocation, client) || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) != ByKey
+        if (!IsSend(invocation, client) || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) is not ((ByKey or Once) and var acts)
             || invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "request")?.Value is not { } request)
         {
             return;
         }
+        var named = $"{action.ContainingType?.Name}.{action.Name}";
+        var sender = invocation.Instance?.Syntax.ToString() ?? "<yourClient>";
         if (!Carries(request))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), $"{action.ContainingType?.Name}.{action.Name}",
-                invocation.Instance?.Syntax.ToString() ?? "<yourClient>", ActionName(action)));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), named, sender, ActionName(action)));
+        }
+        if (acts == Once && !invocation.TargetMethod.Parameters.Any(p => p.Name == "landed"))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OnceUnprobed, invocation.Syntax.GetLocation(), named, sender));
         }
     }
 
@@ -591,7 +611,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             : null;
 
     /// <summary>The member a caller's name is taken from: a lambda's or local function's is the member it's written in.</summary>
-    private static ISymbol? Caller(ISymbol? symbol)
+    internal static ISymbol? Caller(ISymbol? symbol)
     {
         while (symbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction })
         {

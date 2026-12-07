@@ -98,6 +98,12 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
     public Task<Result<Unit>> DeliverStampedAsync(TenantEndpoint endpoint, string key, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, new HookEvent("stamped")).WithIdempotencyKey(key).WithCredential(credential), ct);
 
+    /// <summary>Done once by Levee's marker: the endpoint takes no key, and its read here can't tell, so it's never sent again.</summary>
+    [ProviderAction("deliver.once", Acts.Once)]
+    public Task<Result<Unit>> DeliverOnceAsync(TenantEndpoint endpoint, string key, ProviderCredential credential, CancellationToken ct) =>
+        hooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, new HookEvent("once")).WithIdempotencyKey(key).WithCredential(credential),
+            _ => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct);
+
     [ProviderAction("ping", Acts.Reads)]
     public Task<Result<Unit>> PingAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
@@ -180,6 +186,7 @@ public enum HookSigning
     Stamped,
     VendorSigned,
     VendorExchangeUnset,
+    Once,
 }
 
 [Operation("probe.hook_deliver", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -201,6 +208,8 @@ internal sealed class DeliverHookHandler(IHookConnections connections, HookApi h
             case HookSigning.VendorExchangeUnset:
                 return await vendor.LookExchangedAsync((_, _) =>
                     Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Signed(new Sealed<HookSecret>?[] { null }, s => s.Secret))), ct);
+            case HookSigning.Once:
+                return await hooks.DeliverOnceAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
             case HookSigning.Stamped:
                 return await hooks.DeliverStampedAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
         }

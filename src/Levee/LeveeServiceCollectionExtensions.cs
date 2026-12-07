@@ -32,9 +32,10 @@ public static class LeveeServiceCollectionExtensions
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
-            : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), provider.GetService<ObservedEvents>() is { Drains.Count: > 0 } events ? events : null,
+            : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true));
         services.TryAddSingleton<CredentialOpeningsTold>();
+        services.TryAddScoped<IExternalEffects, ExternalEffects>();
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();
         return services;

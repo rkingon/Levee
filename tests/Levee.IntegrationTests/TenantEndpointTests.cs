@@ -89,6 +89,27 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
     private void Refused(string because) =>
         Assert.Contains(_logs.Entries, e => e.Exception?.Message.Contains(because, StringComparison.Ordinal) == true);
 
+    /// <summary>A delivery done once: signed with its key as its webhook-id, its marker kept with the endpoint's origin, and a rerun sends nothing.</summary>
+    [Fact]
+    public async Task A_delivery_done_once_is_signed_with_its_key_as_its_webhook_id_and_marked_with_its_origin()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.Answers(HttpStatusCode.NoContent);
+
+        var delivered = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-once", HookSigning.Once), ada, Ct);
+        var again = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-once", HookSigning.Once), ada, Ct);
+
+        Assert.True(delivered.IsSuccess, delivered.Error?.Message);
+        var sent = Assert.Single(_wire.Sent);
+        Assert.Equal("evt-once", sent.Header("webhook-id"));
+        Assert.True(sent.SignedWith(Secret));
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, again.Error?.Code);
+        Assert.StartsWith($"landed|https://{Host}", await postgres.TextAsync("select state || '|' || origin from levee_once where key = 'evt-once' and scope = $1", tenant),
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_delivery_reaches_where_its_connection_points_signed_by_its_secret_and_nothing_names_its_path()
     {
@@ -112,6 +133,20 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         Assert.StartsWith($"https://{Host}#", stored, StringComparison.Ordinal);
         Assert.DoesNotContain("c-7f3a", stored, StringComparison.Ordinal);
         Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("catch-hook-token", StringComparison.Ordinal) || e.Message.Contains("c-7f3a", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_tenants_endpoint_is_read_only_so_far_as_any_vendor_is()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.AnswersJson(HttpStatusCode.OK, $$"""{"padding":"{{new string('x', 5 * 1024 * 1024)}}"}""");
+
+        var pinged = await dispatcher.SendAsync(new PingHook(id, tenant), ada, Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnexpectedResponse, false), (pinged.Error!.Code, pinged.Error.Transient));
+        Assert.Single(_wire.Sent);
     }
 
     [Fact]

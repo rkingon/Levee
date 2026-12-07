@@ -53,10 +53,10 @@ public static partial class LeveeSchema
                 return v_partition;
               end $$;
             -- Whether anything was ever written in partition p_partition that a founding must not take over: an audited write
-            -- in it (one from before generations were counted included), or a row of it in any table this installation's
-            -- levee_scope() isolates (a platform's write, whose audit names no scope, a backfill's, raw SQL's). Read as the
-            -- platform for the probe alone: the settings are put back on the way out, and an error rolls them back with the
-            -- statement. Answers yes or no, nothing of what it found.
+            -- in it (one from before generations were counted included), a billed send or a once marker committed beside a write
+            -- that rolled back, or a row of it in any table this installation's levee_scope() isolates (a platform's write,
+            -- whose audit names no scope, a backfill's, raw SQL's). Read as the platform for the probe alone: the settings are
+            -- put back on the way out, and an error rolls them back with the statement. Answers yes or no, nothing of what it found.
             create index if not exists {{AuditTable}}_partition on {{schema}}.{{AuditTable}} (split_part(scope, '{{WorkScope.PartitionSeparator}}', 1));
             create or replace function {{schema}}.levee_partition_written(p_partition text) returns boolean
               language plpgsql volatile security definer
@@ -71,7 +71,9 @@ public static partial class LeveeSchema
                 perform set_config('levee.membered', 'off', true);
                 perform set_config('levee.platform', 'on', true);
                 v_written := exists (select 1 from {{schema}}.{{AuditTable}} a
-                  where split_part(a.scope, '{{WorkScope.PartitionSeparator}}', 1) = p_partition);
+                    where split_part(a.scope, '{{WorkScope.PartitionSeparator}}', 1) = p_partition)
+                  or exists (select 1 from {{schema}}.{{BilledSendTable}} b where b.scope = p_partition or b.scope like v_after)
+                  or exists (select 1 from {{schema}}.{{OnceTable}} o where o.scope = p_partition or o.scope like v_after);
                 for v_table in
                   select distinct p.polrelid::regclass as relation, a.attname as name, a.atttypid::regtype as type,
                     pg_catalog.pg_get_expr(p.polqual, p.polrelid) like '%split_part(%' as partition_level, t.typcategory = 'S' as spelled

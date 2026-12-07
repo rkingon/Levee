@@ -38,7 +38,7 @@ public sealed record WebhookEvent(string Kind);
 internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
 {
     [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]
-    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, WebhookEvent body, string sendId, ProviderCredential signature, CancellationToken ct) =>
+    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, WebhookEvent body, [SendId] string sendId, ProviderCredential signature, CancellationToken ct) =>
         webhooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, body).WithIdempotencyKey(sendId).WithCredential(signature), ct);
 }
 

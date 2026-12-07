@@ -38,6 +38,12 @@ public sealed class CachedReadRuleTests
         [Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(Lookup By) : IOperation<int>;
         """, "its input's")]
     [InlineData("""[Operation("plans.lookup", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Op(string Name, [property: Personal] string Email) : IOperation<int>;""", null)]
+    // One result for every caller in every scope: a read of what no tenant owns, answered alike whoever asks.
+    [InlineData("""[Operation("plans.rate", "member", Unscoped = true)] [Cached(Seconds = 600, Shared = true, AcrossScopes = true)] public sealed record Op : IOperation<int>;""", null)]
+    [InlineData("""[Operation("plans.rate", "member", CallerScoped = true)] [Cached(Seconds = 600, Shared = true, AcrossScopes = true)] public sealed record Op : IOperation<int>;""",
+        "it's kept AcrossScopes, one result for every caller in every scope, and it's a scope's read.")]
+    [InlineData("""[Operation("plans.rate", "member", Unscoped = true)] [Cached(Seconds = 600, AcrossScopes = true)] public sealed record Op : IOperation<int>;""",
+        "it's kept AcrossScopes, one result for every caller in every scope, and it's each caller's own.")]
     public async Task Only_a_scopes_read_is_cached(string operation, string? why)
     {
         var name = $"Cached{operation.GetHashCode(StringComparison.Ordinal):x8}";

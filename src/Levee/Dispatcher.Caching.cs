@@ -6,12 +6,14 @@ namespace Levee;
 public sealed partial class Dispatcher
 {
     /// <summary>A <see cref="CachedAttribute"/> read's store and key in this transaction, or null where its result isn't kept here.</summary>
-    private async Task<Keeping?> KeepingAsync(OperationDescriptor descriptor, IOperation operation, WorkScope scope, Principal principal, IUnitOfWork unit,
+    private async Task<Keeping?> KeepingAsync(OperationDescriptor descriptor, IOperation operation, OperationContext context, IUnitOfWork unit,
         IServiceProvider services, CancellationToken ct)
     {
+        var (scope, principal) = (context.Scope, context.Principal);
         // A secret only its value's own type declares (behind an interface) is past what start refused (LEVEE121): its key would
-        // hold the secret's digest.
-        if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || services.GetService<IReadCache>() is not { } store
+        // hold the secret's digest. Under a fill kept across scopes, a read kept for one scope's caller would be answered to all.
+        if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || context.SentBy?.AcrossScopesFill is not null
+            || services.GetService<IReadCache>() is not { } store
             || LeveeJson.FindSecretIn(operation, descriptor.InputType, LeveeJson.Options) is not null
             || await unit.ReadGenerationAsync(ct) is not { } generation)
         {
@@ -27,9 +29,11 @@ public sealed partial class Dispatcher
 
     /// <summary>
     /// The result kept under the read's key, as its caller is answered: the wire it was kept as, or read back typed. One its
-    /// contract can't read (a store holding another build's under a key that collided) is a miss, logged.
+    /// contract can't read (a store holding another build's under a key that collided) is a miss, logged. Each billed send
+    /// its fill made is told saved, under <paramref name="caller"/>: what the call didn't pay for, never written anywhere.
     /// </summary>
-    private async Task<Result<object?>?> AnsweredAsync(OperationDescriptor descriptor, Keeping keeping, bool asWire, Observation observed, CancellationToken ct)
+    private async Task<Result<object?>?> AnsweredAsync(OperationDescriptor descriptor, Keeping keeping, bool asWire, Observation observed, ProviderCaller caller,
+        CancellationToken ct)
     {
         if (await keeping.Store.GetAsync(keeping.Key, ct) is not { } hit)
         {
@@ -38,9 +42,10 @@ public sealed partial class Dispatcher
         }
         object? typed;
         JsonElement kept;
+        IReadOnlyList<SavedSend> saved;
         try
         {
-            kept = Parse(hit);
+            (kept, saved) = KeptRead.Read(hit);
             typed = Read(descriptor, kept);
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
@@ -54,16 +59,31 @@ public sealed partial class Dispatcher
         {
             observed.Result = SafeRedactResult(descriptor, typed);
         }
+        if (Events is { } events && saved.Count > 0)
+        {
+            try
+            {
+                foreach (var send in saved)
+                {
+                    events.Publish(ObservedFacts.Provider(caller, new ProductEventProvider(send.Provider, send.Action, "saved") { SavedFrom = send.Id.ToString() },
+                        time.GetUtcNow(), status: null, error: null, durationMs: null, observed.TraceId, events.AppVersion));
+                }
+            }
+            catch (Exception e)
+            {
+                Telemetry.ObservedFailed(log, e, descriptor.Name);
+            }
+        }
         return Result<object?>.Success(asWire ? kept : typed);
     }
 
     /// <summary>Keeps a read's result once its transaction ended: a store that refuses it is logged, and the read stands.</summary>
-    private async Task KeepAsync(OperationDescriptor descriptor, Keeping keeping, string result)
+    private async Task KeepAsync(OperationDescriptor descriptor, Keeping keeping, JsonElement result, IReadOnlyList<SavedSend> saved)
     {
         try
         {
-            await keeping.Store.SetAsync(keeping.Key, result, TimeSpan.FromSeconds(keeping.Cached.Seconds), ReadCacheKeys.HoldsPersonal(descriptor.ResultType),
-                CancellationToken.None);
+            await keeping.Store.SetAsync(keeping.Key, new KeptRead(result, saved).Write(), TimeSpan.FromSeconds(keeping.Cached.Seconds),
+                ReadCacheKeys.HoldsPersonal(descriptor.ResultType), CancellationToken.None);
         }
         catch (Exception e)
         {

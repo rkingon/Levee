@@ -63,11 +63,10 @@ internal sealed class RevokeInvitationHandler(IInvitations invitations) : IOpera
 // begin-snippet: invitation-delivery-handler
 internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHandler<SendInvitationEmail, Unit>
 {
-    // The vendor's key is the invitation's and its expiry's: a refreshed invitation is sent again, a retried send isn't.
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
                 $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
-            $"invitation:{operation.Invitation}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+            operation.SendId, ct);
 }
 // end-snippet
 

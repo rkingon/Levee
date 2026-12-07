@@ -315,6 +315,14 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string JobDeadlinePassed = "job.deadline_passed";
 
+    /// <summary>Another run holds the effect's key: try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string EffectInFlight = "effect.in_flight";
+
+    /// <summary>May have acted, unseen: a discard or an operator settles it.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string EffectMayHaveActed = "effect.may_have_acted";
+
     /// <summary>
     /// A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and
     /// found it not decided yet (no project takes the conversation): it's tried again later, and nothing is recorded.
@@ -380,7 +388,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
         QuotaExceeded,
     };
 }

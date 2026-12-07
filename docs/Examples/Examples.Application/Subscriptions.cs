@@ -9,11 +9,14 @@ public interface ISubscriptions : IRepository<Subscription>
     Task<Subscription?> FindAsync(Guid id, CancellationToken ct);
 }
 
+// begin-snippet: send-id-port
+// What names one charge, made by the operation that decides it: every method it's carried by marks it.
 [Port(SelectedBy = "Providers:Payments")]
 public interface IPayments
 {
-    Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct);
+    Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, [SendId] string sendId, CancellationToken ct);
 }
+// end-snippet
 
 internal sealed class RenewSubscriptionHandler(ISubscriptions subscriptions, IJobs jobs) : IOperationHandler<RenewSubscription, Unit>
 {
@@ -42,8 +45,11 @@ internal sealed class RenewSubscriptionHandler(ISubscriptions subscriptions, IJo
     }
 }
 
+// begin-snippet: send-id-handler
+// The job's handler passes the send id its input carries, made where the renewal was decided.
 internal sealed class ChargeSubscriptionHandler(IPayments payments) : IOperationHandler<ChargeSubscription, Unit>
 {
     public Task<Result<Unit>> HandleAsync(ChargeSubscription operation, OperationContext context, CancellationToken ct) =>
         payments.ChargeAsync(operation.Subscription, operation.Amount, operation.SendId, ct);
 }
+// end-snippet

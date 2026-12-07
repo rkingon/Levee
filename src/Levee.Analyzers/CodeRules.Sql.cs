@@ -183,8 +183,9 @@ public sealed partial class CodeRules
     // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
     // A membership is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise pin a member anywhere, or
     // grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
-    // of the app's could otherwise accept one for an address its caller never verified.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|membership_[a-z_]+|invitation_[a-z_]+)\(",
+    // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
+    // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|membership_[a-z_]+|invitation_[a-z_]+|once_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).

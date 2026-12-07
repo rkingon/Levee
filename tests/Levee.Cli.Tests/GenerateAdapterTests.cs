@@ -257,6 +257,57 @@ public sealed class GenerateAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_billed_keyed_action_is_keyed_on_the_ports_send_id_and_its_test_asserts_the_key_and_the_record()
+    {
+        App(Prices + """
+
+            [Port(SelectedBy = "Providers:Charges")]
+            public interface ICharges { Task<Result<HomePrice>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct); }
+            """);
+
+        var (code, output, _) = await Run([.. For("ICharges", "AcmePay").Select(a => a == "reads" ? "bykey" : a), "--billed", "--write"]);
+
+        Assert.Equal(0, code);
+        var adapter = Read("src/App.Adapters/AcmePay.cs");
+        Assert.Contains("""
+                [ProviderAction("charge", Acts.ByKey, Billed = true)]
+                public Task<Result<AcmePayChargeResponse>> ChargeAsync([SendId] string sendId, CancellationToken ct) =>
+                    acmePay.SendAsync<AcmePayChargeResponse>(ProviderRequest.Post("charge").WithIdempotencyKey(sendId), ct);
+            """, adapter, StringComparison.Ordinal);
+        Assert.Contains("(await acmePay.ChargeAsync(sendId, ct))", adapter, StringComparison.Ordinal);
+        var test = Read("tests/App.Tests/AcmePayTests.cs");
+        Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
+        Assert.Contains("using var handler = AdapterOperation.Enter();", test, StringComparison.Ordinal);
+        Assert.Contains("port.ChargeAsync(default!, sendId, Ct)", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(sendId, sent.Key);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);", test, StringComparison.Ordinal);
+        Assert.Contains("Where AcmePay reads each action's key", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IUnkeyed", "IUnkeyed.SendAsync marks no parameter [SendId], and an Acts.Once action's key is the send id its port's method is handed, "
+        + "made by the operation that decides to send (LEVEE130). Fix: mark it on the port, Task<Result<HomePrice>> SendAsync(Zip3 area, [SendId] string sendId, CancellationToken ct), ")]
+    [InlineData("ICounted", "ICounted.SendAsync carries its send id as int, and a key is text: a string or a Guid. Fix: carry it as one ([SendId] string sendId)")]
+    public async Task A_once_action_without_a_send_id_its_port_marks_as_text_is_refused_and_nothing_written(string port, string refusal)
+    {
+        App(Prices + """
+
+            [Port(SelectedBy = "Providers:Unkeyed")]
+            public interface IUnkeyed { Task<Result<HomePrice>> SendAsync(Zip3 area, CancellationToken ct); }
+
+            [Port(SelectedBy = "Providers:Counted")]
+            public interface ICounted { Task<Result<HomePrice>> SendAsync([SendId] int sendId, CancellationToken ct); }
+            """);
+        var before = Files();
+
+        var (code, _, error) = await Run([.. For(port).Select(a => a == "reads" ? "once" : a), "--write"]);
+
+        Assert.Equal(1, code);
+        Assert.Contains(refusal, error, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+    }
+
+    [Fact]
     public async Task A_vendor_named_as_a_field_of_the_test_is_its_vendor_and_no_second_field()
     {
         App();
@@ -409,7 +460,7 @@ public sealed class GenerateAdapterTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--acts", "by-key", "--acts is reads")]
+    [InlineData("--acts", "by-key", "--acts is reads, idempotently, bykey or once, not by-key")]
     [InlineData("--transport", "grpc", "--transport is http")]
     [InlineData("--port", "IMissing", "No Application project declares a port named IMissing")]
     [InlineData("--port", "IPlain", "App.Application.IPlain isn't a port")]

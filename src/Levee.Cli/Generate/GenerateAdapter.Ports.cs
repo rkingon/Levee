@@ -13,9 +13,14 @@ internal static partial class GenerateAdapter
 
     /// <param name="Returns">As C# writes it: <c>Task&lt;Result&lt;HomePrice&gt;&gt;</c>.</param>
     /// <param name="Result">What its <c>Result</c> carries: <c>HomePrice</c>.</param>
-    internal sealed record PortMethod(string Name, string Returns, bool ValueTask, string Result, IReadOnlyList<PortParameter> Parameters);
+    internal sealed record PortMethod(string Name, string Returns, bool ValueTask, string Result, IReadOnlyList<PortParameter> Parameters)
+    {
+        /// <summary>The parameter the port marks <c>[SendId]</c>, which a keyed or once action's key is.</summary>
+        public PortParameter? SendId => Parameters.FirstOrDefault(p => p.SendId);
+    }
 
-    internal sealed record PortParameter(string Name, string Type, bool Cancellation);
+    /// <param name="Clr">Its type's full name, as reflection has it: <c>System.String</c>.</param>
+    internal sealed record PortParameter(string Name, string Type, bool Cancellation, bool SendId, string Clr);
 
     private static async Task<Port> FindPortAsync(string root, string name, bool noBuild, CancellationToken ct)
     {
@@ -125,7 +130,8 @@ internal static partial class GenerateAdapter
         var resultShape = names.Shape(result.GetGenericArguments()[0], returned.GenericTypeArguments[0].GenericTypeArguments[0], method.ReturnParameter);
         var parameterShapes = parameters.Select(p => (p, Shape: names.Shape(p.ParameterType, nullability.Create(p), p))).ToList();
         return () => new PortMethod(method.Name, returnShape(), task.StartsWith("System.Threading.Tasks.ValueTask", StringComparison.Ordinal), resultShape(),
-            [.. parameterShapes.Select(x => new PortParameter(Identifier(x.p.Name!), x.Shape(), x.p.ParameterType.FullName == "System.Threading.CancellationToken"))]);
+            [.. parameterShapes.Select(x => new PortParameter(Identifier(x.p.Name!), x.Shape(), x.p.ParameterType.FullName == "System.Threading.CancellationToken",
+                x.p.GetCustomAttributesData().Any(a => a.AttributeType.FullName == "Levee.SendIdAttribute"), x.p.ParameterType.FullName ?? ""))]);
     }
 
     /// <summary>

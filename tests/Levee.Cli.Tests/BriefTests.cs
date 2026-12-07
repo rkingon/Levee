@@ -22,6 +22,7 @@ public sealed class BriefTests
         ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
         ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
+        ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";
@@ -171,7 +172,7 @@ public sealed class BriefTests
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
         Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: ….SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(…), ct)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
@@ -248,7 +249,7 @@ public sealed class BriefTests
         // the first; a version the caller read is shared by two sends one edit decides.
         var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[ProviderAction]" && s.Text.Contains("Acts.ByKey)], keyed by a send id", StringComparison.Ordinal));
 
-        Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
+        Assert.StartsWith("[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a [SendId] parameter: WithIdempotencyKey(sendId).", shape.Text, StringComparison.Ordinal);
         Assert.Contains("names each distinct send the app means", shape.Text, StringComparison.Ordinal);
         Assert.Contains("give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it", shape.Text, StringComparison.Ordinal);
         // A fresh id is made again wherever the deciding operation runs again, so it's held to a key: a caller's, or a process's step's.

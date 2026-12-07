@@ -155,10 +155,14 @@ for an HMAC secret; `Base64` for a key issued encoded, an Ed25519 public key; `S
 <!-- snippet: inbound-scope-registration -->
 ```csharp
 // Acme's events for a tenant's account, read from its connection: bound in the tenant's scope, its keys a secret Acme
-// issues as Standard Webhooks do (whsec_), apart from the account's key.
+// issues as Standard Webhooks do (whsec_), apart from the account's key. Polled too, for what the webhook drops.
 public static IServiceCollection AddAcmeEventsInbox(this IServiceCollection services) =>
-    services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o => o.ConnectFrom<TenantConnection, AcmeWebhookKey>(
-        [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: c => c.Enabled));
+    services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o =>
+    {
+        o.ConnectFrom<TenantConnection, AcmeWebhookKey>([c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+            where: c => c.Enabled);
+        o.PolledBy<AcmeEventsPoll>(TimeSpan.FromMinutes(15));
+    });
 ```
 <!-- end-snippet -->
 
@@ -473,11 +477,11 @@ a new namespace, so an event id its last owner's vendor account used is another 
 
 Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
 before its handler reads anything: its scope, a partition of its parent, which the unit of work pins, or, bound to the
-platform, no tenant's scope; so is every job its handlers enqueue and every stream they open, whatever the policy would
-let the caller reach, and a handler that sends or opens a stream as anyone but the delivery's caller is refused. A payload
-naming another tenant is refused `scope.violation`. Not yet held: a send the hook itself makes as another principal (a
-Composition service that dispatches as its own), and each item of a stream as it's read, which runs as the stream's
-caller; [for 0.9.0](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
+platform, no tenant's scope; so is every job its handlers enqueue and every stream they open, what its items send
+included, whatever the policy would let the caller reach. A payload naming another tenant is refused `scope.violation`.
+Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, and the hook itself,
+a Composition service it calls that dispatches as its own included. A send or a stream opened there as anyone else, in
+the same scope or not, is refused before it runs.
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
   so a run that dies after it committed is answered what it committed on the next attempt, its handler not run again. Its
@@ -615,13 +619,101 @@ held to a vector the vendor publishes, never one signed by the code under test.
 `levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `unknown`,
 `unverified`, `unavailable`) and as its processing settled it (`processed`, `refused`, `failed`, `rejected`), tagged
 `levee.inbound.source` and `levee.inbound.outcome`: the names the app registered, never a connection's, so the series stay
-few. A connection gone quiet (an endpoint its vendor disabled) is the app's to watch, from its own rows.
+few. A connection gone quiet (an endpoint its vendor disabled) is the app's to watch, from its own rows. Each event a
+[poll](#polled) keeps is counted `accepted` or `duplicate`, as a webhook's is.
 
-## Polled, or held open
+## Polled
 
-Webhooks only, for now. A vendor polled into the same inbox under the same event keys, as a backstop for deliveries a
-webhook dropped or for a vendor with none, is [for 0.9.0](decisions/a-vendor-polled-into-the-inbox.md);
-[a connection held open](decisions/a-vendors-held-connection.md) (a socket a vendor pushes over) is held.
+A connection read on a schedule into the inbox its webhook feeds: a backstop for a delivery the webhook dropped (the
+vendor's outage, an endpoint it disabled), or the only way in for a vendor with none. Each event a page names is kept under
+the key its webhook's delivery would be, in the connection's namespace, so what both bring is one delivery, processed once.
+
+The poll, in a Projection, reads the connection's events since its cursor and answers them with the next cursor. Its one
+way to the vendor is a read sent as the connection, held to where its deliveries are bound, so a billed read is the
+connection's scope's:
+
+<!-- snippet: inbound-poll -->
+```csharp
+// Acme's events for a tenant's account, read since the cursor as its connection: each named by the id its webhook's delivery of
+// it carries, so an event both bring is one delivery.
+public sealed class AcmeEventsPoll : IInboundPoll<AcmeEvent>
+{
+    public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "events", poll.Cursor), ct))
+            .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-poll-contract -->
+```csharp
+// A page of one of Acme's feeds for the tenant's account, since a cursor: the read a connection's poll sends as the connection,
+// in its own scope, so a billed read is the tenant's.
+[Operation("acme.feed", "acme-events", Summary = "A page of one of Acme's feeds for the tenant's account.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeFeed(Guid Connection, string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
+
+public sealed record AcmeFeedPage(IReadOnlyList<AcmeFeedItem> Items, string? Next);
+
+public sealed record AcmeFeedItem(string Id, Guid Note, string Message);
+```
+<!-- end-snippet -->
+
+It's registered beside the webhook's connection, `o.PolledBy<TPoll>(every)` ([From a connection](#from-a-connection)). A
+vendor with no webhook connects from its root with no key, `o.PollFrom<TRoot>(where)`, and its source is the hook alone,
+`IInboundHook<TRecord>`, here the poll too:
+
+<!-- snippet: inbound-poll-only -->
+```csharp
+// Acme's statements, which no webhook sends: polled from each tenant's connection, then kept as a note as the connection.
+public sealed class AcmeStatementsInbound : IInboundHook<AcmeEvent>, IInboundPoll<AcmeEvent>
+{
+    public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "statements", poll.Cursor), ct))
+            .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
+
+    public async Task<Result<Unit>> DeliverAsync(AcmeEvent statement, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var kept = await send.WriteAsync("keep", new KeepAcmeEvent(statement.Note, statement.Message), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-poll-only-registration -->
+```csharp
+// Acme's statements, from each tenant's connection Acme still serves: no webhook, so no key; polled hourly.
+public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<AcmeStatementsInbound, AcmeEvent>("acme-statements", o =>
+    {
+        o.PollFrom<TenantConnection>(where: c => c.Enabled);
+        o.PolledBy<AcmeStatementsInbound>(TimeSpan.FromHours(1));
+    });
+```
+<!-- end-snippet -->
+
+### How a poll runs
+
+- **A fan-out per source**, every `every`, as the platform, on the source's `Queue`: it finds each root `where` takes and
+  enqueues a poll of each that's due, never while another is still to run. A cursor no root names any longer (the row
+  gone, left out by `where`, or moved to another owner, another namespace) is dropped, so a root moved starts again with
+  none, as its webhook's deliveries start a new namespace.
+- **A lease, then the vendor, then the page.** A poll takes its connection's lease in a short transaction of its own, reads
+  the vendor in none, and is cancelled before the lease ends. Then one transaction holds the root for share, checks it's
+  still the connection the poll read for (its row, its owner, `where`), that the lease is still this poll's and the cursor
+  the one it read from, keeps the page's events and advances the cursor. If any of it fails, none of the page is kept and
+  the cursor stays: the next poll reads it again, and what was kept already is a duplicate.
+- **A refusal backs off.** A poll that's refused (`Error.Transient` false: the vendor's Forbidden, a credential it refused
+  or that doesn't open, a destination refused) or throws isn't polled again for twice `every`, doubling with each
+  refusal in a row, up to an hour (or `every`, if longer). A failure that may pass is polled again next time.
+- **Processed as a webhook's**, as the connection, but needing no key: a root whose key slots are empty is still polled
+  and its events processed, while its webhook answers 401. One whose root is gone or left out by `where` as it's processed
+  is refused `inbound.binding_changed`.
+
+A source that connects from settings (`o.Connect`) has no row to enumerate, bind and keep a cursor for, and one that names
+deliveries by their body (`IdentifyByBody`) would name a polled event re-encoded as another: neither is polled, and both
+stop the app as it composes. A connection held open (a socket a vendor pushes over) is [not here](#not-here).
 
 ## What holds it
 
@@ -629,25 +721,28 @@ webhook dropped or for a vendor with none, is [for 0.9.0](decisions/a-vendor-pol
   made by the inbox's accept alone, as its owner, so no caller queues processing of a delivery it didn't accept. A
   delivery's write is held to its job's attempt and to the subject and scope it was accepted under (no tenant's, as the
   system, for the platform's), so a superseded worker's
-  write rolls back. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
+  write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
+  held. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
 - **The build:** a `Connect` that reaches Data Protection itself, opening a key the app keeps protected by hand
   ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)).
-- **Startup:** a source with no `Connect` or `ConnectFrom`, or both, a `ConnectFrom` whose keys, key member or account
-  aren't selections of the root's own members (or whose key member isn't `[Secret]`), options out of bounds, or a source
+- **Startup:** a source with no `Connect`, `ConnectFrom` or `PollFrom`, or two, a `ConnectFrom` whose keys, key member or account
+  aren't selections of the root's own members (or whose key member isn't `[Secret]`), a hook alone that takes webhooks, a
+  poll from settings, by body or of another record, a `PollFrom` with no poll, options out of bounds, or a source
   registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
-  0.0.1-alpha.6.9, or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
+  0.0.1-alpha.6.9 (0.9.0, for a poll), or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
   Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)).
-- **At run time:** a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
+- **At run time:** a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
-  and a send from a delivery's handler as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
+  and a send for a delivery (from its hook, a handler or a stream's item) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
 Webhooks and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
-(`DeliverAsync`), and each source's `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
+(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), and each
+source's `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.
 
 ## Not here

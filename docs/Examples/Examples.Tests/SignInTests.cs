@@ -24,8 +24,8 @@ public sealed class SignInTests(PipelineFixture pipeline)
         var expires = DateTimeOffset.UtcNow.AddMinutes(10);
         var key = $"sign-in:ada@example.test:{expires.ToUnixTimeMilliseconds()}";
 
-        var sent = await Dispatcher.SendAsync(new SendSignInEmail("ada@example.test", "123456", expires), SignIn, Ct);
-        var byPerson = await Dispatcher.SendAsync(new SendSignInEmail("ada@example.test", "123456", expires), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+        var sent = await Dispatcher.SendAsync(new SendSignInEmail("ada@example.test", "123456", expires, key), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new SendSignInEmail("ada@example.test", "123456", expires, key), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
         Assert.True(sent.IsSuccess, sent.Error?.Message);
         // To the address the code was asked for, not the platform's account alone.

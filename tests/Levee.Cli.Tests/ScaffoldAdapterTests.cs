@@ -60,7 +60,15 @@ public sealed class ScaffoldAdapterTests : IDisposable
         ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)),
         ("levee", TimeSpan.FromMinutes(1.5)), ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)));
 
-    private readonly Steps _steps = Plan();
+    internal const int ActingTimeout = 25 * 60_000;
+
+    // The CLI's call, then the red run and, once the answer's mapped, the green one.
+    internal static Steps ActingPlan() => new(ActingTimeout, ("pack", TimeSpan.FromMinutes(4)), ("levee", TimeSpan.FromMinutes(4)),
+        ("build", TimeSpan.FromMinutes(4)), ("test", TimeSpan.FromMinutes(1)), ("build", TimeSpan.FromMinutes(1.5)), ("test", TimeSpan.FromMinutes(1)));
+
+    private Steps _steps = Plan();
+
+    private string _tested = "AcmePricesTests";
 
     // In process, under a deadline its builds honour: a stalled one is killed, and the cancellation names it and what it said.
     private async Task<(int Code, string Output)> Levee(params string[] args)
@@ -96,7 +104,7 @@ public sealed class ScaffoldAdapterTests : IDisposable
     private Task<(int Code, string Output)> Build() => Dotnet("build", "build", "App.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers");
 
     private Task<(int Code, string Output)> RunTests() =>
-        Dotnet("test", Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", "App.Tests.AcmePricesTests");
+        Dotnet("test", Path.Combine(_dir, "tests", "App.Tests", "bin", Configuration, "net10.0", "App.Tests.dll"), "-class", $"App.Tests.{_tested}");
 
     /// <summary>The scaffold's shape, with Levee's projects for its packages: a port, an Adapter project, a Host that composes, a Test project.</summary>
     private void App()
@@ -252,6 +260,59 @@ public sealed class ScaffoldAdapterTests : IDisposable
         Assert.Equal(adapter, Read("src/App.Adapters/AcmePrices.cs"));
         // The Host composes, and its registration reaches the setup: no write touched the Host.
         Assert.Equal(program, Read("src/App.Host/Program.cs"));
+
+        var build = await Build();
+        Assert.True(build.Code == 0, build.Output);
+        var green = await RunTests();
+        Assert.True(green.Code == 0, green.Output);
+    }
+
+    [Theory(Timeout = ActingTimeout)]
+    [InlineData("idempotently", "ILetters", "AcmeLetters", false)]
+    [InlineData("bykey", "ICharges", "AcmeCharges", false)]
+    [InlineData("once", "ILetters", "AcmePost", true)]
+    public async Task An_action_that_acts_is_scaffolded_keyed_on_the_ports_send_id_and_tested_inside_an_operation(string acts, string port, string vendor, bool billed)
+    {
+        _steps = ActingPlan();
+        _tested = $"{vendor}Tests";
+        await LeveePackages.PackedAsync(_steps.Next("pack"), TestContext.Current.CancellationToken);
+        App();
+        // The port alone beside IRates, whose adapter the app has: a Host composes only ports with one (LEVEE107). A Guid send id
+        // as well as a string, each forwarded as the port hands it (LEVEE130) into its key (LEVEE023).
+        Write("src/App.Application/Ports.cs", $$"""
+            using Levee;
+
+            namespace App.Application;
+
+            public sealed record Receipt(string Id);
+
+            [Port(SelectedBy = "Providers:Rates")]
+            public interface IRates
+            {
+                Task<Result<decimal>> RateAsync(CancellationToken ct);
+            }
+
+            [Port(SelectedBy = "Providers:Sends")]
+            public interface {{port}}
+            {
+                {{(port == "ICharges"
+                    ? "Task<Result<Receipt>> ChargeAsync(decimal amount, [SendId] Guid sendId, CancellationToken ct);"
+                    : "Task<Result<Receipt>> SendAsync(string recipient, [SendId] string sendId, CancellationToken ct);")}}
+            }
+            """);
+
+        var written = await Levee(["generate", "adapter", vendor, "--port", port, "--transport", "http", "--acts", acts, .. billed ? ["--billed"] : Array.Empty<string>(), "--write"]);
+        Assert.True(written.Code == 0, written.Output);
+
+        Assert.Contains($"Write the Receipt {vendor}'s answer above means.", await RedAsync(), StringComparison.Ordinal);
+        Edit($"tests/App.Tests/{vendor}Tests.cs", "\"{}\")", "\"\"\"{\"id\":\"r-1\"}\"\"\")");
+        Edit($"tests/App.Tests/{vendor}Tests.cs", $"Unwritten<Receipt>(\"the Receipt {vendor}'s answer above means\")", "new(\"r-1\")");
+        var response = acts == "bykey" ? "Charge" : "Send";
+        Edit($"src/App.Adapters/{vendor}.cs", $"internal sealed record {vendor}{response}Response();", $"internal sealed record {vendor}{response}Response(string Id);");
+        Edit($"src/App.Adapters/{vendor}.cs", $"""
+            .Bind<Receipt>(answer =>
+                        Error.Unavailable(LeveeErrors.NotImplemented, "{vendor}'s answer isn't mapped into Receipt yet."));
+            """, ".Map(answer => new Receipt(answer.Id));");
 
         var build = await Build();
         Assert.True(build.Code == 0, build.Output);

@@ -136,6 +136,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     private string Schema => db.LeveeSchemaName();
 
+    /// <summary>The context its transaction is on: what Levee writes in the operation's own transaction (a once marker settled).</summary>
+    internal DbContext Context => db;
+
     // Installations whose schema keeps a key with no lifetime, by model and target, once seen: checked before a step's claim, so
     // a handler never runs with a write whose key can't be kept.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Keeping = new();

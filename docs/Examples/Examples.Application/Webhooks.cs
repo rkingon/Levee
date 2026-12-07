@@ -17,7 +17,7 @@ public interface ITenantWebhooks : IRepository<TenantWebhook>
 [Port]
 public interface IWebhookDeliveries
 {
-    Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, IReadOnlyList<Sealed<WebhookSecret>?> secrets, string sendId, string kind, CancellationToken ct);
+    Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, IReadOnlyList<Sealed<WebhookSecret>?> secrets, [SendId] string sendId, string kind, CancellationToken ct);
 }
 // end-snippet
 

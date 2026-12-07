@@ -38,7 +38,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                 {
                     Parameters =
                     {
-                        new() { Value = send.Id }, new() { Value = (object?)ScopeOf(call.Scope) ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                        new() { Value = send.Id }, new() { Value = (object?)call.Scope.LedgerKey ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                         new() { Value = call.Principal.Subject }, new() { Value = call.Descriptor.Name }, new() { Value = send.Provider }, new() { Value = send.Action },
                         new() { Value = (object?)send.Connection ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                         new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
@@ -104,9 +104,6 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     private static Task<Beside> BesideAsync(ICallContext? call, BilledSendStart? send, CancellationToken ct) =>
         (call as OperationContext)?.Unit?.BesideAsync(ct)
             ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", call?.Descriptor.Name ?? "(none)"));
-
-    /// <summary>The scope a send is kept under: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform's.</summary>
-    private static string? ScopeOf(WorkScope scope) => scope.Platform ? null : scope.Key ?? "";
 
     /// <summary>
     /// The send's scope for the transaction, once the connection is held to resolve where the operation's own does: the same
@@ -175,7 +172,10 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
     {
         var schema = db.LeveeSchemaName();
         // The operation's, as its admissions and its handler both see it: set before either runs.
-        var scope = current.Context?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        var context = current.Context ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        var scope = context.Scope;
+        // A send's record commits apart from any write, so no generation covers it, and nothing keeps what this answers.
+        context.ReadsBeyondEveryPartition();
         // Row-level security holds the read to its scope; the scope named again is what lets (scope, at) serve a tenant's
         // range rather than every scope's rows filtered. A platform's read is every scope's, served by (at, id).
         var scoped = scope.Platform ? "" : "and scope = {2}";

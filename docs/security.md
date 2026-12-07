@@ -73,7 +73,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
-            ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
+            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
@@ -710,7 +710,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   (`MineAsync`, from an unscoped read) and declines one (`DeclineAsync`, an unscoped write). The tenant lists its own
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
 - **Its email is the app's.** `o.Membership(m => m.....Invitations(invite => new <YourSendInvitation>(...)))` names the
-  app's internal, unscoped operation, its address `[property: Personal]`: Levee enqueues it as a job with each invitation
+  app's internal, unscoped operation, its address `[property: Personal]` and its send id made there, of the invitation and
+  its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
   (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
@@ -727,7 +728,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
 // address it was sent to is what's proved.
 [Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy)
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy,
+    string SendId)
     : IOperation<Unit>;
 ```
 <!-- end-snippet -->
@@ -736,11 +738,10 @@ public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] s
 ```csharp
 internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHandler<SendInvitationEmail, Unit>
 {
-    // The vendor's key is the invitation's and its expiry's: a refreshed invitation is sent again, a retried send isn't.
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
                 $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
-            $"invitation:{operation.Invitation}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+            operation.SendId, ct);
 }
 ```
 <!-- end-snippet -->

@@ -236,7 +236,7 @@ public sealed class OperationMetadataAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A read that's costly to answer and asked again (a dashboard, a price list, a report)",
-    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: the dispatcher keeps its result per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks. No cache, key or invalidation in the handler.",
+    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: the dispatcher keeps its result per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks; AcrossScopes = true too on an Unscoped read no tenant owns (a market rate): one result for all, kept its seconds. No cache, key or invalidation in the handler.",
     Index = "`[Cached(Seconds = n)]` on the read's operation",
     Doc = "docs/caching.md#You write")]
 public sealed class CachedAttribute : Attribute
@@ -249,6 +249,13 @@ public sealed class CachedAttribute : Attribute
     /// is their own.
     /// </summary>
     public bool Shared { get; set; }
+
+    /// <summary>
+    /// One result for every caller in every scope, kept its <see cref="Seconds"/> whatever commits: a read of what no tenant
+    /// owns (a market rate, a public search), <c>Unscoped</c> and <see cref="Shared"/> alone (LEVEE121). What it's sent to a
+    /// vendor with is the platform's own credential; a tenant's, anywhere under it, is refused before it's sent.
+    /// </summary>
+    public bool AcrossScopes { get; set; }
 }
 
 /// <summary>

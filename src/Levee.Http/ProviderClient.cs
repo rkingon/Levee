@@ -33,12 +33,20 @@ public sealed class ProviderClient<TClient>
     private readonly ConnectionClients? _connections;
     private readonly Func<Uri?>? _registered;
     private readonly CredentialOpeningsTold? _told;
+    private readonly ObservedEvents? _events;
+    private readonly ProviderCaller? _caller;
+    private readonly IOnceLedger? _once;
 
+    /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
-        ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null)
+        ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
+        ProviderCaller? caller = null, IOnceLedger? once = null)
     {
+        _once = once;
         _told = told;
+        _events = events;
+        _caller = caller;
         _protection = protection;
         _connections = connections;
         _registered = registered;
@@ -56,13 +64,54 @@ public sealed class ProviderClient<TClient>
         where TResponse : notnull
     {
         ArgumentNullException.ThrowIfNull(request);
-        var declared = ProviderActions<TClient>.Find(action);
+        var declared = Unprobed(ProviderActions<TClient>.Find(action));
         if (typeof(TResponse) != typeof(Unit))
         {
             VendorRecords.Hold(typeof(TResponse));
         }
         return SendAsync(request, declared, Succeeded<TResponse>, ct);
     }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> as the <see cref="Acts.Once"/> action it's called from, under the marker its key names,
+    /// and reads a 2xx's body as <typeparamref name="TResponse"/> (<c>Unit</c> for none). Where the marker says an earlier send
+    /// may have landed, <paramref name="landed"/> reads the vendor instead, sending nothing but reads: what it found is
+    /// answered, and only <see cref="Landing{T}.Absent"/> sends again.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, Func<CancellationToken, Task<Result<Landing<TResponse>>>> landed, CancellationToken ct,
+        [CallerMemberName] string action = "")
+        where TResponse : notnull
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(landed);
+        var declared = Probed(ProviderActions<TClient>.Find(action));
+        if (typeof(TResponse) != typeof(Unit))
+        {
+            VendorRecords.Hold(typeof(TResponse));
+        }
+        return SendAsync(request.Probed(new OnceRun<TResponse>(landed)), declared, Succeeded<TResponse>, ct);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> as the <see cref="Acts.Once"/> action it's called from, as the overload with a read does,
+    /// under the marker its key names, <paramref name="landed"/> read where an earlier send may have landed.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, Func<ProviderReply, Result<TResponse>> read,
+        Func<CancellationToken, Task<Result<Landing<TResponse>>>> landed, CancellationToken ct, [CallerMemberName] string action = "")
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(landed);
+        return SendAsync(request.Probed(new OnceRun<TResponse>(landed)), Probed(ProviderActions<TClient>.Find(action)), read, ct);
+    }
+
+    private ProviderAction Unprobed(ProviderAction action) =>
+        action.Acts == Acts.Once ? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : action;
+
+    private ProviderAction Probed(ProviderAction action) =>
+        action.Acts != Acts.Once ? throw new InvalidOperationException(ProviderChecks.ProbedNotOnce.Format(_provider.Name, action.Name, $"Acts.{action.Acts}")) : action;
 
     /// <summary>
     /// Sends <paramref name="request"/> as the action it's called from, and has <paramref name="read"/> read whatever answer
@@ -75,7 +124,32 @@ public sealed class ProviderClient<TClient>
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(read);
-        return SendAsync(request, ProviderActions<TClient>.Find(action), read, ct);
+        return SendAsync(request, Unprobed(ProviderActions<TClient>.Find(action)), read, ct);
+    }
+
+    /// <summary>
+    /// A send, held to reads where a once marker's read is running, and for an <see cref="Acts.Once"/> action, its marker ended
+    /// once as the call ends, from what the wire said of its last send.
+    /// </summary>
+    private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
+        CancellationToken ct)
+    {
+        if (Reconciling.Active && action.Acts != Acts.Reads)
+        {
+            throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
+        }
+        if (request.OnceRun is not { } once)
+        {
+            return await RoutedAsync(request, action, read, ct);
+        }
+        try
+        {
+            return await RoutedAsync(request, action, read, ct);
+        }
+        finally
+        {
+            await once.EndAsync();
+        }
     }
 
     /// <summary>
@@ -84,9 +158,10 @@ public sealed class ProviderClient<TClient>
     /// second is safe whatever the action does; each is a send of its own, recorded where the action is billed, the second
     /// as a retry of the first.
     /// </summary>
-    private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
+    private async Task<Result<TResponse>> RoutedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        HoldToSharedFill(request, action);
         if (request.Credential is { Place: CredentialPlace.Signed, Sources.Count: 0 } unset)
         {
             HoldToOperation(action, AmbientOperation.Current?.Descriptor);
@@ -364,13 +439,26 @@ public sealed class ProviderClient<TClient>
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
         var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Issued.Value, written);
+        var once = action.Acts == Acts.Once ? request.OnceRun as OnceRun<TResponse> ?? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : null;
+        // Claimed once per call, before anything is recorded or sent: a send after a refused credential is under the same claim.
+        if (once is { Held: null } && await OpenAsync(once, request.Key!, snapshot.Connection, snapshot.Endpoint?.Origin, action,
+            context ?? throw new InvalidOperationException(ProviderChecks.OnceUnrecordable.Format(_provider.Name, action.Name, operation!.Name)), ct) is { } answered)
+        {
+            return new(answered, false, "", null);
+        }
         var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString()) { Deadline = deadline };
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
+            {
+                Deadline = deadline,
+                Events = _events,
+                Caller = _caller ?? AmbientOperation.Metered,
+                Once = once,
+            };
             if (retryOf is { } refusedSend)
             {
                 call.RetryOf(refusedSend.Call);
@@ -381,13 +469,24 @@ public sealed class ProviderClient<TClient>
                 call.Ended(Result<TResponse>.Failure(unrecorded));
                 return new(unrecorded, false, call.Id, null);
             }
+            if (recorded is { } billed)
+            {
+                context?.Billed(new SavedSend(billed.Id, billed.Provider, billed.Action));
+            }
             var ended = recorded is null ? null : new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Internal, true, 0);
+            OnceState? landing = null;
             try
             {
                 var (result, tokenRefused) = await ExchangeAsync(call, read, token, ct);
                 ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
                 var refused = tokenRefused || (rehad && ProviderCall.RefusedCredential(result));
-                if (tokenRefused)
+                if (once is not null)
+                {
+                    landing = Landing(call, ProviderCall.RefusedCredential(result));
+                    // Sent again only where the wire proved it wasn't acted on: a 2xx a handler made a refusal of landed.
+                    refused &= landing == OnceState.Unsent;
+                }
+                if (tokenRefused && refused)
                 {
                     call.TokenRefused();
                 }
@@ -416,6 +515,11 @@ public sealed class ProviderClient<TClient>
             }
             finally
             {
+                if (once is not null)
+                {
+                    // Thrown past the wire's answer (a handler's, the read's, the caller's cancellation): what the wire said stands.
+                    once.Last = landing ?? Landing(call, credentialRefused: false);
+                }
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, running);
@@ -426,6 +530,75 @@ public sealed class ProviderClient<TClient>
         {
             Telemetry.Stop(activity, before, _log);
         }
+    }
+
+    /// <summary>
+    /// What the wire says of an <see cref="Acts.Once"/> send: landed on the vendor's own 2xx, whatever a handler made of it;
+    /// unsent where nothing was handed over, or the vendor refused its credential (a 401, or a 403 its read said so of), which it
+    /// didn't act on; pending, for a later run's read, on anything else.
+    /// </summary>
+    private static OnceState Landing(ProviderCall call, bool credentialRefused) => call.WireStatus switch
+    {
+        _ when !call.EverReached => OnceState.Unsent,
+        >= 200 and < 300 => OnceState.Landed,
+        401 => OnceState.Unsent,
+        403 when credentialRefused => OnceState.Unsent,
+        _ => OnceState.Pending,
+    };
+
+    /// <summary>
+    /// An <see cref="Acts.Once"/> call's marker claimed, or what's answered instead: an earlier send's value where its read
+    /// finds it landed, and nothing sent; the read saying it's absent claims it again, to send, once what the earlier run handed
+    /// over can no longer reach the vendor (its call's whole timeout from the hand-off). Null once it's claimed.
+    /// </summary>
+    private async Task<Result<TResponse>?> OpenAsync<TResponse>(OnceRun<TResponse> once, string key, string? connection, string? origin, ProviderAction action,
+        OperationContext call, CancellationToken ct)
+    {
+        var effect = $"{_provider.Name} {action.Name}";
+        var ledger = _once ?? throw new InvalidOperationException(ProviderChecks.OnceUnrecordable.Format(_provider.Name, action.Name, call.Descriptor.Name));
+        // Past the call's own timeout, and a send after a refused credential's: a run that still holds it then has given up its answer.
+        var lease = 2 * _provider.Options.TotalTimeout;
+        var found = await ledger.ClaimAsync(new OnceStart(effect, key, connection, origin, lease), call, ct);
+        switch (found.Found)
+        {
+            case OnceFound.Claimed:
+                once.Open(ledger, call, new OnceHeld(found.Id, found.Claim!.Value), lease, _provider.Options.TotalTimeout);
+                return null;
+            case OnceFound.InFlight:
+                return OnceAnswers.InFlight(effect);
+        }
+        if (found.Moved(connection, origin))
+        {
+            return OnceAnswers.Moved(effect);
+        }
+        var landing = await Reconciling.RunAsync(once.Landed, ct);
+        if (!landing.IsSuccess)
+        {
+            return landing.Error;
+        }
+        if (landing.Value.Kind == LandingKind.Landed)
+        {
+            if (found.Found == OnceFound.Reconcile)
+            {
+                await ledger.EndAsync(found.Id, null, OnceState.Landed, call);
+            }
+            return Result<TResponse>.Success(landing.Value.Value);
+        }
+        if (found.Found == OnceFound.Landed)
+        {
+            return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{effect} landed under its key, and its read didn't find what it made, which isn't its contract.");
+        }
+        if (landing.Value.Kind == LandingKind.Unknown)
+        {
+            return OnceAnswers.MayHaveActed(effect, "its read couldn't tell whether it landed");
+        }
+        var held = await ledger.ReclaimAsync(found, lease, call, ct);
+        if (held is null)
+        {
+            return OnceAnswers.InFlight(effect);
+        }
+        once.Open(ledger, call, held, lease, _provider.Options.TotalTimeout);
+        return null;
     }
 
     /// <summary>
@@ -503,7 +676,9 @@ public sealed class ProviderClient<TClient>
                         : (call.CredentialRefused(response.StatusCode, "a client-credentials token had afresh"), false);
                 }
             }
-            return (read(new ProviderReply(call, response, await response.Content.ReadAsByteArrayAsync(ct))), false);
+            // Bounded here too: a handler of the app's may have answered, or replaced the body, after the wire's read.
+            var body = await AnswerBody.ReadAsync(response.Content, _provider.Options.MaxAnswerBytes, ct);
+            return body is null ? (call.TooLarge(_provider.Options.MaxAnswerBytes), false) : (read(new ProviderReply(call, response, body)), false);
         }
     }
 
@@ -521,6 +696,24 @@ public sealed class ProviderClient<TClient>
         }
         throw new InvalidOperationException(ProviderChecks.ActsOutsideExternal.Format(_provider.Name, action.Name, action.Acts,
             operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
+    }
+
+    /// <summary>
+    /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential alone: one
+    /// the call chose (a connection's, its exchange's, its own client's, a header that authenticates set by hand) or a tenant's
+    /// endpoint is refused under it, however many sends up, before anything is opened, had or sent.
+    /// </summary>
+    private void HoldToSharedFill(ProviderRequest request, ProviderAction action)
+    {
+        var tenants = request.Endpoint is not null ? "a tenant's endpoint"
+            : request.Exchange is not null ? "a credential the app's exchange has"
+            : request.Credential is { } credential ? $"{credential.Connection}'s credential"
+            : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
+            : null;
+        if (tenants is not null && (AmbientOperation.Current as OperationContext)?.AcrossScopesFill is { } fill)
+        {
+            throw new InvalidOperationException(ProviderChecks.TenantsSentAcrossScopes.Format(_provider.Name, action.Name, tenants, fill.Descriptor.Name));
+        }
     }
 
     /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or the client refused (the second).</summary>

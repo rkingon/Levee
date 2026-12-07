@@ -175,6 +175,22 @@ public sealed record ListBilledSends(string Tenant) : IOperation<IReadOnlyList<B
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>A tenant's billed reading, kept: what it paid for, answered again until a write in the tenant commits.</summary>
+[Operation("probe.meter_read_cached", "member")]
+[Cached(Seconds = 60)]
+public sealed record ReadMeterCached(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>A tenant's billed sends, asked as a kept read: answered, never kept, since a send's record commits apart from any write.</summary>
+[Operation("probe.billed_sends_kept", "member")]
+[Cached(Seconds = 60)]
+public sealed record ListBilledSendsKept(string Tenant) : IOperation<IReadOnlyList<BilledSendView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("probe.meter_read_unscoped", "system", Unscoped = true)]
 public sealed record ReadMeterUnscoped(string Point) : IOperation<decimal>;
 
@@ -242,6 +258,18 @@ internal sealed class ListUnscopedBilledSendsHandler(IBilledSends sends) : IOper
 internal sealed class ListEveryBilledSendHandler(IBilledSends sends) : IOperationHandler<ListEveryBilledSend, IReadOnlyList<BilledSendView>>
 {
     public async Task<Result<IReadOnlyList<BilledSendView>>> HandleAsync(ListEveryBilledSend operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<BilledSendView>>.Success(ListBilledSendsHandler.Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
+}
+
+internal sealed class ReadMeterCachedHandler(MeterApi meter) : IOperationHandler<ReadMeterCached, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ReadMeterCached operation, OperationContext context, CancellationToken ct) =>
+        (await meter.ReadAsync(operation.Point, ct)).Map(r => r.Value);
+}
+
+internal sealed class ListBilledSendsKeptHandler(IBilledSends sends) : IOperationHandler<ListBilledSendsKept, IReadOnlyList<BilledSendView>>
+{
+    public async Task<Result<IReadOnlyList<BilledSendView>>> HandleAsync(ListBilledSendsKept operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<BilledSendView>>.Success(ListBilledSendsHandler.Views(await sends.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct)));
 }
 

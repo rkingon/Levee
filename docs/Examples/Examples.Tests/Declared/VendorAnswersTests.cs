@@ -20,6 +20,8 @@ public sealed class VendorAnswersTests : IAsyncDisposable
     private readonly VendorWire _lookups;
     private readonly VendorWire _reports;
     private readonly VendorWire _parts;
+    private readonly VendorWire _post;
+    private readonly OnceRecorder _once;
 
     public VendorAnswersTests()
     {
@@ -37,6 +39,8 @@ public sealed class VendorAnswersTests : IAsyncDisposable
         _lookups = services.AddLeveeVendorWire("acme_lookups");
         _reports = services.AddLeveeVendorWire("acme_reports");
         _parts = services.AddLeveeVendorWire("acme_parts");
+        _post = services.AddLeveeVendorWire("acme_post");
+        _once = services.AddLeveeOnceRecorder();
         _services = services.BuildServiceProvider();
     }
 
@@ -118,5 +122,28 @@ public sealed class VendorAnswersTests : IAsyncDisposable
         Assert.Equal(new AcmePart("p-1", "Widget"), found.Value);
         Assert.Null(none.Value);
         Assert.Equal((ErrorKind.Validation, "parts.discontinued"), (discontinued.Error?.Kind, discontinued.Error?.Code));
+    }
+
+    /// <summary>A letter is sent once under its reference: a resend reads it back, and one Acme never received is sent again.</summary>
+    [Fact]
+    public async Task A_letter_is_sent_once_and_a_resend_reads_it_back_or_sends_one_acme_never_had()
+    {
+        _post.AnswersJson(HttpStatusCode.OK, """{"id":"l-1"}""")
+            .AnswersJson(HttpStatusCode.OK, """{"id":"l-1"}""")
+            .AnswersJson(HttpStatusCode.NotFound, "{}");
+        var post = Client<AcmePostApi>();
+
+        // Sent as production sends it: from an External operation's handler, its marker kept in memory.
+        using (AdapterOperation.Enter())
+        {
+            var sent = await post.SendAsync(new AcmeLetterRequest("ada@example.test", "Your order shipped.", "order-1:shipped"), "order-1:shipped", Ct);
+            var again = await post.SendAsync(new AcmeLetterRequest("ada@example.test", "Your order shipped.", "order-1:shipped"), "order-1:shipped", Ct);
+            var none = await post.FindAsync("order-2:shipped", Ct);
+
+            Assert.Equal(("l-1", "l-1"), (sent.Value.Id, again.Value.Id));
+            Assert.Same(Landing<AcmeLetter>.Absent, none.Value);
+        }
+        Assert.Equal(["POST", "GET", "GET"], _post.Sent.Select(s => s.Method.Method));
+        Assert.Equal("landed", Assert.Single(_once.Marks).State);
     }
 }

@@ -1,17 +1,20 @@
 ---
-status: open
-release: 0.8.0
+status: built
+release: next
 from: a consumer
 ---
 
 # A vendor polled on a schedule, once per connection across nodes
 
-Slotted into 0.9.0, now that the webhook inbox it feeds is built: a source's connections polled into the same inbox,
-under the same event keys, so a delivery a webhook dropped is found by the poll and one it didn't is a duplicate. One
-periodic job per source fans out a job per connection, each held to one reader by a lock of the connection's, its
-cursor Levee's and advanced only from the one it read. The vendor's read is an operation as the connection, so a billed
-read is recorded in its scope.
+A source's connections are polled into the inbox its webhook feeds (`o.PolledBy<TPoll>(every)` beside `ConnectFrom`, or
+`o.PollFrom<TRoot>(where)` for a vendor with no webhook), each event kept under the key its webhook's delivery would be,
+so what both bring is one delivery. One fan-out per source, as the platform, enqueues a poll per connection; each takes a
+lease in a short transaction, reads the vendor as the connection in no transaction (so a billed read is its scope's), then
+keeps the page and advances Levee's cursor in one transaction that holds the root, or keeps nothing. A refused poll backs
+off; a connection gone, left out or moved is no longer polled, and its cursor dropped.
 
 **Why:** a webhook is missed (a vendor's outage, an endpoint it disabled), and some vendors have none, so apps poll as a
-backstop or as their only way in. Today that's a periodic job and a fan-out of the app's own, with its cursor, its
-overlap and its one reader per connection each hand-rolled. Its design is settled once the inbox it feeds is built.
+backstop or as their only way in. Each app hand-rolled the periodic job, the fan-out, the cursor, the overlap and the one
+reader per connection, and a cursor advanced before its page was kept, or a page kept as a connection since moved, compiled.
+Not polled: a connection from settings (`o.Connect`), which has no row to bind and keep a cursor for, and a source named by
+its body (`IdentifyByBody`), whose polled event re-encoded would be another delivery.

@@ -24,11 +24,86 @@ public sealed class InboundConnectionTests
     public void A_source_with_no_connection_or_two_is_refused()
     {
         Assert.Contains("has no Connect", Refused(_ => { }).Message, StringComparison.Ordinal);
-        Assert.Contains("sets both Connect and ConnectFrom", Refused(o =>
+        Assert.Contains("names its connection twice", Refused(o =>
         {
             o.Connect = (_, _, _) => ValueTask.FromResult<InboundConnection?>(null);
             o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret);
         }).Message, StringComparison.Ordinal);
+        Assert.Contains("names its connection twice", Refused(o =>
+        {
+            o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret);
+            o.PollFrom<HookLine>();
+            o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
+        }).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_source_polled_beside_its_webhook_or_alone_is_registered()
+    {
+        var mixed = new ServiceCollection().AddLeveeInbound<HookSource, Hook>("hooks", o =>
+        {
+            o.ConnectFrom<HookLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, where: l => l.Enabled);
+            o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
+        }).BuildServiceProvider();
+        var registered = new ServiceCollection().AddLeveeInbound<HookOnly, Hook>("hooks", o =>
+        {
+            o.PollFrom<HookLine>(where: l => l.Enabled);
+            o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
+        });
+        var alone = registered.BuildServiceProvider();
+
+        var webhook = Assert.Single(mixed.GetServices<InboundSource>());
+        var polled = Assert.Single(alone.GetServices<InboundSource>());
+        Assert.Equal((true, new InboundPolling(typeof(HookPoll), TimeSpan.FromMinutes(5))), (webhook.Webhook, webhook.Options.Poll));
+        Assert.Equal((false, true, (Type?)null), (polled.Webhook, polled.Options.Root!.Keyless, polled.Options.Root.Key));
+        Assert.Contains(registered, d => d.ServiceType == typeof(InboundPoller));
+        Assert.Contains(registered, d => d.ServiceType == typeof(HookPoll));
+    }
+
+    public static TheoryData<Action<InboundOptions>, string> Unpollable() => new()
+    {
+        { o => { o.Connect = (_, _, _) => ValueTask.FromResult<InboundConnection?>(null); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "is polled, but connects with Connect" },
+        { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.IdentifyByBody = true; o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "tells deliveries apart by their body's hash" },
+        { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<OtherPoll>(TimeSpan.FromMinutes(5)); }, "is polled by OtherPoll, which isn't an IInboundPoll<Hook>" },
+        { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<HookPoll>(TimeSpan.FromMilliseconds(500)); }, "a poll every second or longer" },
+        { o => o.PollFrom<HookLine>(), "polls from HookLine, but names no poll" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Unpollable))]
+    public void A_poll_that_doesnt_fit_its_source_is_refused_as_the_source_is_registered(Action<InboundOptions> configure, string refused)
+    {
+        var message = Refused(configure).Message;
+
+        Assert.Contains(refused, message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_hook_alone_takes_no_webhook()
+    {
+        var message = Assert.Throws<ArgumentException>(() => new ServiceCollection().AddLeveeInbound<HookOnly, Hook>("hooks",
+            o => o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret))).Message;
+
+        Assert.Contains("takes webhooks, but HookOnly is an IInboundHook<Hook>, not an IInboundSource<Hook>", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_polled_event_is_named_by_the_vendors_id()
+    {
+        Assert.Throws<ArgumentException>(() => new InboundPolled<Hook>(" ", new Hook("h1")));
+        Assert.Throws<ArgumentNullException>(() => new InboundPolled<Hook>("h1", null!));
+        Assert.Throws<ArgumentNullException>(() => new InboundPage<Hook>(null!, null));
+    }
+
+    [Fact]
+    public void A_webhook_and_a_poll_name_one_event_with_one_key()
+    {
+        var body = "{\"id\":\"h1\"}"u8.ToArray();
+
+        Assert.Equal(("vendor", "h1"), InboxEntry.Key("h1", body, byBody: false));
+        Assert.Equal("body_hash", InboxEntry.Key("h1", body, byBody: true).Kind);
+        Assert.Equal("body_hash", InboxEntry.Key(null, body, byBody: false).Kind);
     }
 
     public static TheoryData<Action<InboundOptions>, string> Computed() => new()
@@ -125,6 +200,23 @@ public sealed class InboundConnectionTests
         public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
 
         public Task<Result<Unit>> DeliverAsync(Hook record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+
+    public sealed class HookOnly : IInboundHook<Hook>
+    {
+        public Task<Result<Unit>> DeliverAsync(Hook record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+
+    public sealed class HookPoll : IInboundPoll<Hook>
+    {
+        public Task<Result<InboundPage<Hook>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+            Task.FromResult(Result<InboundPage<Hook>>.Success(new InboundPage<Hook>([], poll.Cursor)));
+    }
+
+    public sealed class OtherPoll : IInboundPoll<HookKey>
+    {
+        public Task<Result<InboundPage<HookKey>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+            Task.FromResult(Result<InboundPage<HookKey>>.Success(new InboundPage<HookKey>([], poll.Cursor)));
     }
 
     public sealed class HookLine : IAggregateRoot

@@ -55,6 +55,12 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
             _ => reply.Unexpected(),
         }, ct);
     // end-snippet
+
+    [ProviderAction("feeds.page", Acts.Reads)]
+    public Task<Result<Examples.Contracts.AcmeFeedPage>> FeedAsync(string feed, string? after, ProviderCredential credential, CancellationToken ct) =>
+        acme.SendAsync<Examples.Contracts.AcmeFeedPage>(ProviderRequest.Get(after is null
+            ? $"feeds/{Uri.EscapeDataString(feed)}"
+            : $"feeds/{Uri.EscapeDataString(feed)}?after={Uri.EscapeDataString(after)}").WithCredential(credential), ct);
 }
 
 internal sealed record AcmeArea(string City, string State);

@@ -75,6 +75,10 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             services.AddSingleton(new BilledActions(provider.Name, billed));
         }
+        if (ProviderActions<TClient>.Once() is { Count: > 0 } once)
+        {
+            services.AddSingleton(new OnceActions(provider.Name, once));
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
         services.AddTransient(s =>
@@ -86,7 +90,8 @@ public static class LeveeProviderServiceCollectionExtensions
             var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-                s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>());
+                s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
+                ObservedEvents.In(s), once: s.GetService<IOnceLedger>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();

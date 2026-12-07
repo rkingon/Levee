@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host, for an IInboundSource<TRecord> AddLeveeInbound registered: the body read once under its cap, the signature verified with the connection's material, the delivery kept with its processing, then 2xx; a duplicate 2xx too, an unknown connection or bad signature 401, a body over the cap 413, the inbox or connection store unavailable 503. Never 4xx for the payload's shape.",
+    Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, the signature verified with the connection's material, the delivery kept with its processing, then 2xx; a duplicate 2xx too, an unknown connection or bad signature 401, a body over the cap 413, the inbox or connection store unavailable 503. Never 4xx for the payload's shape.",
     Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
     Doc = "docs/inbound.md")]
 public static class LeveeWebhookEndpointRouteBuilderExtensions
@@ -29,6 +29,10 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
         var acceptor = endpoints.ServiceProvider.GetService<InboundAcceptor>()
             ?? throw new InvalidOperationException(InboundChecks.NotRegistered.Format(typeof(TSource).Name));
         var source = acceptor.Find(typeof(TSource));
+        if (!source.Webhook)
+        {
+            throw new InvalidOperationException(InboundChecks.NotAWebhook.Format(typeof(TSource).Name));
+        }
         return endpoints.MapPost(pattern, async (string connection, HttpContext http) =>
         {
             ReadOnlyMemory<byte> body;

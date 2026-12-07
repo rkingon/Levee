@@ -30,6 +30,12 @@ internal static class SendChecks
         "{0} may be run again and {1}, which it sends, may not ({2}): a repeat of {0} would send "
         + "{1} again, and what it did committed on its own. Fix: declare {0} no safer to repeat than {1}, or make "
         + "{1} as safe to repeat as {0}.");
+
+    public static readonly RunTimeCheck StreamUnderSharedFill = new(Area,
+        "{0} was {1} under {2}, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's "
+        + "own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
+        + "the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take "
+        + "AcrossScopes off {2}.");
 }
 
 /// <summary>
@@ -352,7 +358,8 @@ public sealed class OperationCatalog
     private static void RefuseUncacheable(IEnumerable<OperationDescriptor> operations)
     {
         var refused = operations.Where(o => o.Cached is not null)
-            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds, LeveeJson.FindSecret(o.InputType, LeveeJson.Options))))
+            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds, LeveeJson.FindSecret(o.InputType, LeveeJson.Options),
+                o.Cached.AcrossScopes, o.Unscoped, o.Cached.Shared)))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)
         {

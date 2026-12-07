@@ -79,3 +79,18 @@ internal sealed class KeepAcmeEventHandler(INotes notes) : IOperationHandler<Kee
         return Unit.Value;
     }
 }
+
+/// <summary>Acme's feeds for a tenant's account, read page by page with its sealed credential, which only the adapter opens.</summary>
+[Port]
+public interface IAcmeFeeds
+{
+    Task<Result<AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct);
+}
+
+internal sealed class ReadAcmeFeedHandler(ITenantConnections connections, IAcmeFeeds feeds) : IOperationHandler<ReadAcmeFeed, AcmeFeedPage>
+{
+    public async Task<Result<AcmeFeedPage>> HandleAsync(ReadAcmeFeed operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { } connection
+            ? await feeds.PageAsync(operation.Feed, operation.Cursor, connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+}

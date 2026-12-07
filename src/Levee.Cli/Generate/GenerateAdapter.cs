@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// the vendor's wire. What's left is what only the vendor's documentation or the product knows.
 /// </summary>
 [Brief("A vendor's API over HTTP",
-    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` writes the port's adapter over a typed provider client, its registration and selection, and a test over a faked vendor wire, red until the answer is mapped; previewed until `--write`, never over an edit.",
+    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` (or `idempotently`; `bykey` and `once` keyed on the port's `[SendId]`) writes the port's adapter over a typed provider client, its registration and selection, and a test over a faked vendor wire, red until the answer is mapped; previewed until `--write`, never over an edit.",
     Doc = "docs/providers.md#Scaffolding an adapter")]
 internal static partial class GenerateAdapter
 {
@@ -28,15 +28,22 @@ internal static partial class GenerateAdapter
         {
             throw new CliException("--transport is http: a vendor's API over HTTP, through Levee.Http's provider client, is the one Levee scaffolds.");
         }
-        if (args.Required("acts", "what each of the vendor's actions does there, the one thing the build can't tell: reads") is not "reads")
+        var acts = args.Required("acts", "what each of the vendor's actions does there, the one thing the build can't tell: reads, idempotently, bykey or once") switch
         {
-            throw new CliException("--acts is reads: an action that changes the vendor's state (Acts.Idempotently, Acts.ByKey) is sent only from the handler "
-                + "of an External operation, and a test of the adapter alone runs in none, so Levee scaffolds a vendor's reads. "
-                + "Fix: scaffold the reads, then declare the action that acts by hand (docs/providers.md#Every action is sent again).");
-        }
+            "reads" => Acting.Reads,
+            "idempotently" => Acting.Idempotently,
+            "bykey" => Acting.ByKey,
+            "once" => Acting.Once,
+            var other => throw new CliException($"--acts is reads, idempotently, bykey or once, not {other}: what each of the vendor's actions does there, "
+                + "as Acts names it (docs/providers.md#Every action is sent again)."),
+        };
 
         var root = Files.AppRoot(workingDirectory);
         var port = await FindPortAsync(root, portName, args.Flag("no-build"), ct);
+        if (acts is Acting.ByKey or Acting.Once)
+        {
+            Keyed(port, acts);
+        }
         var adapters = Destination(root, workingDirectory, "Adapter", args.Option("project"), "--project", "the Adapter project it's written in");
         if (!References(File.ReadAllText(adapters), port.Project))
         {
@@ -47,7 +54,7 @@ internal static partial class GenerateAdapter
             ? null
             : Destination(root, workingDirectory, "Test", args.Option("tests"), "--tests", "the Test project its test is written in");
         var xunit = tests is null ? false : await XunitAsync(tests, ct);
-        var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), args.Flag("billed"), xunit);
+        var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), acts, args.Flag("billed"), xunit);
         var adapterFile = Path.Combine(Path.GetDirectoryName(adapters)!, $"{name}.cs");
         var testFile = tests is null ? null : Path.Combine(Path.GetDirectoryName(tests)!, $"{name}Tests.cs");
         var serving = await ServingAsync(root, port, args.Flag("no-build"), ct);
@@ -181,6 +188,40 @@ internal static partial class GenerateAdapter
             _ => throw new CliException($"Which is {what}? The app has {projects.Count} {role} projects: {string.Join(", ", projects.Select(p => Path.GetRelativePath(root, p)))}. "
                 + $"Fix: name it ({option} {Path.GetFileNameWithoutExtension(projects[0])}); nothing was written."),
         };
+    }
+
+    /// <summary>What each of the vendor's actions does there, as <c>Acts</c> names it.</summary>
+    private enum Acting
+    {
+        Reads,
+        Idempotently,
+        ByKey,
+        Once,
+    }
+
+    /// <summary>
+    /// Each port method hands its action the send id it keys on, marked <c>[SendId]</c>: a key made in the adapter would be
+    /// another each run (LEVEE130).
+    /// </summary>
+    private static void Keyed(Port port, Acting acts)
+    {
+        foreach (var method in port.Methods)
+        {
+            if (method.SendId is not { } id)
+            {
+                var cancellation = method.Parameters.FirstOrDefault(p => p.Cancellation);
+                var marked = method.Parameters.Where(p => p != cancellation).Select(p => $"{p.Type} {p.Name}")
+                    .Append("[SendId] string sendId").Concat(cancellation is null ? [] : [$"{cancellation.Type} {cancellation.Name}"]);
+                throw new CliException($"{port.Name}.{method.Name} marks no parameter [SendId], and an Acts.{acts} action's key is the send id its port's method "
+                    + $"is handed, made by the operation that decides to send (LEVEE130). Fix: mark it on the port, {method.Returns} {method.Name}({string.Join(", ", marked)}), "
+                    + "its handler passing operation.SendId; nothing was written.");
+            }
+            if (id.Clr is not ("System.String" or "System.Guid"))
+            {
+                throw new CliException($"{port.Name}.{method.Name} carries its send id as {id.Type}, and a key is text: a string or a Guid. "
+                    + $"Fix: carry it as one ([SendId] string {id.Name}), or write this adapter by hand; nothing was written.");
+            }
+        }
     }
 
     /// <summary>A type of an Adapter project's build that implements the port, by the interfaces it implements, and the name it's given.</summary>

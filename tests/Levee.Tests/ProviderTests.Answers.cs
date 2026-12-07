@@ -1,5 +1,7 @@
 using System.Net;
+using System.Text;
 using Levee.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Levee.Tests;
@@ -21,6 +23,173 @@ public sealed partial class ProviderTests
 
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse, false), (quote.Error!.Kind, quote.Error.Code, quote.Error.Transient));
         Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task An_answer_is_read_up_to_its_cap_and_past_it_is_unexpected_and_never_tried_again()
+    {
+        var at = $$"""{"part_number":"{{new string('p', 1000)}}","price":1}""";
+        _transport.Then(HttpStatusCode.OK, at).Then(HttpStatusCode.OK, at + new string(' ', 100));
+        var vendor = Vendor(o => o.MaxAnswerBytes = Encoding.UTF8.GetByteCount(at));
+
+        var read = await vendor.LookupAsync("p", Ct);
+        var over = await vendor.LookupAsync("p", Ct);
+
+        Assert.True(read.IsSuccess);
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse, false), (over.Error!.Kind, over.Error.Code, over.Error.Transient));
+        Assert.Contains($"over {Encoding.UTF8.GetByteCount(at)} bytes", over.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task An_answer_that_names_no_length_is_read_only_so_far()
+    {
+        var read = 0L;
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Endless(n => read += n)) }));
+
+        var quote = await Vendor(o => o.MaxAnswerBytes = 64 * 1024).LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, quote.Error!.Code);
+        Assert.InRange(read, 64 * 1024, 128 * 1024);
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_body_that_only_writes_itself_and_names_no_length_is_held_to_the_cap_as_it_writes()
+    {
+        var written = 0L;
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new Writing(n => written += n) }));
+
+        var quote = await Vendor(o => o.MaxAnswerBytes = 64 * 1024).LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, quote.Error!.Code);
+        Assert.InRange(written, 64 * 1024, 128 * 1024);
+    }
+
+    /// <summary>Content that serializes itself without end and can't say its length.</summary>
+    private sealed class Writing(Action<int> wrote) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            var chunk = new byte[4096];
+            while (true)
+            {
+                await stream.WriteAsync(chunk);
+                wrote(chunk.Length);
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Fact]
+    public async Task A_body_a_handler_of_the_apps_answers_is_held_to_the_cap_too()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":1}""");
+
+        var quote = await Vendor(o => o.MaxAnswerBytes = 1024, client: c => c.AddHttpMessageHandler(() => new Inflating())).LookupAsync("p", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, quote.Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_body_a_handler_of_the_apps_answers_that_stalls_is_the_attempts_failure()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":1}""");
+
+        var quote = await Vendor(o => (o.AttemptTimeout, o.Retries) = (TimeSpan.FromMilliseconds(50), 0),
+            client: c => c.AddHttpMessageHandler(() => new Stalling())).LookupAsync("p", Ct);
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (quote.Error!.Code, quote.Error.Transient));
+    }
+
+    /// <summary>A handler of the app's whose body never arrives.</summary>
+    private sealed class Stalling : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            response.Content = new StreamContent(new Hanging());
+            return response;
+        }
+    }
+
+    private sealed class Hanging : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task A_billed_answer_past_the_cap_is_recorded_as_the_vendor_answered_it()
+    {
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, $$"""{"part_number":"{{new string('p', 2000)}}","price":2}""");
+
+        var quote = await Charging(() => Vendor(o => o.MaxAnswerBytes = 1024, more: s => s.AddSingleton<IBilledSendLedger>(ledger)).QuoteAsync("p", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, quote.Error!.Code);
+        var (_, end) = Assert.Single(ledger.Ended);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), end);
+    }
+
+    [Theory]
+    [InlineData(1023L)]
+    [InlineData(256L * 1024 * 1024 + 1)]
+    public void A_cap_out_of_bounds_stops_the_registration(long cap)
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<Vendor>(
+            http => http.BaseAddress = new Uri("https://vendor.test/"), o => o.MaxAnswerBytes = cap));
+
+        Assert.Contains("1 KiB to 256 MiB", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A body that never ends, telling how much of it was read.</summary>
+    private sealed class Endless(Action<int> read) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Array.Fill(buffer, (byte)' ', offset, count);
+            read(count);
+            return count;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>A handler of the app's that answers past the wire with a body of its own making.</summary>
+    private sealed class Inflating : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            response.Content = new StringContent($$"""{"part_number":"{{new string('p', 4096)}}","price":1}""", Encoding.UTF8, "application/json");
+            return response;
+        }
     }
 
     [Fact]

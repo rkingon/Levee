@@ -343,7 +343,7 @@ it is the tenant's, which the app's published contract says.
 internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
 {
     [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]
-    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, WebhookEvent body, string sendId, ProviderCredential signature, CancellationToken ct) =>
+    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, WebhookEvent body, [SendId] string sendId, ProviderCredential signature, CancellationToken ct) =>
         webhooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, body).WithIdempotencyKey(sendId).WithCredential(signature), ct);
 }
 
@@ -382,7 +382,8 @@ refused then: loopback, private, link-local, CGNAT (`100.64/10`), `240/4`, multi
 `2002::/16`, Teredo). One refused refuses the send, `provider.destination_refused`, never retried. Nothing of the
 platform's goes with it: no redirect followed, no proxy, cookie, client certificate, handler of the app's or default header
 of its client, and a credential's headers and the endpoint's path go on only at the wire. Records, logs and spans name the
-origin and the connection, never the path. Its actions aren't billed: a tenant's endpoint isn't a vendor the platform pays,
+origin and the connection, never the path, and so does each attempt's product event, metered as any provider's is
+([Product events](events.md#a-vendors-sends)). Its actions aren't billed: a tenant's endpoint isn't a vendor the platform pays,
 so no billed send's record is kept for one. `localhost: true` lets an endpoint resolve to loopback, in Development alone: the
 Host doesn't start with it anywhere else, Testing included. A test answers the host itself:
 

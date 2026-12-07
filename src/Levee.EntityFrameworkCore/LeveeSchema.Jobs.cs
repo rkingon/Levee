@@ -129,12 +129,14 @@ public static partial class LeveeSchema
                   raise exception 'Job % isn''t one of this caller''s Oxbow ended: its end is its run''s', p_job using errcode = 'LVJ01';
                 end if;
               end $$;
-            -- Whether a billed send of the job's may have reached its vendor: one with no outcome, or handed to the wire, its
-            -- credential not refused.
+            -- Whether a billed send of the job's may have reached its vendor (one with no outcome, or handed to the wire, its
+            -- credential not refused), or an effect it did once may have acted (landed, or pending once handed over).
             create or replace function {{schema}}.levee_job_end_reached_of(p_jobs regclass, p_job bigint) returns boolean
               language sql stable security definer set search_path = {{schema}}, pg_temp
-              as $$ select coalesce(bool_or(b.outcome is null or (b.may_have_reached and b.failure is distinct from 'provider.credential_refused')), false)
-                    from {{schema}}.{{BilledSendTable}} b where b.job_table = p_jobs and b.job_id = p_job $$;
+              as $$ select coalesce((select bool_or(b.outcome is null or (b.may_have_reached and b.failure is distinct from 'provider.credential_refused'))
+                    from {{schema}}.{{BilledSendTable}} b where b.job_table = p_jobs and b.job_id = p_job), false)
+                    or exists (select 1 from {{schema}}.{{OnceTable}} o where o.job_table = p_jobs and o.job_id = p_job
+                      and (o.state = 'landed' or (o.state = 'pending' and o.handed_at is not null))) $$;
             create or replace function {{schema}}.levee_job_end_reached(p_jobs regclass, p_job bigint, p_attempted timestamptz) returns boolean
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$

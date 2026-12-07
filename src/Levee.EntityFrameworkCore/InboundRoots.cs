@@ -33,7 +33,69 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     CredentialOpeningsTold? openings = null) : IInboundRoots
     where TContext : DbContext
 {
-    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, CancellationToken ct)
+    public async Task<Connected?> ReadAsync(string source, InboundRoot root, Guid key, bool accepting, bool keyed, bool locking, CancellationToken ct)
+    {
+        var (sealing, type, schema, table, relation, isolation) = await TableAsync(source, root, ct);
+        var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
+        // Held first, so what follows reads the row as it stays until the transaction ends: a change waits, or is what's read.
+        if (locking && !await LockAsync(relation, keyColumn, key, ct))
+        {
+            return null;
+        }
+        if (root.Where is { } where && !await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, where, ct))
+        {
+            return null;
+        }
+        var slots = root.Slots.Select(s => Column(type, type.FindProperty(s)
+            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, s)))).ToList();
+        var account = root.Account is { } named
+            ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
+            : null;
+        var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
+        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, endpoint, slots, ct);
+        if (row is null || (keyed && row.Value.Keys.All(k => k is null)))
+        {
+            return null;
+        }
+        if (Bind(source, schema, table, isolation, key, row.Value.Owner) is not var (caller, binding))
+        {
+            return null;
+        }
+        if (!accepting)
+        {
+            return new Connected(caller, binding, null, Owned: false);
+        }
+        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), caller);
+        return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
+    }
+
+    public async Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct)
+    {
+        var (_, type, schema, table, relation, isolation) = await TableAsync(source, root, ct);
+        var key = type.FindPrimaryKey()!.Properties[0];
+        var keyColumn = Column(type, key);
+        var taken = await RootQuery.Of(root.Type).KeysAsync(db, relation, key, root.Where, ct);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select {Identifiers.Quote(keyColumn)}, {(isolation.Column is { } owner ? $"{Identifiers.Quote(owner)}::text" : "null::text")} "
+            + $"from {relation} where {Identifiers.Quote(keyColumn)} = any(@levee_keys)";
+        command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_keys", [.. taken]));
+        var listed = new List<(Guid, InboundBinding)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var row = reader.GetGuid(0);
+            if (Bind(source, schema, table, isolation, row, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1)) is var (_, binding))
+            {
+                listed.Add((row, binding));
+            }
+        }
+        return listed;
+    }
+
+    /// <summary>The root's mapping, where its rows are, and its table's isolation, proven once per database.</summary>
+    private async Task<(SealedUnit Sealing, IEntityType Type, string Schema, string Table, string Relation, RootIsolation Isolation)> TableAsync(string source,
+        InboundRoot root, CancellationToken ct)
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Type.Name} is read for a delivery only in Levee's own unit of work.");
         var type = db.Model.FindEntityType(root.Type) ?? throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
@@ -48,42 +110,38 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.RootUnisolated.Format(source, root.Type.Name, relation, problem));
             isolated.Roots.TryAdd((type, sealing.Target), isolation);
         }
-        var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
-        if (root.Where is { } where && !await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, where, ct))
-        {
-            return null;
-        }
-        var slots = root.Slots.Select(s => Column(type, type.FindProperty(s)
-            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, s)))).ToList();
-        var account = root.Account is { } named
-            ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
-            : null;
-        var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
-        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, endpoint, slots, ct);
-        if (row is null || row.Value.Keys.All(k => k is null))
-        {
-            return null;
-        }
-        var owner = row.Value.Owner;
+        return (sealing, type, schema, table, relation, isolation);
+    }
+
+    /// <summary>
+    /// Who the row's deliveries run as and where, from the owner its table's isolation names, as the database holds it; null
+    /// when that owner is no scope the isolation admits.
+    /// </summary>
+    private (Principal Caller, InboundBinding Binding)? Bind(string source, string schema, string table, RootIsolation isolation, Guid key, string? owner)
+    {
         // A partition's key reads as everything before its first ':', so one holding ':' would bind a subscope the row's policy never admits.
         if (isolation.Level != RootLevel.Platform && (string.IsNullOrWhiteSpace(owner) || (isolation.Level == RootLevel.Partition && owner.Contains(WorkScope.PartitionSeparator))))
         {
-            LogOwnerUnusable(log, source, $"{relation}/{key:D}", isolation.Column!);
+            LogOwnerUnusable(log, source, $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}/{key:D}", isolation.Column!);
             return null;
         }
         var rowName = $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
-        var (caller, binding) = isolation.Level switch
+        return isolation.Level switch
         {
-            RootLevel.Platform => ((Principal)new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
+            RootLevel.Platform => (new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
             RootLevel.Parent => (new ConnectionUnderParent(source, rowName, key, owner!), InboundBinding.UnderParent($"{rowName}/{key:D}@parent:{owner}", owner!)),
             _ => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InScope($"{rowName}/{key:D}@scope:{owner}", owner!)),
         };
-        if (!accepting)
-        {
-            return new Connected(caller, binding, null, Owned: false);
-        }
-        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), caller);
-        return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
+    }
+
+    /// <summary>The row held for share until the transaction ends; false when there's none.</summary>
+    private async Task<bool> LockAsync(string relation, string keyColumn, Guid key, CancellationToken ct)
+    {
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select 1 from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key for share";
+        command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
+        return await command.ExecuteScalarAsync(ct) is not null;
     }
 
     /// <summary>
@@ -199,18 +257,40 @@ internal abstract class RootQuery
     public static RootQuery Of(Type root) => Made.GetOrAdd(root, r => (RootQuery)Activator.CreateInstance(typeof(RootQuery<>).MakeGenericType(r))!);
 
     public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct);
+
+    /// <summary>The key of every row <paramref name="where"/> takes, as the database holds it (a typed id's Guid).</summary>
+    public abstract Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct);
 }
 
 internal sealed class RootQuery<TRoot> : RootQuery
     where TRoot : class
 {
     // Names the model holds, quoted; the key is a parameter.
-    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + Identifiers.Quote(keyColumn) + " = @levee_key";
+    private static string Sql(string relation, string keyColumn) => All(relation) + " where " + Identifiers.Quote(keyColumn) + " = @levee_key";
+
+    private static string All(string relation) => "select * from " + relation;
 
     public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct) =>
         db.Set<TRoot>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter<Guid>("levee_key", key))
             .Where((Expression<Func<TRoot, bool>>)where)
             .AnyAsync(ct);
+
+    public override async Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct)
+    {
+        var rows = db.Set<TRoot>().FromSqlRaw(All(relation)).AsNoTracking();
+        if (where is not null)
+        {
+            rows = rows.Where((Expression<Func<TRoot, bool>>)where);
+        }
+        var read = typeof(RootQuery<TRoot>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(key.ClrType);
+        var keys = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
+        var converter = key.GetTypeMapping().Converter;
+        return [.. keys.Select(k => (Guid)(converter is null ? k : converter.ConvertToProvider(k))!)];
+    }
+
+    private static async Task<List<object?>> Keys<TKey>(IQueryable<TRoot> rows, string name, CancellationToken ct) =>
+        [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
 }
 
 /// <summary>

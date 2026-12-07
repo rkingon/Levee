@@ -46,6 +46,17 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_feed_of_an_account_that_isnt_connected_is_unknown_to_its_poll()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-statements", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+
+        var page = await Dispatcher.SendAsync(new ReadAcmeFeed(connection.Connection, "statements", null), connection, Ct);
+
+        Outcomes.Failed(page, ErrorKind.NotFound, "acme.unknown_connection");
+    }
+
+    [Fact]
     public async Task An_acme_event_is_kept_as_its_tenants_connection_and_refused_to_a_member()
     {
         var ada = NewMember();

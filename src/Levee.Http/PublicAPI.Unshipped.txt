@@ -7,3 +7,8 @@ static Levee.Http.ProviderRequest.Patch<TBody>(Levee.TenantEndpoint! endpoint, T
 static Levee.Http.ProviderRequest.Post(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Post<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Put<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!
+Levee.Http.ProviderOptions.MaxAnswerBytes.get -> long
+Levee.Http.ProviderOptions.MaxAnswerBytes.set -> void
+Levee.Http.Acts.Once = 3 -> Levee.Http.Acts
+Levee.Http.ProviderClient<TClient>.SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
+Levee.Http.ProviderClient<TClient>.SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
