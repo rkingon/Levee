@@ -101,6 +101,7 @@ there to write it with.
 - `Guest = 3 -> Levee.Caller`: A visitor who hasn't verified who they are, held to a partition of its own (its subject): an `IGuestPrincipal`. Verifying makes it a person, and what it made moves to them in the operation the app declares.
 - `Person = 0 -> Levee.Caller`: A person, signed in with a password, a passkey or an external login: an `IMemberPrincipal`.
 - `Platform = 2 -> Levee.Caller`: The platform's own client (a back-office server), registered as the platform's.
+- `Staff = 4 -> Levee.Caller`: The platform's own staff, signed in as people are, decided per sign-in by the app (`o.SignIn.Decides`): no `IMemberPrincipal`, holding no membership, granted by the access policy, its `Principal.Kind``SubjectKind.Operator`.
 
 **`Levee.ChangeSignal`**: That something of `ChangeSignal.Kind` changed, in `ChangeSignal.Scope`: a hint to read again, never the data.
 
@@ -681,9 +682,10 @@ there to write it with.
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
-- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `client`, `platform` or `guest`.
+- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `platform` or `guest`.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for; a guest's, its own partition.
+- `const SessionId = "sid" -> string!`: The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's `sid`): the same across its refreshes, another for each sign-in; a device's approval is a session of its own.
 - `const Subject = "sub" -> string!`: Who the token was issued to, an opaque id: a user's or a client's.
 
 **`Levee.LeveeContractAttribute`**: Generated: one per operation the assembly declares, its contract as the wire holds it (each member's name, type, nullability and default, at every depth, and whether a key's retry is answered what was kept), for `dotnet levee catalog` to read from the build without running it. The generator alone knows what the source declares; metadata loses a reference's nullability.
@@ -1203,6 +1205,13 @@ there to write it with.
 
 - `SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void`
 
+**`Levee.SignInAs`**: What the app's sign-in decision answers for an attempt to sign into one of its clients (Levee.Identity's `o.SignIn.Decides`): refused, or the kind of caller the tokens it issues name. A person's attempt is admitted as a `SignInAs.Person` or `SignInAs.Staff`, a guest's only as a `SignInAs.Guest`; any other answer refuses it.
+
+- `Guest = 3 -> Levee.SignInAs`: A guest, still held to its own partition (`Caller.Guest`).
+- `Person = 1 -> Levee.SignInAs`: A person, held to their memberships (`Caller.Person`).
+- `Refused = 0 -> Levee.SignInAs`: Not into this client: the default, so an answer the handler never set refuses.
+- `Staff = 2 -> Levee.SignInAs`: The platform's own staff (`Caller.Staff`), granted by the access policy, holding no membership.
+
 **`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
 
 - `Caller { get; } -> Levee.Caller`
@@ -1457,6 +1466,12 @@ there to write it with.
 
 ## Levee.Identity
 
+**`Levee.Identity.ExternalSignIn`**: The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and value alone, issued by the scheme, as they were at that sign-in.
+
+- `Claims { get; init; } -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!`
+- `ExternalSignIn(string! Provider, System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void`
+- `Provider { get; init; } -> string!`
+
 **`Levee.Identity.GuestPromotion`**: A guest becoming a member: `GuestPromotion.Partition` is the guest's own (its subject), where the operation runs; `GuestPromotion.Member` the subject who now keeps what it made (the guest itself, promoted in place, or the account the verified address or credential already belonged to).
 
 - `GuestPromotion(string! Partition, string! Member) -> void`
@@ -1491,6 +1506,15 @@ there to write it with.
 - `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
 - `static WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A web that signs people in through the provider: the authorization code flow with PKCE, refresh tokens, and signing out, redirected to `redirect` (its `/signin-oidc`) and `signedOut` (its `/signout-callback-oidc`), the paths `AddLeveeSignIn` answers at. Made, or brought to these values.
 
+**`Levee.Identity.SignInAttempt`**: A person or a guest signing into one of the app's clients, as the app's decision (`SignInMethods.Decides`) is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of that sign-in: `pwd`, `pwd+otp`, `otp`, `passkey`, `external`, `guest`, or empty for a session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
+
+- `Client { get; init; } -> string!`
+- `Guest { get; } -> bool`: A guest's attempt, admitted only as `SignInAs.Guest`.
+- `Login { get; init; } -> Levee.Identity.ExternalSignIn?`
+- `Method { get; init; } -> string!`
+- `SignInAttempt(string! Subject, string! Client, string! Method, Levee.Identity.ExternalSignIn? Login) -> void`
+- `Subject { get; init; } -> string!`
+
 **`Levee.Identity.SignInCode`**: A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.
 
 - `Address { get; init; } -> string!`
@@ -1502,6 +1526,7 @@ there to write it with.
 
 - `CodesPerAddressPerHour { get; set; } -> int`: How many codes one address (an email, a phone) is sent in an hour; past it, the page answers the same and sends none.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
+- `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
@@ -2053,7 +2078,7 @@ there to write it with.
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, one refresh shared by the requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
 - `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.
 - `const GuestPath = "/_levee/guest" -> string!`: Where a page links to start a guest (`?returnUrl=` a path of this web's): the provider makes one, with no page.
-- `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's view from it with no call to the platform, which still decides what the caller may do.
+- `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person`, `Caller.Staff` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's or staff's view from it with no call to the platform, which still decides what the caller may do.
 - `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to `returnUrl` (a path of this web's, else its root). `GET /_levee/guest?returnUrl=` starts a guest (`LeveeSignIn.SignInAsGuest`).
 - `static SignInAsGuest(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: Starts a guest's session for whoever has none, as an endpoint's result: the provider makes a guest (no page), held to a partition of its own, which signing in later promotes, and the browser comes back to `returnUrl`. It's a challenge, which owns the response, so it's what the endpoint returns. A `returnUrl` that isn't a path of this web's is refused, 400. Someone already signed in stays who they are.
 - `const SignOutPath = "/_levee/sign-out" -> string!`: Where a web's sign-out posts: the session's tokens revoked, its cookie cleared, the provider's session ended.

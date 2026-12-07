@@ -15,20 +15,26 @@ public sealed partial class OperationGenerator
     private const string AccessClaim = "levee_access";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
 
+    private const string SessionClaim = "sid";
+
     /// <summary>
-    /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
-    /// shape, its visibility <c>{1}</c>. A credential's kinds carry the access words it was issued, in the record's own positional
-    /// Access; a guest is no credential's, so it carries none.
+    /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is and those
+    /// it mustn't be, and its shape, its visibility <c>{1}</c>. A credential's kinds carry the access words it was issued, in the
+    /// record's own positional Access; a guest is no credential's, so it carries none. A kind someone signs into (a person, staff,
+    /// a guest) may take the sign-in's session id too.
     /// </summary>
-    private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string Shape)[] Callers =
+    private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape)[] Callers =
     [
-        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
-        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited],
+        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], [], true, "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited], [], false,
             "{1} sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
-        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited],
+        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited], [], false,
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
-        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"],
+        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"], [], true,
             "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
+        // Staff hold no membership and no credential's scope: what they reach is the access policy's alone.
+        (4, "Staff", "staff", ["Subject"], [], ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", AccessLimited], true,
+            "{1} sealed record {0}(string Subject) : Principal(Subject) {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
     ];
 
     /// <summary>
@@ -69,7 +75,7 @@ public sealed partial class OperationGenerator
             }
             return;
         }
-        var mapped = new List<(INamedTypeSymbol Type, int Kind)>();
+        var mapped = new List<(INamedTypeSymbol Type, int Kind, bool Session)>();
         foreach (var group in marked.GroupBy(m => m.Kind))
         {
             if (Callers.FirstOrDefault(c => c.Kind == group.Key) is not { Name: not null } caller)
@@ -87,14 +93,14 @@ public sealed partial class OperationGenerator
                 continue;
             }
             var (only, _, at) = all[0];
-            if (Unfit(only, caller.Parameters, caller.Interfaces) is { } why)
+            if (Unfit(only, caller, compilation) is { } why)
             {
                 Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name,
                     // Composition exposes only its registration (LEVEE014); the Host's are public for its tests, which see none of its internals.
                     role == Role.Composition ? "internal" : "public"));
                 continue;
             }
-            mapped.Add((only, group.Key));
+            mapped.Add((only, group.Key, caller.Session && Constructor(only, [.. caller.Parameters, "SessionId"])));
         }
         if (mapped.Count == 0)
         {
@@ -127,17 +133,20 @@ public sealed partial class OperationGenerator
             .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
             .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
             .AppendLine("            {");
-        foreach (var (type, kind) in mapped.OrderBy(m => m.Kind))
+        foreach (var (type, kind, session) in mapped.OrderBy(m => m.Kind))
         {
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var made = string.Join(", ", caller.Parameters.Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", _ => "Access: access" }));
+            var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : [])
+                .Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "SessionId" => "SessionId: session", _ => "Access: access" }));
             // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
             var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
                 : caller.Parameters.Contains("ScopeKey")
                 ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
+            // A token from before the provider issued one has none: no one's for a record that takes it, until its next refresh.
+            held += session ? $" && Single(user, \"{SessionClaim}\") is {{ }} session" : "";
             source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
         source.AppendLine("                _ => null,")
@@ -165,33 +174,77 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
-    private static string? Unfit(INamedTypeSymbol type, string[] parameters, string[] interfaces)
+    private static string? Unfit(INamedTypeSymbol type, (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape) caller,
+        Compilation compilation)
     {
         if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
         {
             return "it isn't a principal the mapping can make: a sealed record deriving from Principal";
         }
-        if (interfaces.FirstOrDefault(i => !type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } missing)
+        if (caller.Interfaces.FirstOrDefault(i => !type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } missing)
         {
             return $"it isn't an {missing.Substring("Levee.".Length)}";
         }
-        // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
-        var made = type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
-            && c.Parameters.Length == parameters.Length
-            && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
-        if (!made)
+        if (caller.Never.FirstOrDefault(i => type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } never)
         {
-            return $"it has no constructor taking {Taking(parameters)}";
+            return $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach";
         }
-        return parameters.Contains("Access") ? HeldAccess(type) : null;
+        if (!Constructor(type, caller.Parameters) && !(caller.Session && Constructor(type, [.. caller.Parameters, "SessionId"])))
+        {
+            return $"it has no constructor taking {Taking(caller.Parameters, caller.Session)}";
+        }
+        if (caller.Name == "Staff" && !Operator(type, compilation))
+        {
+            return "its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did";
+        }
+        return caller.Parameters.Contains("Access") ? HeldAccess(type) : null;
     }
 
-    private static string Taking(string[] parameters) => parameters.Length switch
+    // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
+    private static bool Constructor(INamedTypeSymbol type, string[] parameters) =>
+        type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+            && c.Parameters.Length == parameters.Length
+            && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
+
+    private static string Taking(string[] parameters, bool session)
     {
-        1 => "the subject alone, (string Subject)",
-        2 => "the subject and the access words, (string Subject, IReadOnlySet<string> Access)",
-        _ => "the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access)",
-    };
+        string Of(string[] names) => names.Length == 1 ? "the subject alone"
+            : string.Join(", ", names.Take(names.Length - 1).Select(Said)) + " and " + Said(names[names.Length - 1]);
+        string Said(string name) => name switch { "Subject" => "the subject", "ScopeKey" => "the scope key", "SessionId" => "the session id", _ => "the access words" };
+        string Typed(string[] names) => "(" + string.Join(", ", names.Select(n => (n == "Access" ? "IReadOnlySet<string> " : "string ") + n)) + ")";
+        string[] with = [.. parameters, "SessionId"];
+        return $"{Of(parameters)}, {Typed(parameters)}" + (session ? $", or {Of(with)}, {Typed(with)}" : "");
+    }
+
+    /// <summary>
+    /// Whether the record's <c>Kind</c> is <c>SubjectKind.Operator</c>, as its nearest override answers it: an expression body, a
+    /// getter's, or a getter returning it alone.
+    /// </summary>
+    private static bool Operator(INamedTypeSymbol type, Compilation compilation)
+    {
+        for (var t = type; t is not null && t.ToDisplayString() != "Levee.Principal"; t = t.BaseType)
+        {
+            if (t.GetMembers("Kind").OfType<IPropertySymbol>().FirstOrDefault(p => p.IsOverride) is not { } kind)
+            {
+                continue;
+            }
+            if (kind.DeclaringSyntaxReferences.Length != 1 || kind.DeclaringSyntaxReferences[0].GetSyntax() is not PropertyDeclarationSyntax property)
+            {
+                return false;
+            }
+            var getter = property.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.Text == "get");
+            var answered = property.ExpressionBody?.Expression ?? getter?.ExpressionBody?.Expression
+                ?? (getter?.Body?.Statements is { Count: 1 } statements && statements[0] is ReturnStatementSyntax { Expression: { } returned } ? returned : null);
+            if (answered is null || property.AccessorList?.Accessors.Count > 1)
+            {
+                return false;
+            }
+            var model = compilation.GetSemanticModel(property.SyntaxTree);
+            return model.GetTypeInfo(answered).Type?.ToDisplayString() == "Levee.SubjectKind"
+                && model.GetConstantValue(answered) is { HasValue: true, Value: 3 };
+        }
+        return false;
+    }
 
     private static bool IsAccessSet(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "IReadOnlySet", TypeArguments.Length: 1 } set && set.TypeArguments[0].SpecialType == SpecialType.System_String

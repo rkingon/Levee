@@ -26,15 +26,15 @@ public sealed partial class IdentityHostTests
     /// A web, at https://web.test, signing in against the Host at https://localhost through its test server; webs given the
     /// same <paramref name="keys"/> are replicas of one, reading each other's cookies and sharing nothing else.
     /// </summary>
-    private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null)
+    private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null, string client = "web")
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ApplicationName = "Levee.IntegrationTests.Web" });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Identity:Authority"] = "https://localhost/",
-            ["Identity:ClientId"] = "web",
-            ["Identity:ClientSecret"] = "web-secret",
+            ["Identity:ClientId"] = client,
+            ["Identity:ClientSecret"] = client + "-secret",
         });
         if (keys is not null)
         {

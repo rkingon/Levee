@@ -39,7 +39,7 @@ public sealed class LeveeSignInOptions
 /// out. The web keeps the session; the platform still decides who it is, from the token each call carries.
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret) and app.MapLeveeSignIn() (POST /_levee/sign-out; GET /_levee/guest?returnUrl= starts a guest); User.LeveeCaller() is Guest or Person; a test signs in with LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret) and app.MapLeveeSignIn() (POST /_levee/sign-out; GET /_levee/guest?returnUrl= starts a guest); User.LeveeCaller() is Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn` and `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#Signing in")]
 public static partial class LeveeSignIn
@@ -197,15 +197,16 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// Which kind of caller the session signed in (<see cref="Caller.Person"/> or <see cref="Caller.Guest"/>), as the provider's
-    /// identity token named it (<c>levee_caller</c>); null for no one, or a sign-in that doesn't name it. A page renders a guest's
-    /// view from it with no call to the platform, which still decides what the caller may do.
+    /// Which kind of caller the session signed in (<see cref="Caller.Person"/>, <see cref="Caller.Staff"/> or
+    /// <see cref="Caller.Guest"/>), as the provider's identity token named it (<c>levee_caller</c>); null for no one, or a sign-in
+    /// that doesn't name it. A page renders a guest's or staff's view from it with no call to the platform, which still decides
+    /// what the caller may do.
     /// </summary>
     public static Caller? LeveeCaller(this ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
         return user.Identity?.IsAuthenticated == true && LeveeClaims.Parse(user.FindFirst(LeveeClaims.Caller)?.Value) is { } caller
-            && caller is Caller.Person or Caller.Guest ? caller : null;
+            && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
     }
 
     /// <summary>A session's own items as it begins: refreshed now, and ending a <see cref="LeveeSignInOptions.SessionLifetime"/> on.</summary>
@@ -539,7 +540,15 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
                 LogUnavailable(log, (int)response.StatusCode);
                 return null;
             }
-            return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
+            var answer = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
+            // The provider asked to be asked again (the app's sign-in decision couldn't answer): no refusal of the session.
+            if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+                && error.GetString() == "temporarily_unavailable")
+            {
+                LogUnavailable(log, (int)response.StatusCode);
+                return null;
+            }
+            return answer;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
         {
