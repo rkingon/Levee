@@ -144,8 +144,9 @@ internal static partial class Brief
             Read this before designing anything: every need with Levee's shape for it, how an app holds together, each need's
             entry and its section, then every rule the build holds and its fix, as of this version.
 
-            Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it from this
-            version, and a page's link (`jobs.md#steps`) the same way; `dotnet levee docs` lists every page and section.
+            Before writing a need, read what each of its shapes points to, as this version has it: a section, `<page>#<heading>`,
+            with `dotnet levee docs <page>#<heading>`, and a page's link (`jobs.md#steps`) the same way; a rule, `LEVEEnnn`, with
+            `dotnet levee explain LEVEEnnn`. `dotnet levee docs` lists every page and section.
 
             {Unlisted}
 
@@ -166,7 +167,7 @@ internal static partial class Brief
             text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
             foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))
             {
-                text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`: {shape.Text} ({Where(shape.Doc)})\n");
+                text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`: {shape.Text} ({Pointer(shape.Doc)})\n");
             }
         }
         text.Append("""
@@ -200,6 +201,13 @@ internal static partial class Brief
 
     /// <summary>A need's index row's labels, in the order its entry lists its shapes.</summary>
     public static IEnumerable<string> Index(IEnumerable<Shape> need) => need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index);
+
+    /// <summary>
+    /// A shape's <c>Doc</c> as its entry names it, the command left to the brief's opening, which says it once: on each of
+    /// a hundred entries it was the brief's largest repetition.
+    /// </summary>
+    public static string Pointer(string doc) =>
+        IsRule(doc) ? $"`{doc}`" : Where(doc).Replace("`dotnet levee docs ", "`", StringComparison.Ordinal);
 
     /// <summary>
     /// Where a brief's <c>Doc</c> is read: a rule by <c>explain</c>, which is the pinned version's; a page and heading on the
