@@ -8,12 +8,14 @@
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
+    <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
     <PackageReference Include="Oxbow.DataProtection" />
   </ItemGroup>

@@ -29,4 +29,8 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+
+// A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
+[SignedIn(Caller.Delegate)]
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 // end-snippet

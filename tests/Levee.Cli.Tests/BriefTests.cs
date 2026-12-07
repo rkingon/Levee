@@ -21,8 +21,10 @@ public sealed class BriefTests
         ["Levee.CredentialAttribute"] = "Levee.Sealed<TCredential>",
         ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
         ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
+        ["Levee.IDelegatePrincipal"] = "Levee.IConsents",
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
         ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
+        ["Levee.Identity.IGuestAttestation"] = "Levee.Identity.LeveeIdentitySetup",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";

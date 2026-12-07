@@ -1,0 +1,43 @@
+@page
+@model ConsentModel
+@{
+    ViewData["Title"] = "Allow access";
+}
+@if (Model.Refused is { } refused)
+{
+    <p role="alert">@refused</p>
+}
+else
+{
+    <p><strong>@Model.ClientName</strong> (<code>@Model.ClientHost</code>) asks to act for you on <strong>@Model.ResourceName</strong>.</p>
+    <p>It sends you back to <code>@Model.RedirectHost</code>.</p>
+    @if (Model.Loopback)
+    {
+        <p role="alert">It returns to this device only (@Model.RedirectHost): allow it only if you started this from an app on this device.</p>
+    }
+    <form method="post" action="@Model.Action">
+        @Html.AntiForgeryToken()
+        @foreach (var (name, value) in Model.Asked)
+        {
+            <input type="hidden" name="@name" value="@value" />
+        }
+        <input type="hidden" name="@ThirdParty.ConsentField" value="@Model.Id" />
+        <p>It would be allowed to:</p>
+        <ul>
+            @foreach (var (word, does) in Model.Words)
+            {
+                <li><code>@word</code>: @string.Join("; ", does)</li>
+            }
+        </ul>
+        <fieldset>
+            <legend>Where</legend>
+            @foreach (var partition in Model.Partitions)
+            {
+                <label><input type="radio" name="@ThirdParty.PartitionField" value="@partition" checked="@(partition == Model.Partitions[0])" /> @Model.Names.GetValueOrDefault(partition, partition)</label>
+            }
+        </fieldset>
+        <button type="submit" name="@ThirdParty.DecisionField" value="allow">Allow</button>
+        <button type="submit" name="@ThirdParty.DecisionField" value="deny">Deny</button>
+    </form>
+    <p>You can revoke it at any time on <a href="@Model.Consents">your connected apps</a>.</p>
+}

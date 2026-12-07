@@ -554,6 +554,7 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
     public SubjectKind SubjectKind { get; init; }
     public Entry Entry { get; init; }
     public CredentialKind? Credential { get; init; }
+    public string? Client { get; init; }
     public HttpArrival? Http { get; init; }
     public string? TraceId { get; init; }
     public string? AppVersion { get; init; }
@@ -577,6 +578,10 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
             writer.WriteString("entry", EventFacts.Name(Entry));
             writer.WriteString("credential", EventFacts.Name(Credential));
+            if (Client is not null)
+            {
+                writer.WriteString("client", Client);
+            }
             if (Http is { } http)
             {
                 writer.WriteStartObject("http");
