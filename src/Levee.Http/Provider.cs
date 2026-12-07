@@ -30,7 +30,7 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-[Brief("A vendor call that's billed per request",
+[Brief("A vendor call that's billed per request, and a record of each to reconcile against the vendor's invoice",
     Shape = "[ProviderAction(..., Billed = true)], with SendIdHeader = \"...\" where the vendor takes a request id: Levee records each send before it leaves, in its own transaction under the operation's scope, and its outcome after, so no rollback or crash loses a charge; IBilledSends reads them. Sent only from an operation's handler; an adapter's test registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends, a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")) and reads IBilledSends. Resent only after an attempt that never reached the wire; one the vendor may have answered is transient. A refused credential's send keeps Failure provider.credential_refused; Levee's next send names it (BilledSend.RetryOf). No record of the app's.",
     Index = "`[ProviderAction(..., Billed = true)]`: each send recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]

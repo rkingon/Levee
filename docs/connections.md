@@ -550,3 +550,5 @@ envelope it's sent as, and what's done with an endpoint that keeps failing.
   held; the adapter's, its token sent per call as a `ProviderCredential`.
 - [An organization's own connection](decisions/a-scope-at-the-parent-level.md): held; a parent's rows are the platform's,
   and a member's writes a partition's.
+- [A billed action on a tenant's endpoint](decisions/billed-actions-on-a-tenants-endpoint.md): held; a vendor that bills is
+  a provider of its own, and an endpoint's sends are metered by `provider.attempt`.

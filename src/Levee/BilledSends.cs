@@ -5,7 +5,7 @@ namespace Levee;
 /// committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash
 /// mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 /// </summary>
-[Brief("A record of each billed vendor call, to reconcile against the vendor's invoice",
+[Brief("A vendor call that's billed per request, and a record of each to reconcile against the vendor's invoice",
     Shape = "Nothing to record: Levee.Http records every [ProviderAction(..., Billed = true)] send and its outcome; IBilledSends.ListAsync(from, to, ct) in a handler reads them. No ledger, internal operation or Composition dispatcher of the app's for it.",
     Index = "`IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself",
     Doc = "docs/providers.md#A send the vendor bills for")]

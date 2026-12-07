@@ -1896,7 +1896,7 @@ Scope is whose rows an operation may see; Postgres holds it with row-level secur
 widen access, so each operation declares exactly one of five.
 
 ```csharp
-// Scoped: the tenant (household, account) whose rows it touches
+// Scoped: the tenant (team, account) whose rows it touches
 public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

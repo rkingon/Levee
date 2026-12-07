@@ -6,7 +6,7 @@ namespace Levee.Testing;
 /// its name, the first who signed in, so its principal is made by the same delegate production's token goes through.
 /// Outside a test, <c>dotnet levee token sub=ada tenant=acme</c> prints one.
 /// </summary>
-[Brief("Signing in while developing with no web: curl, an MCP client, a test over HTTP",
+[Brief("Signing in while developing, before the app's identity provider is wired: a web, curl, an MCP client, a test over HTTP",
     Shape = "A Development token as the bearer: dotnet levee token sub=ada tenant=acme prints one, a test makes one with LeveeDevelopmentToken.For((\"sub\", \"ada\"), (\"tenant\", \"acme\")), each a claim the Host's AddLeveeDevelopment() reads, so production's delegate makes its principal. Development only; never a hand-written token format.",
     Index = "`dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test",
     Doc = "docs/web.md#Signing in")]

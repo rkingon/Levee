@@ -15,7 +15,7 @@ namespace Levee;
 /// <param name="section">The configuration section its keys are under: <c>Acme</c> reads <c>Acme:Key</c>, <c>Acme__Key</c> in the environment.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Settings: a vendor's address and key, a limit, a feature's switch",
-    Shape = "A record marked [Settings(\"Section\")], its parameters the settings (nullable or defaulted where optional, [property: Secret] on a key, partial when it holds one), in Application if a handler takes it, the Adapter project if an adapter does; taken by constructor, never IConfiguration or IOptions.",
+    Shape = "A record marked [Settings(\"Section\")] where it's taken, by constructor: never IConfiguration or IOptions.",
     Index = "`[Settings(\"Section\")]` on a sealed record, taken by constructor",
     Doc = "docs/shape.md#Settings")]
 public sealed class SettingsAttribute(string section) : Attribute

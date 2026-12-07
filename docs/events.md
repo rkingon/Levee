@@ -365,3 +365,5 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
 - [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
   operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
+- [A unit on a list's numeric items](decisions/a-unit-on-a-lists-items.md): held; the list's `[Description]` says it until
+  then.

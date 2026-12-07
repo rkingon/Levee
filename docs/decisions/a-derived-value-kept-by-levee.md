@@ -4,7 +4,7 @@ release: 0.0.1-alpha.6.8
 from: a consumer
 ---
 
-# Keep a value derived from an aggregate: its stamp, when it's stale, and its recompute (a household's forecast)
+# Keep a value derived from an aggregate: its stamp, when it's stale, and its recompute (a team's forecast)
 
 Declined: Levee doesn't keep the value, its stamp or its staleness. The app keeps them in a table of its own, append-only
 (`MakeAppendOnly`), written to [the guide's pattern](../derived.md), with the three pieces Levee adds: a write held to the

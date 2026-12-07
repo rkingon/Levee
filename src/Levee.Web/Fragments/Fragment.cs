@@ -14,7 +14,7 @@ namespace Levee.Web;
 /// <see cref="Refused"/>, answered 422. What a live page's stream pushes renders through the same load.
 /// </summary>
 /// <typeparam name="TData">What the markup shows: an operation's result, or a record the load makes of several.</typeparam>
-[Brief("A part of a page that shows what the platform answers",
+[Brief("A part of a page that shows what the platform answers, which htmx fetches, posts to or refreshes",
     Shape = "A Razor component: @inherits Fragment<IReadOnlyList<NoteView>>, protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data, loaded before the one render, never null. A failure is answered as .OrFail() is; a post fragment's validation failure (or return Refuse(\"text\", \"...\")) is its form's Refused, 422. Never an awaiting OnInitializedAsync (LEVEE036); a component that sends nothing works in OnInitialized.",
     Index = "`@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`",
     Doc = "docs/web.md#Fragments")]

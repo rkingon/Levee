@@ -279,9 +279,8 @@ public static class LeveeErrors
     public const string ProviderCredentialRefused = "provider.credential_refused";
 
     /// <summary>
-    /// The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the
-    /// ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and
-    /// repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+    /// The connection's sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or
+    /// lacks or can't carry a member the send puts on the wire: nothing was sent, and nothing helps until the tenant enters it again.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ProviderCredentialUnreadable = "provider.credential_unreadable";
@@ -294,7 +293,7 @@ public static class LeveeErrors
     public const string ProviderCredentialUnavailable = "provider.credential_unavailable";
 
     /// <summary>
-    /// A URL taken as a tenant's endpoint (<see cref="TenantEndpoint.Of"/>) isn't one the platform sends to: not https, user
+    /// A URL taken as a tenant's endpoint (<c>TenantEndpoint.Of(url)</c>) isn't one the platform sends to: not https, user
     /// info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
     /// </summary>
     [LeveeCode(ErrorKind.Validation)]

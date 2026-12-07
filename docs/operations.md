@@ -350,5 +350,5 @@ the app's. Everything else about the pipeline is Levee's.
 - [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
   internal operation of its own ([above](#a-record-that-outlives-its-operations-rollback)); a billed send's is Levee's.
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.
-- [A quota counted by an input's member](decisions/a-quota-declared-on-its-operation.md): not built; a unique row of the
+- [A quota counted by an input's member](decisions/a-quota-counted-by-an-input-member.md): not built; a unique row of the
   app's (one sign-up per address), or an admission's refusal of what such rows say.

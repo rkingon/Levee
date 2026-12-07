@@ -315,7 +315,7 @@ members; `dotnet levee dev` makes the roles the Hosts name and finds the app fro
   rest) are 0.9.0's, under a section of their own; the feature requests are held, each with what the app writes today and
   what reopens it; reserving the `Levee.` package prefix is held as the maintainer's account action, not a release's;
   Oxbow's client-only mode and its control messages are declined, Oxbow's to change.
-- **[The roadmap](docs/roadmap.md#090) is what's next:** the sections of the releases that shipped leave it, and 0.9.0
+- **[The roadmap](docs/roadmap.md) is what's next:** the sections of the releases that shipped leave it, and 0.9.0
   takes what 0.8.0's sign-in left: an external login linked to an account that exists, an abandoned registration
   removed, a guest beyond one browser, a founding that sees everything written, an invitation's email whatever becomes
   of its inviter; and a vendor polled into the inbox, an adapter whose actions act scaffolded.
@@ -327,7 +327,7 @@ members; `dotnet levee dev` makes the roles the Hosts name and finds the app fro
 - **Revoking, and what's immediate:** a member removed and a key revoked stop at once; a refresh token revoked ends its
   session or device at its next use; an access token is inactive at introspection at once and lives out its lifetime at the
   Host ([Sign-in](docs/sign-in.md#revoking-and-whats-immediate), [decision](docs/decisions/revoking-and-whats-immediate.md)).
-- **[Roadmap](docs/roadmap.md#090):** 0.8.0's Identity adds a subject in many scopes, its membership read by row-level
+- **[Roadmap](docs/roadmap.md):** 0.8.0's Identity adds a subject in many scopes, its membership read by row-level
   security and the dispatcher, and a guest who becomes a member, the web's tokens refreshed and revoked. 0.9.0, what
   every app still writes by hand: a declared quota, a recompute held to the inputs it read, a table only the platform
   reaches, an action with no idempotency key, a paid public read kept for everyone, a process that gives up recorded, a
