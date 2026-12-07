@@ -103,6 +103,13 @@ public sealed class ProviderCredential
     /// <summary>The sealed credential it's opened from as it's sent, and what of it goes where; null for one made from its values.</summary>
     internal ISealed? Source { get; }
 
+    /// <summary>
+    /// Whether every credential it opens was loaded from a row of a table the platform alone writes, as its unit proved: the
+    /// platform's own, never a tenant's. One made from text, or never loaded, isn't.
+    /// </summary>
+    internal bool Platform => (Place == CredentialPlace.Signed ? Sources : Source is null ? [] : [Source]) is { Count: > 0 } opened
+        && opened.All(s => s.Platform);
+
     internal IReadOnlyList<SealedPart> Selected { get; } = [];
 
     internal CredentialPlace Place { get; }
