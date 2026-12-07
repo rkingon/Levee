@@ -3,6 +3,7 @@ using System.Text;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Levee.Identity;
@@ -45,20 +46,25 @@ internal enum Redeemed
 /// a copy of the table reverses none of them; single use, short-lived, a few tries each, and a few sent per address and per
 /// client address an hour.
 /// </summary>
-internal sealed class SignInCodeStore(
+internal sealed partial class SignInCodeStore(
     [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
     IDataProtectionProvider protection,
-    TimeProvider time)
+    TimeProvider time,
+    ILogger<SignInCodeStore> log)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
     public const int Attempts = 5;
 
+    // Never the address: the page answers the same either way, and the log says which limit to look at.
+    [LoggerMessage(LogLevel.Warning, "A sign-in code wasn't sent: {Whose} has had its {Count} codes this hour ({Setting}).")]
+    private static partial void LogLimited(ILogger logger, string whose, string setting, int count);
+
     private readonly IDataProtector _keys = protection.CreateProtector("Levee.Identity.SignInCodes");
 
     /// <summary>
     /// A new code for <paramref name="address"/>, or null when the address or the client has had its hour's codes: the caller
-    /// answers the same either way.
+    /// answers the same either way, and the operator reads which in the log.
     /// </summary>
     public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
     {
@@ -84,8 +90,14 @@ internal sealed class SignInCodeStore(
             count.Parameters.Add(new() { Value = now.AddHours(-1) });
             await using var reader = await count.ExecuteReaderAsync(ct);
             await reader.ReadAsync(ct);
-            if (reader.GetInt64(0) >= perAddress || (client is not null && reader.GetInt64(1) >= perClient))
+            if (reader.GetInt64(0) >= perAddress)
             {
+                LogLimited(log, "the address", nameof(SignInMethods.CodesPerAddressPerHour), perAddress);
+                return null;
+            }
+            if (client is not null && reader.GetInt64(1) >= perClient)
+            {
+                LogLimited(log, "the client address", nameof(SignInMethods.CodesPerClientPerHour), perClient);
                 return null;
             }
         }

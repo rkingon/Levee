@@ -93,7 +93,7 @@ static Levee.Identity.GuestAttestation.Attested(string! deviceKey) -> Levee.Iden
 static Levee.Identity.GuestAttestation.Refused.get -> Levee.Identity.GuestAttestation!
 static Levee.Identity.GuestAttestation.Unattested.get -> Levee.Identity.GuestAttestation!
 static Levee.Identity.LeveeIdentitySetup.NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
-Levee.Identity.LeveeIdentityOptions.ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null) -> Levee.Identity.LeveeIdentityOptions!
+Levee.Identity.LeveeIdentityOptions.ThirdPartyClients(System.Action<Levee.Identity.LeveeThirdPartyClients!>? configure = null, bool localhost = false) -> Levee.Identity.LeveeIdentityOptions!
 Levee.Identity.LeveeResourceExtensions
 Levee.Identity.LeveeThirdPartyClients
 Levee.Identity.LeveeThirdPartyClients.DynamicRegistration() -> Levee.Identity.LeveeThirdPartyClients!
@@ -102,6 +102,7 @@ Levee.Identity.LeveeThirdPartyClients.MetadataClientsPerHour.get -> int
 Levee.Identity.LeveeThirdPartyClients.MetadataClientsPerHour.set -> void
 Levee.Identity.LeveeThirdPartyClients.MetadataDocuments.get -> bool
 Levee.Identity.LeveeThirdPartyClients.MetadataDocuments.set -> void
+Levee.Identity.LeveeThirdPartyClients.PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!
 Levee.Identity.LeveeThirdPartyClients.RegistrationsPerAddressPerHour.get -> int
 Levee.Identity.LeveeThirdPartyClients.RegistrationsPerAddressPerHour.set -> void
 Levee.Identity.LeveeThirdPartyClients.UnusedClientLifetime.get -> System.TimeSpan

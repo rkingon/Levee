@@ -50,8 +50,7 @@ internal static partial class Brief
         and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
         compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
         page, {api}. Where a page shows too little, read the code it's compiled from before inventing:
-        `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Fixtures/Sample`, at
-        {source}
+        `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at {source}
         """;
 
     public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules(), Model()));
