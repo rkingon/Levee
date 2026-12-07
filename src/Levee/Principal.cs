@@ -198,6 +198,16 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
 public interface IGuestPrincipal : IScopedPrincipal;
 
 /// <summary>
+/// A third-party client acting for a member who consented to it: the member's subject, held to the one partition they chose
+/// (<see cref="IScopedPrincipal.ScopeKey"/>) and the access words they consented to (<see cref="IAccessLimitedPrincipal.Access"/>),
+/// and still to their membership there. <see cref="Client"/> is the client's id, which the audit keeps beside the member.
+/// </summary>
+public interface IDelegatePrincipal : IMemberPrincipal, IScopedPrincipal, IAccessLimitedPrincipal
+{
+    string Client { get; }
+}
+
+/// <summary>
 /// Who is held to its own partition, its subject, whatever the policy grants: a guest, and the work a guest enqueued or
 /// started (a process's steps run in the scope it was started in, a subscope of the partition included).
 /// </summary>

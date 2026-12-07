@@ -94,7 +94,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddHostedService<IdentitySweep>();
         services.AddHostedService<SignInMethodsAtStart>();
-        services.AddRazorPages(o => SignInPages.Compose(o, methods)).ConfigureApplicationPartManager(parts =>
+        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
@@ -107,6 +107,7 @@ public static class LeveeIdentityServiceCollectionExtensions
             }
         });
 
+        OpenIddictServerBuilder? composedServer = null;
         services.AddOpenIddict()
             .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>())
             .AddServer(o =>
@@ -129,6 +130,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
+                composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
                     // A refresh token redeemed again this soon (a web's other replica, at the same moment) is honored, not taken for a replay.
@@ -152,7 +154,15 @@ public static class LeveeIdentityServiceCollectionExtensions
                 // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
                 o.AddEventHandler(GuestTokens.Descriptor);
                 o.UseAspNetCore();
+                if (options.ThirdParty is not null)
+                {
+                    ThirdPartyComposition.Add(services, options, composedServer!, o);
+                }
             });
+        if (options.ThirdParty is null)
+        {
+            services.AddHostedService<ResourcesUntaken>();
+        }
 
         // The bearer token is an operation's caller; Identity's cookies are its own pages' alone.
         var authentication = services.AddAuthentication(o =>

@@ -74,7 +74,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
 
     /// <summary>A Host as an app composes it outside Development: its role, the identity role, certificates of its own.</summary>
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
-        Action<IServiceCollection>? services = null)
+        Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -100,7 +100,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
             ["Sample:BannedWords"] = "none",
         });
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone")));
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone"))));
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
@@ -122,6 +122,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         app.UseAuthorization();
         app.MapLeveeIdentity();
         app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
+        map?.Invoke(app);
         await app.StartAsync(Ct);
         return app;
     }

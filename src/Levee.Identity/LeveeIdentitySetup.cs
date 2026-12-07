@@ -187,6 +187,10 @@ public static class LeveeIdentitySetup
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
+            if (ThirdParty.Kind(await applications.GetPropertiesAsync(found, ct)) is { } kind)
+            {
+                throw new InvalidOperationException($"The client id {client.ClientId} is a third-party client's ({kind}); register the Tool's client under an id of its own.");
+            }
             await applications.UpdateAsync(found, client, ct);
         }
         else

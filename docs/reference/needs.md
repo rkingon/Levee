@@ -87,6 +87,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS](#the-apps-database-the-apps-role-the-jobs-role-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
 - [The app's own facts about an operation (which agent may call it, a feature it belongs to)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-a-feature-it-belongs-to) → an attribute of the app's own, marked `[OperationMetadata]`
+- [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; `[Operation(..., Joins = Join.Found)]` on the founding write
 - [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
@@ -388,6 +389,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### The app's own facts about an operation (which agent may call it, a feature it belongs to)
 
 - `[OperationMetadata]`: An app attribute marked [OperationMetadata], put on the operation: captured into the catalog (descriptor.Get&lt;T>()), where the access policy and every projection read it. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+
+### Third-party apps (an MCP connector) acting for a member, with their consent
+
+- `IConsents`: AddLeveeIdentity(..., o => o.ThirdPartyClients()) with LeveeIdentityOptions.Issuer set; app.MapMcp("/mcp").LeveeResource("&lt;YourName>", "&lt;your.access>"); a [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal. A person's unscoped read lists IConsents.MineAsync(), their write RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
 
 ### Who changed a record, and when
 

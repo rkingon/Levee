@@ -44,6 +44,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("anywhere", Integration or Backoffice) => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             (_, Person) => null,
+            // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
+            (_, Connector) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 }
@@ -266,4 +268,51 @@ internal sealed class ListKeysCachedHandler(IApiKeys keys) : IOperationHandler<L
 {
     public Task<Result<string>> HandleAsync(ListKeysCached operation, OperationContext context, CancellationToken ct) =>
         Misuse.RefusalAsync(() => keys.ListAsync(ct));
+}
+
+/// <summary>A third-party client acting for a member: the partition and the words the member consented to, and the client.</summary>
+[SignedIn(Caller.Delegate)]
+public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>A tenant's write, audited as whoever sent it.</summary>
+[Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record Touch(string Scope) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class TouchHandler : IOperationHandler<Touch, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Touch operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+public sealed record ConsentSeen(Guid Id, string Client, string Scope, IReadOnlyList<string> Access);
+
+/// <summary>The person's own consents.</summary>
+[Operation("identity.consents_mine", "signed-in", Unscoped = true)]
+public sealed record MyConsents : IOperation<IReadOnlyList<ConsentSeen>>;
+
+internal sealed class MyConsentsHandler(IConsents consents) : IOperationHandler<MyConsents, IReadOnlyList<ConsentSeen>>
+{
+    public async Task<Result<IReadOnlyList<ConsentSeen>>> HandleAsync(MyConsents operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<ConsentSeen>>.Success([.. (await consents.MineAsync(ct)).Select(c => new ConsentSeen(c.Id, c.Client, c.Scope, c.Access))]);
+}
+
+[Operation("identity.consents_revoke", "signed-in", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeConsent(Guid Id) : IOperation<bool>;
+
+internal sealed class RevokeConsentHandler(IConsents consents) : IOperationHandler<RevokeConsent, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeConsent operation, OperationContext context, CancellationToken ct) =>
+        await consents.RevokeAsync(operation.Id, ct);
+}
+
+/// <summary>A read that tries to revoke: refused, since a read commits nothing.</summary>
+[Operation("identity.consents_revoke_in_read", "signed-in", Unscoped = true)]
+public sealed record RevokeConsentInRead(Guid Id) : IOperation<bool>;
+
+internal sealed class RevokeConsentInReadHandler(IConsents consents) : IOperationHandler<RevokeConsentInRead, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeConsentInRead operation, OperationContext context, CancellationToken ct) =>
+        await consents.RevokeAsync(operation.Id, ct);
 }

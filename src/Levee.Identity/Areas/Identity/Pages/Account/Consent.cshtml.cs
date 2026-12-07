@@ -1,0 +1,68 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity.Pages.Account;
+
+/// <summary>
+/// Where a member answers a third-party client's request: the client by the name it gave and the host it's known by, where it
+/// returns to, what it would be allowed (each access word, as the operations that declare it say), and the partition it would
+/// act in. The answer goes back to the authorization endpoint with the request it was asked for, answered once.
+/// </summary>
+[Authorize(AuthenticationSchemes = "Identity.Application")]
+internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
+    IOpenIddictApplicationManager applications) : PageModel
+{
+    public Guid Id { get; private set; }
+
+    public string? Refused { get; private set; }
+
+    public string ClientName { get; private set; } = "";
+
+    public string ClientHost { get; private set; } = "";
+
+    public string RedirectHost { get; private set; } = "";
+
+    public bool Loopback { get; private set; }
+
+    public string ResourceName { get; private set; } = "";
+
+    public IReadOnlyDictionary<string, string> Asked { get; private set; } = new Dictionary<string, string>();
+
+    public IReadOnlyList<(string Word, IReadOnlyList<string> Does)> Words { get; private set; } = [];
+
+    public IReadOnlyList<string> Partitions { get; private set; } = [];
+
+    public string Action => Asked.Count == 0 ? "" : HttpContext.Request.PathBase + "/" + IdentityEndpoints.Authorize;
+
+    public string Consents => HttpContext.Request.PathBase + ThirdParty.ConsentsPage;
+
+    public async Task<IActionResult> OnGetAsync(Guid id)
+    {
+        // Never inside another site's frame, where a click could be borrowed.
+        Response.Headers.XFrameOptions = "DENY";
+        Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+        if (await users.GetUserAsync(User) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted) is not { } asked
+            || await applications.FindByClientIdAsync(asked.ClientId, HttpContext.RequestAborted) is not { } application
+            || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)
+            || !asked.Request.TryGetValue(Parameters.Resource, out var named) || resources.Find(named) is not { } resource)
+        {
+            Refused = "That request isn't one waiting for your answer. Start again from the app.";
+            return Page();
+        }
+        var kind = ThirdParty.Kind(await applications.GetPropertiesAsync(application, HttpContext.RequestAborted));
+        (Id, Asked, Partitions) = (asked.Id, asked.Request, asked.Partitions);
+        ClientName = await applications.GetDisplayNameAsync(application, HttpContext.RequestAborted) ?? asked.ClientId;
+        ClientHost = kind == ThirdParty.Metadata ? new Uri(asked.ClientId).Host : "registered client " + asked.ClientId;
+        RedirectHost = back.Authority;
+        Loopback = back.IsLoopback || back.Host == "localhost";
+        ResourceName = resource.Mark.Name;
+        var scopes = asked.Request.TryGetValue(Parameters.Scope, out var scope) ? scope.Split(' ', StringSplitOptions.RemoveEmptyEntries) : [];
+        var words = scopes.Where(s => s != Scopes.OfflineAccess).ToList() is { Count: > 0 } chosen ? chosen : [.. resource.Mark.Access];
+        Words = [.. words.Select(w => (w, dispatcher.Summaries(w)))];
+        return Page();
+    }
+}
