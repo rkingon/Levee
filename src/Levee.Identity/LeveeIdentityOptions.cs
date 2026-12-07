@@ -27,11 +27,13 @@ public sealed class LeveeIdentityOptions
     /// Takes third-party clients (an MCP connector) that a member consents to, for the resources the Host marks
     /// (<c>.LeveeResource(...)</c>): their consent page, their metadata routes, client metadata documents and, where
     /// <paramref name="configure"/> allows it, dynamic registration. Needs <see cref="Issuer"/>: every URL a client is told is
-    /// the issuer's, never a request's own host.
+    /// the issuer's, never a request's own host. With <paramref name="localhost"/>, a client's metadata document is fetched
+    /// from this machine too (a connector developed beside the Host): Development's alone, with an issuer on loopback, refused
+    /// at start anywhere else.
     /// </summary>
-    public LeveeIdentityOptions ThirdPartyClients(Action<LeveeThirdPartyClients>? configure = null)
+    public LeveeIdentityOptions ThirdPartyClients(Action<LeveeThirdPartyClients>? configure = null, bool localhost = false)
     {
-        ThirdParty = new();
+        ThirdParty = new() { Localhost = localhost };
         configure?.Invoke(ThirdParty);
         return this;
     }

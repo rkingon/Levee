@@ -124,13 +124,19 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         await using var turn = await store.TurnAsync($"{subject}\n{clientId}\n{partition}\n{resource.Id}", ct);
+        List<object> replaced = [];
         await foreach (var earlier in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
         {
             var properties = await authorizations.GetPropertiesAsync(earlier, ct);
             if (Text(properties, ThirdParty.ScopeProperty) == partition && Text(properties, ThirdParty.ResourceProperty) == resource.Id)
             {
-                await RevokeAsync(earlier, ct);
+                replaced.Add(earlier);
             }
+        }
+        // Revoked once the read is done: an update while its rows are still being read never saves.
+        foreach (var earlier in replaced)
+        {
+            await RevokeAsync(earlier, ct);
         }
         var descriptor = new OpenIddictAuthorizationDescriptor
         {

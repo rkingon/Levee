@@ -109,7 +109,14 @@ public static class LeveeIdentityServiceCollectionExtensions
 
         OpenIddictServerBuilder? composedServer = null;
         services.AddOpenIddict()
-            .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>())
+            .AddCore(o =>
+            {
+                o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>();
+                if (options.ThirdParty is not null)
+                {
+                    o.ReplaceApplicationManager(typeof(LoopbackRedirects<>));
+                }
+            })
             .AddServer(o =>
             {
                 o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)

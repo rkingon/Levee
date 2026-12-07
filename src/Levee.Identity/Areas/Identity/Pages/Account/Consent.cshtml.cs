@@ -14,7 +14,7 @@ namespace Levee.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
-    IOpenIddictApplicationManager applications) : PageModel
+    IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
 {
     public Guid Id { get; private set; }
 
@@ -35,6 +35,9 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
     public IReadOnlyList<(string Word, IReadOnlyList<string> Does)> Words { get; private set; } = [];
 
     public IReadOnlyList<string> Partitions { get; private set; } = [];
+
+    /// <summary>What each partition is called, its key where the app names none; the key is what's posted.</summary>
+    public IReadOnlyDictionary<string, string> Names { get; private set; } = new Dictionary<string, string>();
 
     public string Action => Asked.Count == 0 ? "" : HttpContext.Request.PathBase + "/" + IdentityEndpoints.Authorize;
 
@@ -63,6 +66,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         // The words as they were resolved when the consent was asked: exactly what the answer grants.
         var words = asked.Request.GetValueOrDefault(ThirdParty.WordsField)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
         Words = [.. words.Select(w => (w, dispatcher.Summaries(w)))];
+        Names = await names.OfAsync(user.Id, Partitions, HttpContext.RequestAborted);
         return Page();
     }
 }

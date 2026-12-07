@@ -28,13 +28,13 @@ public sealed partial class IdentityHostTests
     private const string Callback = "https://client.example/callback";
 
     /// <summary>The client's documents, as their hosts would answer them: each fetch judged by the guard as production's connection is.</summary>
-    private sealed class Documents(EndpointGuard guard, IReadOnlyDictionary<string, string> documents) : HttpMessageHandler
+    private sealed class Documents(EndpointGuard guard, IReadOnlyDictionary<string, string> documents, bool localhost = false) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             try
             {
-                await guard.VetAsync(request.RequestUri!.Host, localhost: false, cancellationToken);
+                await guard.VetAsync(request.RequestUri!.Host, localhost, cancellationToken);
             }
             catch (DestinationRefusedException refused)
             {
@@ -70,13 +70,20 @@ public sealed partial class IdentityHostTests
         ["https://client.example/oauth/prefers-a-key.json"] = Document("https://client.example/oauth/prefers-a-key.json", Callback,
             ""","token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_methods_supported":["none","private_key_jwt"],"jwks_uri":"https://client.example/jwks.json" """),
         ["https://inside.example/client.json"] = Document("https://inside.example/client.json", Callback),
+        // A local client (a CLI, a desktop app), on whatever port is free each run.
+        [Local] = $$"""{"client_id":"{{Local}}","client_name":"Local connector","redirect_uris":["http://127.0.0.1/callback","http://[::1]/callback","http://localhost/callback"],"token_endpoint_auth_method":"none"}""",
+        // A connector developed beside the Host, its document served from this machine.
+        ["https://localhost/connector.json"] = Document("https://localhost/connector.json", Callback, ""","token_endpoint_auth_method":"none" """),
     };
 
+    private const string Local = "https://client.example/oauth/local.json";
+
     /// <summary>A Host that takes third-party clients, its MCP server a resource marked for the tenant's reads and its keys.</summary>
-    private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null) =>
+    private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
+        Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null) =>
         HostAsync(db, methods, identity: o =>
             {
-                o.Issuer = new Uri(Origin);
+                o.Issuer = new Uri(issuer);
                 if (thirdParty)
                 {
                     o.ThirdPartyClients(t =>
@@ -85,13 +92,14 @@ public sealed partial class IdentityHostTests
                         {
                             t.DynamicRegistration();
                         }
-                    });
+                        clients?.Invoke(t);
+                    }, localhost);
                 }
             },
             services: s =>
             {
-                s.AddLeveeEndpointResolver().Resolves("client.example", "93.184.216.34").Resolves("inside.example", "10.0.0.7");
-                s.AddSingleton(p => new ClientMetadataWire(() => new Documents(p.GetRequiredService<EndpointGuard>(), Clients)));
+                s.AddLeveeEndpointResolver().Resolves("client.example", "93.184.216.34").Resolves("inside.example", "10.0.0.7").Resolves("localhost", "127.0.0.1");
+                s.AddSingleton(p => new ClientMetadataWire(() => new Documents(p.GetRequiredService<EndpointGuard>(), Clients, localhost)));
                 s.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
                     .WithLeveeOperations(o => o.Principal = request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
             },
@@ -104,7 +112,8 @@ public sealed partial class IdentityHostTests
                     app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");
                 }
             },
-            roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"));
+            roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
+            environment: environment, application: application);
 
     private HttpClient Connector(WebApplication app) =>
         new(new Cookies(app.GetTestServer().CreateHandler())) { BaseAddress = new Uri(Origin) };
@@ -178,15 +187,15 @@ public sealed partial class IdentityHostTests
     [System.Text.RegularExpressions.GeneratedRegex("name=\"levee_partition\" value=\"([^\"]+)\"")]
     private static partial System.Text.RegularExpressions.Regex Partition();
 
-    private static System.Collections.Specialized.NameValueCollection Returned(HttpResponseMessage response)
+    private static System.Collections.Specialized.NameValueCollection Returned(HttpResponseMessage response, string redirect = Callback)
     {
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.StartsWith(Callback, response.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith(redirect + "?", response.Headers.Location!.OriginalString, StringComparison.Ordinal);
         return System.Web.HttpUtility.ParseQueryString(response.Headers.Location!.Query);
     }
 
-    private static Task<JsonElement> ExchangeAsync(HttpClient http, Flow flow, string code, string clientId = ClientId, string resource = Mcp) =>
-        TokenAsync(http, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", Callback), ("client_id", clientId),
+    private static Task<JsonElement> ExchangeAsync(HttpClient http, Flow flow, string code, string clientId = ClientId, string resource = Mcp, string redirect = Callback) =>
+        TokenAsync(http, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("client_id", clientId),
             ("code_verifier", flow.Verifier), ("resource", resource));
 
     private static Task<JsonElement> RenewAsync(HttpClient http, JsonElement tokens, string clientId = ClientId, string? resource = Mcp) =>

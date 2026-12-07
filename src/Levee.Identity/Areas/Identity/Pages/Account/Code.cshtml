@@ -6,6 +6,7 @@
 @if (Model.Flow is { } flow)
 {
     <p>If @flow.Address can sign in here, a code is on its way to it. It works once, for ten minutes.</p>
+    <p>An address is sent @Model.PerHour codes an hour at most; past that, none is sent until the hour is up.</p>
     @if (Model.Error is { } error)
     {
         <p role="alert">@error</p>
