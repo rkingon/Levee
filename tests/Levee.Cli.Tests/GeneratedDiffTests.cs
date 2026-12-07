@@ -165,7 +165,7 @@ public sealed class GeneratedDiffTests
         var put = Assert.Single(Generated.Catalog(Put("Outer<int>.Row A, Outer<string>.Row B", Outer)));
 
         Assert.Equal(new RecordShape([new("value", TypeRef.Parse("int"))]), put.Types["App.Outer<int>.Row"], ShapeOf.Records);
-        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("string?"))]), put.Types["App.Outer<string?>.Row"], ShapeOf.Records);
+        Assert.Equal(new RecordShape([new("value", TypeRef.Parse("string"))]), put.Types["App.Outer<string>.Row"], ShapeOf.Records);
     }
 
     [Fact]
@@ -180,9 +180,10 @@ public sealed class GeneratedDiffTests
     [Fact]
     public void Distinct_shapes_of_one_generic_record_are_each_described()
     {
-        var put = Assert.Single(Generated.Catalog(Put("Page<int> Numbers, Page<string> Words", "public sealed record Page<T>(IReadOnlyList<T> Items);")));
+        var put = Assert.Single(Generated.Catalog(Put("Page<int> Numbers, Page<string> Words, Page<string?> Maybe", "public sealed record Page<T>(IReadOnlyList<T> Items);")));
 
         Assert.Equal("list<int>", ((RecordShape)put.Types["App.Page<int>"]).Members.Single().Type.ToString());
+        Assert.Equal("list<string>", ((RecordShape)put.Types["App.Page<string>"]).Members.Single().Type.ToString());
         Assert.Equal("list<string?>", ((RecordShape)put.Types["App.Page<string?>"]).Members.Single().Type.ToString());
     }
 
@@ -191,28 +192,32 @@ public sealed class GeneratedDiffTests
     public sealed record ClassBox<T>(T Item)
         where T : class;
 
+    /// <summary>A generic record's member typed by its parameter takes null as its argument says, which the wire holds though System.Text.Json alone wouldn't.</summary>
     [Fact]
-    public void A_type_parameter_constrained_to_a_class_no_longer_takes_null_so_the_change_is_seen()
+    public void A_type_parameters_member_takes_null_as_its_argument_says_so_an_argument_made_not_null_is_seen()
     {
-        // The wire reads the member by its parameter: unconstrained takes null, constrained class refuses it.
         Assert.Null(JsonSerializer.Deserialize<Box<string>>("""{"item":null}""", LeveeJson.Options)!.Item);
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<ClassBox<string>>("""{"item":null}""", LeveeJson.Options));
 
-        var changes = Changes(Put("Box<string> A", "public sealed record Box<T>(T Item);"), Put("Box<string> A", "public sealed record Box<T>(T Item) where T : class;"));
+        var changes = Changes(Put("Box<string?> A", "public sealed record Box<T>(T Item);"), Put("Box<string> A", "public sealed record Box<T>(T Item);"));
 
         Assert.Contains(changes, c => c.Breaking && c.Message.StartsWith("input.a.item no longer takes null", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("where T : notnull", "T Item", "string")]
-    [InlineData("where T : class", "T? Item", "string?")]
-    [InlineData("where T : class?", "T Item", "string?")]
-    [InlineData("where T : System.IComparable", "T Item", "string?")]
-    public void A_type_parameters_member_takes_null_as_the_wire_reads_it(string constraint, string member, string type)
+    [InlineData("Box<string>", "", "T Item", "string")]
+    [InlineData("Box<string?>", "", "T Item", "string?")]
+    [InlineData("Box<string>", "", "T? Item", "string?")]
+    [InlineData("Box<string>", "where T : notnull", "T Item", "string")]
+    [InlineData("Box<string>", "where T : class", "T? Item", "string?")]
+    [InlineData("Box<string>", "where T : class?", "T Item", "string")]
+    [InlineData("Box<string?>", "where T : class?", "T Item", "string?")]
+    [InlineData("Box<string>", "where T : System.IComparable", "T Item", "string")]
+    public void A_type_parameters_member_takes_null_as_the_wire_reads_it(string argument, string constraint, string member, string type)
     {
-        var put = Assert.Single(Generated.Catalog(Put("Box<string> A", $"public sealed record Box<T>({member}) {constraint};")));
+        var put = Assert.Single(Generated.Catalog(Put($"{argument} A", $"public sealed record Box<T>({member}) {constraint};")));
 
-        Assert.Equal(type, ((RecordShape)put.Types["App.Box<string?>"]).Members.Single().Type.ToString());
+        Assert.Equal(type, ((RecordShape)put.Types[$"App.{argument}"]).Members.Single().Type.ToString());
     }
 
     public sealed record Order(int Copies = 1);

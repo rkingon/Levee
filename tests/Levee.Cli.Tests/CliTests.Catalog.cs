@@ -33,7 +33,7 @@ public sealed partial class CliTests
                   "handled": true,
                   "summary": "The tenant's notes, oldest first.",
                   "type": "Sample.Contracts.ListNotes",
-                  "result": "list<Sample.Contracts.NoteView?>",
+                  "result": "list<Sample.Contracts.NoteView>",
                   "replayable": true,
                   "errors": [],
                   "refusals": [],

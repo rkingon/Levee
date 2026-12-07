@@ -182,7 +182,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unrecordable);
         }
-        if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct) is { } unending)
+        if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct,
+                [.. (ending?.Processes ?? []).Order(StringComparer.Ordinal)]) is { } unending)
         {
             refusals.Add(unending);
         }

@@ -44,6 +44,7 @@ jobs:
       - run: dotnet test tests/Levee.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Analyzers.Tests -c Release --no-build
       - run: dotnet test tests/Levee.Docs.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.S3.Tests -c Release --no-build
       - run: dotnet test tests/Fixtures/Sample/Sample.Tests -c Release --no-build
       - run: dotnet test tests/Levee.IntegrationTests -c Release --no-build
         env:

@@ -12,6 +12,22 @@ namespace Levee.Tests;
 [ProductEvent("Echo Heard")]
 public sealed record EchoHeard(string Said, [property: Personal] string By, [property: Secret] string Token);
 
+/// <summary>An event of the app's own whose list's items take no null.</summary>
+[ProductEvent("Words Heard")]
+public sealed record WordsHeard(IReadOnlyList<string> Words);
+
+[Operation("probe.words_heard", "member", Platform = true)]
+public sealed record HeardWords(IReadOnlyList<string?> Words) : IOperation<Unit>;
+
+internal sealed class HeardWordsHandler : IOperationHandler<HeardWords, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(HeardWords operation, OperationContext context, CancellationToken ct)
+    {
+        context.Track(new WordsHeard(operation.Words!));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
 [Operation("probe.heard", "member", Platform = true)]
 public sealed record Heard(string Text) : IOperation<EchoView>;
 
@@ -138,6 +154,18 @@ public sealed class EventObservationTests
         Assert.True(heard.Is<EchoHeard>());
         Assert.Equal("[personal]", heard.Properties!.Value.GetProperty("by").GetString());
         Assert.Equal("[secret]", heard.Properties!.Value.GetProperty("token").GetString());
+    }
+
+    /// <summary>What the catalog says of a declared event's members is what every drain is sent: a null where it takes none is the handler's bug.</summary>
+    [Fact]
+    public async Task A_tracked_event_holding_null_where_its_declaration_takes_none_is_the_handlers_bug()
+    {
+        var refused = await Build().SendAsync(new HeardWords(["a", null]), Ada, Ct);
+        var taken = await Build().SendAsync(new HeardWords(["a"]), Ada, Ct);
+
+        Assert.Equal(ErrorKind.Internal, refused.Error!.Kind);
+        Assert.True(taken.IsSuccess);
+        Assert.Single(Observed(), e => e.Kind == "custom");
     }
 
     [Fact]

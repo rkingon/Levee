@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Catalog = Levee.Cli.CatalogCommand.CatalogView;
 using EventView = Levee.Cli.CatalogCommand.EventView;
+using ProcessView = Levee.Cli.CatalogCommand.ProcessView;
 using View = Levee.Cli.CatalogCommand.OperationView;
 
 namespace Levee.Cli;
@@ -11,9 +12,11 @@ namespace Levee.Cli;
 /// <param name="Message">What changed; when it's breaking, whom that strands, then <c>Fix:</c> and the shape that keeps them.</param>
 /// <param name="Event">The product event the app declares it's in, by name; null, and not written, for anything else.</param>
 /// <param name="Untested">What a test asserted that none does now: no client stranded, but nothing holds it; written only when it is.</param>
+/// <param name="Process">The process whose job keeps it, by what a queued job names it; null, and not written, for anything else.</param>
 internal sealed record CatalogChange(string? Operation, bool Breaking, string Message,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Event = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Untested = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Untested = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Process = null);
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
@@ -48,6 +51,7 @@ internal static class CatalogDiff
     {
         var changes = Between(published.Operations, built.Operations);
         Events(published.Events, built.Events, changes);
+        Processes(published.Processes, built.Processes, changes);
         Tested(published, built, changes);
         return changes;
     }
@@ -274,6 +278,50 @@ internal static class CatalogDiff
     }
 
     /// <summary>
+    /// What a process's job keeps, by what a queued job names it: its input, read strictly by every run, and each step's
+    /// recorded result, read tolerantly by a run that resumes past it (<see cref="Exchange.OfProcess"/>). A process gone, or
+    /// its input's type renamed, cancels every run still queued. A step gone leaves what it recorded unread, unless its name
+    /// is computed: then a run in flight may still read it under a name the build can't see, so it's held as its result.
+    /// </summary>
+    private static void Processes(IReadOnlyList<ProcessView> published, IReadOnlyList<ProcessView> built, List<CatalogChange> changes)
+    {
+        var now = built.ToDictionary(p => p.Name, StringComparer.Ordinal);
+        foreach (var old in published)
+        {
+            void Change(bool breaking, string message) => changes.Add(new(null, breaking, message, Process: old.Name));
+            if (!now.TryGetValue(old.Name, out var current))
+            {
+                Change(true, $"removed, or its input renamed. A run still queued names it by its input's type, and is cancelled. Fix: keep {old.Input} "
+                    + "and an IProcess of it until no run of it is queued; a new input is a process of its own.");
+                continue;
+            }
+            new Shapes(old.Types, current.Types, Exchange.OfProcess(step: false), Change).Compare(old.Input, current.Input, "input");
+            var steps = current.Steps.ToList();
+            foreach (var step in old.Steps)
+            {
+                var match = steps.FirstOrDefault(s => step.Name is not null ? s.Name == step.Name : s.Name is null && s.Result.ToString() == step.Result.ToString());
+                if (match is null)
+                {
+                    Change(step.Name is null, step.Name is null
+                        ? $"a step whose name is computed, recording {step.Result}, is gone or records another type now: a run in flight may still read what it recorded "
+                            + $"under a name the build can't see. Fix: keep its result {step.Result}; another result is a step of its own, under a name of its own."
+                        : $"step '{step.Name}' is gone: what it recorded is never read again.");
+                    continue;
+                }
+                steps.Remove(match);
+                new Shapes(old.Types, current.Types, Exchange.OfProcess(step: true), Change)
+                    .Compare(step.Result, match.Result, step.Name is null ? "a computed step's result" : $"step '{step.Name}'");
+            }
+            foreach (var added in steps)
+            {
+                Change(false, added.Name is null ? $"a step whose name is computed records {added.Result} now." : $"step '{added.Name}' is new.");
+            }
+        }
+        var was = published.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        changes.AddRange(built.Where(p => !was.Contains(p.Name)).Select(p => new CatalogChange(null, false, "added.", Process: p.Name)));
+    }
+
+    /// <summary>
     /// A key's retry is answered what was kept only while a key keeps the answer (<see cref="Levee.Declared.KeptByKey"/>): a
     /// write's whose result can carry no secret. Kept no longer, for either, what was kept is never read again, and a caller
     /// retrying under its key to learn its answer is answered otherwise.
@@ -387,6 +435,18 @@ internal static class CatalogDiff
         [
             new($"a reader downstream built on {CatalogFile.Name}", WrittenBefore: false, Tolerant: true, LeavesOut: false),
             new("an event the audit kept before (delivered after the deploy)", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true),
+        ];
+
+        /// <summary>
+        /// What a process's job keeps, written by the published platform (or any before) and read by the build's as a run goes
+        /// on after the deploy: its input strictly, a step's recorded result tolerantly, either written before a member with a
+        /// default was added.
+        /// </summary>
+        public static Exchange[] OfProcess(bool step) =>
+        [
+            step
+                ? new("a step a run recorded before the deploy", WrittenBefore: true, Tolerant: true, LeavesOut: true, Stored: true)
+                : new("a run queued before the deploy", WrittenBefore: true, Tolerant: false, LeavesOut: true, Stored: true),
         ];
 
         private static Exchange[] Of(params Exchange?[] exchanges) => [.. exchanges.OfType<Exchange>()];
@@ -509,6 +569,10 @@ internal static class CatalogDiff
                 {
                     Judge($"{at}'s description {(current.Description is null ? "is gone" : member.Description is null ? "is new" : "changed")}", _ => null, "");
                 }
+                if (member.Unit != current.Unit)
+                {
+                    Unit(member.Unit, current.Unit, at);
+                }
                 Compare(member.Type, current.Type, at);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
@@ -582,6 +646,15 @@ internal static class CatalogDiff
                 before is null ? "keep it as it was." : $"keep defaulting to {before}; another default is a member of its own.",
                 rerun);
         }
+
+        /// <summary>
+        /// A number is read by what it's counted in: one in another unit, or in none said, is the same number meaning something
+        /// else to every reader built on the unit, whichever side wrote it. A unit said where none was strands no one.
+        /// </summary>
+        private void Unit(string? before, string? after, string at) =>
+            Judge(before is null ? $"{at} is counted in {after} now" : after is null ? $"{at} is no longer said to be counted in {before}" : $"{at} is counted in {after}, was {before}",
+                e => before is null ? null : $"{e.Who} reads it in {before}",
+                $"keep it counted in {before}, [property: Unit(\"{before}\")]; a value in another unit is a member of its own.");
 
         private static bool IsNull(WireValue? value) => value is { Json: "null" };
 

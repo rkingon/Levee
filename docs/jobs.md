@@ -344,6 +344,14 @@ internal sealed class RecordReminderFailedHandler(INotes notes) : IOperationHand
   that crash, spent (repeated crashes, a database outage). Each is logged, and its discard sent through Oxbow's own
   hook, best-effort, under the same record: not guaranteed.
 
+A process ends the same way, declared on its input, which is what its job stores and what its discard is made from
+(`record DigestDue(...) : IDiscardedAs<RecordDigestFailed>`): its run returning records its success, under its attempt's
+lock, as its caller in the scope it was started in; its last attempt failing (a snooze is no attempt, and a superseded
+attempt's end is its rescuer's), or its caller no longer restored, records the end once and sends the discard, in that
+scope. The discard may be any scope kind, since a process runs where it was started, and is held there as it's sent. Each
+billed send its run makes names its job, so `MayHaveReached` says whether one may have reached its vendor. A process
+started before 0.9.0 has no discard.
+
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
 ([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
 before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
@@ -474,7 +482,8 @@ A process started in a scope (or in none) stays there: every step runs in that s
 where the access policy would let its caller elsewhere, and its principal handed to anything else that sends is held to
 it too. One the platform started may act in any scope. Its input is stored by its type's name, so renaming the type
 strands runs still queued; a stored name resolves only to the input of a registered process, and anything else is
-cancelled, never loaded.
+cancelled, never loaded. The catalog publishes what each process keeps, its input and each step's result, and `dotnet levee diff`
+holds them across a deploy a run outlives ([What's in it](clients.md#whats-in-it)).
 
 Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet levee db schema --jobs`; an older one
 applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
@@ -707,7 +716,8 @@ An app with one process works `default` and every queue it names, or its jobs si
 A process that works no queue and no periodic job holds no jobs role: `AddLeveeOxbow(jobs: null)`, and no
 `Postgres:Logins:jobs`. It enqueues as the app's role, and Oxbow reads its schema's version on the same. So the
 stronger split is a worker of its own: the Host that serves requests enqueues only, holding no credential that reaches
-the queue, and the Host that works the queues holds the jobs role's.
+the queue, and the Host that works the queues holds the jobs role's. Product events' drains are registered on both: the Host that serves requests
+sends the reads, refusals and streams it observes, and the worker drains what committed ([Drains](events.md#drains)).
 
 ## The jobs role
 

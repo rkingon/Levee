@@ -94,6 +94,7 @@ internal static class Diff
 
     internal static string Line(CatalogChange change) =>
         change.Event is not null ? $"event '{change.Event}': {change.Message}"
+        : change.Process is not null ? $"process {change.Process}: {change.Message}"
         : change.Operation is null ? change.Message
         : $"{change.Operation}: {change.Message}";
 }

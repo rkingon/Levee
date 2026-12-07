@@ -142,7 +142,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
         oxbow.Services.AddSingleton<IInboundQueue, OxbowInboundQueue>();
         oxbow.Services.AddSingleton<JobEndings>();
-        oxbow.Services.AddSingleton(sp => new JobEndsUsed(sp.GetRequiredService<OperationCatalog>()));
+        oxbow.Services.AddSingleton(sp => new JobEndsUsed(sp.GetRequiredService<OperationCatalog>(), sp.GetRequiredService<ProcessInputs>().Inputs));
+        StartChecks.Add(oxbow.Services, new ProcessDiscardsAtStart());
         oxbow.Services.AddScoped<OxbowJobs>();
         oxbow.Services.AddScoped<IJobs>(provider => provider.GetRequiredService<OxbowJobs>());
         oxbow.Services.AddScoped<IPlatformJobs>(provider => provider.GetRequiredService<OxbowJobs>());
@@ -246,7 +247,8 @@ internal sealed record ProcessJob([property: UniqueKey] string Process, [propert
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SubjectKind? Kind = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
     : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
@@ -256,7 +258,8 @@ internal sealed record SealedProcessJob([property: UniqueKey] string Process, [p
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SubjectKind? Kind = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
     : IJobArgs;
 
 /// <summary>The trace a job carries from whoever enqueued it to the span that runs it.</summary>
@@ -302,6 +305,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         }
         // Taken once, written and read back: what's judged for secrets is what's stored, a sequence read once included.
         var stored = JsonSerializer.SerializeToElement(input, LeveeJson.Options);
+        // Held as the catalog publishes it: its type's own arguments are lost at run time, its members' places aren't.
+        if (ContractNulls.Find(stored, typeof(TInput), ContractNulls.Of(typeof(TInput), takesNull: false)) is { } at)
+        {
+            throw new InvalidOperationException($"{typeof(TInput).Name} can't start a process: it holds null at {at}, which its type doesn't take there.");
+        }
         var secret = LeveeJson.FindSecretIn(stored.Deserialize<TInput>(LeveeJson.Options)!, typeof(TInput), LeveeJson.Options);
         if (secret is not null && !jobs.SealSecrets)
         {
@@ -317,21 +325,24 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var scope = context.Scope.Key;
         var unscoped = context.Scope.Unscoped;
         var name = ProcessInputs.NameOf(typeof(TInput));
+        var ending = Ending(typeof(TInput).Name, typeof(TInput), options, context.Scope);
         var insert = new InsertOptions
         {
             ScheduledAt = options?.RunAt,
             Queue = options?.Queue,
-            MaxAttempts = options?.MaxAttempts,
+            // A crash ends an attempt Levee didn't decide: the margin lets the next run decide the end, past the app's attempts.
+            MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
         var trace = EnqueuedBy.Current();
         var result = secret is null && !jobs.SealSecrets
             ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal), options?.Timeout,
-                Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal)),
+                Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal), ending),
                 insert, ct)
             : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal),
-                options?.Timeout, Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal)), insert, ct);
+                options?.Timeout, Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal),
+                ending), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -442,15 +453,19 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     /// attempts, in the scope it's authorized in. Its discard's input is kept until it's sent, so one carrying a secret is
     /// refused unless jobs seal.
     /// </summary>
-    private JobEnding? Ending(OperationDescriptor descriptor, JobOptions? options, WorkScope authorized)
+    private JobEnding? Ending(OperationDescriptor descriptor, JobOptions? options, WorkScope authorized) =>
+        Ending(descriptor.Name, descriptor.InputType, options, authorized);
+
+    /// <param name="input">A job's operation's input, or a process's: whichever declares the discard.</param>
+    private JobEnding? Ending(string name, Type input, JobOptions? options, WorkScope authorized)
     {
-        if (JobDiscards.Of(descriptor.InputType) is not [var discard] || dispatcher.Catalog.Find(discard) is not { } discards)
+        if (JobDiscards.Of(input) is not [var discard] || dispatcher.Catalog.Find(discard) is not { } discards)
         {
             return null;
         }
         if (!jobs.SealSecrets && LeveeJson.FindSecret(discard, LeveeJson.Options) is { } secret)
         {
-            throw new InvalidOperationException(JobEndChecks.DiscardSecretUnsealed.Format(descriptor.Name, discards.Name, secret));
+            throw new InvalidOperationException(JobEndChecks.DiscardSecretUnsealed.Format(name, discards.Name, secret));
         }
         return new JobEnding(discards.Name, options?.MaxAttempts ?? oxbow.Value.MaxAttempts, authorized.Key, authorized.Unscoped);
     }
@@ -533,22 +548,22 @@ internal sealed record JobAttempt(long Id, JsonElement Metadata, int Number, Dat
 /// it again later; an exception is a failed run, retried by Oxbow until its attempts run out. Like a job's worker, it holds
 /// nothing scoped.
 /// </summary>
-internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, ILogger<ProcessJobWorker> log,
-    [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
+internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, JobEndings endings,
+    ILogger<ProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value, Seal: null),
-            EnqueuedBy.Read(job.Args.TraceParent),
+            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
             cancellationToken);
 
     public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, IJobArgsProtector protector,
-    ILogger<SealedProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs) : IWorker<SealedProcessJob>
+    JobEndings endings, ILogger<SealedProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs) : IWorker<SealedProcessJob>
 {
     // Its own purpose, apart from the kind's args and its steps' results, so none is read as another.
     private const string Kept = "levee_process_sealed.kept";
@@ -558,7 +573,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
-            EnqueuedBy.Read(job.Args.TraceParent), cancellationToken);
+            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -575,6 +590,9 @@ internal sealed record Attempt(
     Func<CancellationToken, Task> Heartbeat,
     DateTimeOffset AttemptedAt,
     ResultSeal? Seal);
+
+/// <summary>What a process's run needs of its end: the one it was started with, if its input declared a discard, and the attempt it's decided by.</summary>
+internal sealed record ProcessEnd(JobEnding? Ending, JobEndings Endings, JobAttempt Attempt);
 
 /// <summary>The table this configuration's jobs are in, schema-qualified: job ids are each table's own.</summary>
 internal sealed record JobTable(string Name, string Hold)
@@ -608,6 +626,10 @@ internal sealed class ProcessInputs(IServiceCollection services)
                 .CreateDelegate<Func<IServiceProvider, object, ProcessContext, CancellationToken, Task>>(), StringComparer.Ordinal));
 
     public static string NameOf(Type input) => $"{input.FullName}, {input.Assembly.GetName().Name}";
+
+    /// <summary>Every registered process's input.</summary>
+    public IEnumerable<Type> Inputs => services.Select(d => d.ServiceType).Where(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IProcess<>))
+        .Select(t => t.GenericTypeArguments[0]).Distinct();
 
     public Type? Find(string name) => _runs.Value.ContainsKey(name) ? Type.GetType(name, throwOnError: false) : null;
 
@@ -671,7 +693,7 @@ internal static class Run
 
     public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log,
         NpgsqlDataSource jobs, long id, JsonElement metadata, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, CredentialKind? credential,
-        SubjectKind? kind, bool member, string[]? access, bool guest, int attempt, Attempt current, ActivityContext startedBy, CancellationToken ct)
+        SubjectKind? kind, bool member, string[]? access, bool guest, int attempt, Attempt current, ActivityContext startedBy, ProcessEnd end, CancellationToken ct)
     {
         if (Forged(id, metadata, subject, system, scope, unscoped) is { } forged)
         {
@@ -689,55 +711,73 @@ internal static class Run
             activity?.SetTag(Telemetry.Tag.Process, type.FullName);
             try
             {
-                // This run's own copy: an IJobPrincipals that hands every run of one user the same object would otherwise let a
-                // later run's confinement replace this one's.
-                var principal = await RestoreAsync(services, subject, system, scope, "started", ct, member, access, guest) with { };
-                CredentialLimits.Keep(principal, CredentialLimits.Read(access), scope);
-                // Established as whoever started it was, whatever it's restored as.
-                Dispatcher.Credit(principal, credential);
-                Dispatcher.RecordAs(principal, kind);
-                // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
-                if (scope is not null || unscoped)
+                // The run as the caller handed it, a copy of its own: an IJobPrincipals that hands every run of one user the same
+                // object would otherwise let a later run's confinement replace this one's.
+                async Task<Exception?> RunAs(Principal restored)
                 {
-                    Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
-                }
-                // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
-                // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
-                // sends is held to what may run again (Sender.Process).
-                // The lock is taken in the write's own transaction, by a function of the owner's, so it lasts exactly as long as the
-                // write can still commit, whatever becomes of the worker's connections, and the app's role reads no job to take it.
-                async Task Lock(IServiceProvider sent, CancellationToken token)
-                {
-                    var (connection, transaction) = sent.GetRequiredService<IAmbientTransaction>().Current
-                        ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
-                    await using var hold = connection.CreateCommand();
-                    hold.Transaction = transaction;
-                    hold.CommandText = $"select {current.Hold}(@job, @attempted)";
-                    hold.Parameters.Add(new NpgsqlParameter<long>("job", current.Job));
-                    hold.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("attempted", current.AttemptedAt));
+                    var principal = restored with { };
+                    CredentialLimits.Keep(principal, CredentialLimits.Read(access), scope);
+                    // Established as whoever started it was, whatever it's restored as.
+                    Dispatcher.Credit(principal, credential);
+                    Dispatcher.RecordAs(principal, kind);
+                    // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
+                    if (scope is not null || unscoped)
+                    {
+                        Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
+                    }
+                    // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
+                    // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
+                    // sends is held to what may run again (Sender.Process).
+                    // The lock is taken in the write's own transaction, by a function of the owner's, so it lasts exactly as long as the
+                    // write can still commit, whatever becomes of the worker's connections, and the app's role reads no job to take it.
+                    async Task Lock(IServiceProvider sent, CancellationToken token)
+                    {
+                        var (connection, transaction) = sent.GetRequiredService<IAmbientTransaction>().Current
+                            ?? throw new InvalidOperationException("A process's write has no transaction to hold to its attempt.");
+                        await using var hold = connection.CreateCommand();
+                        hold.Transaction = transaction;
+                        hold.CommandText = $"select {current.Hold}(@job, @attempted)";
+                        hold.Parameters.Add(new NpgsqlParameter<long>("job", current.Job));
+                        hold.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("attempted", current.AttemptedAt));
+                        try
+                        {
+                            await hold.ExecuteNonQueryAsync(token);
+                        }
+                        catch (PostgresException superseded) when (superseded.SqlState == OxbowSql.Superseded)
+                        {
+                            throw new AttemptSuperseded(new JobAttemptSupersededException(current.Job));
+                        }
+                    }
+                    var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null);
+                    Dispatcher.HoldToAttempt(principal, run);
+                    var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat);
+                    var value = input.Deserialize(type, LeveeJson.Options)
+                        ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                     try
                     {
-                        await hold.ExecuteNonQueryAsync(token);
+                        await inputs.RunOf(process)(services, value, context, ct);
+                        return null;
                     }
-                    catch (PostgresException superseded) when (superseded.SqlState == OxbowSql.Superseded)
+                    catch (Exception e)
                     {
-                        throw new AttemptSuperseded(new JobAttemptSupersededException(current.Job));
+                        return Ending(e);
                     }
                 }
-                var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal);
-                Dispatcher.HoldToAttempt(principal, run);
-                var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat);
-                var value = input.Deserialize(type, LeveeJson.Options)
-                    ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
-                try
+                if (end.Ending is { } ending)
                 {
-                    await inputs.RunOf(process)(services, value, context, ct);
-                    return null;
+                    // Its end is recorded while its input still declares the discard it was started with; once that's changed, an end
+                    // recorded is still its own, never run past.
+                    if (JobDiscards.Of(type) is [var discard] && dispatcher.Catalog.Find(discard)?.Name == ending.Discard)
+                    {
+                        return await end.Endings.ProcessAsync(services, type, input, new JobEndCaller(subject, system, scope, credential, kind, member, access, guest),
+                            ending, discard, end.Attempt, startedBy, RunAs, ct);
+                    }
+                    if (await end.Endings.EndedAsync(end.Attempt, ct))
+                    {
+                        return null;
+                    }
                 }
-                catch (Exception e)
-                {
-                    return Ending(e);
-                }
+                return await RunAs(await RestoreAsync(services, subject, system, scope, "started", ct, member, access, guest));
             }
             finally
             {

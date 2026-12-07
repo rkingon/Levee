@@ -85,6 +85,21 @@ public sealed class LeveeEventAttribute(Type @event, string contract) : Attribut
 }
 
 /// <summary>
+/// Generated: one per process the assembly runs (an <see cref="IProcess{TInput}"/>), what its job keeps as the catalog shows
+/// it: its input, read strictly on every run, and each step's recorded result, read tolerantly, for <c>dotnet levee catalog</c>
+/// to publish and <c>diff</c> to hold across a deploy that a run outlives.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class LeveeProcessAttribute(Type input, string contract) : Attribute
+{
+    public Type Input { get; } = input;
+
+    /// <summary>What it keeps as the catalog's JSON: its input, its steps by name, and every type they reach.</summary>
+    public string Contract { get; } = contract;
+}
+
+/// <summary>
 /// Generated on a composition root (the Composition project, or a Host that composes itself): the operations its catalog
 /// holds, which a host built on it serves. What <c>dotnet levee catalog</c> publishes, where a reference alone would also
 /// count a Contracts project the host only calls.

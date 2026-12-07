@@ -54,6 +54,16 @@ public sealed class ProductEventTests
         Assert.StartsWith(refused, Message(Assert.Single(found)), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("[property: Unit(\"USD\")] decimal Amount", false)]
+    [InlineData("[property: Unit(\"USD\")] string Amount", true)]
+    public async Task A_declared_events_unit_is_on_a_number(string member, bool refused)
+    {
+        var output = await Compile("Contracts", $"namespace App;\n[ProductEvent] public sealed record Paid({member});");
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE119" && Message(e).Contains("not a number", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task Track_through_a_type_parameter_or_a_method_group_is_held_to_the_same()
     {
@@ -274,7 +284,7 @@ public sealed class ProductEventTests
             + "\\\"App.Line\\\":{\\\"kind\\\":\\\"record\\\",\\\"members\\\":[{\\\"name\\\":\\\"cents\\\",\\\"type\\\":\\\"int\\\"}]},"
             + "\\\"App.Plan\\\":{\\\"kind\\\":\\\"enum\\\",\\\"values\\\":[\\\"free\\\",\\\"pro\\\"]},"
             + "\\\"App.TrialConverted\\\":{\\\"kind\\\":\\\"record\\\",\\\"members\\\":[{\\\"name\\\":\\\"plan\\\",\\\"type\\\":\\\"App.Plan\\\"},"
-            + "{\\\"name\\\":\\\"lines\\\",\\\"type\\\":\\\"list<App.Line?>\\\"},{\\\"name\\\":\\\"coupon\\\",\\\"type\\\":\\\"string?\\\",\\\"default\\\":null}]}}}\")]",
+            + "{\\\"name\\\":\\\"lines\\\",\\\"type\\\":\\\"list<App.Line>\\\"},{\\\"name\\\":\\\"coupon\\\",\\\"type\\\":\\\"string?\\\",\\\"default\\\":null}]}}}\")]",
             output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
     }
 

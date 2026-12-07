@@ -4,6 +4,7 @@
     <Project Path="src/Levee.Analyzers/Levee.Analyzers.csproj" />
     <Project Path="src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <Project Path="src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <Project Path="src/Levee.S3/Levee.S3.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <Project Path="src/Levee.Identity/Levee.Identity.csproj" />
     <Project Path="src/Levee.Client/Levee.Client.csproj" />
@@ -23,6 +24,7 @@
     <Project Path="tests/Levee.Cli.Tests/Levee.Cli.Tests.csproj" />
     <Project Path="tests/Levee.Docs.Tests/Levee.Docs.Tests.csproj" />
     <Project Path="tests/Levee.Web.Tests/Levee.Web.Tests.csproj" />
+    <Project Path="tests/Levee.S3.Tests/Levee.S3.Tests.csproj" />
   </Folder>
   <Folder Name="/docs/Examples/">
     <Project Path="docs/Examples/Examples.Kernel/Examples.Kernel.csproj" />

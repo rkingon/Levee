@@ -10,6 +10,7 @@ public sealed partial class GeneratorTests
     [InlineData("Composition", """Levee.Generated.LeveeRegistration_App.Register(null!, null);""", true)]
     [InlineData("Composition", """PortSelection.Bind<Ping>(null!, null, "P", "IPrices", new System.Collections.Generic.Dictionary<string, AdapterLifetime>(), null);""", true)]
     [InlineData("Composition", """_ = PortSelection.Wants(null, "P", "a");""", true)]
+    [InlineData("Composition", """_ = Levee.Generated.LeveeComposition.Catalog.Find("ping")!.HoldingResult("!");""", true)]
     public async Task The_catalog_is_built_only_by_generated_code(string role, string statement, bool refused)
     {
         var output = await CompileAgainstLevee(role, $$"""

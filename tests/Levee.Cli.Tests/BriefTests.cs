@@ -31,6 +31,7 @@ public sealed class BriefTests
     {
         ["Levee.IOperation"] = "The base IOperation<TResult> and ISubscription<TItem> share, for code over any operation (a request a policy is asked about, a job's input); an app declares one of those.",
         ["Levee.IVersionedOperation"] = "The base IVersionedOperation<TId> shares, which an app implements beside it.",
+        ["Levee.UnitAttribute"] = "A mark on a contract member beside its [Description], read where the catalog's guide says how a member is published; the brief's index is full.",
         ["Levee.LeveeRoleAttribute"] = Generated,
         ["Levee.LeveeRegistrationAttribute"] = Generated,
         ["Levee.LeveeHandlesAttribute"] = Generated,
@@ -42,6 +43,7 @@ public sealed class BriefTests
         ["Levee.LeveeAnsweredAttribute"] = Generated,
         ["Levee.LeveeContractAttribute"] = Generated,
         ["Levee.LeveeEventAttribute"] = Generated,
+        ["Levee.LeveeProcessAttribute"] = Generated,
         ["Levee.LeveeServesAttribute"] = Generated,
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
         ["Levee.LeveeSettingsAttribute"] = Generated,

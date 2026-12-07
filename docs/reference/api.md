@@ -752,6 +752,12 @@ there to write it with.
 - `SubscriptionKeepAlive { get; set; } -> System.TimeSpan`: How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.
 - `SubscriptionRecheck { get; set; } -> System.TimeSpan`: How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
 
+**`Levee.LeveeProcessAttribute`**: Generated: one per process the assembly runs (an `IProcess`), what its job keeps as the catalog shows it: its input, read strictly on every run, and each step's recorded result, read tolerantly, for `dotnet levee catalog` to publish and `diff` to hold across a deploy that a run outlives.
+
+- `Contract { get; } -> string!`: What it keeps as the catalog's JSON: its input, its steps by name, and every type they reach.
+- `Input { get; } -> System.Type!`
+- `LeveeProcessAttribute(System.Type! input, string! contract) -> void`
+
 **`Levee.LeveeRefusesAttribute`**: Generated: one per code an access policy or admission in the assembly declares it refuses with.
 
 - `Code { get; } -> string!`
@@ -863,6 +869,7 @@ there to write it with.
 - `Effects { get; } -> Levee.Effects`
 - `Errors { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The codes its handler fails with, as declared; Levee's own (`LeveeErrors`) come on top.
 - `Get<TMetadata>() -> TMetadata?`
+- `HoldingResult(string! nulls) -> Levee.OperationDescriptor!`: Where its result takes null below its own place, as the generator read it from the contract (`!<?>`: a list whose items take null), which no type holds at run time. Generated, never written by hand (LEVEE020).
 - `Idempotency { get; } -> Levee.Idempotency`
 - `InputType { get; } -> System.Type!`
 - `Internal { get; } -> bool`: The platform's own: never projected to a client.
@@ -1141,6 +1148,11 @@ there to write it with.
 - `Unit() -> void`
 - `static readonly Value -> Levee.Unit`
 
+**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. Property-only, on a numeric member: `[property: Unit("USD")]` on a positional record. The vocabulary is the app's.
+
+- `Name { get; } -> string!`
+- `UnitAttribute(string! name) -> void`
+
 **`Levee.ValueObjectAttribute`**: A value object written on the wire as a primitive by a converter of its own (a typed id as a string, a zip code, a date of birth): what every schema shows for it, since no schema can read the converter. A contract type written by its own converter declares one (LEVEE104).
 
 - `Format { get; set; } -> string?`: The JSON Schema format the value takes, as `uuid`, `date`, `email`.
@@ -1413,6 +1425,13 @@ there to write it with.
 
 - `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares and a `UniqueKeySecret` (a unique job's key is a keyed hash of its sealed input; every process is sealed then, so a process started `Unique` is keyed by it), both checked as the Host starts. Without it, such an operation is refused.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
+
+## Levee.S3
+
+**`Levee.S3.S3EventDrain`**: Levee's drain for object storage: each batch one JSON Lines object at `{prefix}{source}/{EventBatch.Id}.jsonl` (`committed` or `observed`), its lines as `JsonLinesEventDrain` writes them. Keyed by the batch, so a retry overwrites the object with the same events or more rather than adding another; a PUT that fails throws, so the batch is delivered again. A store that speaks S3's API (R2, MinIO) is reached through the client's own `ServiceURL` and `ForcePathStyle`.
+
+- `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+- `S3EventDrain(Amazon.S3.IAmazonS3! s3, string! bucket, string! prefix = "events/") -> void`
 
 ## Levee.Http
 

@@ -151,6 +151,27 @@ public abstract class OperationDescriptor
     /// <summary>Whether its result (a subscription's item) may be null, as its contract declares it: a type alone loses that for a reference.</summary>
     public bool ResultNullable { get; }
 
+    /// <summary>
+    /// Where its result takes null at every depth, as its contract declares it (<see cref="HoldingResult"/>); without the
+    /// generator's word, what the type alone says.
+    /// </summary>
+    internal ContractNulls ResultNulls => _resultNulls ??= ContractNulls.Of(ResultType, ResultNullable);
+
+    private ContractNulls? _resultNulls;
+
+    /// <summary>
+    /// Where its result takes null below its own place, as the generator read it from the contract
+    /// (<c>!&lt;?&gt;</c>: a list whose items take null), which no type holds at run time. Generated, never written by hand
+    /// (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor HoldingResult(string nulls)
+    {
+        ArgumentNullException.ThrowIfNull(nulls);
+        _resultNulls = ContractNulls.Parse(nulls) with { TakesNull = ResultNullable };
+        return this;
+    }
+
     /// <summary>Runs in a read-only transaction: a write fails at the database.</summary>
     public bool ReadOnly => Declared.ReadOnly(Effects);
 

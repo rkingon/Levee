@@ -260,6 +260,15 @@ The record commits before the handler goes on, on a connection apart from the op
 connections while it runs; a test of the handler alone takes a fake of the interface.
 `docs/Examples/Examples.Tests/Notes/RestoreNotesTests.cs` holds the record to committing when the restore fails after it.
 
+A retry doesn't record it twice. A write sent with an idempotency key (a client's, or a process step's) that rolled back
+is run again by its retry, and each write its handler sent that committed on its own is kept under a key of the parent's,
+by its place among the parent's sends of that operation: the retry's first send of it is answered what the first attempt's
+first send committed, its second the second's, and a place no earlier attempt reached runs. The place is the identity, not
+what's sent, since the retry builds its input anew (`context.NewId()`, `context.Now`): a handler whose sends branch on
+something that moves between attempts is answered, in a place, what an earlier attempt's send there committed. A send with
+a key of its own keeps it, compared by what it's sent as a caller's is. A job's operation, run again by Oxbow, has no key,
+so what it sent runs again, as a repeat of what it declares allows.
+
 ## What holds it
 
 - **The build:** an operation is a public record with `[Operation]` (LEVEE104), declares its idempotency when it writes

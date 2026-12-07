@@ -30,7 +30,7 @@ internal static class Drains
                 o.Filter.WithoutSubjects(SubjectKind.Operator);
             })
             // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
-            .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
+            .AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), "notes-events"), o =>
             {
                 o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.Committed().On<CreateNote>().On<NotesImported>();
@@ -39,26 +39,12 @@ internal static class Drains
 ```
 <!-- end-snippet -->
 
-A drain is one method, handed a batch whose id holds across retries: an object written per batch, keyed by it, is
-overwritten by a retry rather than written twice.
-
-<!-- snippet: event-drain -->
-```csharp
-internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
-{
-    // The reference drain's lines: snake_cased (event_id), nulls left out.
-    private static readonly JsonSerializerOptions Lines = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
-    // Keyed by the batch: a retry after a lost answer writes the same object again, with the same events or more.
-    public Task DeliverAsync(EventBatch batch, CancellationToken ct) =>
-        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => JsonSerializer.Serialize(e, Lines))), ct);
-}
-```
-<!-- end-snippet -->
+A drain is one method (`IEventDrain`), handed a batch whose id holds across retries, so an app may write its own.
+Object storage is Levee's: `S3EventDrain` (`Levee.S3`) writes each batch as one JSON Lines object at
+`{prefix}{source}/{batch id}.jsonl`, `prefix` `events/` unless it's given one, its lines as `JsonLinesEventDrain` writes
+them (snake_cased, nulls left out). Keyed by the batch, a retry overwrites its object rather than writing it twice, and a
+PUT that fails throws, so the batch is delivered again. A store that speaks S3's API (R2, MinIO) is reached through the
+client's own `ServiceURL` and `ForcePathStyle`.
 
 `context.Track` is only for what no operation says (a trial converted, a quota crossed): a record in Contracts, its
 members marked as an input's are, tracked from the handler. Never an event that restates its operation (`NoteCreated`
@@ -161,6 +147,10 @@ app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by a
 catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
 them was built on the published catalog.
 
+A number a warehouse reads by its unit (dollars, months, a rate) says it on its member, `[property: Unit("USD")]`, and
+the catalog publishes it there (`"unit": "USD"`), on an event's members and an operation's alike: a description isn't
+data. The vocabulary is the app's; a unit names something and is on a number (an integer, a decimal, a floating point).
+
 An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
 `events`, each with its name (its attribute's, or its type's), its record and every type it reaches, described as an
@@ -190,6 +180,8 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A declared event renamed (its record under a new name) | yes | As an operation's. |
 | A declared event removed | yes | As one left out. |
 | A declared event added | no | |
+| A member's unit said where none was | no | |
+| A member's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
 
 ## The cursor
@@ -226,6 +218,10 @@ job is gone once delivered, so nothing would replay.
 The observed side stays in the process (a read can't enqueue, and a refused write rolls back): a bounded buffer per drain,
 sent every `ObservedFlush` or as a batch fills, its drops told to that drain as an `events.dropped` event carrying the
 count. As the process stops, what's buffered is sent, batch by batch, for up to five seconds.
+
+A Host that serves requests and works no queue (`AddLeveeOxbow(jobs: null)`) registers the same drains: it schedules no
+drain's job, which would need the jobs role it doesn't hold, and sends what it observes on the drain's own role, so a
+worker of its own costs no coverage. The committed side is drained by whichever process works the queues.
 
 ### Several drains
 
@@ -329,4 +325,3 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
 - [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
   operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
-- [A drain that writes to S3](decisions/an-s3-drain.md): open, for 0.9.0; until then the app's one method, as above.

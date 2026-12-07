@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Levee;
 
 public interface IOperationHandler<in TOperation, TResult>
@@ -110,6 +112,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    /// <summary>The key it was claimed under, which what its handler sends that commits on its own is kept by; null where none was.</summary>
+    internal KeyedSend? Keyed { get; set; }
+
     /// <summary>
     /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
     /// however many sends up, keeps its result.
@@ -142,6 +147,11 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         if (!EventFacts.Declared(type))
         {
             throw new InvalidOperationException(EventChecks.TrackedNoEvent.Format(Descriptor.Name, type.Name));
+        }
+        // Held as an input is, at every depth: what the catalog says of its members is what every drain is sent.
+        if (ContractNulls.Find(JsonSerializer.SerializeToElement(productEvent, type, LeveeJson.Options), type, ContractWire.Root) is { } at)
+        {
+            throw new InvalidOperationException($"{Descriptor.Name} tracked {type.Name} with null at {at}, which its declaration doesn't take there.");
         }
         var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
         lock (_tracked)

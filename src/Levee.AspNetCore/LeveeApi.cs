@@ -114,8 +114,14 @@ public sealed class LeveeBody<T>
             // Refused as /ops refuses an input: a converter's or a constructor's refusal with its detail, anything else without.
             throw new LeveeBodyUnreadException(ContractWire.Refused(typeof(T).Name, e, refused => LeveeApiRoutes.BodyRefused(context, refused)));
         }
-        return value is null
-            ? throw new LeveeBodyUnreadException(Error.Validation(LeveeErrors.InvalidInput, "This route's body is null: send its JSON object."))
+        if (value is null)
+        {
+            throw new LeveeBodyUnreadException(Error.Validation(LeveeErrors.InvalidInput, "This route's body is null: send its JSON object."));
+        }
+        // What the route's schema says of the body at every depth, whatever of it reaches the operation the route sends.
+        using var read = JsonDocument.Parse(bytes);
+        return ContractWire.HeldNull(read.RootElement, typeof(T), ContractWire.Root) is { } held
+            ? throw new LeveeBodyUnreadException(Error.InvalidInput(held, typeof(T).Name))
             : new LeveeBody<T>(value);
     }
 }
