@@ -1,17 +1,16 @@
 ---
-status: open
-release: 0.8.0
+status: built
+release: next
 from: a trial
 ---
 
 # Refuse a route of the Host's own that sends a link's token for the operation to check
 
-Slotted into 0.9.0, among the gaps a trial found: a sign-in operation marked on its contract, so a Host route sending any
-other operation with a `[Secret]` in its input as a principal it makes there is refused. Until then the docs carry it: a
-route whose credential is in its URL (a note's share link, a receipt opened from an email) is a Projection's, or a Host's
-own route, and either way its caller is the principal the app's authentication makes from the token: a principal scoped
-to what the link opens, which the access policy grants that one thing. Never a `SystemPrincipal` or an
-`AnonymousPrincipal` sending an operation with the token in its input for the handler to check.
+Built: a sign-in says so on its contract, `[Operation(..., SignsIn = true)]`, and in a Host a send of any other operation
+whose input carries a `[Secret]`, as a principal made where it's sent (a `new` or `with` of one, inline, a local of the same
+body, or a static or read-only field or property of the Host's initialized with one), fails the build (LEVEE045). A link's
+route makes its caller from the token where the app authenticates: a principal scoped to what the link opens, which the
+access policy grants that one thing, sent as.
 
 **Why:** In the alpha.5 trial one agent mapped a link's page in its Host, sent the read as an inline `SystemPrincipal`
 with the link's token in the input, and had the handler compare it: the operation authenticated, which the
@@ -21,6 +20,4 @@ in a Projection, where no principal is made, but a Host makes principals, and si
 a principal made inline, a credential in the input, the handler checking it), and the one place it's right, since
 establishing who the caller is is what it does. Nothing the compiler sees tells the two apart: not the principal's type,
 not `Internal`, not a `[Secret]` in the input, not the scope (a tenant's sign-in names its tenant), not whether it reads
-or writes. A rule needs a fact in the code that says which operation establishes a caller, such as a sign-in marked on its
-contract, so that a Host route sending any other operation with a `[Secret]` in its input as a principal it makes there
-is refused.
+or writes. The sign-in marked on its contract is the fact that does, so every other operation sent that way is refused.

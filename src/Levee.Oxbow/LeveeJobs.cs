@@ -31,6 +31,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         // Enqueuing alone needs no jobs role: Oxbow reads its schema's version on the app's, and runs nothing.
         services.AddKeyedSingleton(LeveeOxbow.JobsDataSource, (sp, _) => Connected(jobs, sp));
         services.AddSingleton(new LeveeOxbowRoles(Works: jobs is not null));
+        services.AddScoped<PlatformEnqueue>();
         // Whichever it resolves to: without one of its own, the unkeyed data source, which needn't be the app's context's.
         HeldConnection.Add(services, new HeldConnection(LeveeOxbow.JobsDataSource, jobs is null ? "Oxbow's data source, the app's role's" : "Oxbow's data source, the jobs role's",
             sp => sp.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource) is var source ? new HeldDatabase(source, source.ConnectionString) : null));
@@ -142,7 +143,9 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.Services.AddSingleton<IInboundQueue, OxbowInboundQueue>();
         oxbow.Services.AddSingleton<JobEndings>();
         oxbow.Services.AddSingleton(sp => new JobEndsUsed(sp.GetRequiredService<OperationCatalog>()));
-        oxbow.Services.AddScoped<IJobs, OxbowJobs>();
+        oxbow.Services.AddScoped<OxbowJobs>();
+        oxbow.Services.AddScoped<IJobs>(provider => provider.GetRequiredService<OxbowJobs>());
+        oxbow.Services.AddScoped<IPlatformJobs>(provider => provider.GetRequiredService<OxbowJobs>());
         return oxbow;
     }
 }
@@ -268,7 +271,7 @@ internal static class EnqueuedBy
 }
 
 internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, CurrentOperation current, LeveeJobsOptions jobs,
-    IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow) : IJobs
+    IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow) : IJobs, IPlatformJobs
 {
     public async Task<Enqueued> StartAsync<TInput>(TInput input, JobOptions? options, CancellationToken ct)
         where TInput : notnull
@@ -355,10 +358,31 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     private static readonly IReadOnlyList<JobState> LiveStates =
         [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
 
-    public async Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
+    public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct) =>
+        EnqueueAsync(Running(current, "A job is enqueued").Principal, operation, options, ct);
+
+    public async Task<Result<Enqueued>> EnqueueAsAsync(SystemPrincipal caller, IOperation operation, JobOptions? options, CancellationToken ct)
+    {
+        Running(current, "A job is enqueued");
+        var platform = services.GetService(typeof(PlatformEnqueue)) as PlatformEnqueue;
+        if (platform is null || services.GetService(typeof(IAmbientTransaction)) is not IAmbientTransaction { Current: not null })
+        {
+            throw new InvalidOperationException(JobChecks.NotFromHandler.Format("A job of the platform's is enqueued", "there's no operation's transaction to enqueue it in"));
+        }
+        platform.As = caller;
+        try
+        {
+            return await EnqueueAsync(caller, operation, options, ct);
+        }
+        finally
+        {
+            platform.As = null;
+        }
+    }
+
+    private async Task<Result<Enqueued>> EnqueueAsync(Principal caller, IOperation operation, JobOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
-        var caller = Running(current, "A job is enqueued").Principal;
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
         if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is not null)

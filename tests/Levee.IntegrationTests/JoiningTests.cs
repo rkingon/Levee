@@ -127,6 +127,117 @@ public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<Postg
     }
 
     [Fact]
+    public async Task A_partition_anything_was_ever_written_in_is_taken()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (platform, before, moded, varying, billed, typed) = (Unique("platform"), Unique("before"), Unique("moded"), Unique("varying"), Unique("billed"), Unique("typed"));
+        await OwnerAsync(db.Owner, $"""
+            create table mode_notes (id uuid primary key, scope text not null);
+            {LeveeSchema.Isolation("mode_notes", "scope")}
+            create table varying_notes (id uuid primary key, scope varchar(200) not null);
+            {LeveeSchema.Isolation("varying_notes", "scope", "varchar")}
+            create table typed_notes (id uuid primary key, tenant uuid not null);
+            {LeveeSchema.Isolation("typed_notes", "tenant", "uuid")}
+            """);
+        // The platform's write across every workspace: audited with no scope, so it counts no generation of the workspace.
+        Assert.True((await dispatcher.SendAsync(new SeedAcross(platform, "seeded"), new SystemPrincipal("seeding"), Ct)).IsSuccess);
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_audit where operation = 'joining.seed_across' and scope is null"));
+        // An audited write from before generations were counted.
+        await OwnerAsync(db.Owner, $"""
+            insert into levee_audit (id, at, scope, subject, operation, input) values (gen_random_uuid(), now(), '{before}:live', 'ada', 'notes.add', jsonb_build_object());
+            delete from levee_read_generation where partition = '{before}';
+            """);
+        // A row of one of the workspace's modes, in a table isolated by the whole scope.
+        await OwnerAsync(db.Owner, $"select set_config('levee.platform', 'on', false); insert into mode_notes values (gen_random_uuid(), '{moded}:live'); insert into varying_notes values (gen_random_uuid(), '{varying}:test');");
+        // A billed send, recorded beside a founding that then failed, as the ledger records it, in a transaction of its own.
+        await using (var app = new NpgsqlConnection(db.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var tx = await app.BeginTransactionAsync(Ct);
+            await using var send = new NpgsqlCommand($"""
+                select set_config('levee.scope', '{billed}', true), set_config('levee.platform', 'off', true);
+                select levee_billed_send_begin(gen_random_uuid(), '{billed}', 'zed', 'joining.found', 'meter', 'read', null, null);
+                """, app, tx);
+            await send.ExecuteNonQueryAsync(Ct);
+            await tx.CommitAsync(Ct);
+        }
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"""
+            select count(*) from levee_read_generation where partition in ('{platform}', '{before}', '{moded}')
+            """));
+
+        var founded = new List<string?>();
+        foreach (var workspace in new[] { platform, before, moded, varying, billed })
+        {
+            founded.Add((await dispatcher.SendAsync(new FoundWorkspace(workspace, "mine now"), new Person("zed"), Ct)).Error?.Code);
+        }
+        // A key no uuid column could hold: the typed table names none of its rows, and the founding goes on.
+        var clean = await dispatcher.SendAsync(new FoundWorkspace(typed, "first"), new Person("zed"), Ct);
+
+        Assert.Equal([LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken, LeveeErrors.Taken], founded);
+        Assert.True(clean.IsSuccess, clean.Error?.Message);
+        Assert.Equal("zed:owner", await MembersAsync(db, typed));
+    }
+
+    [Fact]
+    public async Task The_probe_reads_as_the_platform_for_itself_alone_whether_it_answers_or_fails()
+    {
+        var db = await DatabaseAsync();
+        // Defined by a role row-level security holds, as an installation's owner often is: what the probe sees, it sees as the platform.
+        await OwnerAsync(db.Owner, """
+            do $$ begin
+              if not exists (select from pg_roles where rolname = 'probe_definer') then
+                create role probe_definer nosuperuser nobypassrls nocreaterole nocreatedb;
+              end if;
+            end $$;
+            grant usage on schema public to probe_definer;
+            grant select on all tables in schema public to probe_definer;
+            alter function levee_partition_written(text) owner to probe_definer;
+            select set_config('levee.platform', 'on', false);
+            insert into member_notes values (gen_random_uuid(), 'seen-as-platform', 'seeded');
+            create function probe_refuses() returns boolean language plpgsql as $$ begin raise exception 'probe refused'; end $$;
+            create table refusing_notes (id uuid primary key, workspace text not null);
+            """ + LeveeSchema.PartitionIsolation("refusing_notes", "workspace") + """
+            grant select on refusing_notes to probe_definer;
+            insert into refusing_notes values (gen_random_uuid(), 'refused');
+            create policy refuses on refusing_notes as restrictive using (probe_refuses());
+            """);
+        await using var connection = new NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        async Task<string> SettingsAsync()
+        {
+            await using var read = new NpgsqlCommand("select current_setting('levee.membered', true) || '/' || current_setting('levee.platform', true)", connection, tx);
+            return (string)(await read.ExecuteScalarAsync(Ct))!;
+        }
+        await using (var set = new NpgsqlCommand("select set_config('levee.membered', 'on', true), set_config('levee.platform', 'off', true)", connection, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+
+        await tx.SaveAsync("probe", Ct);
+        await using var probe = new NpgsqlCommand("select levee_partition_written('refused')", connection, tx);
+        var failed = await Assert.ThrowsAsync<PostgresException>(() => probe.ExecuteScalarAsync(Ct));
+        await tx.RollbackAsync("probe", Ct);
+        var afterFailure = await SettingsAsync();
+        await using (var drop = new NpgsqlCommand("drop policy refuses on refusing_notes", connection, tx))
+        {
+            await drop.ExecuteNonQueryAsync(Ct);
+        }
+        await using var seen = new NpgsqlCommand("select levee_partition_written('seen-as-platform'), levee_partition_written('nobody')", connection, tx);
+        await using var read = await seen.ExecuteReaderAsync(Ct);
+        await read.ReadAsync(Ct);
+        var (found, answered) = (read.GetBoolean(0), read.GetBoolean(1));
+        await read.CloseAsync();
+
+        Assert.Contains("probe refused", failed.MessageText, StringComparison.Ordinal);
+        Assert.Equal("on/off", afterFailure);
+        Assert.Equal((false, true), (answered, found));
+        Assert.Equal("on/off", await SettingsAsync());
+    }
+
+    [Fact]
     public async Task A_founders_retry_under_its_key_is_answered_as_it_was_and_a_new_key_is_taken()
     {
         var db = await DatabaseAsync();
@@ -358,6 +469,7 @@ internal sealed class JoiningAccess : IAccessPolicy
         {
             Person or Integration => null,
             SystemPrincipal when !request.Scope.Platform => null,
+            SystemPrincipal { Subject: "seeding" } when request.Input is SeedAcross => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 }

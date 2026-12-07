@@ -3,7 +3,11 @@
 @{
     ViewData["Title"] = "Sign in";
 }
-@if (Model.Guest)
+@if (Model.Linking is { } linking)
+{
+    <p>Sign in to the account you have, to add @linking to it.</p>
+}
+else if (Model.Guest)
 {
     <p>Sign in, or create an account, to keep what you've made.</p>
 }

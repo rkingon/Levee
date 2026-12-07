@@ -47,8 +47,10 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         // Before the row: a delivery the queue refuses leaves no invitation it would have announced.
         if (options.Roles.Delivery is { } delivery)
         {
-            var jobs = services.GetService<IJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name));
-            var enqueued = await jobs.EnqueueAsync(delivery.Make(new InvitationDelivery(id, trimmed, context.Scope.Partition!, role, expiresAt)), null, ct);
+            var jobs = services.GetService<IPlatformJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name));
+            // As the platform: the inviter's membership, or their account, may be gone by the time it's sent.
+            var enqueued = await jobs.EnqueueAsAsync(InvitationSender.Principal,
+                delivery.Make(new InvitationDelivery(id, trimmed, context.Scope.Partition!, role, expiresAt, context.Principal.Subject)), null, ct);
             if (!enqueued.IsSuccess)
             {
                 return enqueued.Error;

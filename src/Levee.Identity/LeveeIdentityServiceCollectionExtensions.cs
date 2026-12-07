@@ -86,6 +86,8 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.Zero);
         services.AddScoped<SignInCodeStore>();
         services.AddScoped<GuestStore>();
+        services.AddScoped<Registrations>();
+        services.AddScoped<GuestReturns>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<Accounts>();

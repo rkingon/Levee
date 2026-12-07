@@ -10,8 +10,8 @@ namespace Levee.Identity;
 
 /// <summary>
 /// Sign-in's own sweep, every ten minutes on one replica at a time (a session advisory lock on the identity role's
-/// connection), as the identity role: codes past their hour, guests unused past their lifetime, promotions decided and not
-/// finished, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
+/// connection), as the identity role: codes past their hour, registrations whose code never came, guests unused past their
+/// lifetime, promotions decided and not finished, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
     SignInMethods methods, TimeProvider time, ILogger<IdentitySweep> log) : BackgroundService
@@ -53,15 +53,15 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         }
     }
 
-    /// <summary>One sweep, if no other replica is sweeping.</summary>
-    internal async Task SweepAsync(CancellationToken ct)
+    /// <summary>One sweep, if no other replica is sweeping: false when another was.</summary>
+    internal async Task<bool> SweepAsync(CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using (var take = new NpgsqlCommand($"select pg_try_advisory_lock({Lock})", connection))
         {
             if (!(bool)(await take.ExecuteScalarAsync(ct))!)
             {
-                return;
+                return false;
             }
         }
         try
@@ -74,6 +74,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             }
             await using var scope = scopes.CreateAsyncScope();
             await ResumeAsync(scope.ServiceProvider, now, ct);
+            await scope.ServiceProvider.GetRequiredService<Registrations>().SweepAsync(now, ct);
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
             ct.ThrowIfCancellationRequested();
             await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(now.AddDays(-1), ct);
@@ -84,6 +85,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await using var release = new NpgsqlCommand($"select pg_advisory_unlock({Lock})", connection);
             await release.ExecuteNonQueryAsync(CancellationToken.None);
         }
+        return true;
     }
 
     // A promotion decided a while ago and not finished (a stop between its steps): finished now.
@@ -102,22 +104,22 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         }
     }
 
-    // A guest unused past its lifetime (no token of its own unexpired), with no promotion decided, is removed, its row kept an
-    // hour more for its client's quota; tokens a guest gone still holds (one issued as it went) are revoked.
+    // A guest unused past its lifetime (not started or returned to since, and no token of its own unexpired), with no promotion
+    // decided, is removed, its row kept an hour more for its client's quota; tokens a guest gone still holds (one issued as it
+    // went) are revoked. Whether it's still live is GuestReturns.Live's, read again as it's removed.
     private async Task ExpireGuestsAsync(IServiceProvider services, NpgsqlConnection connection, DateTimeOffset now, CancellationToken ct)
     {
         var users = services.GetRequiredService<UserManager<IdentityUser>>();
         var tokens = services.GetRequiredService<IOpenIddictTokenManager>();
         var idle = new List<string>();
-        await using (var find = new NpgsqlCommand("""
+        await using (var find = new NpgsqlCommand($"""
             select g.subject from identity.levee_guests g
-            where g.member is null and g.promoted_at is null and g.deleted_at is null and g.created_at < $1
-              and not exists (select 1 from identity."OpenIddictTokens" t where t."Subject" = g.subject and t."Status" = 'valid' and t."ExpirationDate" > $2)
+            where g.member is null and g.promoted_at is null and g.deleted_at is null and not ({GuestReturns.Live})
             limit 500
             """, connection))
         {
-            find.Parameters.Add(new() { Value = now - methods.GuestLifetime });
-            find.Parameters.Add(new() { Value = now.UtcDateTime });
+            find.Parameters.AddWithValue("cutoff", now - methods.GuestLifetime);
+            find.Parameters.AddWithValue("now", now.UtcDateTime);
             await using var reader = await find.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
@@ -127,12 +129,15 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         foreach (var subject in idle)
         {
             ct.ThrowIfCancellationRequested();
-            // Only if it's still idle and undecided as it's removed: a promotion that began since keeps it.
-            await using var gone = new NpgsqlCommand("""
-                update identity.levee_guests set deleted_at = $2 where subject = $1 and member is null and promoted_at is null and deleted_at is null
+            // Only if it's still idle and undecided as it's removed: a promotion that began since, or a return, keeps it.
+            await using var gone = new NpgsqlCommand($"""
+                update identity.levee_guests g set deleted_at = @at
+                where g.subject = @subject and g.member is null and g.promoted_at is null and g.deleted_at is null and not ({GuestReturns.Live})
                 """, connection);
-            gone.Parameters.Add(new() { Value = subject });
-            gone.Parameters.Add(new() { Value = now });
+            gone.Parameters.AddWithValue("subject", subject);
+            gone.Parameters.AddWithValue("at", now);
+            gone.Parameters.AddWithValue("cutoff", now - methods.GuestLifetime);
+            gone.Parameters.AddWithValue("now", now.UtcDateTime);
             if (await gone.ExecuteNonQueryAsync(ct) == 1 && await users.FindByIdAsync(subject) is { } user)
             {
                 await users.DeleteAsync(user);

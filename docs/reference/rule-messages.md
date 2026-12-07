@@ -503,6 +503,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … is marked [SignedIn(Caller.…)], but …. Fix: …
 ```
 
+## LEVEE045: A link's token is turned into a principal where the app authenticates, never checked by a handler
+
+```text wrap
+… sends …, whose input carries a secret (…), as …, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. Fix: turn the token into the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens and granted that one thing by the access policy, and send as it, without the token: <yourDispatcher>.SendAsync(new …(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); or, where … is the sign-in that establishes who its caller is, declare it so: [Operation("<your.name>", "<your-access>", Internal = true, SignsIn = true)].
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap

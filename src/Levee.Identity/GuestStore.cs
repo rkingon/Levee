@@ -5,7 +5,8 @@ using Npgsql;
 namespace Levee.Identity;
 
 /// <summary>A guest as <c>identity.levee_guests</c> keeps it: who it is, and the promotion decided for it, if one was.</summary>
-internal sealed record GuestRow(string Subject, string? Member, string? Proof, DateTimeOffset? DecidedAt, DateTimeOffset? PromotedAt, DateTimeOffset? DeletedAt)
+internal sealed record GuestRow(string Subject, string? Member, string? Proof, DateTimeOffset? DecidedAt, DateTimeOffset? PromotedAt, DateTimeOffset? DeletedAt,
+    string? Keeps = null)
 {
     /// <summary>Still a guest: not promoted, not removed.</summary>
     public bool Live => PromotedAt is null && DeletedAt is null;
@@ -49,7 +50,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     public async Task<GuestRow?> FindAsync(string subject, CancellationToken ct)
     {
         await using var command = identity.CreateCommand(
-            "select subject, member, proof, decided_at, promoted_at, deleted_at from identity.levee_guests where subject = $1");
+            "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps from identity.levee_guests where subject = $1");
         command.Parameters.Add(new() { Value = subject });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? Read(reader) : null;
@@ -57,21 +58,23 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
 
     /// <summary>
     /// Decides the guest's promotion: to <paramref name="member"/>, on <paramref name="proof"/> (the address or credential that
-    /// verified it). The first decision stands: answers the decision as it now is, which may be an earlier one's; null when
-    /// the guest is gone, or the proof is another pending guest's.
+    /// verified it), keeping <paramref name="keeps"/> beside it (<c>password</c>: one its registration set before its code). The
+    /// first decision stands: answers the decision as it now is, which may be an earlier one's; null when the guest is gone, or
+    /// the proof is another pending guest's.
     /// </summary>
-    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct)
+    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct, string? keeps = null)
     {
         try
         {
             await using var command = identity.CreateCommand("""
-                update identity.levee_guests set member = $2, proof = $3, decided_at = $4
+                update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
                 where subject = $1 and member is null and promoted_at is null and deleted_at is null
                 """);
             command.Parameters.Add(new() { Value = subject });
             command.Parameters.Add(new() { Value = member });
             command.Parameters.Add(new() { Value = proof });
             command.Parameters.Add(new() { Value = time.GetUtcNow() });
+            command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
             await command.ExecuteNonQueryAsync(ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -108,7 +111,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
-            select subject, member, proof, decided_at, promoted_at, deleted_at from identity.levee_guests
+            select subject, member, proof, decided_at, promoted_at, deleted_at, keeps from identity.levee_guests
             where member is not null and promoted_at is null and deleted_at is null and decided_at < $1
             order by decided_at limit 100
             """);
@@ -128,5 +131,6 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         reader.IsDBNull(2) ? null : reader.GetString(2),
         reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
         reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
-        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5));
+        reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6));
 }

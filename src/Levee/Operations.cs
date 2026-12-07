@@ -193,6 +193,13 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public bool Internal { get; set; }
 
     /// <summary>
+    /// Establishes who its caller is: a sign-in, sent from the Host as a principal made there, with the credential it checks in
+    /// its input (a <see cref="SecretAttribute"/> member). Any other operation carrying a secret, sent that way, fails the build
+    /// (LEVEE045): a link's token is the app's authentication's to turn into a principal, never a handler's to compare.
+    /// </summary>
+    public bool SignsIn { get; set; }
+
+    /// <summary>
     /// The codes its handler fails with, lowercase and dotted (<c>notes.too_long</c>): its contract, shown to every client.
     /// Levee's own (<see cref="LeveeErrors"/>) needn't be. A literal code the handler doesn't declare fails the build (LEVEE110).
     /// </summary>

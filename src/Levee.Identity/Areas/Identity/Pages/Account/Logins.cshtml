@@ -1,0 +1,33 @@
+@page
+@model LoginsModel
+@{
+    ViewData["Title"] = "Logins";
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.Logins.Count > 0)
+{
+    <h2>Yours</h2>
+    <ul>
+        @foreach (var login in Model.Logins)
+        {
+            <li>
+                @(login.ProviderDisplayName ?? login.LoginProvider)
+                <form method="post" asp-page-handler="Remove">
+                    <input type="hidden" name="Provider" value="@login.LoginProvider" />
+                    <input type="hidden" name="Key" value="@login.ProviderKey" />
+                    <button type="submit" aria-label="Remove @(login.ProviderDisplayName ?? login.LoginProvider)">Remove</button>
+                </form>
+            </li>
+        }
+    </ul>
+}
+@foreach (var provider in Model.Providers)
+{
+    <form method="post" asp-page-handler="Add">
+        <input type="hidden" name="Provider" value="@provider.Name" />
+        <button type="submit">Add @(provider.DisplayName ?? provider.Name)</button>
+    </form>
+}

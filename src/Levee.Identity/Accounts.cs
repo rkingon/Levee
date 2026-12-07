@@ -17,6 +17,12 @@ internal enum SignedIn
 
     /// <summary>The guest's work didn't move to the member, so no one was signed in: the page says so, and asks again.</summary>
     Unpromoted,
+
+    /// <summary>
+    /// Unpromoted, and never will be by this attempt: another's decided the guest, or it's gone. What this attempt attached is
+    /// no one's, so the page takes it off; a decided attempt that only failed to finish keeps its credential for the sweep.
+    /// </summary>
+    Lost,
 }
 
 /// <summary>
@@ -25,13 +31,20 @@ internal enum SignedIn
 /// checked on each page. An address is only ever stored confirmed, and only one account holds a confirmed one.
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
-    IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time)
+    IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
+    LeveeUsersDb db, IAuthenticationSchemeProvider schemes)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
 
     /// <summary>How the cookie's sign-in was proved: <c>pwd</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>.</summary>
     public const string Method = "levee.amr";
+
+    /// <summary>Which sign-in the cookie is: a new one each time anyone signs in, so two in the same second are told apart.</summary>
+    public const string SignInId = "levee.sign_in";
+
+    /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
+    public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
     /// <summary>The guest this browser is signed in as, read before anything signs anyone in; null when it's no live guest.</summary>
     public async Task<IdentityUser?> GuestAsync(HttpContext http, CancellationToken ct)
@@ -62,8 +75,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>; a <paramref name="guest"/> on this browser that
     /// isn't them is merged into them first: its work moved by the app's operation, its account removed, its tokens revoked.
+    /// <paramref name="existing"/> says the branch proved an account that was there before: only that sign-in, of an established
+    /// person, takes a login this browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
-    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, CancellationToken ct)
+    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, CancellationToken ct,
+        bool existing = false)
     {
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
@@ -80,26 +96,49 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 return SignedIn.Unpromoted;
             }
         }
-        await CookieAsync(http, user, method);
+        var signedIn = await CookieAsync(http, user, method);
+        if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
+        {
+            (pending with { Subject = user.Id, SignIn = signedIn }).Keep(http);
+            http.Items[PendingLogin.Bound] = true;
+        }
+        else
+        {
+            PendingLogin.End(http);
+        }
         return SignedIn.Yes;
     }
+
+    /// <summary>Where a sign-in goes on to: the confirmation of a login this browser chose to link to the account, or back.</summary>
+    public static string Next(HttpContext http, string returnUrl) =>
+        http.Items.ContainsKey(PendingLogin.Bound) ? $"{SignInPages.External}?handler=Confirm&returnUrl={Uri.EscapeDataString(returnUrl)}" : returnUrl;
+
+    /// <summary>A person whose account was there before: no live guest, no registration still waiting on its code.</summary>
+    private async Task<bool> EstablishedAsync(IdentityUser user, CancellationToken ct) =>
+        await guests.FindAsync(user.Id, ct) is not { Live: true } && !await registrations.PendingAsync(user.Id, ct);
 
     /// <summary>
     /// The guest becomes the account itself, keeping its subject: <paramref name="proof"/> is the credential or address that
     /// verified it. A credential (a passkey, a login, a password) is the caller's to attach before; an address is confirmed
     /// after the app's operation commits, under the reservation the decision holds.
     /// </summary>
-    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct)
+    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null)
     {
-        if (await guests.DecideAsync(guest.Id, guest.Id, proof, ct) is not { } decided)
+        PendingLogin.End(http);
+        if (await guests.DecideAsync(guest.Id, guest.Id, proof, ct, keeps) is not { } decided)
         {
-            return SignedIn.Unpromoted;
+            return SignedIn.Lost;
+        }
+        if (decided.Member == guest.Id && decided.Proof != proof)
+        {
+            // Another browser's attempt for the same guest decided it: that one's credential is the account's, and this one's isn't.
+            return SignedIn.Lost;
         }
         if (decided.Member != guest.Id)
         {
             // Another browser's verification decided it first: that one stands, and this one signs in as nobody new.
             await FinishAsync(decided, guest, ct);
-            return SignedIn.Unpromoted;
+            return SignedIn.Lost;
         }
         if (!await FinishAsync(decided, guest, ct))
         {
@@ -146,12 +185,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
         if (decided.Member == guest.Id)
         {
-            if (Address(decided.Proof) is var (channel, address) && !await ConfirmAsync(guest, channel, address))
+            // Read again: the page's copy is stale once a credential was attached.
+            if (await users.FindByIdAsync(guest.Id) is not { } promoted || !await StripAsync(promoted, decided.Proof, decided.Keeps))
+            {
+                return false;
+            }
+            if (Address(decided.Proof) is var (channel, address) && !await ConfirmAsync(promoted, channel, address))
             {
                 return false;
             }
             // Every cookie and token the guest held ends; the browser that proved it is given its own again.
-            await users.UpdateSecurityStampAsync(guest);
+            if (!(await users.UpdateSecurityStampAsync(promoted)).Succeeded)
+            {
+                return false;
+            }
             await RevokeAsync(guest.Id, ct);
             await guests.FinishAsync(guest.Id, removed: false, ct);
             return true;
@@ -161,6 +208,111 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await users.DeleteAsync(guest);
         return true;
     }
+
+    /// <summary>
+    /// The guest's credentials but the one that won its promotion (<paramref name="proof"/>, and a password its registration
+    /// set, <paramref name="keeps"/>): another browser's attempt, abandoned or lost, leaves nothing that signs into the person.
+    /// </summary>
+    private async Task<bool> StripAsync(IdentityUser user, string? proof, string? keeps)
+    {
+        if (keeps != "password" && proof?.StartsWith("password:", StringComparison.Ordinal) != true && await users.HasPasswordAsync(user)
+            && !(await users.RemovePasswordAsync(user)).Succeeded)
+        {
+            return false;
+        }
+        foreach (var passkey in await users.GetPasskeysAsync(user))
+        {
+            if (proof != "passkey:" + Convert.ToBase64String(passkey.CredentialId) && !(await users.RemovePasskeyAsync(user, passkey.CredentialId)).Succeeded)
+            {
+                return false;
+            }
+        }
+        foreach (var login in await users.GetLoginsAsync(user))
+        {
+            if (proof != Login(login.LoginProvider, login.ProviderKey) && !(await users.RemoveLoginAsync(user, login.LoginProvider, login.ProviderKey)).Succeeded)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The credential a lost promotion's page attached, taken off again (<paramref name="proof"/> names it).</summary>
+    public async Task UndoAsync(string subject, string proof)
+    {
+        if (await users.FindByIdAsync(subject) is not { } user)
+        {
+            return;
+        }
+        if (proof.StartsWith("password:", StringComparison.Ordinal) && await users.HasPasswordAsync(user))
+        {
+            await users.RemovePasswordAsync(user);
+        }
+        foreach (var passkey in await users.GetPasskeysAsync(user))
+        {
+            if (proof == "passkey:" + Convert.ToBase64String(passkey.CredentialId))
+            {
+                await users.RemovePasskeyAsync(user, passkey.CredentialId);
+            }
+        }
+        foreach (var login in await users.GetLoginsAsync(user))
+        {
+            if (proof == Login(login.LoginProvider, login.ProviderKey))
+            {
+                await users.RemoveLoginAsync(user, login.LoginProvider, login.ProviderKey);
+            }
+        }
+    }
+
+    /// <summary>A credential the Passkeys or Logins page takes off an account.</summary>
+    public abstract record Way
+    {
+        public sealed record Passkey(byte[] CredentialId) : Way;
+
+        public sealed record External(string Provider, string Key) : Way;
+    }
+
+    /// <summary>
+    /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
+    /// a scheme still added, a password a declared second factor can follow): the count and the removal under one lock per
+    /// account, so two pages removing the last two at once leave one. False when it stays.
+    /// </summary>
+    public async Task<bool> RemoveAsync(IdentityUser user, Way way, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('levee_ways_in:' || {user.Id}, 0))", ct);
+        if (await users.FindByIdAsync(user.Id) is not { } current)
+        {
+            return false;
+        }
+        var passkeys = methods.PasskeysDeclared
+            ? (await users.GetPasskeysAsync(current)).Count(p => way is not Way.Passkey removed || !p.CredentialId.AsSpan().SequenceEqual(removed.CredentialId))
+            : 0;
+        var added = (await schemes.GetAllSchemesAsync()).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var logins = methods.ExternalDeclared
+            ? (await users.GetLoginsAsync(current)).Count(l => added.Contains(l.LoginProvider) && (way is not Way.External gone || (l.LoginProvider, l.ProviderKey) != (gone.Provider, gone.Key)))
+            : 0;
+        var addressed = methods.Email is not null && current.EmailConfirmed || methods.Sms is not null && current.PhoneNumberConfirmed;
+        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(current) && (!methods.SecondFactor || addressed);
+        if (passkeys + logins == 0 && !addressed && !password)
+        {
+            return false;
+        }
+        var removed = way switch
+        {
+            Way.Passkey p => await users.RemovePasskeyAsync(current, p.CredentialId),
+            Way.External l => await users.RemoveLoginAsync(current, l.Provider, l.Key),
+            _ => IdentityResult.Failed(),
+        };
+        if (!removed.Succeeded)
+        {
+            return false;
+        }
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    public static string Login(string provider, string key) => $"login:{provider}:{key}";
 
     /// <summary><paramref name="user"/> holding <paramref name="address"/>, confirmed; null when another account holds it first.</summary>
     public async Task<IdentityUser?> ConfirmedAsync(IdentityUser user, CodeChannel channel, string address) =>
@@ -198,12 +350,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
     public Task GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime) => CookieAsync(http, guest, "guest", lifetime);
 
-    private async Task CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null)
+    /// <summary>Whether the cookie's sign-in was proved within <see cref="FreshFor"/>, by a person, not a guest.</summary>
+    public bool Fresh(AuthenticateResult cookie) =>
+        Proved(cookie) is { At: var at, Method: not "guest" } && time.GetUtcNow() - at <= FreshFor;
+
+    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null)
     {
         var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
         properties.Items[AuthTime] = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         properties.Items[Method] = method;
+        var id = Guid.NewGuid().ToString("N");
+        properties.Items[SignInId] = id;
         await signIn.SignInAsync(user, properties, method);
+        return id;
     }
 
     /// <summary>The address a proof names (<c>email:ada@example.com</c>, <c>sms:+15550100</c>), or null for a credential's.</summary>

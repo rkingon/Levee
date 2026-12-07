@@ -397,6 +397,37 @@ public sealed class SignInTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_guest_comes_back_only_to_the_guest_its_link_brought_and_a_person_stays_who_they_are()
+    {
+        await WebAsync();
+        var guest = await LeveeWebSession.CookieAsync(_web!.Services, "the-guests-token", ("sub", "g1"), ("levee_caller", "guest"));
+        var person = await LeveeWebSession.CookieAsync(_web.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
+
+        using var visit = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts", guest);
+        using var resumed = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts&resume=1", guest);
+        using var stranger = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts&resume=1", cookie: null);
+        using var kept = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts&resume=1", person);
+
+        Assert.Equal("/drafts", visit.Headers.Location!.ToString());
+        Assert.Contains("levee_guest=resume", resumed.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.Contains("levee_guest=resume", stranger.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.Equal("/drafts", kept.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task A_guests_way_back_is_made_on_the_providers_page_for_this_web()
+    {
+        await WebAsync();
+
+        using var link = await SendAsync(LeveeSignIn.GuestLinkPath + "?returnUrl=%2Fdrafts%3Ftab%3D2", cookie: null);
+        using var elsewhere = await SendAsync(LeveeSignIn.GuestLinkPath + "?returnUrl=https%3A%2F%2Fevil.test", cookie: null);
+
+        Assert.Equal(HttpStatusCode.Redirect, link.StatusCode);
+        Assert.EndsWith("/Identity/Account/Guest?client_id=web&returnUrl=%2Fdrafts%3Ftab%3D2", link.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+    }
+
+    [Fact]
     public async Task A_tests_session_is_the_webs_own_cookie_forwarding_its_token_however_large()
     {
         await WebAsync();

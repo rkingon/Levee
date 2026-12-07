@@ -669,6 +669,12 @@ internal static class Descriptors
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
         "{0} is marked [SignedIn(Caller.{1})], but {2}. Fix: {3}");
 
+    public static readonly DiagnosticDescriptor LinkCheckedByHandler = Rule(
+        "LEVEE045", "A link's token is turned into a principal where the app authenticates, never checked by a handler",
+        "{0} sends {1}, whose input carries a secret ({2}), as {3}, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. "
+        + "Fix: turn the token into the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens and granted that one thing by the access policy, and send as it, without the token: <yourDispatcher>.SendAsync(new {1}(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); "
+        + "or, where {1} is the sign-in that establishes who its caller is, declare it so: [Operation(\"<your.name>\", \"<your-access>\", Internal = true, SignsIn = true)].");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -676,7 +682,7 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
         "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
-        "LEVEE042", "LEVEE043", "LEVEE044",
+        "LEVEE042", "LEVEE043", "LEVEE044", "LEVEE045",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",

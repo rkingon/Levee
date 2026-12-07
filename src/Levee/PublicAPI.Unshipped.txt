@@ -167,13 +167,15 @@ Levee.InvitationDelivery
 Levee.InvitationDelivery.<Clone>$() -> Levee.InvitationDelivery!
 Levee.InvitationDelivery.Address.get -> string!
 Levee.InvitationDelivery.Address.init -> void
-Levee.InvitationDelivery.Deconstruct(out System.Guid Id, out string! Address, out string! Partition, out string! Role, out System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.Deconstruct(out System.Guid Id, out string! Address, out string! Partition, out string! Role, out System.DateTimeOffset Expires, out string! InvitedBy) -> void
 Levee.InvitationDelivery.Equals(Levee.InvitationDelivery? other) -> bool
 Levee.InvitationDelivery.Expires.get -> System.DateTimeOffset
 Levee.InvitationDelivery.Expires.init -> void
 Levee.InvitationDelivery.Id.get -> System.Guid
 Levee.InvitationDelivery.Id.init -> void
-Levee.InvitationDelivery.InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void
+Levee.InvitationDelivery.InvitedBy.get -> string!
+Levee.InvitationDelivery.InvitedBy.init -> void
 Levee.InvitationDelivery.Partition.get -> string!
 Levee.InvitationDelivery.Partition.init -> void
 Levee.InvitationDelivery.Role.get -> string!
@@ -191,6 +193,8 @@ Levee.Join.None = 0 -> Levee.Join
 Levee.MembershipRoles.Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
 Levee.OperationAttribute.Joins.get -> Levee.Join
 Levee.OperationAttribute.Joins.set -> void
+Levee.OperationAttribute.SignsIn.get -> bool
+Levee.OperationAttribute.SignsIn.set -> void
 Levee.OperationDescriptor.Joins.get -> Levee.Join
 Levee.PendingInvitation
 Levee.PendingInvitation.<Clone>$() -> Levee.PendingInvitation!
@@ -231,3 +235,5 @@ Levee.TenantEndpoint
 Levee.TenantEndpoint.Origin.get -> string!
 override Levee.TenantEndpoint.ToString() -> string!
 static Levee.TenantEndpoint.Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>
+Levee.InvitationSender
+const Levee.InvitationSender.Subject = "levee.invitations" -> string!

@@ -50,6 +50,12 @@ public static partial class LeveeSignIn
     /// <summary>Where a page links to start a guest (<c>?returnUrl=</c> a path of this web's): the provider makes one, with no page.</summary>
     public const string GuestPath = "/_levee/guest";
 
+    /// <summary>
+    /// Where a guest's page links for its way back (<c>?returnUrl=</c> a path of this web's): the provider's page that makes the
+    /// guest a link it keeps, to come back to itself from another browser, short of verifying.
+    /// </summary>
+    public const string GuestLinkPath = "/_levee/guest/link";
+
     /// <summary>The authorization request's parameter that starts a guest, as Levee.Identity reads it.</summary>
     private const string GuestParameter = "levee_guest";
 
@@ -109,9 +115,9 @@ public static partial class LeveeSignIn
             o.TokenValidationParameters.NameClaimType = LeveeClaims.Subject;
             o.Events.OnRedirectToIdentityProvider = context =>
             {
-                if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest == "1")
+                if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest is "1" or "resume")
                 {
-                    context.ProtocolMessage.SetParameter(GuestParameter, "1");
+                    context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
                 return Task.CompletedTask;
             };
@@ -139,7 +145,8 @@ public static partial class LeveeSignIn
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapPost(SignOutPath, SignOutAsync);
-        endpoints.MapGet(GuestPath, (string? returnUrl) => SignInAsGuest(returnUrl)).AllowAnonymous();
+        endpoints.MapGet(GuestPath, (string? returnUrl, string? resume) => new GuestResult(returnUrl, resume == "1")).AllowAnonymous();
+        endpoints.MapGet(GuestLinkPath, GuestLink).AllowAnonymous();
         return endpoints;
     }
 
@@ -149,9 +156,26 @@ public static partial class LeveeSignIn
     /// a challenge, which owns the response, so it's what the endpoint returns. A <paramref name="returnUrl"/> that isn't a
     /// path of this web's is refused, 400. Someone already signed in stays who they are.
     /// </summary>
-    public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl);
+    public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl, resume: false);
 
-    private sealed class GuestResult(string? returnUrl) : IResult
+    /// <summary>The provider's page that makes this browser's guest its link back, for this web, at <paramref name="returnUrl"/>.</summary>
+    private static IResult GuestLink(string? returnUrl, Microsoft.Extensions.Options.IOptionsMonitor<OpenIdConnectOptions> oidc)
+    {
+        if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
+        {
+            return Results.BadRequest();
+        }
+        var options = oidc.Get(OpenIdConnectDefaults.AuthenticationScheme);
+        var authority = (options.Authority ?? "").TrimEnd('/');
+        return Results.Redirect($"{authority}/Identity/Account/Guest?client_id={Uri.EscapeDataString(options.ClientId ?? "")}"
+            + $"&returnUrl={Uri.EscapeDataString(returnUrl is { Length: > 0 } ? returnUrl : "/")}");
+    }
+
+    /// <summary>
+    /// A guest's session started, or, with <paramref name="resume"/>, taken again from the provider: the guest this browser just
+    /// came back to by its link replaces the one it had, and none is started where there's none to take.
+    /// </summary>
+    private sealed class GuestResult(string? returnUrl, bool resume) : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext)
         {
@@ -160,13 +184,14 @@ public static partial class LeveeSignIn
                 return Results.BadRequest().ExecuteAsync(httpContext);
             }
             var back = returnUrl is { Length: > 0 } ? returnUrl : "/";
-            // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them.
-            if (httpContext.User.Identity?.IsAuthenticated == true)
+            // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them; a guest is replaced
+            // only by the one its link brought back.
+            if (httpContext.User.Identity?.IsAuthenticated == true && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
             {
                 return Results.LocalRedirect(back).ExecuteAsync(httpContext);
             }
             var properties = new AuthenticationProperties { RedirectUri = back };
-            properties.Items[GuestParameter] = "1";
+            properties.Items[GuestParameter] = resume ? "resume" : "1";
             return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]).ExecuteAsync(httpContext);
         }
     }

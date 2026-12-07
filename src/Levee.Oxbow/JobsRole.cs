@@ -295,9 +295,55 @@ internal static class LeveeOxbow
 /// the insert policy to hold to the transaction's caller, and a unique duplicate that role can't see (the trigger skips it,
 /// naming only its id) is answered as Oxbow would answer one it could, by that id.
 /// </summary>
-internal sealed class LeveeEnqueue(IAmbientTransaction ambient) : IJobInsertMiddleware
+/// <summary>The platform a job of Levee's own is being enqueued as (<see cref="IPlatformJobs"/>), for its insert alone.</summary>
+internal sealed class PlatformEnqueue
+{
+    public SystemPrincipal? As { get; set; }
+}
+
+internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue platform) : IJobInsertMiddleware
 {
     public async Task<IReadOnlyList<InsertResult>> InvokeAsync(JobInsertContext context, JobInsertDelegate next)
+    {
+        if (platform.As is { } caller && ambient.Current is ({ } connection, { } transaction))
+        {
+            // The queue's insert policy holds a job to the caller the transaction runs as: for this insert alone, that's the
+            // platform it's enqueued as; the operation's own caller is back before anything else runs in the transaction.
+            var was = await SettingsAsync(connection, transaction, "select current_setting($1, true), current_setting($2, true), current_setting($3, true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting], context.CancellationToken);
+            await SettingsAsync(connection, transaction, "select set_config($1, $4, true), set_config($2, 'on', true), set_config($3, '', true)",
+                [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, caller.Subject], context.CancellationToken);
+            try
+            {
+                return await InsertAsync(context, next);
+            }
+            finally
+            {
+                await SettingsAsync(connection, transaction, "select set_config($1, $4, true), set_config($2, $5, true), set_config($3, $6, true)",
+                    [OxbowSql.SubjectSetting, OxbowSql.SystemSetting, OxbowSql.CallerScopeSetting, was[0] ?? "", was[1] ?? "", was[2] ?? ""], CancellationToken.None);
+            }
+        }
+        return await InsertAsync(context, next);
+    }
+
+    private static async Task<string?[]> SettingsAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string sql,
+        string[] values, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var value in values)
+        {
+            var parameter = command.CreateParameter();
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
+        }
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return [.. Enumerable.Range(0, reader.FieldCount).Select(i => reader.IsDBNull(i) ? null : reader.GetString(i))];
+    }
+
+    private async Task<IReadOnlyList<InsertResult>> InsertAsync(JobInsertContext context, JobInsertDelegate next)
     {
         var insert = Guid.NewGuid().ToString("N");
         for (var i = 0; i < context.Jobs.Count; i++)
