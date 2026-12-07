@@ -42,6 +42,17 @@ public sealed record FindTenantBalance(Guid Connection, string Tenant, string Ac
 public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
 // end-snippet
 
+// begin-snippet: connection-partition-contract
+// A payment Acme made for a tenant's account, kept in the mode it was made in: the scope the hook names, one of the tenant's
+// own, which Levee holds the tenant's connection to.
+[Operation("acme.payment", "acme-payments", Summary = "Keeps a payment Acme made for the tenant's account.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepAcmePayment(string Scope, Guid Payment, decimal Amount) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+// end-snippet
+
 // begin-snippet: inbound-poll-contract
 // A page of one of Acme's feeds for the tenant's account, since a cursor: the read a connection's poll sends as the connection,
 // in its own scope, so a billed read is the tenant's.

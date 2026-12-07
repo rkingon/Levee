@@ -132,7 +132,7 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         {LeveeSchema.Isolation("rogue_lines", "tenant")}
         create policy rogue_reads on rogue_lines for select using (true);
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
-        {LeveeSchema.PartitionIsolation("hooks", "scope")}
+        {LeveeSchema.Isolation("hooks", "scope")}
         create table platform_hooks (id uuid primary key, source text not null, event_id text not null, body text not null);
         {LeveeSchema.Shared("platform_hooks")}
         """;
@@ -329,7 +329,8 @@ internal sealed class HookLineAccess : IAccessPolicy
             ("root.hook", ConnectionInScope { Source: "projects" or "modes" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
-            ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal) => null,
+            ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
+                || job.Subject.StartsWith("connection/modes/", StringComparison.Ordinal) => null,
             ("root.platform", SystemPrincipal s) when s.Subject.StartsWith("connection/cms/", StringComparison.Ordinal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
@@ -356,7 +357,12 @@ internal abstract class HookSource(string name) : IInboundSource<HookBody>
 
 internal sealed class ProjectHooks() : HookSource("projects");
 
-internal sealed class ModeHooks() : HookSource("modes");
+/// <summary>A partition's line: written where the body names, or, naming none, in the partition's live scope.</summary>
+internal sealed class ModeHooks() : HookSource("modes")
+{
+    public override Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct) =>
+        base.DeliverAsync(record.Project is null ? record with { Project = WorkScope.Partitioned(delivery.Partition!, "live") } : record, delivery, send, ct);
+}
 
 /// <summary>One vendor account's key signs every organization's profile: the profile the signed body names is the line's, or it isn't verified.</summary>
 internal sealed class OrgHooks() : HookSource("orgs")
