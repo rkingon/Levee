@@ -17,11 +17,11 @@ bump: major
 - **`InboundDelivery.Partition` and `InboundPoll.Partition`:** the partition a connection's root is bound to, so the hook
   names the subscope it writes into, `WorkScope.Partitioned(delivery.Partition, "live")`, and a poll's read the one it's
   billed in. See [Three levels](docs/inbound.md#three-levels).
+- **A `[Cached]` read keys a delivery's caller by the binding it's held to:** one held to a partition's own key isn't
+  answered what one held to the whole partition read.
 
 ## Levee.EntityFrameworkCore
 - **A partition's root binds its deliveries and polls to the partition:** `ConnectionInScope`, its scope the partition,
   runs in the bare key or any subscope; the dispatcher refuses another partition, every scope, no one's and a parent's
   level `scope.violation`, and `levee_inbound_hold` refuses a write outside the partition. A scope of the partition lists
   and replays its deliveries.
-- **A `[Cached]` read keys a delivery's caller by the binding it's held to:** one held to a partition's own key isn't
-  answered what one held to the whole partition read.
