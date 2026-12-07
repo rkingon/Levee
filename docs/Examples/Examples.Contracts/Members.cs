@@ -24,3 +24,35 @@ public enum MemberRole
     Owner,
     Member,
 }
+
+// begin-snippet: organization-membership-contract
+// An organization's own membership, at its level: its members name it, and the database pins their membership there as each
+// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+    Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The invitee's write at the organization's level, which makes them its member.
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The platform's write that makes an organization: its first owner commits with it.
+[Operation("organizations.create", "system", Summary = "Creates an organization, its first owner with it.", Platform = true, Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
+// end-snippet
+
+public sealed record OrganizationMember(string Subject, string Role);

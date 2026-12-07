@@ -547,13 +547,20 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeUndeclared, location, name,
                 scopes == 0 ? "doesn't say whose rows it may see" : "declares more than one scope"));
         }
+        var namesParent = type.AllInterfaces.Any(i => Known.Is(i, "IParentScopedOperation", 0));
         if (parentLevel && ParentLevel.Refusal(streams, (effects & ~1) != 0,
-                type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute")) is { } acts)
+                type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute"), namesParent, (effects & 4) != 0) is { } acts)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ParentLevelActs, location, name, acts.Why, acts.Fix));
         }
+        if (namesParent && !parentLevel)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ParentNamedElsewhere, location, type.Name,
+                scoped ? "in the partition its input names" : callerScoped ? "in its caller's scope" : unscoped ? "in no one's scope"
+                : platform ? "across every scope" : "with no scope declared"));
+        }
 
-        if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1) is { } unfit)
+        if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1, namesParent && parentLevel && scopes == 1, joins == 1) is { } unfit)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
         }

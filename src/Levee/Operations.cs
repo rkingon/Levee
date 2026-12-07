@@ -30,6 +30,22 @@ public interface IScopedOperation
 }
 
 /// <summary>
+/// An operation at a parent's level (<c>Level = ScopeLevel.Parent</c>) that names its parent (an organization): sent by a
+/// member of that parent (<see cref="IMemberPrincipal"/>), whose membership there the database pins as its unit of work opens,
+/// or by a caller held to that parent (<see cref="IParentScopedPrincipal"/>), a read only. A write at a parent's level changes
+/// its memberships and invitations (<see cref="IMemberships"/>, <see cref="IInvitations"/>) and nothing else (LEVEE124).
+/// </summary>
+[Brief("Who may do what",
+    Shape = "An organization's own operation, [Operation(..., Level = ScopeLevel.Parent)] on an input that's an IParentScopedOperation (ParentKey, the organization): its members read the organization's rows, list its members, and in a write grant, revoke and invite at the organization (IMemberships, IInvitations), reaching every project under it.",
+    Index = "an `IParentScopedOperation`, `Level = ScopeLevel.Parent`",
+    Doc = "docs/security.md#Membership at a parent's level")]
+public interface IParentScopedOperation
+{
+    /// <summary>The parent, as the database's parent column reads as text (an organization's id). Never null or blank.</summary>
+    string ParentKey { get; }
+}
+
+/// <summary>
 /// An edit made against the version of an aggregate its caller saw, its precondition: the root it names
 /// (<see cref="IVersionedOperation{TId}.RootId"/>) loaded at any other version refuses the edit as
 /// <see cref="LeveeErrors.Stale"/> before its handler acts on it, and is written only if it's still at that version.
@@ -180,16 +196,18 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public bool CallerScoped { get; set; }
 
     /// <summary>
-    /// <see cref="ScopeLevel.Parent"/>: runs at its caller's parent's level (<see cref="IParentScopedPrincipal"/>), reading the
-    /// parent's own rows and none of a partition's: a read only, never a subscription or <c>[Cached]</c> (LEVEE124), and its
-    /// scope's one declaration, in place of the four above (LEVEE106).
+    /// <see cref="ScopeLevel.Parent"/>: runs at a parent's level, its caller's (<see cref="IParentScopedPrincipal"/>) or the one
+    /// its input names (<see cref="IParentScopedOperation"/>), reading the parent's own rows and none of a partition's: never a
+    /// subscription or <c>[Cached]</c>, and a write only where its input names the parent, changing its memberships (LEVEE124);
+    /// its scope's one declaration, in place of the four above (LEVEE106).
     /// </summary>
     public ScopeLevel Level { get; set; }
 
     /// <summary>
     /// A person (<see cref="IMemberPrincipal"/>) who isn't yet a member of its partition joins it as its unit of work opens,
     /// before its handler runs: <see cref="Join.Found"/> as the top role of a partition no one holds, <see cref="Join.Invited"/>
-    /// with the role an invitation to one of their verified addresses names. A partition's write only (LEVEE129).
+    /// with the role an invitation to one of their verified addresses names. A partition's write, or for an invitation a write at
+    /// the parent its input names (LEVEE129).
     /// </summary>
     public Join Joins { get; set; }
 

@@ -620,12 +620,16 @@ internal static class Descriptors
         "{0}'s discard {1} {2}: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare {1} [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent{3})]{4}, as {0} is, its handler recording the end through its ports and sending nothing else");
 
     public static readonly DiagnosticDescriptor ParentLevelActs = Rule(
-        "LEVEE124", "A parent's level only reads",
-        "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
+        "LEVEE124", "A parent's level reads, and writes only its memberships",
+        "{0} runs at a parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
     public static readonly DiagnosticDescriptor JoinUnfit = Rule(
         "LEVEE129", "A partition is joined in its own write",
         "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3}");
+
+    public static readonly DiagnosticDescriptor ParentNamedElsewhere = Rule(
+        "LEVEE131", "An operation that names its parent runs at its level",
+        "{0} names a parent (IParentScopedOperation) but runs {1}, so the parent it names is never what it's held to. Fix: declare it [Operation(\"<your.name>\", \"<your-access>\", Level = ScopeLevel.Parent)] with no other scope, or take IParentScopedOperation off {0}");
 
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
@@ -714,6 +718,6 @@ internal static class Descriptors
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130",
+        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130", "LEVEE131",
     ];
 }

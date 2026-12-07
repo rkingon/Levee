@@ -116,11 +116,15 @@ public static partial class LeveeSchema
                 if coalesce(p_top, '') = '' then
                   raise exception 'A partition is founded as its top role' using errcode = '22023';
                 end if;
+                -- The mapping's lock before the turn, as a move takes it before the mapping's rows: a partition under a parent
+                -- is that parent's, so it's taken.
+                perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || {{schema}}.levee_partition_key(v_partition), 0));
                 perform {{schema}}.levee_membership_turn(v_partition);
                 select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
                 if v_role is null then
                   if exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition)
                     or exists (select 1 from {{schema}}.{{ReadGenerationTable}} g where g.partition = v_partition)
+                    or exists (select 1 from {{schema}}.{{ScopeParentTable}} p where p.partition = {{schema}}.levee_partition_key(v_partition))
                     or {{schema}}.levee_partition_written(v_partition) then
                     raise exception 'The partition % is taken', v_partition using errcode = '{{TakenState}}';
                   end if;
@@ -139,7 +143,9 @@ public static partial class LeveeSchema
               as $$
               declare v_partition text := {{schema}}.levee_membership_joining('invited');
               declare v_subject text := current_setting('levee.subject', true);
-              declare v_pinned boolean := coalesce(current_setting('levee.member', true), '') = '{{PinnedMember}}' || v_partition;
+              -- Pinned by their own row: a role their parent's membership alone gives holds no row of the partition's.
+              declare v_pinned boolean := coalesce(current_setting('levee.member', true), '') = '{{PinnedMember}}' || v_partition
+                and coalesce(current_setting('levee.member_inherited', true), '') <> 'on';
               declare v_role text;
               declare v_id uuid;
               declare v_invited text;
@@ -169,7 +175,7 @@ public static partial class LeveeSchema
                   raise exception 'No invitation to the partition % names the caller', v_partition using errcode = '{{UninvitedState}}';
                 end if;
                 insert into {{schema}}.{{MembershipTable}} (partition, subject, role) values (v_partition, v_subject, v_invited);
-                if not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.role = p_top) then
+                if not {{schema}}.levee_membership_top_held(v_partition, p_top) then
                   raise exception 'The partition would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
                 update {{schema}}.{{InvitationTable}} i set state = 'accepted', ended_at = clock_timestamp(), ended_by = v_subject
@@ -258,7 +264,8 @@ public static partial class LeveeSchema
               as $$
               begin
                 if coalesce(current_setting('levee.membered', true), '') <> 'on' or coalesce(current_setting('levee.scope', true), '') <> ''
-                  or {{schema}}.levee_platform() or coalesce(current_setting('levee.subject', true), '') = '' then
+                  or {{schema}}.levee_platform() or coalesce(current_setting('levee.subject', true), '') = ''
+                  or coalesce(current_setting('levee.parent_member', true), '') <> '' then
                   raise exception 'A person''s own invitations are theirs to read and decline' using errcode = '42501';
                 end if;
                 if p_write and current_setting('transaction_read_only') = 'on' then
@@ -291,11 +298,19 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_removed integer;
+              declare v_parents integer;
               begin
                 delete from {{schema}}.{{InvitationTable}} i where i.ctid = any (array(
                   select o.ctid from {{schema}}.{{InvitationTable}} o
                   where coalesce(o.ended_at, o.expires_at) < now() - interval '{{InvitationKept}}' limit 1000 for update skip locked));
                 get diagnostics v_removed = row_count;
+                if to_regclass('{{schema}}.{{ParentInvitationTable}}') is not null then
+                  delete from {{schema}}.{{ParentInvitationTable}} i where i.ctid = any (array(
+                    select o.ctid from {{schema}}.{{ParentInvitationTable}} o
+                    where coalesce(o.ended_at, o.expires_at) < now() - interval '{{InvitationKept}}' limit 1000 for update skip locked));
+                  get diagnostics v_parents = row_count;
+                  v_removed := v_removed + v_parents;
+                end if;
                 return v_removed;
               end $$;
             revoke all on function {{schema}}.levee_membership_joining(text) from public;

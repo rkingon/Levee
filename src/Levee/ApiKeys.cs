@@ -108,7 +108,7 @@ internal static class CredentialLimits
         if (context.Principal is IMemberPrincipal)
         {
             var role = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
-                .Where(a => context.Role is { } r && options.Roles.Grants(r, a)).ToHashSet(StringComparer.Ordinal);
+                .Where(a => options.Roles.Grants(context.Role, context.ParentRole, a)).ToHashSet(StringComparer.Ordinal);
             held = Intersect(held, role);
         }
         return held;
