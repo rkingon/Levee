@@ -535,6 +535,14 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.
 ```
 
+## Operations
+
+### Unwritten
+
+```text wrap
+…'s quota counts by a …, which declares it's written as a …, but its converter wrote …, so what it counts by isn't one value however it's sent. Fix: write the scalar its [ValueObject(typeof(…))] declares.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects
@@ -650,7 +658,7 @@ Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee sc
 ### Quota uncounted
 
 ```text wrap
-The quota … can't be counted: …'s Levee schema has no levee_quota_take the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
+The quota … can't be counted: …'s Levee schema has no … the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
 ```
 
 ### Step keys not installed

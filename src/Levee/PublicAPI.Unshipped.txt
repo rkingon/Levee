@@ -328,6 +328,8 @@ Levee.QuotaAttribute.By.get -> Levee.QuotaBy
 Levee.QuotaAttribute.By.set -> void
 Levee.QuotaAttribute.Limit.get -> int
 Levee.QuotaAttribute.Limit.set -> void
+Levee.QuotaAttribute.Member.get -> string?
+Levee.QuotaAttribute.Member.set -> void
 Levee.QuotaAttribute.Name.get -> string!
 Levee.QuotaAttribute.QuotaAttribute(string! name) -> void
 Levee.QuotaAttribute.WhenUncounted.get -> Levee.Uncounted
@@ -335,6 +337,7 @@ Levee.QuotaAttribute.WhenUncounted.set -> void
 Levee.QuotaAttribute.WindowSeconds.get -> int
 Levee.QuotaAttribute.WindowSeconds.set -> void
 Levee.QuotaBy
+Levee.QuotaBy.Member = 2 -> Levee.QuotaBy
 Levee.QuotaBy.Scope = 1 -> Levee.QuotaBy
 Levee.QuotaBy.Subject = 0 -> Levee.QuotaBy
 Levee.Uncounted

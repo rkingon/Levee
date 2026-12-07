@@ -37,7 +37,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
-- [A limit on how often something is done (lookups per hour, invitations per day)](#a-limit-on-how-often-something-is-done-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]` on the operation
+- [A limit on how often something is done (lookups per hour, invitations per day)](#a-limit-on-how-often-something-is-done-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]` on the operation, `Member = nameof(...)` to count by an input's value
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
 - [A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)](#a-page-or-route-reached-by-a-link-that-carries-its-own-token-a-notes-share-link-a-receipt-opened-from-an-email) → a Projection route whose delegate makes the token a principal; never a `SystemPrincipal` with the token in the input
@@ -168,7 +168,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A limit on how often something is done (lookups per hour, invitations per day)
 
-- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
+- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value (sign-ups per address), kept under a keyed digest. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
 
 ### A live screen
 

@@ -99,19 +99,30 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     /// <summary>
     /// A write's call counted in its own transaction; a read's, which may not write there, in a transaction of its own on a
-    /// connection beside it, in the read's scope, where the read's resolve, committed before its handler runs.
+    /// connection beside it, in the read's scope, where the read's resolve, committed before its handler runs. A member's
+    /// value is keyed in the database, by a secret no Host holds, so every Host counts it alike.
     /// </summary>
-    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, CancellationToken ct)
+    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(quota);
         await using var beside = scope.ReadOnly ? await BesideConnectionAsync(db, ct) : null;
         await using var counting = beside is null ? null : await OpenScopedAsync(beside, ct);
-        await using var command = new NpgsqlCommand($"select {Schema}.levee_quota_take($1, $2, $3, $4, $5)",
-            beside ?? (NpgsqlConnection)db.Database.GetDbConnection(), counting ?? (NpgsqlTransaction)tx.GetDbTransaction())
+        var function = value is null ? "levee_quota_take" : "levee_quota_take_value";
+        await using var command = new NpgsqlCommand($"select {Schema}.{function}($1, $2, $3, $4, $5)",
+            beside ?? (NpgsqlConnection)db.Database.GetDbConnection(), counting ?? (NpgsqlTransaction)tx.GetDbTransaction());
+        command.Parameters.Add(new() { Value = quota.Name });
+        if (value is null)
         {
-            Parameters = { new() { Value = quota.Name }, new() { Value = quota.By == QuotaBy.Scope ? "scope" : "subject" }, new() { Value = subject },
-                new() { Value = quota.Limit }, new() { Value = quota.WindowSeconds } },
-        };
+            command.Parameters.Add(new() { Value = quota.By == QuotaBy.Scope ? "scope" : "subject" });
+            command.Parameters.Add(new() { Value = subject });
+        }
+        else
+        {
+            command.Parameters.Add(new() { Value = scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scope" });
+            command.Parameters.Add(new() { Value = value });
+        }
+        command.Parameters.Add(new() { Value = quota.Limit });
+        command.Parameters.Add(new() { Value = quota.WindowSeconds });
         object? wait;
         try
         {
@@ -119,7 +130,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         }
         catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.InsufficientPrivilege)
         {
-            throw new InvalidOperationException(PostgresChecks.QuotaUncounted.Format(quota.Name, Schema), e);
+            throw new InvalidOperationException(PostgresChecks.QuotaUncounted.Format(quota.Name, Schema, function), e);
         }
         if (counting is not null)
         {

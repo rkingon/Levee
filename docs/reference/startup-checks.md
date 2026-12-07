@@ -522,7 +522,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Unfit
 
 ```text wrap
-… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, and WhenUncounted = Uncounted.Allow only on a read.
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -591,6 +591,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Quota by member not installed
+
+```text wrap
+… … counted by a member of its input (By = QuotaBy.Member), and …'s Levee schema can't count one (an installation from before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### Registered twice
