@@ -9,6 +9,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ## Aggregates
 
+### Aggregate unheld
+
+```text wrap
+An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.HoldAggregates<…>() in a new migration of the owner's, after the one that creates or changes those tables; an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.
+```
+
 ### Child complex
 
 ```text wrap
@@ -87,6 +93,12 @@ since) is checked by its first operation, which fails with the same message.
 …'s key … is marked secret or personal, but the audit names every row it writes by its key, in the clear, append-only. Fix: a key is an identity, not personal data: key … by an id of its own (Guid Id, from context.NewId()) and keep the personal value in a column of its own, marked there.
 ```
 
+### Named twice
+
+```text wrap
+… names its inputs … twice. Fix: one HasInputs("…", ...) on …, its child rows' with WithParts; another value's inputs under a name of its own.
+```
+
 ### Navigates to child
 
 ```text wrap
@@ -115,6 +127,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ```text wrap
 … is an aggregate root without a version, so two operations changing it at once would both commit and one change would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.
+```
+
+### Not a part
+
+```text wrap
+…'s inputs … name its …, which isn't a collection of …'s child rows. Fix: WithParts(x => x.<YourChildRows>, c => new { c.<YourMember> }) over a collection the aggregate holds as child rows.
 ```
 
 ### Not loaded
@@ -181,6 +199,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ```text wrap
 … holds … rows in two collections, … and …, so which a row is in, and what removing it from one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on … (a role, a kind), and the root shows each as a filter of the one collection.
+```
+
+### Unmapped
+
+```text wrap
+…'s inputs … name ….…, which isn't a scalar column its table maps. Fix: name a mapped property of …'s own row (not its version, a navigation, an array or a value inside a complex type); a value the derived value reads from elsewhere is in its fingerprint of its own.
 ```
 
 ### Version moved
@@ -473,6 +497,20 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 
 ```text wrap
 This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
+```
+
+## Operations
+
+### Disagree
+
+```text wrap
+The quota … is declared differently by the operations that share it (…), so whose limit a call is held to would depend on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.
+```
+
+### Unfit
+
+```text wrap
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres

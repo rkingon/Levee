@@ -38,6 +38,7 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `provider.rate_limited` | Unavailable | 503 | yes | A vendor's rate limit refused the call (429): try again after the error's `RetryAfter`, when it said. |
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |
+| `quota.exceeded` | Unavailable | 503 | yes | The operation's `QuotaAttribute` is spent for this window: try again after the error's `RetryAfter`, when the window ends. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
 | `scope.guest` | Forbidden | 403 | no | A guest (`IGuestPrincipal`) sent work to a partition that isn't its own, or across every scope: nothing was read. A guest reaches its own partition and what's in no one's, whatever the access policy grants. |
 | `scope.last_owner` | Conflict | 409 | no | A membership change would leave the partition with no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written. |

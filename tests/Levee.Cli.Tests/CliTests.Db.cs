@@ -47,6 +47,7 @@ public sealed partial class CliTests
         Assert.Contains("on public.oxbow_migration from jobs;", elsewhere, StringComparison.Ordinal);
         Assert.Contains("elsewhere.levee_platform()", elsewhere, StringComparison.Ordinal);
         Assert.Contains("create policy levee_shared_read on \"public\".\"plans\" for select using (true);", (await Run(_dir, "db", "share", "plans")).Output, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_platform_only on \"public\".\"staff\"", (await Run(_dir, "db", "platform", "staff")).Output, StringComparison.Ordinal);
         // The drains' own role: the audit, every scope's, through a policy of its own, and nothing of the app's.
         var drain = (await Run(_dir, "db", "drain", "levee_drain")).Output;
         Assert.Contains("create policy levee_drain_levee_drain on public.levee_audit for select to levee_drain using (true)", drain, StringComparison.Ordinal);

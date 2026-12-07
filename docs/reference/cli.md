@@ -195,6 +195,14 @@ dotnet levee db share <table> [--schema S]
 
 A table every scope reads and only platform operations write.
 
+## db platform
+
+```sh
+dotnet levee db platform <table> [--schema S]
+```
+
+A table only platform operations read and write.
+
 ## db child
 
 ```sh

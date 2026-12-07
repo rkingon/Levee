@@ -1,0 +1,44 @@
+namespace Levee.Tests;
+
+public sealed partial class ClientTests
+{
+    [Fact]
+    public async Task A_quota_spent_until_past_the_retry_window_is_answered_at_once_with_its_wait()
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var tag = $"q{Guid.NewGuid():N}";
+
+        var answered = await Client().SendAsync(new SpentQuota(tag, TimeSpan.FromHours(1)), Ct);
+
+        Assert.Equal((LeveeErrors.QuotaExceeded, TimeSpan.FromHours(1)), (answered.Error!.Code, answered.Error.RetryAfter));
+        Assert.Equal(1, SpentQuotaHandler.Calls(tag));
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task A_quota_spent_until_within_the_retry_window_is_tried_again_once_it_ends()
+    {
+        var tag = $"q{Guid.NewGuid():N}";
+
+        var answered = await Client().SendAsync(new SpentQuota(tag, TimeSpan.FromMilliseconds(200)), Ct);
+
+        Assert.True(answered.IsSuccess);
+        Assert.Equal(2, SpentQuotaHandler.Calls(tag));
+    }
+}
+
+/// <summary>A read refused quota.exceeded on its first call, with the wait it names, and answered after.</summary>
+[Operation("probe.spent_quota", "member", Platform = true)]
+public sealed record SpentQuota(string Tag, TimeSpan Wait) : IOperation<Unit>;
+
+internal sealed class SpentQuotaHandler : IOperationHandler<SpentQuota, Unit>
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Sent = new(StringComparer.Ordinal);
+
+    public static int Calls(string tag) => Sent.GetValueOrDefault(tag);
+
+    public Task<Result<Unit>> HandleAsync(SpentQuota operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Sent.AddOrUpdate(operation.Tag, 1, (_, n) => n + 1) == 1
+            ? Error.Unavailable(LeveeErrors.QuotaExceeded, "Spent for this window.", operation.Wait)
+            : Result<Unit>.Success(Unit.Value));
+}

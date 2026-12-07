@@ -555,10 +555,9 @@ public sealed partial class ChildRowTests(PostgresFixture postgres) : IClassFixt
     public static TheoryData<string, bool> RawWrites() => new() { { "insert", true }, { "insert", false }, { "delete", true }, { "delete", false } };
 
     /// <summary>
-    /// Raw SQL against a child table, as the app's own role in the operation's scope, moves no root's version. Committed
-    /// before an operation loads the team, it's just what the team loads. Committed after the load and before the save, it's
-    /// found under the team's lock: a row the operation never loaded looks, to Levee, exactly like a partial load (internal,
-    /// not transient, though a fresh call succeeds), and a row it holds that's gone is the aggregate changing under it (stale).
+    /// Raw SQL against a child table, as the app's own role in the operation's scope, moves its root's version (the child
+    /// table's trigger writes the root). Committed before an operation loads the team, it's just what the team loads.
+    /// Committed after the load and before the save, the team's lock finds it at another version: stale, either way.
     /// </summary>
     [Theory]
     [MemberData(nameof(RawWrites))]

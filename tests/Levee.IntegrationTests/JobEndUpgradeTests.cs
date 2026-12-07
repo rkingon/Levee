@@ -36,7 +36,7 @@ public sealed class JobEndUpgradeTests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.6.5");
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var app = new NpgsqlConnectionStringBuilder(owner) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(owner) { Username = "jobs", Password = "jobs" }.ConnectionString;

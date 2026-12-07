@@ -83,8 +83,8 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Endpoints = services.AddLeveeEndpointResolver();
-                // The worker's queues besides the Host's own, so a forecast's recompute a test starts runs here too.
-                services.Configure<OxbowOptions>(o => o.WorkForecasts());
+                // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
+                services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.

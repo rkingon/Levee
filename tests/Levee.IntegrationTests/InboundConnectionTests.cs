@@ -52,6 +52,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             {OxbowSql.Sql}
             {LeveeSchema.ProcessJobTable()}
             {InboundRootsDb.Sql}
+            {PostgresFixture.Held<InboundRootsDb>()}
             {PostgresFixture.Grants}
             select set_config('levee.platform', 'on', true);
             insert into projects values ('acme', 'org-a'), ('rocket', 'org-a'), ('comet', 'org-b');

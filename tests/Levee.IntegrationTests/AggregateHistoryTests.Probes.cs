@@ -527,3 +527,158 @@ internal sealed class LabelTallyHandler(ITallies tallies) : IOperationHandler<La
         return Unit.Value;
     }
 }
+
+/// <summary>Tallies in a context that turned EF's automatic savepoints off, and one that flushes as it detects changes.</summary>
+internal sealed class SavepointTalliesDb : DbContext
+{
+    public SavepointTalliesDb(DbContextOptions<SavepointTalliesDb> options)
+        : base(options)
+    {
+        Database.AutoSavepointsEnabled = false;
+        ChangeTracker.DetectedAllChanges += (_, _) =>
+        {
+            if (Flushing is { } flushing)
+            {
+                Flushing = null;
+                flushing.FlushAsync(default).GetAwaiter().GetResult();
+            }
+        };
+    }
+
+    public IFlush? Flushing { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Tally>(e =>
+        {
+            e.ToTable("tallies");
+            e.Property(t => t.Id).HasColumnName("id");
+            e.Property(t => t.Tenant).HasColumnName("tenant");
+            e.Property(t => t.Label).HasColumnName("label");
+        });
+    }
+}
+
+public interface ISavepointTallies : IRepository<Tally>
+{
+    Task InsertRawAsync(Guid id, string tenant, string label, CancellationToken ct);
+
+    Task<Tally> FindAsync(Guid id, CancellationToken ct);
+
+    void FlushAsItDetects();
+}
+
+[Adapter]
+internal sealed class EfSavepointTallies(SavepointTalliesDb db, IFlush flush) : ISavepointTallies
+{
+    public Task InsertRawAsync(Guid id, string tenant, string label, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"insert into tallies (id, tenant, label) values ({id}, {tenant}, {label})", ct);
+
+    public async Task<Tally> FindAsync(Guid id, CancellationToken ct) => await db.Set<Tally>().SingleAsync(t => t.Id == id, ct);
+
+    public void FlushAsItDetects() => db.Flushing = flush;
+}
+
+/// <summary>Inserts a tally by raw SQL, then relabels it through the tracker, in one transaction; optionally flushing as changes are detected.</summary>
+[Operation("probe.tally_insert_relabel", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record InsertThenRelabelTally(string Tenant, Guid Tally, bool FlushAsItDetects = false) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class InsertThenRelabelTallyHandler(ISavepointTallies tallies) : IOperationHandler<InsertThenRelabelTally, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(InsertThenRelabelTally operation, OperationContext context, CancellationToken ct)
+    {
+        await tallies.InsertRawAsync(operation.Tally, operation.Tenant, "raw", ct);
+        (await tallies.FindAsync(operation.Tally, ct)).Relabel("tracked");
+        if (operation.FlushAsItDetects)
+        {
+            tallies.FlushAsItDetects();
+        }
+        return Unit.Value;
+    }
+}
+
+/// <summary>Tallies whose change-detection callback, armed once a save has written, flushes and swallows what that answers.</summary>
+internal sealed class LateFlushTalliesDb : DbContext
+{
+    public LateFlushTalliesDb(DbContextOptions<LateFlushTalliesDb> options)
+        : base(options)
+    {
+        SavedChanges += (_, _) => Armed = Flushing is not null;
+        ChangeTracker.DetectedAllChanges += (_, _) =>
+        {
+            if (Armed && Flushing is { } flushing)
+            {
+                (Armed, Flushing) = (false, null);
+                try
+                {
+                    flushing.FlushAsync(default).GetAwaiter().GetResult();
+                }
+                catch (InvalidOperationException)
+                {
+                    // What a careless callback does: the refusal is swallowed.
+                }
+            }
+        };
+    }
+
+    public IFlush? Flushing { get; set; }
+
+    private bool Armed { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Tally>(e =>
+        {
+            e.ToTable("tallies");
+            e.Property(t => t.Id).HasColumnName("id");
+            e.Property(t => t.Tenant).HasColumnName("tenant");
+            e.Property(t => t.Label).HasColumnName("label");
+        });
+    }
+}
+
+public interface ILateFlushTallies : IRepository<Tally>
+{
+    void Add(Tally tally);
+
+    /// <summary>Arms the context's callback to flush, and swallow its refusal, as the next save's bookkeeping detects changes.</summary>
+    void FlushLate();
+}
+
+[Adapter]
+internal sealed class EfLateFlushTallies(LateFlushTalliesDb db, IFlush flush) : ILateFlushTallies
+{
+    public void Add(Tally tally) => db.Add(tally);
+
+    public void FlushLate() => db.Flushing = flush;
+}
+
+/// <summary>Adds a tally, flushes with the late callback armed, and notes whether its own flush answered.</summary>
+[Operation("probe.tally_late_flush", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record LateFlushTally(string Tenant, Guid Tally) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class LateFlushTallyHandler(ILateFlushTallies tallies, IFlush flush) : IOperationHandler<LateFlushTally, Unit>
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> FlushAnswered = new();
+
+    public async Task<Result<Unit>> HandleAsync(LateFlushTally operation, OperationContext context, CancellationToken ct)
+    {
+        tallies.Add(new Tally(operation.Tally, operation.Tenant, "late"));
+        tallies.FlushLate();
+        await flush.FlushAsync(ct);
+        FlushAnswered[operation.Tally] = true;
+        return Unit.Value;
+    }
+}

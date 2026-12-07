@@ -172,6 +172,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (apps.Length == 0)
         {
             refusals.AddRange(await ChildScopesAsync(ct));
+            refusals.AddRange(await AggregatesUnheldAsync(ct));
         }
         // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
@@ -209,6 +210,35 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             throw new InvalidOperationException(string.Join(" ", refusals));
         }
     }
+
+    /// <summary>
+    /// Each mapped aggregate's tables with Levee's triggers as <see cref="LeveeSchema.HoldAggregates"/> makes them, from the
+    /// model: on, Levee's function, at their time and for their events, with the transition tables and the columns the model
+    /// maps now. A trigger of that name that's off, or says otherwise, holds nothing.
+    /// </summary>
+    private async Task<List<string>> AggregatesUnheldAsync(CancellationToken ct)
+    {
+        var unheld = new List<string>();
+        foreach (var hold in LeveeSchema.Holds(db.Model))
+        {
+            var (function, _, type, old, @new) = hold.Kind;
+            var found = await db.Database.SqlQuery<HeldTrigger>(System.Runtime.CompilerServices.FormattableStringFactory.Create($$"""
+                select t.tgenabled::text as "Enabled", t.tgfoid = coalesce(to_regprocedure('{{Schema}}.{{function}}()'), 0) as "Levees",
+                  t.tgtype::int as "Type", t.tgoldtable::text as "Old", t.tgnewtable::text as "New", t.tgargs as "Arguments",
+                  t.tgqual is null and t.tgattr::text = '' as "Plain"
+                from pg_catalog.pg_trigger t where t.tgrelid = to_regclass({0}) and t.tgname = {1}
+                """, hold.Relation, hold.Trigger)).ToListAsync(ct);
+            var arguments = found is [var one] ? System.Text.Encoding.UTF8.GetString(one.Arguments).Split('\0', StringSplitOptions.RemoveEmptyEntries) : [];
+            if (found is not [{ Enabled: "O" or "A", Levees: true, Plain: true } trigger] || trigger.Type != type || trigger.Old != old || trigger.New != @new
+                || !arguments.SequenceEqual(hold.Arguments, StringComparer.Ordinal))
+            {
+                unheld.Add($"{hold.Relation.Replace("\"", "", StringComparison.Ordinal)} ({hold.Trigger})");
+            }
+        }
+        return unheld.Count == 0 ? [] : [AggregateChecks.AggregateUnheld.Format(string.Join(", ", unheld), db.GetType().Name)];
+    }
+
+    private sealed record HeldTrigger(string Enabled, bool Levees, int Type, string? Old, string? New, byte[] Arguments, bool Plain);
 
     /// <summary>
     /// Each feed's table with what <see cref="LeveeSchema.Feed"/> made: an insert's transaction set by Levee's trigger, enabled
@@ -480,6 +510,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     {
                         PostgresErrorCodes.ReadOnlySqlTransaction => Error.Forbidden(LeveeErrors.UndeclaredWrite, "It tried to write, but its contract declares only reads."),
                         PostgresErrorCodes.UniqueViolation => Error.Conflict(LeveeErrors.Conflict, $"That already exists ({pg.ConstraintName})."),
+                        LeveeSchema.AggregateStaleState => Error.Conflict(LeveeErrors.Stale, "The aggregate changed since its caller read it."),
                         LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave no holder of the top role here."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
                         LeveeSchema.UninvitedState => Error.Forbidden(LeveeErrors.Uninvited, "No pending invitation here names one of the caller's verified addresses."),
@@ -492,7 +523,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         // (division by zero, a bad regex) is the SQL's own bug.
                         "22P02" or "22003" or "22001" or "22007" or "22008" or "22021" or "22P05" =>
                             Error.Validation(LeveeErrors.InvalidValue, $"The database refused a value: {pg.MessageText}."),
-                        PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected =>
+                        PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable =>
                             Error.Unavailable(LeveeErrors.Contention, "It collided with another change; try again."),
                         _ when pg.IsTransient => Error.Unavailable(LeveeErrors.StoreUnavailable, "The database is busy; try again."),
                         // The server stopped it (an operator's cancel, a statement timeout, a shutdown, a session ended by an
@@ -644,7 +675,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Each operation of a scope's held to a root it read whose table Levee's own policies leave to platform operations to write
-    /// (shared, a parent's): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
+    /// (shared, a parent's, the platform's alone): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
     /// such a call commits.
     /// </summary>
     private async Task<List<string>> ReadHeldUnwritableAsync(CancellationToken ct)
@@ -658,12 +689,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             var policy = await db.Database.SqlQuery<string>($"""
                 select p.polname::text as "Value" from pg_catalog.pg_policy p
-                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read')
+                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only')
                 """).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
                 problems.Add(AggregateChecks.ReadHoldShared.Format(operation.InputType.Name, root.ClrType.Name, TableOf(root).Name,
-                    policy == "levee_shared_read" ? "shared across scopes" : "a parent's rows"));
+                    policy switch { "levee_shared_read" => "shared across scopes", "levee_parent_read" => "a parent's rows", _ => "the platform's alone" }));
             }
         }
         return problems;

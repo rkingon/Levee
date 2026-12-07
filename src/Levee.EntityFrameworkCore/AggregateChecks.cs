@@ -178,6 +178,21 @@ internal static class AggregateChecks
         "{0} is held to the {1} it read, but {2} is {3}, which only platform operations write, and {0} isn't one. Its commit takes "
         + "the root for share, which Postgres holds to the row's update policy, so every call would fail. " + ReadHoldFix);
 
+    /// <summary>{0} is each table and the trigger it lacks; {1} the context.</summary>
+    public static readonly StartupCheck AggregateUnheld = new(Area,
+        "An aggregate's tables aren't held by Levee's triggers as the model maps them ({0}), so a write past the unit of work (raw SQL, a "
+        + "set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: "
+        + "migrationBuilder.HoldAggregates<{1}>() in a new migration of the owner's, after the one that creates or changes those tables; "
+        + "an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.");
+
+    /// <summary>{1} is the types it added keyed by an id its call made.</summary>
+    public static readonly RunTimeCheck ConflictsRepeatable = new(Area,
+        "{0} declares Idempotency.Conflicts, a repeat refused, but it creates {1} keyed by context.NewId(), a new id each call, and nothing "
+        + "it adds is unique on its own, so a repeat makes a second one. Fix: take the id from the input, so the caller picks it and a "
+        + "repeat is refused by the key (Guid Id in the operation, the conventional create); or declare what's unique in the model "
+        + RunTimeCheck.Literal("(HasIndex(x => new { x.<YourTenant>, x.<YourNaturalKey> }).IsUnique())") + ", unfiltered and over no column holding a made id; "
+        + "or declare Idempotency.Idempotent where a repeat is harmless.");
+
     /// <summary>{2} is the root's table.</summary>
     public static readonly RunTimeCheck ReadHoldUnwritable = new(Area,
         "{0} is held to the {1} it read, which this scope may read but not write ({2}'s update policy is narrower than its select "

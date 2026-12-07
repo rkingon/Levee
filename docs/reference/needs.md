@@ -37,6 +37,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A key, a password, a token, or an identifier only the handler reads (a tax id)](#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
 - [A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)](#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library that keeps tables of its own (OpenIddict, an identity store)](#a-library-that-keeps-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
+- [A limit on how often something is done (lookups per hour, invitations per day)](#a-limit-on-how-often-something-is-done-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]` on the operation
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
 - [A nightly run over thousands of rows](#a-nightly-run-over-thousands-of-rows) → Oxbow's `AddPeriodicJob`, sending an operation that starts an `IProcess<TInput>` per tenant
 - [A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)](#a-page-or-route-reached-by-a-link-that-carries-its-own-token-a-notes-share-link-a-receipt-opened-from-an-email) → a Projection route whose delegate makes the token a principal; never a `SystemPrincipal` with the token in the input
@@ -65,7 +66,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
 - [A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in](#a-webhooks-delivery-written-once-across-an-organizations-projects-and-its-conversation-kept-in-the-project-it-began-in) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
-- [A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over](#a-write-derived-from-a-root-it-only-read-a-summary-a-recompute-which-an-older-one-mustnt-land-over) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`)
+- [A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over](#a-write-derived-from-a-root-it-only-read-a-summary-a-recompute-which-an-older-one-mustnt-land-over) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`)
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
 - [An adapter's own setup (a provider's typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-providers-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools, or a client's list of operations, showing only what its caller may call](#an-agents-tools-or-a-clients-list-of-operations-showing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
@@ -169,6 +170,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### A library that keeps tables of its own (OpenIddict, an identity store)
 
 - `[SeparateContext]`: A separate context marked [SeparateContext("Library")], registered with AddLeveeSeparateContext&lt;T>: outside every operation, mapping only that library's entities, so two libraries (OpenIddict's, ASP.NET Core Identity's) are two contexts. The app's code never holds one: what it needs of the store is a port; signing people in is an identity provider's (Signing people in, in production). ([Postgres & RLS: Outside an operation](../postgres.md#outside-an-operation))
+
+### A limit on how often something is done (lookups per hour, invitations per day)
+
+- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
 
 ### A live screen
 
@@ -292,7 +297,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over
 
-- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and at what version (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as it commits, and nothing it wrote commits. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
+- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and at what version (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as it commits, and nothing it wrote commits. Derived from some of the root's members only: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the read's adapter answering await db.InputsOfAsync(root, "&lt;name>", ct), carried as ReadInputs, so a change it didn't read (a rename) doesn't refuse it; never a counter of the app's own. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 
 ### Agents calling the platform's operations as tools
 

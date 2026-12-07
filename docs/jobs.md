@@ -63,7 +63,7 @@ public static IOxbowBuilder AddWorkerJobs(this IServiceCollection services, ICon
         {
             o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
             o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
-            o.WorkForecasts();
+            o.WorkEstimates();
         })
         .AddLeveeJobs();
 ```
@@ -567,11 +567,11 @@ run after some of its processes finished, a run started by hand) starts it again
 its digest recorded for that tenant and day, stops it there.
 
 It lists tenants, which an operation reads at once. A run over every row of a large table (every note, every
-household) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
+plan) walks it a page at a time instead ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
 
 ## A backfill, a page at a time
 
-Recomputing or migrating every row (a new engine's forecast for every household, a value filled in) is one job per row,
+Recomputing or migrating every row (a new engine's estimate for every plan, a value filled in) is one job per row,
 on a queue of its own, enqueued a page at a time by a process. One operation that reads every row holds one transaction
 open over all of them and queues them all at once; a loop outside a step queues them again on every rerun.
 `context.EachPageAsync` walks the rows a page at a time, each page a step sending an operation of the app's, and answers
@@ -579,14 +579,14 @@ how many jobs the pages queued:
 
 <!-- snippet: backfill-process -->
 ```csharp
-internal sealed record ForecastBackfillDue(int Engine, int Policy);
+internal sealed record EstimateBackfillDue(int Engine, int Policy);
 
-internal sealed class ForecastBackfill : IProcess<ForecastBackfillDue>
+internal sealed class EstimateBackfill : IProcess<EstimateBackfillDue>
 {
-    public async Task RunAsync(ForecastBackfillDue due, ProcessContext context, CancellationToken ct)
+    public async Task RunAsync(EstimateBackfillDue due, ProcessContext context, CancellationToken ct)
     {
         // Each page a step: a run that ends between pages resumes at the next, and a page's jobs are queued once.
-        var queued = await context.EachPageAsync("stale households", Guid.Empty, after => new QueueStaleForecasts(after, due.Engine, due.Policy), ct);
+        var queued = await context.EachPageAsync("stale plans", Guid.Empty, after => new QueueStaleEstimates(after, due.Engine, due.Policy), ct);
         if (!queued.IsSuccess)
         {
             if (queued.Error.Kind == ErrorKind.Unavailable)
@@ -607,34 +607,34 @@ whether it was the last page, as a record of its own implementing `IPageQueued<T
 <!-- snippet: backfill-page-operation -->
 ```csharp
 // One page of the walk: what it read past the cursor, queued. Its answer is the app's record, recorded as the step's result.
-[Operation("households.queue_stale_forecasts", "system", Summary = "Queues the recompute of a page of households whose forecast isn't current.",
+[Operation("plans.queue_stale_estimates", "system", Summary = "Queues the recompute of a page of plans whose estimate isn't current.",
     Internal = true, Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record QueueStaleForecasts(Guid After, int Engine, int Policy) : IOperation<ForecastsQueued>;
+public sealed record QueueStaleEstimates(Guid After, int Engine, int Policy) : IOperation<EstimatesQueued>;
 
-public sealed record ForecastsQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>;
+public sealed record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>;
 ```
 <!-- end-snippet -->
 
 <!-- snippet: backfill-page -->
 ```csharp
-internal sealed class QueueStaleForecastsHandler(IForecasts forecasts, IJobs jobs) : IOperationHandler<QueueStaleForecasts, ForecastsQueued>
+internal sealed class QueueStaleEstimatesHandler(IEstimates estimates, IJobs jobs) : IOperationHandler<QueueStaleEstimates, EstimatesQueued>
 {
     private const int Page = 500;
 
-    public async Task<Result<ForecastsQueued>> HandleAsync(QueueStaleForecasts operation, OperationContext context, CancellationToken ct)
+    public async Task<Result<EstimatesQueued>> HandleAsync(QueueStaleEstimates operation, OperationContext context, CancellationToken ct)
     {
         // Keyset: past the cursor, by id, so a page reads only its own rows and one transaction holds no more than a page.
-        var stale = await forecasts.StaleAsync(operation.After, operation.Engine, operation.Policy, Page, ct);
+        var stale = await estimates.StaleAsync(operation.After, operation.Engine, operation.Policy, Page, ct);
         var queued = 0;
-        foreach (var household in stale)
+        foreach (var plan in stale)
         {
-            // One job per household, the same recompute its own writes start, on the backfill's queue, whose workers set the
-            // pace. Unique skips one still queued or running.
-            var started = await jobs.StartAsync(new ForecastDue(household.Id.Value, household.Tenant, household.InputsVersion, operation.Engine, operation.Policy),
+            // One job per plan, the same recompute its own writes start, for its inputs as they are, on the backfill's queue,
+            // whose workers set the pace. Unique skips one still queued or running.
+            var started = await jobs.StartAsync(new EstimateDue(plan.Id.Value, plan.Tenant, Inputs: null, operation.Engine, operation.Policy),
                 new JobOptions(Queue: "backfill", MaxAttempts: 5, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
             queued += started.Duplicate ? 0 : 1;
         }
-        return new ForecastsQueued(queued, stale.Count == 0 ? operation.After : stale[^1].Id.Value, Done: stale.Count < Page);
+        return new EstimatesQueued(queued, stale.Count == 0 ? operation.After : stale[^1].Id.Value, Done: stale.Count < Page);
     }
 }
 ```
@@ -646,13 +646,13 @@ reading only the tenant's rows (`A_tenants_own_backfill_reads_and_queues_only_it
 
 <!-- snippet: backfill-start -->
 ```csharp
-internal sealed class StartForecastBackfillHandler(IJobs jobs) : IOperationHandler<StartForecastBackfill, Unit>
+internal sealed class StartEstimateBackfillHandler(IJobs jobs) : IOperationHandler<StartEstimateBackfill, Unit>
 {
-    public async Task<Result<Unit>> HandleAsync(StartForecastBackfill operation, OperationContext context, CancellationToken ct)
+    public async Task<Result<Unit>> HandleAsync(StartEstimateBackfill operation, OperationContext context, CancellationToken ct)
     {
         // One walk per engine and policy: started again while it's queued or running, it's skipped. Each run resumes at its
         // next page, so its timeout is a run's, not the whole walk's; it needs at least one page.
-        await jobs.StartAsync(new ForecastBackfillDue(ForecastEngine.Version, ForecastEngine.Policy),
+        await jobs.StartAsync(new EstimateBackfillDue(EstimateEngine.Version, EstimateEngine.Policy),
             new JobOptions(MaxAttempts: 10, Unique: true) { Timeout = TimeSpan.FromMinutes(30) }, ct);
         return Unit.Value;
     }
@@ -660,20 +660,20 @@ internal sealed class StartForecastBackfillHandler(IJobs jobs) : IOperationHandl
 ```
 <!-- end-snippet -->
 
-- **Each page is a step,** named for the walk and its number (`stale households:1`, `stale households:2`, ...), so a run
+- **Each page is a step,** named for the walk and its number (`stale plans:1`, `stale plans:2`, ...), so a run
   that ends between pages (a crash, a rescue, a timeout, a snooze) resumes at its next page: those done are answered from
   their records, and one whose write committed before its step was recorded is answered what it committed, so no page's
   jobs are queued twice (`A_run_that_dies_after_a_page_committed_resumes_at_the_next_and_queues_none_twice`). Renaming
   the walk walks again from the start, and no other step of the process is named as its pages are.
 - **A page's input is the same on every run.** Its write is kept under its input, so a run that resumes sends the page
   it sent before only if the factory makes the same input from the cursor: a value of the clock's or the deploy's (a time,
-  `ForecastEngine.Version`) goes in the process's input, read from there (`due.Engine`), never taken in the factory.
+  `EstimateEngine.Version`) goes in the process's input, read from there (`due.Engine`), never taken in the factory.
 - **A page that fails** is answered as its failure, and no later page is sent: the process snoozes on one that may pass and
   fails on anything else, as on any step's failure. A page that isn't done and doesn't move its cursor is a bug, thrown before the
   same page is read again.
 - **Done is the page's to say.** A job a page queues is `Unique`, so a walk started again while its jobs wait queues
-  nothing new; once they've run, `Unique` says nothing, so a page reads only the rows still to do (here, households with
-  no forecast of this engine and policy), and a walk run again after its jobs ran queues nothing
+  nothing new; once they've run, `Unique` says nothing, so a page reads only the rows still to do (here, plans with
+  no estimate of this engine and policy), and a walk run again after its jobs ran queues nothing
   (`A_backfill_run_again_queues_nothing_new_while_its_jobs_wait_or_once_theyve_run`).
 - **The rate is the queue's.** The walk queues as fast as it reads; the jobs run as fast as their queue lets them:
   `QueueOptions.MaxWorkers` is how many a node works at once (`A_queue_with_one_worker_runs_one_recompute_at_a_time`), and
@@ -682,12 +682,12 @@ internal sealed class StartForecastBackfillHandler(IJobs jobs) : IOperationHandl
 
 <!-- snippet: backfill-queues -->
 ```csharp
-// A household's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up
-// the household whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more
-// than two a second across them all, whatever the walk queued.
-public static void WorkForecasts(this OxbowOptions o)
+// A plan's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the plan
+// whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more than two a second
+// across them all, whatever the walk queued.
+public static void WorkEstimates(this OxbowOptions o)
 {
-    o.Queues["forecasts"] = new QueueOptions { MaxWorkers = 4 };
+    o.Queues["estimates"] = new QueueOptions { MaxWorkers = 4 };
     o.Queues["backfill"] = new QueueOptions { MaxWorkers = 2, RateLimit = new RateLimit(120, TimeSpan.FromMinutes(1)) };
 }
 ```

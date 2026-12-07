@@ -21,6 +21,29 @@ internal sealed class OutsideOperationGuard : Microsoft.EntityFrameworkCore.Diag
     private static bool IsProbe(System.Data.Common.DbCommand command) =>
         command.Transaction is null && command.CommandText.Trim().Equals("SELECT 1", StringComparison.OrdinalIgnoreCase) && command.Parameters.Count == 0;
 
+    /// <summary>The store's refusal of a write past the one aggregate a versioned operation is held to: a bug every repeat meets.</summary>
+    public override void CommandFailed(System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandErrorEventData eventData)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Repeats(eventData.Exception);
+    }
+
+    public override Task CommandFailedAsync(System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandErrorEventData eventData,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Repeats(eventData.Exception);
+        return Task.CompletedTask;
+    }
+
+    private static void Repeats(Exception exception)
+    {
+        if (exception is Npgsql.PostgresException { SqlState: LeveeSchema.AggregateBeyondState })
+        {
+            exception.Data[RepeatedBugException.Marker] = true;
+        }
+    }
+
     public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(
         System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
         Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result)

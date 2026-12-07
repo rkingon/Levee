@@ -7,6 +7,12 @@ with what's wrong, then `Fix:` and the shape to write. "…" is what the check n
 
 ## Aggregates
 
+### Conflicts repeatable
+
+```text wrap
+… declares Idempotency.Conflicts, a repeat refused, but it creates … keyed by context.NewId(), a new id each call, and nothing it adds is unique on its own, so a repeat makes a second one. Fix: take the id from the input, so the caller picks it and a repeat is refused by the key (Guid Id in the operation, the conventional create); or declare what's unique in the model (HasIndex(x => new { x.<YourTenant>, x.<YourNaturalKey> }).IsUnique()), unfiltered and over no column holding a made id; or declare Idempotency.Idempotent where a repeat is harmless.
+```
+
 ### History of a composite key
 
 ```text wrap
@@ -31,10 +37,40 @@ A … keys … in …, so whose history to read can't be told. Fix: key each roo
 … is keyed by a … stored as …, not a uuid or an integer, so its changes aren't named in the audit and its history isn't kept. Fix: key it by a typed id in Kernel over a Guid (public readonly record struct …Id(Guid Value), its key mapped with HasConversion(id => id.Value, value => new …Id(value))), minted by context.NewId(), and read it by that.
 ```
 
+### Name with colon
+
+```text wrap
+The inputs name … holds a colon, which ends a name in their fingerprint. Fix: name them in letters, digits, dots or underscores.
+```
+
+### Not a member
+
+```text wrap
+… names something other than members of its parameter. Fix: x => x.<YourMember>, or x => new { x.<YourMember>, x.<YourOtherMember> }.
+```
+
+### Parts unloaded
+
+```text wrap
+…'s … weren't loaded whole as its inputs … were fingerprinted, so the fingerprint isn't of what the value is computed from. Fix: load the … through its repository, its child rows with it, as the store holds them.
+```
+
 ### Read hold unwritable
 
 ```text wrap
 … is held to the … it read, which this scope may read but not write (…'s update policy is narrower than its select policy: shared across scopes, a parent's rows). Its commit takes the root for share, which Postgres holds to the update policy, so the hold would never be taken and every call would fail. Fix: hold the derived write from an operation that may write …, a platform operation (Platform = true on its [Operation]); or derive it from a root of the caller's own scope.
+```
+
+### Unknown
+
+```text wrap
+… names no inputs … (its model names …). Fix: e.HasInputs("…", x => new { x.<YourMember> }) on … in the model, or name one it has.
+```
+
+### Untracked
+
+```text wrap
+The … whose inputs are fingerprinted isn't tracked, so the version it was read at isn't known. Fix: load it with tracking, through its repository.
 ```
 
 ## Connections
@@ -461,6 +497,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Hold unbuildable
+
+```text wrap
+… has no constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a … made as the app makes it.
+```
+
 ### Membership not installed
 
 ```text wrap
@@ -489,6 +531,12 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 
 ```text wrap
 … runs as …, a caller held to a parent (IParentScopedPrincipal), and …'s Levee schema can't hold it to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
+### Quota uncounted
+
+```text wrap
+The quota … can't be counted: …'s Levee schema has no levee_quota_take the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
 ```
 
 ### Step keys not installed

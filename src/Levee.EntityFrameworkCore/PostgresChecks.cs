@@ -5,6 +5,14 @@ internal static class PostgresChecks
 {
     private const string Area = "Postgres";
 
+    public static readonly RunTimeCheck HoldUnbuildable = new(Area,
+        "{0} has no constructor that takes only its DbContextOptions<{0}>, so its model can't be read to hold its aggregates. Fix: "
+        + "migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a {0} made as the app makes it.");
+
+    public static readonly RunTimeCheck QuotaUncounted = new(Area,
+        "The quota {0} can't be counted: {1}'s Levee schema has no levee_quota_take the runtime role may run. Fix: "
+        + "migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.");
+
     public static readonly StartupCheck AnotherContext = new(Area,
         "{0} is a DbContext besides {1}, Levee's unit of work: it reaches the database outside every operation's transaction. "
         + "Fix: map its entities in {1}; a Tool's owner work builds its own context; a separate bounded context the app doesn't model "

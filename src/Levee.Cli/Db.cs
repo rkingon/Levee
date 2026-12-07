@@ -48,6 +48,9 @@ internal static partial class Db
             case "share":
                 output.WriteLine(LeveeSchema.Shared(Table(args.Positional(1, "the table"), schema), schema));
                 return;
+            case "platform":
+                output.WriteLine(LeveeSchema.PlatformOnly(Table(args.Positional(1, "the table"), schema), schema));
+                return;
             case "child":
                 output.WriteLine(LeveeSchema.ChildOf(
                     Table(args.Positional(1, "the child table"), schema),

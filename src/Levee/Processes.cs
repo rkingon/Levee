@@ -205,7 +205,7 @@ public sealed class ProcessContext
 /// <summary>
 /// What a page of a walk answers (<see cref="ProcessContext.EachPageAsync{TCursor, TPage}"/>): how many jobs it queued, the
 /// cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements
-/// it with its own members (<c>record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
+/// it with its own members (<c>record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
 /// </summary>
 [Brief("Recompute or migrate every row, without flooding the queue",
     Shape = "A process walking the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> record (Queued, Next, Done). The queue's MaxWorkers sets each node's rate, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, nor jobs enqueued from a loop outside a step.",

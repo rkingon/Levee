@@ -78,10 +78,10 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
-            // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
-            // in that household's tenant, and nothing else a member may do.
-            ("system", JobPrincipal { System: true }) when request.Input is QueueStaleForecasts => null,
-            ("member", JobPrincipal { System: true }) when request.Input is ReadHousehold or PublishForecast => null,
+            // The estimate backfill's runs, as the platform that started it: its pages, then each plan's read and publish in that
+            // plan's tenant, and nothing else a member may do.
+            ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
+            ("member", JobPrincipal { System: true }) when request.Input is ReadPlan or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
@@ -639,9 +639,11 @@ verified that address accepts it, becoming a member with its role in the tenant'
 
 <!-- snippet: invitation-contract -->
 ```csharp
-// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it.
+// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
+// at most 50 a day, counted with the invitation's own write.
 [Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
+[Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
 public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

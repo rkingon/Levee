@@ -670,7 +670,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.5");
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(LeveeSchema.Upgrade());
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
@@ -734,7 +734,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;

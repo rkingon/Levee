@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Levee.EntityFrameworkCore;
@@ -72,15 +73,133 @@ internal sealed partial class Aggregates
         {
             throw new InvalidOperationException(problem);
         }
-        var (id, version) = ReadVersioned.Read(operation);
+        var (id, version, inputs) = ReadVersioned.Read(operation);
         unit.Read = new Identity(root!, [id]);
         unit.ReadVersion = version;
+        unit.ReadInputs = inputs;
         unit.ReadBy = operation.GetType().Name;
     }
 
+    /// <summary>
+    /// Names the named root to its table's trigger: its table and key, and the version its caller saw, local to the transaction.
+    /// Its key is rendered by Postgres from its own type, as the trigger renders the row's, so a key of any type reads alike.
+    /// </summary>
+    public static async Task HoldNamedAsync(DbContext db, CancellationToken ct)
+    {
+        var unit = UnitOf(db);
+        if (unit.Named is not { } named)
+        {
+            return;
+        }
+        var key = named.Type.FindPrimaryKey()!.Properties[0];
+        await using var command = Command(db, "select set_config('levee.aggregate', to_regclass(@relation)::oid::text || '/' || (jsonb_build_array(@k0) ->> 0), true), "
+            + "set_config('levee.expected', @expected, true)", [(key, named.Key[0])]);
+        command.Parameters.Add(new Npgsql.NpgsqlParameter("relation", AuditedAggregate.RelationOf(named.Type)));
+        command.Parameters.Add(new Npgsql.NpgsqlParameter("expected", unit.Expected.ToString(CultureInfo.InvariantCulture)));
+        await command.ExecuteScalarAsync(ct);
+    }
+
+    /// <summary>
+    /// The fingerprint of <paramref name="root"/>'s inputs, in one statement with the root's version and the keys and versions of
+    /// its child rows the inputs read: the root at another version than it was loaded at is stale; at the same, child rows other
+    /// than the ones tracked under it were loaded in part.
+    /// </summary>
+    public static async Task<string> InputsOfAsync(DbContext db, EntityEntry root, string name, CancellationToken ct)
+    {
+        if (root.State == EntityState.Detached)
+        {
+            throw new RepeatedBugException(InputsChecks.Untracked.Format(root.Metadata.ClrType.Name));
+        }
+        var inputs = InputsNamed(db, root.Metadata, name);
+        var sql = db.GetService<ISqlGenerationHelper>();
+        var table = TableOf(root.Metadata);
+        var key = root.Metadata.FindPrimaryKey()!.Properties[0];
+        var rootKey = sql.DelimitIdentifier(key.GetColumnName(table)!);
+        var parts = inputs.Parts.Select((p, i) =>
+        {
+            var own = TableOf(p.Part.Type);
+            var (child, parent) = (sql.DelimitIdentifier(p.Part.Key.GetColumnName(own)!), sql.DelimitIdentifier(p.Part.Parent.Properties[0].GetColumnName(own)!));
+            return $", (select coalesce(jsonb_agg(jsonb_build_array(p{i}.{child}::text, p{i}.xmin::text)), '[]'::jsonb)::text "
+                + $"from {sql.DelimitIdentifier(own.Name, own.Schema)} p{i} where p{i}.{parent} = r.{rootKey})";
+        });
+        await using var command = Command(db,
+            $"select r.xmin::text, {inputs.Digest(sql, "r")}{string.Concat(parts)} from {sql.DelimitIdentifier(table.Name, table.Schema)} r where r.{rootKey} = @k0",
+            [(key, root.Property(key.Name).CurrentValue)]);
+        string? version = null, digest = null;
+        var stored = new List<HashSet<string>>();
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            if (await reader.ReadAsync(ct))
+            {
+                (version, digest) = (reader.GetString(0), reader.GetString(1));
+                for (var i = 0; i < inputs.Parts.Count; i++)
+                {
+                    using var rows = System.Text.Json.JsonDocument.Parse(reader.GetString(2 + i));
+                    stored.Add([.. rows.RootElement.EnumerateArray().Select(r => $"{r[0].GetString()}/{r[1].GetString()}")]);
+                }
+            }
+        }
+        if (version != ((uint)Token(root).OriginalValue!).ToString(CultureInfo.InvariantCulture))
+        {
+            throw new DbUpdateConcurrencyException($"{root.Metadata.ClrType.Name} changed since it was read, or isn't this scope's: its inputs weren't fingerprinted.");
+        }
+        var rootStored = Normal(key, Stored(key, root.Property(key.Name).CurrentValue));
+        for (var i = 0; i < inputs.Parts.Count; i++)
+        {
+            var (part, _) = inputs.Parts[i];
+            var parent = part.Parent.Properties[0];
+            var tracked = db.ChangeTracker.Entries().Where(e => e.Metadata == part.Type && e.State != EntityState.Added
+                    && Equals(Normal(key, Stored(parent, e.Property(parent.Name).OriginalValue)), rootStored))
+                .Select(e => $"{Text(Stored(part.Key, e.Property(part.Key.Name).OriginalValue))}/{((uint)Token(e).OriginalValue!).ToString(CultureInfo.InvariantCulture)}")
+                .ToHashSet();
+            if (!tracked.SetEquals(stored[i]))
+            {
+                throw new RepeatedBugException(InputsChecks.PartsUnloaded.Format(root.Metadata.ClrType.Name, part.Navigation.Name, name));
+            }
+        }
+        return inputs.Token(digest!);
+    }
+
+    /// <summary>
+    /// Whether the root an operation read, locked for share, has the inputs it was fingerprinted with: read in a statement after
+    /// the lock's, which a write of the root waits behind, so it's the row as it commits.
+    /// </summary>
+    private static async Task<bool> SameInputsAsync(DbContext db, Identity read, string token, CancellationToken ct)
+    {
+        var name = token.Contains(':', StringComparison.Ordinal) ? token[..token.IndexOf(':', StringComparison.Ordinal)] : token;
+        var inputs = InputsNamed(db, read.Type, name);
+        var sql = db.GetService<ISqlGenerationHelper>();
+        var table = TableOf(read.Type);
+        var key = read.Type.FindPrimaryKey()!.Properties[0];
+        await using var command = Command(db,
+            $"select {inputs.Digest(sql, "r")} from {sql.DelimitIdentifier(table.Name, table.Schema)} r where r.{sql.DelimitIdentifier(key.GetColumnName(table)!)} = @k0",
+            [(key, read.Key[0])]);
+        return await command.ExecuteScalarAsync(ct) is string digest && inputs.Token(digest) == token;
+    }
+
+    private static Inputs InputsNamed(DbContext db, IEntityType root, string name)
+    {
+        var (found, problem) = Inputs.Of(db.Model);
+        if (problem is not null)
+        {
+            throw new RepeatedBugException(problem);
+        }
+        return found.FirstOrDefault(i => i.Root == root && i.Name == name)
+            ?? throw new RepeatedBugException(InputsChecks.Unknown.Format(root.ClrType.Name, name,
+                string.Join(", ", found.Where(i => i.Root == root).Select(i => i.Name)) is { Length: > 0 } names ? names : "none"));
+    }
+
+    /// <summary>A key as stored, as Postgres writes it as text.</summary>
+    private static string Text(object? stored) => stored switch
+    {
+        Guid guid => guid.ToString("D"),
+        _ => Convert.ToString(stored, CultureInfo.InvariantCulture)!,
+    };
+
     private static void SawRead(Unit unit, uint version)
     {
-        if (version == unit.ReadVersion)
+        // Held to its inputs, a root seen at another version may hold the same: the commit compares them.
+        if (version == unit.ReadVersion || unit.ReadInputs is not null)
         {
             return;
         }
@@ -131,7 +250,7 @@ internal sealed partial class Aggregates
             {
                 throw new RepeatedBugException(AggregateChecks.ReadHoldUnwritable.Format(unit.ReadBy, read.Type.ClrType.Name, table.Name));
             }
-            if (held != unit.ReadVersion.ToString(CultureInfo.InvariantCulture))
+            if (held != unit.ReadVersion.ToString(CultureInfo.InvariantCulture) && !(held is not null && unit.ReadInputs is { } inputs && await SameInputsAsync(db, read, inputs, ct)))
             {
                 throw new DbUpdateConcurrencyException(
                     $"{read.Type.ClrType.Name} changed since the operation read it at version {unit.ReadVersion}, or isn't this scope's: what it wrote wasn't committed.");

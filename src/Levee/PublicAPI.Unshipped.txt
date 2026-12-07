@@ -245,3 +245,22 @@ Levee.LeveeProcessAttribute
 Levee.LeveeProcessAttribute.Contract.get -> string!
 Levee.LeveeProcessAttribute.Input.get -> System.Type!
 Levee.LeveeProcessAttribute.LeveeProcessAttribute(System.Type! input, string! contract) -> void
+Levee.QuotaAttribute
+Levee.QuotaAttribute.By.get -> Levee.QuotaBy
+Levee.QuotaAttribute.By.set -> void
+Levee.QuotaAttribute.Limit.get -> int
+Levee.QuotaAttribute.Limit.set -> void
+Levee.QuotaAttribute.Name.get -> string!
+Levee.QuotaAttribute.QuotaAttribute(string! name) -> void
+Levee.QuotaAttribute.WhenUncounted.get -> Levee.Uncounted
+Levee.QuotaAttribute.WhenUncounted.set -> void
+Levee.QuotaAttribute.WindowSeconds.get -> int
+Levee.QuotaAttribute.WindowSeconds.set -> void
+Levee.QuotaBy
+Levee.QuotaBy.Scope = 1 -> Levee.QuotaBy
+Levee.QuotaBy.Subject = 0 -> Levee.QuotaBy
+Levee.Uncounted
+Levee.Uncounted.Allow = 1 -> Levee.Uncounted
+Levee.Uncounted.Refuse = 0 -> Levee.Uncounted
+const Levee.LeveeErrors.QuotaExceeded = "quota.exceeded" -> string!
+Levee.IReadVersionedOperation<TId>.ReadInputs.get -> string?

@@ -112,7 +112,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
     /// The send's scope for the transaction, once the connection is held to resolve where the operation's own does: the same
     /// server (address, port, start), database, role and search path, which the operation's isolation check passed.
     /// </summary>
-    private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
+    internal static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
     {
         await using var set = new NpgsqlCommand("""
             select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,

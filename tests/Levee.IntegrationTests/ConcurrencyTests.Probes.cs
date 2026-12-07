@@ -202,7 +202,7 @@ internal sealed class SnakeCaseNotesDb(DbContextOptions<SnakeCaseNotesDb> option
         modelBuilder.Entity<Sample.Domain.Team>(e =>
         {
             e.ToTable(SampleDbContext.TeamsTable);
-            e.Property(t => t.Id).HasConversion(id => id.Value, value => new Sample.Domain.TeamId(value));
+            e.Property(t => t.Id).HasColumnName("id").HasConversion(id => id.Value, value => new Sample.Domain.TeamId(value));
             e.Ignore(t => t.Members);
         });
     }

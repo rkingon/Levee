@@ -29,7 +29,7 @@ public sealed class JobsSchemaTests
         }
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; "
             + "create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
-        await AsOwner(LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create() + "\n" + SampleDbContext.Sql);
+        await AsOwner(LeveeSchema.Create() + "\n" + LeveeJobsSchema.Create() + "\n" + SampleDbContext.Sql + PostgresFixture.SampleHeld);
         // An upgrade runs again over what's there, then the grants: Levee's first, which reset the app's role, Oxbow's after.
         await AsOwner(LeveeSchema.Upgrade() + "\n" + LeveeJobsSchema.Upgrade());
         await AsOwner($"begin;\n{LeveeSchema.Grants("app")}\n{LeveeJobsSchema.Grants("app", "jobs")}\ncommit;");
