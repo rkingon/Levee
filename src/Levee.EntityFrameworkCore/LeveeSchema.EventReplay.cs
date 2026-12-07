@@ -24,9 +24,12 @@ public static partial class LeveeSchema
             throw new ArgumentException("Name each event to replay by its id, or pass null for every one the drain rejected.", nameof(eventIds));
         }
         var only = eventIds is null ? "" : $" and event_id = any (array[{string.Join(", ", eventIds.Select(Text))}])";
+        // Each rejection locked as it's read: one the drain's run is settling then is waited for and, once gone, skipped, rather
+        // than failing the whole request on its key.
         return $"""
             insert into {schema}.{EventReplayTable} (drain, event_id)
               select drain, event_id from {schema}.{EventRejectedTable} where drain = {Text(drain)}{only}
+              for key share
               on conflict do nothing;
             """;
     }

@@ -164,11 +164,12 @@ public sealed class EventReplayTests(PostgresFixture postgres) : IClassFixture<P
                 },
             }))
             {
-                await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(lost, name));
+                await RunAsync(lost, name);
             }
             var file = Assert.Single(Directory.GetFiles(directory));
             var written = await File.ReadAllLinesAsync(file, Ct);
             Assert.Equal(2, written.Length);
+            Assert.Equal(2, await postgres.CountAsync("select count(*) from levee_event_replay where drain = $1 and pending", name));
 
             // Asked since, a smaller batch, and a filter that no longer takes b: the retry is the batch that was written, exactly.
             await AskAsync(name, [ids[2]]);
@@ -243,6 +244,56 @@ public sealed class EventReplayTests(PostgresFixture postgres) : IClassFixture<P
                 Directory.Delete(directory, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task A_replay_that_fails_is_sent_again_next_run_and_holds_back_nothing_past_the_cursor()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build(name, drain);
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "refused"), ada, Ct);
+        drain.Before = Rejecting(e => Text(e) == "refused");
+        await RunAsync(host, name);
+        await AskAsync(name);
+
+        drain.Before = (batch, _) => batch.Id.Contains(".replay.", StringComparison.Ordinal) ? throw new TimeoutException("the receiver is slow") : Task.CompletedTask;
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "after"), ada, Ct);
+        await RunAsync(host, name);
+        Assert.Equal(["after"], drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(Text));
+        Assert.Equal(1, await AskedAsync(name));
+
+        drain.Before = null;
+        await RunAsync(host, name);
+        Assert.Equal(["after", "refused"], drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(Text));
+        Assert.Equal(0, await RejectedAsync(name));
+    }
+
+    [Fact]
+    public async Task An_owners_request_skips_a_rejection_the_drain_settles_as_it_asks()
+    {
+        var name = Name();
+        foreach (var id in new[] { "s-1", "s-2" })
+        {
+            await KeepAsync(name, id, "committed", $$"""{"event_id":"{{id}}","source":"committed","kind":"operation","event":"x","at":"2026-01-01T00:00:00Z","aggregates":[]}""");
+        }
+        await using var settling = new NpgsqlConnection(postgres.Owner);
+        await settling.OpenAsync(Ct);
+        await using var transaction = await settling.BeginTransactionAsync(Ct);
+        await using (var settle = new NpgsqlCommand("delete from levee_event_rejected where drain = $1 and event_id = 's-1'", settling, transaction))
+        {
+            settle.Parameters.AddWithValue(name);
+            await settle.ExecuteNonQueryAsync(Ct);
+        }
+
+        var asking = AskAsync(name);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+        await transaction.CommitAsync(Ct);
+        await asking;
+
+        Assert.Equal("s-2", await postgres.TextAsync("select string_agg(event_id, ',') from levee_event_replay where drain = $1", name));
     }
 
     [Fact]

@@ -351,7 +351,8 @@ lost answer delivers exactly it again, whatever the batch size, the filter or wh
 per batch is overwritten with the same events. Delivered, an event is no longer rejected, so a rewound cursor sends it as
 any other; rejected again, it's back at rest with its new reason and counted again, until the owner asks again. A run
 replays before it reads past its cursor, unless a batch is in flight there, which it delivers first, skipping what that
-batch rejected, as it did. One run at a time holds the drain, so two never send a replay at once.
+batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor.
+One run at a time holds the drain, so two never send a replay at once.
 
 The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
 functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor

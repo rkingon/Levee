@@ -634,7 +634,15 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 if (!replayed && !await DrainSql.InFlightAsync(connection, schema, name, ct))
                 {
                     replayed = true;
-                    delivered += await ReplayAsync(drain, connection, started, ct);
+                    // A replay that fails waits, pending, for the next run: it never holds back what's past the cursor.
+                    try
+                    {
+                        delivered += await ReplayAsync(drain, connection, started, ct);
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        LogReplayFailed(log, e, name);
+                    }
                 }
                 Cursor cursor;
                 List<AuditRow> rows;
@@ -857,6 +865,9 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Message}")]
     private static partial void LogReplayNotGranted(ILogger logger, string message);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} couldn't deliver what the owner asked again; it's pending and sent again next run")]
+    private static partial void LogReplayFailed(ILogger logger, Exception exception, string drain);
 }
 
 /// <summary>
