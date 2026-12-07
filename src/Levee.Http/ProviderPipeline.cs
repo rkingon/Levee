@@ -314,10 +314,10 @@ internal sealed class TransportEdge : DelegatingHandler
         // nothing records, an act the marker doesn't hold, or what an exchange already spent.
         if (call.HandOff() > 1 && call.Action.Resend == Resend.BeforeTheWire)
         {
-            var check = call.Action.Billed ? ProviderChecks.BilledHandedTwice
-                : call.Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice
-                : ProviderChecks.HandedTwice;
-            throw new InvalidOperationException(check.Format(call.Provider.Name, call.Action.Name));
+            var (provider, action) = (call.Provider.Name, call.Action.Name);
+            throw new InvalidOperationException(call.Action.Billed ? ProviderChecks.BilledHandedTwice.Format(provider, action)
+                : call.Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice.Format(provider, action)
+                : ProviderChecks.HandedTwice.Format(provider, action));
         }
         // A run that lost its claim (its lease ran out, and another took the marker) hands nothing over.
         if (call.Once is { } once && !await once.HandAsync(cancellationToken))
