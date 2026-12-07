@@ -822,12 +822,6 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
-### Billed to endpoint
-
-```text wrap
-….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).
-```
-
 ### Clients of both kinds
 
 ```text wrap

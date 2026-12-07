@@ -417,13 +417,14 @@ public sealed class PersonalAttribute : Attribute;
 /// <summary>
 /// What a number is counted in (<c>USD</c>, <c>month</c>, <c>percent</c>), published with the catalog so a warehouse reads the
 /// value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
-/// Property-only, on a numeric member: <c>[property: Unit("USD")]</c> on a positional record. The vocabulary is the app's.
+/// On a contract record's numeric member or list of numbers, <c>[property: Unit("USD")]</c>, counting its items; or on a value
+/// object written as a number, <c>[Unit("USD")]</c>, counting it wherever it's carried. The vocabulary is the app's.
 /// </summary>
 [Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
-    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
-    Index = "`[property: Unit(\"USD\")]` on a number",
+    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
+    Index = "`[property: Unit(\"USD\")]` on a number or a list of numbers, `[Unit(\"USD\")]` on a numeric value object",
     Doc = "docs/events.md#In the catalog")]
-[AttributeUsage(AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class UnitAttribute(string name) : Attribute
 {
     public string Name { get; } = name;

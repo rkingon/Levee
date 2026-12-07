@@ -152,14 +152,19 @@ internal interface IInboundQueue
 
 /// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c> or <c>poll</c>.</summary>
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
-    string? Scope, string? Parent, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
+    string? Scope, string? Parent, string? Partition, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
 {
     /// <summary>A webhook's connection still needs a key to be its connection; a poll's needs only its root and <c>where</c>.</summary>
     public bool Keyed => Via != "poll";
 
-    // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as.
+    /// <summary>The binding it was accepted under: what its processing is held to, whatever its connection binds now.</summary>
+    public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition);
+
+    // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as. One
+    // accepted before a partition's root bound the partition whole binds it still, held as it was to the partition's own key.
     public bool Binds(Principal caller, InboundBinding binding) =>
-        caller.Subject == Subject && binding.Namespace == Namespace && binding.Scope == Scope && binding.Parent == Parent
+        caller.Subject == Subject && binding.Namespace == Namespace && binding.Parent == Parent
+        && (binding.Scope == Scope && binding.Partition == Partition || binding.Partition is { } partition && Partition is null && Scope == partition)
         && (!binding.AtPlatform || caller is SystemPrincipal);
 }
 
@@ -524,10 +529,13 @@ public sealed partial class Dispatcher
 
     /// <summary>
     /// Holds every operation <paramref name="principal"/> sends, reads included, to <paramref name="binding"/>: its scope, a
-    /// partition of its parent (the unit of work pins which), or, bound to the platform, no tenant's scope (a <c>Platform</c>
+    /// scope of its partition, a partition of its parent (the unit of work pins which), or, bound to the platform, no tenant's scope (a <c>Platform</c>
     /// or <c>Unscoped</c> operation), before its handler reads anything.
     /// </summary>
     internal static void BindToDelivery(Principal principal, InboundBinding binding) => Bound.AddOrUpdate(principal, binding);
+
+    /// <summary>The binding <paramref name="principal"/>'s delivery holds it to; null when it sends for none.</summary>
+    internal static InboundBinding? DeliveryBinding(Principal principal) => Bound.TryGetValue(principal, out var binding) ? binding : null;
 
     /// <summary>
     /// A delivery's hook, its handlers and the streams they open send only as the delivery's caller: one sent as anyone else
@@ -553,6 +561,8 @@ public sealed partial class Dispatcher
             ? scope.Platform || scope.Unscoped
             : binding.Scope is { } key
                 ? scope.Key == key && !scope.Unscoped && scope.Parent is null
+                : binding.Partition is { } partition
+                ? scope.Partition == partition && !scope.Unscoped && scope.Parent is null
                 : principal is IParentScopedPrincipal held && held.ParentKey == binding.Parent
                   && !scope.Unscoped && (scope.Parent == binding.Parent || (scope.Parent is null && scope.Key is not null));
         return fits

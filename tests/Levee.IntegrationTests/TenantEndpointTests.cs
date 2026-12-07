@@ -110,6 +110,59 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
             StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Billed: each send's record names the origin of the endpoint it went to, never its path or query, so two of one
+    /// provider's endpoints reconcile apart; one that failed keeps it; and each tenant reads its own.
+    /// </summary>
+    [Fact]
+    public async Task A_billed_delivery_is_recorded_with_its_endpoints_origin_alone()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        _resolver!.Resolves("other.tenant.test", "93.184.216.35");
+        var first = await ConnectedAsync(dispatcher, tenant, ada);
+        var second = await ConnectedAsync(dispatcher, tenant, ada, "https://other.tenant.test:8443/in/c-9b2e?token=other-hook-token");
+        var neighbour = $"t{Guid.CreateVersion7():N}";
+        var bob = new Member($"bob@{neighbour}", neighbour);
+        var theirs = await ConnectedAsync(dispatcher, neighbour, bob);
+        _wire.Answers(HttpStatusCode.NoContent).Answers(HttpStatusCode.NoContent).Answers(HttpStatusCode.NoContent).Unreachable();
+
+        var toFirst = await dispatcher.SendAsync(new DeliverHook(first, tenant, "b-1", HookSigning.Billed), ada, Ct);
+        var toSecond = await dispatcher.SendAsync(new DeliverHook(second, tenant, "b-2", HookSigning.Billed), ada, Ct);
+        var toTheirs = await dispatcher.SendAsync(new DeliverHook(theirs, neighbour, "b-3", HookSigning.Billed), bob, Ct);
+        var failed = await dispatcher.SendAsync(new DeliverHook(second, tenant, "b-4", HookSigning.Billed), ada, Ct);
+        var ours = await dispatcher.SendAsync(new ListBilledSends(tenant), ada, Ct);
+        var theirsRead = await dispatcher.SendAsync(new ListBilledSends(neighbour), bob, Ct);
+
+        Assert.True(toFirst.IsSuccess && toSecond.IsSuccess && toTheirs.IsSuccess, toFirst.Error?.Message ?? toSecond.Error?.Message ?? toTheirs.Error?.Message);
+        Assert.False(failed.IsSuccess);
+        Assert.Equal(
+            [($"https://{Host}", "Answered"), ("https://other.tenant.test:8443", "Answered"), ("https://other.tenant.test:8443", "Failed")],
+            ours.Value!.Select(s => (s.Origin, s.Outcome)).ToList());
+        Assert.All(ours.Value!, s => Assert.Equal("tenant_hooks", s.Provider));
+        Assert.Equal([$"https://{Host}"], theirsRead.Value!.Select(s => s.Origin).ToList());
+        // The send id the endpoint was sent is the record's.
+        Assert.Equal(ours.Value![0].Id.ToString(), _wire.Sent[0].Header("x-send-id"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where origin like '%token%' or origin like '%c-%' or origin like '%/in%'"));
+    }
+
+    /// <summary>Levee.Testing's recorder, in place of the database's record, keeps the origin as the database does.</summary>
+    [Fact]
+    public async Task A_billed_delivery_recorded_by_the_tests_recorder_names_its_endpoints_origin()
+    {
+        BilledSendRecorder recorder = null!;
+        var (host, dispatcher, tenant, ada) = await StartAsync(more: s => recorder = s.AddLeveeBilledSendRecorder());
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.Answers(HttpStatusCode.NoContent);
+
+        var delivered = await dispatcher.SendAsync(new DeliverHook(id, tenant, "r-1", HookSigning.Billed), ada, Ct);
+
+        Assert.True(delivered.IsSuccess, delivered.Error?.Message);
+        var send = Assert.Single(recorder.Sends);
+        Assert.Equal(($"https://{Host}", BilledOutcome.Answered, "probe.hook_deliver"), (send.Origin, send.Outcome, send.Operation));
+    }
+
     [Fact]
     public async Task A_delivery_reaches_where_its_connection_points_signed_by_its_secret_and_nothing_names_its_path()
     {

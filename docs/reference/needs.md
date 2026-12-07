@@ -72,7 +72,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, an account)](#data-that-belongs-to-one-tenant-a-team-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
 - [Everything since a client last asked (a sync, an export, a partner's poll), none of it missed, even a row whose transaction commits late](#everything-since-a-client-last-asked-a-sync-an-export-a-partners-poll-none-of-it-missed-even-a-row-whose-transaction-commits-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`
-- [Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit](#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
+- [Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit](#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number or a list of numbers, `[Unit("USD")]` on a numeric value object; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One of several adapters, chosen at run time by name (a launcher per workbench)](#one-of-several-adapters-chosen-at-run-time-by-name-a-launcher-per-workbench) → `[Port(Many = true)]`, taken as `IAdapters<TPort>`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`
@@ -324,7 +324,7 @@ this version's tag of https://github.com/rkingon/Levee.
 
 ### Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit
 
-- `[Unit]`: [property: Unit("USD")] on a contract record's numeric member, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104). ([Product events: In the catalog](../events.md#in-the-catalog))
+- `[Unit]`: [property: Unit("USD")] on a contract record's numeric member or list of numbers, or [Unit("USD")] on a numeric value object's type, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104). ([Product events: In the catalog](../events.md#in-the-catalog))
 - `[Vocabulary]`: [assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes, saying what it is (public const string LastName = "Surname as on record."): it describes every member written lastName in catalog.json and every schema, no [Description] needed. Required = true refuses a member with no term. ([Clients, catalog & MCP: Field descriptions](../clients.md#field-descriptions))
 
 ### One of several adapters, chosen at run time by name (a launcher per workbench)

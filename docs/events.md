@@ -187,9 +187,27 @@ app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by a
 catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
 them was built on the published catalog.
 
-A number a warehouse reads by its unit (dollars, months, a rate) says it on its member, `[property: Unit("USD")]`, and
-the catalog publishes it there (`"unit": "USD"`), on an event's members and an operation's alike: a description isn't
-data. The vocabulary is the app's; a unit names something and is on a number (an integer, a decimal, a floating point).
+A number a warehouse reads by its unit (dollars, months, a rate) says it once, where the number is declared, and the
+catalog publishes it there, on an event's members and an operation's alike: a description isn't data. On a member,
+`[property: Unit("USD")]`, it's the member's (`"unit": "USD"`): the number's, or each item's of a list of numbers
+(`"type": "list<decimal>", "unit": "USD"`). On a value object written as a number, `[Unit("cent")]`, it's the type's,
+published with its scalar (`"kind": "value", "wire": "long", ..., "unit": "cent"`) and read wherever the type is carried:
+a member, a list's items, a result. So a reader takes a number's unit from its member, else from its value object's type,
+as it takes its scalar.
+
+<!-- snippet: event-units -->
+```csharp
+// A list's unit counts its items; a value object's is its type's, so the member says none.
+[ProductEvent("Invoice Paid")]
+public sealed record InvoicePaid(Cents Total, [property: Unit("day")] IReadOnlyList<int> DaysLate);
+```
+<!-- end-snippet -->
+
+The vocabulary is the app's; a unit names something and counts a number (an integer, a decimal, a floating point, or a
+value object written as one) or a list of them. A member's unit that disagrees with its value object's is refused, and
+one that agrees isn't published again. A unit that varies from one value to the next (an amount in its own currency)
+isn't a type's: it's data, a record of the amount and its currency. The unit is the catalog's alone: no JSON schema
+(`GET /ops`, OpenAPI, an MCP tool) carries it, and the build, not the host's start, holds it.
 
 An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
@@ -220,8 +238,8 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A declared event renamed (its record under a new name) | yes | As an operation's. |
 | A declared event removed | yes | As one left out. |
 | A declared event added | no | |
-| A member's unit said where none was | no | |
-| A member's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else. |
+| A number's unit said where none was | no | |
+| A number's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else: held at each number it counts, a member's, a list's items (`amounts[]`), and every place a value object's type is carried. Where it's said (the member, or its value object's type) is no change. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
 
 ## The cursor
@@ -365,5 +383,3 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
 - [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
   operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
-- [A unit on a list's numeric items](decisions/a-unit-on-a-lists-items.md): held; the list's `[Description]` says it until
-  then.
