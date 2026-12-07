@@ -222,9 +222,9 @@ internal static partial class ReferencePages
 
             {Marker("LeveeErrors, src/Levee/Result.cs")}
 
-            The codes Levee fails with itself. Any operation may answer with these, besides the codes it declares; a client
-            branches on the code. Over HTTP each is `application/problem+json` at its kind's status ([Failures](../failures.md)).
-            A transient failure may succeed if the same call is made later: jobs and `LeveeClient` try it again.
+            Levee's own codes, which any operation may answer besides those it declares; a client branches on the code, at
+            its kind's HTTP status ([Failures](../failures.md)). A transient one may succeed if the same call is made later:
+            jobs and `LeveeClient` try it again.
 
             | Code | Kind | HTTP | Transient | What it means |
             |---|---|---|---|---|
@@ -235,7 +235,7 @@ internal static partial class ReferencePages
 
             ## A web's own
 
-            What a `Levee.Web` web answers a browser with itself, never an operation: no catalog lists them.
+            A `Levee.Web` web's own answers to a browser, never an operation's: no catalog lists them.
 
             | Code | Kind | HTTP | Transient | What it means |
             |---|---|---|---|---|
@@ -246,7 +246,7 @@ internal static partial class ReferencePages
 
             ## A device's sign-in
 
-            What `Levee.Client`'s `LeveeDeviceSignIn` answers the device itself, never an operation: no catalog lists them.
+            `Levee.Client`'s `LeveeDeviceSignIn` answers to the device, never an operation's: no catalog lists them.
 
             | Code | Kind | HTTP | Transient | What it means |
             |---|---|---|---|---|

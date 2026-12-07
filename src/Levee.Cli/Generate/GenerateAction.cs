@@ -10,8 +10,8 @@ namespace Levee.Cli;
 /// so its answer and what the page's stream pushes are the same render; and a test of the send, the push and a stale
 /// version.
 /// </summary>
-[Brief("A button on each row of a live list (archive it, mark it done, set its status)",
-    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a page generate live wrote: a post fragment sending the operation as the page's caller, its input from the route, the row (its id, and the Version the reader saw, into whichever member an IVersionedOperation's ExpectedVersion reads) and --set, answering the list read again, as the stream pushes it; a stale version or refusal answers that list, 422, why above it. The <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> goes in the list's row, so each push renders the row's current version.",
+[Brief("A button on each row of a live list (archive, mark done)",
+    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a generate live page: a post fragment sending the operation as the page's caller from the route, the row (its id; the Version the reader saw, into the member an IVersionedOperation's ExpectedVersion reads) and --set, answering the list read again; stale or refused, that list, 422, why above it. <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> in the row, so each push renders its current version.",
     Doc = "docs/web.md#Actions on a live list's rows")]
 internal static partial class GenerateAction
 {

@@ -10,7 +10,7 @@ public interface IOperation<TResult> : IOperation;
 /// scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 /// </summary>
 [Brief("A live screen",
-    Shape = "A subscription: an ISubscription<TItem> declared like an operation, its ISubscriptionHandler streaming items as they change, as server-sent events. Holding no transaction, it reads through operations.",
+    Shape = "An ISubscription<TItem> declared like an operation, its ISubscriptionHandler streaming items as server-sent events as they change; holding no transaction, it reads through operations.",
     Index = "an `ISubscription<TItem>` and its `ISubscriptionHandler`",
     Doc = "docs/subscriptions.md")]
 public interface ISubscription<TItem> : IOperation;
@@ -20,7 +20,7 @@ public interface ISubscription<TItem> : IOperation;
 /// only that scope's rows. Every operation is scoped or declares <see cref="OperationAttribute.Platform"/> (LEVEE106).
 /// </summary>
 [Brief("Data that belongs to one tenant (a team, an account)",
-    Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation). One over every tenant is Platform = true; over none, Unscoped = true.",
+    Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to it by row-level security (LeveeSchema.Isolation). Over every tenant: Platform = true; over none, Unscoped = true.",
     Index = "`IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`",
     Doc = "LEVEE106")]
 public interface IScopedOperation
@@ -36,7 +36,7 @@ public interface IScopedOperation
 /// its memberships and invitations (<see cref="IMemberships"/>, <see cref="IInvitations"/>) and nothing else (LEVEE124).
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An organization's own operation, [Operation(..., Level = ScopeLevel.Parent)] on an input that's an IParentScopedOperation (ParentKey, the organization): its members read the organization's rows, list its members, and in a write grant, revoke and invite at the organization (IMemberships, IInvitations), reaching every project under it.",
+    Shape = "An organization's own operation, [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey): its members read its rows and members, and in a write grant, revoke and invite there (IMemberships, IInvitations), reaching every project under it.",
     Index = "an `IParentScopedOperation`, `Level = ScopeLevel.Parent`",
     Doc = "docs/security.md#Membership at a parent's level")]
 public interface IParentScopedOperation
@@ -63,7 +63,7 @@ public interface IVersionedOperation
 /// that one root alone (a typed id in Kernel, when two roots share a key type). Start refuses an id that keys no root, or
 /// more than one.
 /// </summary>
-[Brief("An edit two people may make at once",
+[Brief("An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite",
     Shape = "An IVersionedOperation<TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts.",
     Index = "`IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)",
     Doc = "LEVEE114")]
@@ -84,8 +84,8 @@ public interface IVersionedOperation<TId> : IVersionedOperation
 /// <typeparamref name="TId"/> keys one root, as an <see cref="IVersionedOperation{TId}"/>'s does; implemented explicitly, on
 /// an operation that writes (LEVEE114).
 /// </summary>
-[Brief("A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over",
-    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and at what version (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as it commits, and nothing it wrote commits. Derived from some of the root's members only: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the read's adapter answering await db.InputsOfAsync(root, \"<name>\", ct), carried as ReadInputs, so a change it didn't read (a rename) doesn't refuse it; never a counter of the app's own.",
+[Brief("An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite",
+    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale as the root loads or commits, nothing written. Derived from some members: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the read's adapter answering await db.InputsOfAsync(root, \"<name>\", ct), carried as ReadInputs, so a change it didn't read (a rename) doesn't refuse it. Never a counter of the app's.",
     Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`)",
     Doc = "docs/aggregates.md#A write held to a root it only read")]
 public interface IReadVersionedOperation<TId>
@@ -142,7 +142,7 @@ public enum Effects
 }
 
 [Brief("A write a client may send again (a lost answer, a retry)",
-    Shape = "Its Idempotency on [Operation] (an edit is Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's): sent again, it answers the first result, not writing twice. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.",
+    Shape = "Its Idempotency on [Operation] (an edit Idempotent; a create whose caller picks the id, Conflicts), and an idempotency key on the send (the Idempotency-Key header, or Levee.Client's): sent again, it answers the first result, writing once. A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.",
     Index = "its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send",
     Doc = "LEVEE105")]
 public enum Idempotency
@@ -163,8 +163,8 @@ public enum Idempotency
 /// <param name="access">What the caller needs, in the app's own vocabulary; the app's <see cref="IAccessPolicy"/> decides.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A capability: anything a caller, an agent or a job does",
-    Shape = "An operation: a record in Contracts marked [Operation(name, access)], implementing IOperation<TResult>, handled by one internal IOperationHandler in Application. `dotnet levee generate operation` writes both, and its test.",
-    Index = "an `[Operation(name, access)]` record and its handler: `dotnet levee generate operation`",
+    Shape = "A record in Contracts marked [Operation(name, access)], implementing IOperation<TResult>, handled by one internal IOperationHandler in Application; `dotnet levee generate operation` writes both, with a test.",
+    Index = "an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`",
     Doc = "docs/operations.md#An operation")]
 public sealed class OperationAttribute(string name, string access) : Attribute
 {
@@ -238,9 +238,9 @@ public sealed class OperationAttribute(string name, string access) : Attribute
 /// (<see cref="OperationDescriptor.Get{TMetadata}"/>), where its rules and every projection read it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-[Brief("The app's own facts about an operation (which agent may call it, a feature it belongs to)",
-    Shape = "An app attribute marked [OperationMetadata], put on the operation: captured into the catalog (descriptor.Get<T>()), where the access policy and every projection read it.",
-    Index = "an attribute of the app's own, marked `[OperationMetadata]`",
+[Brief("The app's own facts about an operation (which agent may call it, its feature)",
+    Shape = "An app attribute marked [OperationMetadata], on the operation: captured into the catalog (descriptor.Get<T>()), where the access policy and every projection read it.",
+    Index = "an app attribute marked `[OperationMetadata]`",
     Doc = "docs/operations.md#An operation")]
 public sealed class OperationMetadataAttribute : Attribute;
 
@@ -253,8 +253,8 @@ public sealed class OperationMetadataAttribute : Attribute;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
-[Brief("A read that's costly to answer and asked again (a dashboard, a price list, a report)",
-    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: the dispatcher keeps its result per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks; AcrossScopes = true too on an Unscoped read no tenant owns (a market rate): one result for all, kept its seconds. No cache, key or invalidation in the handler.",
+[Brief("A costly read asked again (a dashboard, a price list, a report)",
+    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: its result kept per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks, AcrossScopes = true too on an Unscoped read no tenant owns (a market rate): one result for all, kept its seconds. No cache, key or invalidation in the handler.",
     Index = "`[Cached(Seconds = n)]` on the read's operation",
     Doc = "docs/caching.md#You write")]
 public sealed class CachedAttribute : Attribute
@@ -285,9 +285,9 @@ public sealed class CachedAttribute : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
-[Brief("A limit on how often something is done (lookups per hour, invitations per day)",
-    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value (sign-ups per address), kept under a keyed digest. Never a count then an insert, nor a reservation in an admission.",
-    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation, `Member = nameof(...)` to count by an input's value",
+[Brief("A rate limit (lookups per hour, invitations per day)",
+    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, counted atomically with its write, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value (sign-ups per address), kept as a keyed digest. Never a count then an insert, nor a reservation in an admission.",
+    Index = "`[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input",
     Doc = "docs/operations.md#A quota")]
 public sealed class QuotaAttribute(string name) : Attribute
 {
@@ -351,8 +351,8 @@ public enum Uncounted
 /// <c>[Secret]</c> there would land on the constructor parameter and protect nothing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
-[Brief("A key, a password, a token, or an identifier only the handler reads (a tax id)",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record), on an input of any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest kept, a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...), over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting: the Host won't start without it), and answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
+[Brief("A key, password, token or identifier only the handler reads (a tax id)",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest; a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...) over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting, or the Host won't start); answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
     Index = "`[Secret]` on the property",
     Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;
@@ -365,7 +365,7 @@ public sealed class SecretAttribute : Attribute;
 /// <param name="wire">The JSON scalar the converter writes: <c>typeof(string)</c>, <c>typeof(int)</c>, <c>typeof(DateOnly)</c>. Nothing else is one JSON value.</param>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 [Brief("A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)",
-    Shape = "A value object in Kernel with its own converter, declared [ValueObject(typeof(string))] so every schema shows its scalar; a fixed format is declared on it, [ValueObject(typeof(string), Pattern = \"^[A-Z0-9]{8}$\")], its converter refusing a mismatch, so no handler checks it.",
+    Shape = "A value object in Kernel with its own converter, declared [ValueObject(typeof(string))] so every schema shows its scalar; a fixed format on it, [ValueObject(typeof(string), Pattern = \"^[A-Z0-9]{8}$\")], its converter refusing a mismatch: no handler checks it.",
     Index = "`[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check",
     Doc = "docs/value-objects.md#You write")]
 public sealed class ValueObjectAttribute(Type wire) : Attribute
@@ -387,7 +387,7 @@ public sealed class ValueObjectAttribute(Type wire) : Attribute
 /// <param name="name">The name as the wire wrote it (<c>score</c>, or its <c>[JsonPropertyName]</c>), read whatever its case.</param>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 [Brief("A change to an operation clients or queued jobs were built against",
-    Shape = "A member removed from a contract's record leaves its name retired on it, [Retired(\"score\")], so nothing takes it again with another shape; a new shape is a new member under a new name.",
+    Shape = "A member removed from a contract's record leaves its name retired there, [Retired(\"score\")], so nothing reuses it with another shape; a new shape is a new member, newly named.",
     Index = "`[Retired(\"name\")]` on the record",
     Doc = "docs/clients.md#A retired name")]
 public sealed class RetiredAttribute(string name) : Attribute
@@ -403,8 +403,8 @@ public sealed class RetiredAttribute(string name) : Attribute
 /// </summary>
 /// <param name="terms">The static class of terms: <c>typeof(Terms)</c>.</param>
 [AttributeUsage(AttributeTargets.Assembly)]
-[Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
-    Shape = "[assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes, saying what it is (public const string LastName = \"Surname as on record.\"): it describes every member written lastName in catalog.json and every schema, no [Description] needed. Required = true refuses a member with no term.",
+[Brief("Field descriptions in one vocabulary, not on each member, and a number's unit",
+    Shape = "[assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings named as the members they describe (public const string LastName = \"Surname as on record.\"): it describes every member written lastName in catalog.json and every schema, no [Description]. Required = true refuses a member with no term.",
     Index = "`[assembly: Vocabulary(typeof(Terms))]` in Contracts",
     Doc = "docs/clients.md#Field descriptions")]
 public sealed class VocabularyAttribute(Type terms) : Attribute
@@ -422,7 +422,7 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("Data about a person (a name, a phone number, an email)",
-    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer is kept past its key's lifetime (24 hours) until swept: by Levee's jobs, or the owner's SweepExpiredKeys where no process works a queue; a write that needn't answer a personal value answers its id.",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer outlives its key (24 hours) until swept, by Levee's jobs or, where no process works a queue, the owner's SweepExpiredKeys; a write needn't answer a personal value, only its id.",
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;
@@ -433,9 +433,9 @@ public sealed class PersonalAttribute : Attribute;
 /// On a contract record's numeric member or list of numbers, <c>[property: Unit("USD")]</c>, counting its items; or on a value
 /// object written as a number, <c>[Unit("USD")]</c>, counting it wherever it's carried. The vocabulary is the app's.
 /// </summary>
-[Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
-    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
-    Index = "`[property: Unit(\"USD\")]` on a number or a list of numbers, `[Unit(\"USD\")]` on a numeric value object",
+[Brief("Field descriptions in one vocabulary, not on each member, and a number's unit",
+    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type: its unit in catalog.json, held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
+    Index = "`[property: Unit(\"USD\")]` on a number or numbers, `[Unit(\"USD\")]` on a numeric value object",
     Doc = "docs/events.md#In the catalog")]
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class UnitAttribute(string name) : Attribute

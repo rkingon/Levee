@@ -69,15 +69,15 @@ public sealed class FragmentRulesTests
 
     /// <summary>Where no fragment answers the URL, the request written still says which component sends it.</summary>
     [Theory]
-    [InlineData("<div hx-get=\"/notes\"></div>", "Fix: let <HxRegion> write it, which fetches <YourFragment>, the fragment marked [Fragment(\"/<your-route>\")], a GET")]
+    [InlineData("<div hx-get=\"/notes\"></div>", "Fix: let <HxRegion> write it, fetching <YourFragment> (marked [Fragment(\"/<your-route>\")], a GET)")]
     [InlineData("<div hx-get=\"/notes\" hx-trigger=\"load\"></div>", "Fix: let <HxRegion> write it")]
-    [InlineData("<form hx-post=\"/@Tenant/notes\"></form>", "Fix: let <HxForm> write it, in place of the <form>, posting to <YourFragment>, the fragment marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)]")]
+    [InlineData("<form hx-post=\"/@Tenant/notes\"></form>", "Fix: let <HxForm> write it, in place of the <form>, posting to <YourFragment> (marked [Fragment(\"/<your-route>\", Method = FragmentMethod.Post)])")]
     [InlineData("<button hx-delete='/notes/1'></button>", "Fix: let <HxButton> write it, in place of the <button>")]
     [InlineData("<a hx-post=\"/notes\"></a>", "Fix: let Levee.Web's components write it, posting to <YourFragment>")]
     [InlineData("<div hx-target=\"#notes\"></div>", "Fix: let Levee.Web's component for what the element does write it")]
-    [InlineData("<div hx-ext=\"sse\" sse-connect=\"/live\"></div>", "Fix: let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream=\"/live\">")]
+    [InlineData("<div hx-ext=\"sse\" sse-connect=\"/live\"></div>", "Fix: let <HxLive> open the page's one stream around what follows it: <HxLive Stream=\"/live\">")]
     [InlineData("<ol sse-swap=\"item\"></ol>", "public static readonly SseEvent <YourEvent> = new(\"item\")")]
-    [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Fix: remove hx-swap=\"outerHTML\"; what <HxRegion> takes besides its URL")]
+    [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Fix: remove hx-swap=\"outerHTML\"; besides its URL, <HxRegion> takes")]
     public async Task Htmx_written_in_markup_is_told_the_component_that_sends_its_request(string markup, string fix)
     {
         var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n<p>Notes</p>\n" + markup)));
@@ -267,7 +267,7 @@ public sealed class FragmentRulesTests
 
     [Theory]
     [InlineData("[Parameter] public string Store { get; set; } = \"\";", "public string Store { get; set; } = \"\";",
-        "ProductList's route names {team}, but the component declares no [Parameter] of that name. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string Team { get; set; }")]
+        "ProductList's route names {team}, but the component declares no [Parameter] of that name. Fix: declare it on the component, by that name, as a type a route carries: [Parameter] public string Team { get; set; }")]
     [InlineData("public string Team { get; set; } = \"\";", "public string Team { get; set; } = \"\";",
         "ProductList's route names {team}, but its Team isn't a [Parameter].")]
     [InlineData("[Parameter] public IReadOnlyList<string> Team { get; set; } = [];", "public global::System.Collections.Generic.IReadOnlyList<string> Team { get; set; } = [];",

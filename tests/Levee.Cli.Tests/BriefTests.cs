@@ -143,17 +143,17 @@ public sealed class BriefTests
         // An alpha.3 trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
         foreach (var (need, shape, doc) in new[]
         {
-            ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
-            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`dotnet levee docs jobs#committed-together`"),
-            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`dotnet levee docs jobs#scheduled-work`"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee docs operations#a-record-that-outlives-its-operations-rollback`"),
-            ("### A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions`"),
-            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`dotnet levee docs providers#the-typed-client`"),
-            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`dotnet levee docs providers#scaffolding-an-adapter`"),
-            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#per-operation`"),
+            ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`LEVEE114`"),
+            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`jobs#committed-together`"),
+            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`jobs#scheduled-work`"),
+            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`operations#a-record-that-outlives-its-operations-rollback`"),
+            ("### A live screen", "- `ISubscription<TItem>`: ", "`subscriptions`"),
+            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`providers#the-typed-client`"),
+            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`providers#scaffolding-an-adapter`"),
+            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`postgres#per-operation`"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`dotnet levee docs clients#what-strands-whom`"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`dotnet levee docs clients#whats-in-it`"),
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`clients#what-strands-whom`"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`clients#whats-in-it`"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -312,7 +312,7 @@ public sealed class BriefTests
     {
         // Every alpha.5 trial agent hand-wrote FromSql(... for update): a lock on a parent row to hold a rule across its
         // children's rows, and a batch claimed by a worker. Each has a shape that takes no lock.
-        const string Need = "A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
+        const string Need = "A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
         var shapes = Brief.Shapes(Types).Where(s => s.Need == Need).OrderBy(s => s.Type, StringComparer.Ordinal).ToList();
 
         Assert.Equal(["IAggregateRoot", "IJobs"], shapes.Select(s => s.Type));

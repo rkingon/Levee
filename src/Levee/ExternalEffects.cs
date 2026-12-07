@@ -7,7 +7,7 @@ namespace Levee;
 /// <see cref="Effects.External"/>; <see cref="PendingAsync"/> and <see cref="SettleAsync"/> are an operator's, from a
 /// <see cref="OperationAttribute.Platform"/> operation.
 /// </summary>
-[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
+[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",
     Shape = "OnceAsync(\"<effect>\", operation.SendId, act, landed, ct) in an External handler, outside Levee.Http.",
     Doc = "docs/jobs.md#An effect done once")]
 public interface IExternalEffects
