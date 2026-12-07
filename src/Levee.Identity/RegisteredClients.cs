@@ -70,8 +70,8 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
         var copy = await CopyAsync(clientId!, ct);
         if (row is null)
         {
-            // A copy of a row no longer live authenticates nowhere (OpenIddict 7 doesn't hold a client to its endpoint permissions);
-            // an application Levee didn't make is the Tool's, and OpenIddict's to judge.
+            // A copy of a row no longer live authenticates nowhere, whatever an endpoint would have checked after its token; an
+            // application Levee didn't make is the Tool's, and OpenIddict's to judge.
             if (copy?.Row is not null)
             {
                 context.Reject(Errors.InvalidClient, "The client isn't registered.");

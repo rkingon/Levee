@@ -159,6 +159,35 @@ public sealed partial class IdentityHostTests
         }
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, taken.ClientId, taken.Secret)));
         Assert.Equal(ProbeClientState.Pending, (await ListedAsync(app, ada, "acme:live", taken.ClientId)).State);
+        // A Tool's client whose id merely looks like a scope's has no row and no mark: it's the Tool's, as it was.
+        var lookalike = "lvs_" + new string('a', 16);
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.ScopedClientAsync(source, lookalike, "lookalike-secret", "acme:live", ["integration"], Ct);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await ClientTokenAsync(http, lookalike, "lookalike-secret")).Status);
+
+        // A revoke holding the row as the client's first token is activated: the activation waits for it, and finds nothing.
+        var held = await RegisterAsync(app, ada, "acme:live", "integration");
+        await using (var revoking = new NpgsqlConnection(db.Owner))
+        {
+            await revoking.OpenAsync(Ct);
+            await using var transaction = await revoking.BeginTransactionAsync(Ct);
+            await using (var revoke = new NpgsqlCommand($"update levee_registered_client set revoked_at = now() where id = '{held.Id}'", revoking, transaction))
+            {
+                await revoke.ExecuteNonQueryAsync(Ct);
+            }
+            var asking = ClientTokenAsync(http, held.ClientId, held.Secret);
+            while (!asking.IsCompleted && (long)(await OwnerScalarAsync(db,
+                "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"))! == 0)
+            {
+                await Task.Delay(20, Ct);
+            }
+            Assert.False(asking.IsCompleted);
+            await transaction.CommitAsync(Ct);
+            Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await asking));
+        }
+        Assert.Null((await ListedAsync(app, ada, "acme:live", held.ClientId)).ActivatedAt);
 
         // The app's role reaches the table through Levee's functions alone, and reads no client outside Levee's clients unit.
         await using var appRole = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString);
