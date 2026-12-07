@@ -88,10 +88,13 @@ send. `[Cached(Seconds = n, Shared = true, AcrossScopes = true)]`, on an `Unscop
 generation: it's kept its seconds whatever commits, so they're how long the vendor's answer stays true. What it answers
 is everyone's, so while it fills:
 
-- what it sends to a vendor goes with the provider's own credential: a send under it carrying a tenant's (a connection's
-  credential, its own OAuth client, an exchange, an `Authorization` or `Cookie` header set by `WithHeader`, a tenant's
-  endpoint), however many sends down, is refused before anything is opened or sent
-  ([run-time checks](reference/run-time-checks.md#vendor-calls));
+- what it sends to a vendor goes with the provider's own credential, or one sealed on a connection the platform holds:
+  a row of a table `ShareAcrossScopes` keeps, which only a platform operation writes, in the column its entity maps
+  there ([Connections](connections.md#the-platforms-own-connection)). A signed send's rotation is sent where every key in it
+  is. A send under it carrying anything else (a connection's credential on any other table, `EnablePlatformOnly`'s
+  included, its own OAuth client, a rotation with any key that isn't, an exchange whatever it hands back, an `Authorization`, `Proxy-Authorization` or `Cookie`
+  header set by `WithHeader`, a tenant's endpoint), however many sends down, is refused before anything is opened, had
+  or sent ([run-time checks](reference/run-time-checks.md#vendor-calls));
 - a stream isn't opened or read under it: a stream runs as a call of its own, which nothing above holds;
 - a kept read it sends (a tenant's own) is neither answered from what's kept nor kept: it runs, held as above;
 - a read it sends beyond what every scope shares keeps nothing, as any read's.
@@ -142,7 +145,9 @@ runs a store of its own (Valkey, Redis) for its processes to share brings it up 
 ## Your choice
 
 How long each read's result may be kept, whether a read of what no tenant owns is kept for every tenant, and the shared
-store every process writes to (`IDistributedCache`), registered as .NET registers one.
+store every process writes to (`IDistributedCache`), registered as .NET registers one. Whether a vendor's terms let its
+answer be kept and handed to every tenant is the app's to read in its contract: Levee holds whose credential it's had
+with, never whether the licence allows keeping it.
 
 ## Not here
 

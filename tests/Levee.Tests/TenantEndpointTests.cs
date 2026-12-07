@@ -264,7 +264,7 @@ public sealed class TenantEndpointTests
     public void A_credential_opens_for_an_endpoint_only_from_its_row_and_held_to_the_origin_it_goes_to()
     {
         var slot = new SealedSlot("db", "public", "hooks", "secret", Guid.CreateVersion7());
-        static ISealed Held(SealedSlot at, string? origin) => ((ISealed)Sealed<EndpointSecret>.Read([1])).Bind([1], at, null, typeof(object), origin);
+        static ISealed Held(SealedSlot at, string? origin) => ((ISealed)Sealed<EndpointSecret>.Read([1])).Bind([1], at, null, typeof(object), origin, platform: false);
         var endpoint = new OpenedEndpoint(new Uri("https://b.test/in"), "https://b.test", slot with { Column = "endpoint" });
 
         EndpointChecks.Hold(Held(slot, "https://b.test"), endpoint, "hooks", "deliver", "c");

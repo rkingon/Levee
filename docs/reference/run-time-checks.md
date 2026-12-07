@@ -552,7 +552,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### Stream under shared fill
 
 ```text wrap
-… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
+… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
 ```
 
 ## Postgres
@@ -1274,7 +1274,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Tenants sent across scopes
 
 ```text wrap
-… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it; or take AcrossScopes off …, so each scope's caller is answered its own.
+… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes("<your_table>"); or take AcrossScopes off …, so each scope's caller is answered its own.
 ```
 
 ### Token changed

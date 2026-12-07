@@ -508,6 +508,17 @@ The app's own migration: a sealed column beside the old one, a backfill that loa
 from the old column's value through the aggregate's method (each an operation, so each is sealed by the unit of work and
 audited), then the old column dropped. No schema of Levee's changes.
 
+## The platform's own connection
+
+A vendor account the platform holds, not a tenant (a lookup every tenant asks alike), is a connection too: its aggregate's
+table `migrationBuilder.ShareAcrossScopes("<your_table>")`, which every scope reads and only a platform operation writes.
+Its credential is the one a [read kept for every tenant](caching.md#kept-for-every-tenant) may be sent with: as the
+read's transaction begins, and that of anything it sends, Levee proves the table's policies are `ShareAcrossScopes`'s,
+and marks each credential loaded from it, in the column its entity maps there, the platform's. Any other connection's
+credential under such a read is refused before it opens. The proof costs the fill's transaction, and each it sends, a share
+lock and a catalog query per such table; a migration that moves the table off `ShareAcrossScopes` waits for the
+transactions that proved it, and the next one sees it.
+
 ## What holds it
 
 - **The build:** a credential record is a sealed partial record of text with a secret, printed without it, and a
