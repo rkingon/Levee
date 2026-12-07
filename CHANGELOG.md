@@ -2,7 +2,7 @@
 
 ## 0.10.0 (2026-12-07)
 
-What a consumer was blocked on is now Levee's. An organization has members of its own, granted, revoked and invited at its level and reaching every project under it, and staff sign in as staff, never as a tenant's member; the app decides who signs into which web at every token Levee issues. A tenant issues its own OAuth clients in its write, read on every call and admitted by the app at the token endpoint. Inbound work reaches a partition's subscopes, and a delivery the platform receives hands itself to the one partition the app routes it to. A billed send to a tenant's endpoint names its origin, a quota counts by an input's member under a keyed digest, and a unit rides on a value object and a list's numbers. Around them: a drain's rejected events replayed on the owner's ask, and `dotnet levee dev` giving each checkout a database of its own. Several are coordinated upgrades: the schema and grants first, then every Host, in the order the notes below give.
+What a consumer was blocked on is now Levee's. An organization has members of its own, granted, revoked and invited at its level and reaching every project under it, and staff sign in as staff, never as a tenant's member; the app decides who signs into which web at every sign-in token Levee issues. A tenant issues its own OAuth clients in its write, read on every call and admitted by the app at the token endpoint. Inbound work reaches a partition's subscopes, and a delivery the platform receives hands itself to the one partition the app routes it to. A billed send to a tenant's endpoint names its origin, a quota counts by an input's member under a keyed digest, and a unit rides on a value object and a list's numbers. Around them: a drain's rejected events replayed on the owner's ask, and `dotnet levee dev` giving each checkout a database of its own. Several are coordinated upgrades: the schema and grants first, then every Host, in the order the notes below give.
 
 **Upgrading:**
 
@@ -50,6 +50,13 @@ What a consumer was blocked on is now Levee's. An organization has members of it
 - **A `[SignedIn]` record that takes `string SessionId` is made only from a token carrying `sid`:** access tokens issued
   before the upgrade carry none, so they're answered 401 until their session's next refresh (a web's within `Recheck`).
   A record without it is made as before.
+- **Run the Tool's `LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, before deploying the identity
+  provider:** sign-in's store keeps when each external login was attached and its provider's last answer
+  (`identity.levee_login_evidence`), written as any login is attached, whether or not a provider vouches for it.
+  `UpgradeLeveeSchema` doesn't make it.
+- **Run every Host that validates or introspects a token on this release before a tenant registers a client
+  (`IRegisteredClients`):** one from before doesn't read the client's row, so it honors a revoked client's token until
+  it expires.
 - **A `switch` over `Caller` meets `Caller.Staff`, and `User.LeveeCaller()` can answer it.**
 
 ### Levee

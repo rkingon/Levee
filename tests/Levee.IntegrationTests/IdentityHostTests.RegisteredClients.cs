@@ -328,7 +328,8 @@ public sealed partial class IdentityHostTests
         while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
         {
             said.Add(line);
-            if (line == "event: keepalive" && !revoked)
+            // Revoked once the item is read: revoked on the opening keepalive, a first item slower than the recheck is rightly never sent.
+            if (line.StartsWith("data: 1", StringComparison.Ordinal) && !revoked)
             {
                 revoked = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new RevokeProbeClient(issued.Id, "acme:live"), ada, Ct)).Value;
             }
