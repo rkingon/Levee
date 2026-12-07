@@ -555,9 +555,10 @@ internal sealed class CappedContent : HttpContent
         }
     }
 
+    /// <summary>How many of its bytes have been read: what its attempt primed, and what its reader took since.</summary>
     public long ReadSoFar => Interlocked.Read(ref _counted);
 
-        private int Kept(Span<byte> buffer)
+    private int Kept(Span<byte> buffer)
     {
         var kept = Math.Min(buffer.Length, _first.Length);
         _first.Span[..kept].CopyTo(buffer);

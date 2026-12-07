@@ -50,10 +50,10 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
 
-    /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     /// <summary>Whether its answer is streamed as server-sent events, which it asks for.</summary>
     public bool Streamed { get; set; }
 
+    /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
     {
         var message = new HttpRequestMessage(method, Shown) { Content = Content() };
