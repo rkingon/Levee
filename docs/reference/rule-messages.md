@@ -707,10 +707,10 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 …'s discard … …: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare … [Operation("<your-area>.<your-verb>", "<your-access>", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent…)]…, as … is, its handler recording the end through its ports and sending nothing else
 ```
 
-## LEVEE124: A parent's level only reads
+## LEVEE124: A parent's level reads, and writes only its memberships
 
 ```text wrap
-… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: …
+… runs at a parent's level (Level = ScopeLevel.Parent) and …. Fix: …
 ```
 
 ## LEVEE125: A sealed credential is a record of secrets
@@ -779,4 +779,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 … makes … a …, whose parameter … isn't marked as a send id: a call through the delegate may pass one made anywhere, another each run of the send, and nothing holds it. Fix: call … where the send id is in hand; or declare a delegate that marks it, delegate … <YourSender>(…);
+```
+
+## LEVEE131: An operation that names its parent runs at its level
+
+```text wrap
+… names a parent (IParentScopedOperation) but runs …, so the parent it names is never what it's held to. Fix: declare it [Operation("<your.name>", "<your-access>", Level = ScopeLevel.Parent)] with no other scope, or take IParentScopedOperation off …
 ```

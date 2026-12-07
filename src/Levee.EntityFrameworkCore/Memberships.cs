@@ -4,8 +4,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// Memberships through Levee's functions, in the operation's own transaction: the runtime role reaches the table not at all,
-/// so a partition's operation learns only its own partition's members, and a member only its own partitions.
+/// Memberships through Levee's functions, in the operation's own transaction: the runtime role reaches the tables not at all,
+/// so a partition's operation learns only its own partition's members, one at a parent's level only its parent's, and a member
+/// only its own partitions and parents.
 /// </summary>
 internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperation current, LeveeOptions options) : IMemberships
     where TContext : DbContext
@@ -14,9 +15,9 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
 
     public async Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct)
     {
-        InPartition("list members", write: false);
+        var context = InPartition("list members", write: false);
         return await db.Database.SqlQuery<PartitionMember>(FormattableStringFactory.Create(
-            $"select subject as \"Subject\", role as \"Role\" from {Schema}.levee_membership_list()")).ToListAsync(ct);
+            $"select subject as \"Subject\", role as \"Role\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_list" : "levee_membership_list")}()")).ToListAsync(ct);
     }
 
     public async Task GrantAsync(string subject, string role, CancellationToken ct)
@@ -29,7 +30,8 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
             throw new InvalidOperationException(MembershipChecks.UndeclaredRole.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
         }
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.levee_membership_grant({{0}}, {{1}}, {{2}})", subject, role, Top(context))).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_grant" : "levee_membership_grant")}({{0}}, {{1}}, {{2}})",
+            subject, role, Top(context))).SingleAsync(ct);
     }
 
     public async Task<bool> RevokeAsync(string subject, CancellationToken ct)
@@ -37,7 +39,8 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         var context = InPartition("revoke a membership", write: true);
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_membership_revoke({{0}}, {{1}}) as \"Value\"", subject, Top(context))).SingleAsync(ct);
+            $"select {Schema}.{(AtParent(context) ? "levee_parent_membership_revoke" : "levee_membership_revoke")}({{0}}, {{1}}) as \"Value\"",
+            subject, Top(context))).SingleAsync(ct);
     }
 
     public async Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct)
@@ -57,18 +60,43 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
             throw new InvalidOperationException(MembershipChecks.MineCached.Format(context.Descriptor.Name));
         }
         context.ReadsBeyondEveryPartition();
-        return await db.Database.SqlQuery<Membership>(FormattableStringFactory.Create(
-            $"select partition as \"Partition\", role as \"Role\" from {Schema}.levee_membership_mine()")).ToListAsync(ct);
+        var partitions = await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
+            $"select partition as \"Key\", role as \"Role\" from {Schema}.levee_membership_mine()")).ToListAsync(ct);
+        var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
+            ? await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
+                $"select parent as \"Key\", role as \"Role\" from {Schema}.levee_parent_membership_mine()")).ToListAsync(ct)
+            : [];
+        return [.. partitions.Select(p => new Membership(p.Key, p.Role)), .. parents.Select(p => new Membership(p.Key, p.Role) { Level = ScopeLevel.Parent })];
     }
+
+    public async Task FoundParentAsync(string parent, string subject, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        var context = Running("found a parent");
+        if (!context.Scope.Platform || context.Scope.ReadOnly)
+        {
+            throw new InvalidOperationException(MembershipChecks.FoundParentOutsidePlatform.Format(context.Descriptor.Name, parent, subject));
+        }
+        await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_parent_membership_found({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, Top(context))).SingleAsync(ct);
+    }
+
+    private static bool AtParent(OperationContext context) => context.Scope.Parent is not null;
 
     private OperationContext InPartition(string what, bool write)
     {
         var context = Running(what);
-        if (context.Scope.Key is null || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && context.Scope.ReadOnly))
         {
             throw new InvalidOperationException(MembershipChecks.OutsidePartition.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null ? "in no partition" : "in a read, which commits nothing",
-                write ? "change memberships in a partition's write (IScopedOperation, Effects.Write)" : "list members from an operation in the partition (IScopedOperation)"));
+                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "in a read, which commits nothing",
+                write ? "change memberships in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
+                    : "list members from an operation in the partition (IScopedOperation), or an organization's from a member's operation at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"));
+        }
+        if (write && context.Descriptor.Joins == Join.Invited)
+        {
+            throw new InvalidOperationException(MembershipChecks.ChangedByJoin.Format(context.Descriptor.Name, what));
         }
         return context;
     }
@@ -80,4 +108,18 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(MembershipChecks.OutsideHandler.Format(what));
+
+    private sealed class MineRow
+    {
+        public string Key { get; init; } = "";
+        public string Role { get; init; } = "";
+    }
+}
+
+/// <summary>Whether the installation holds a parent's members (0.10.0): one from before answers a partition's alone.</summary>
+internal static class ParentMembership
+{
+    public static Task<bool> InstalledAsync(DbContext db, string schema, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select coalesce(has_function_privilege(to_regprocedure('{schema}.levee_parent_membership_mine()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
 }

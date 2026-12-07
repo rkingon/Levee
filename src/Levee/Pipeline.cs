@@ -30,10 +30,20 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public WorkScope Scope { get; } = scope;
 
     /// <summary>
-    /// The caller's role in the partition, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found it
-    /// opening; null for every other caller and scope.
+    /// The caller's role here, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found it opening: in a
+    /// partition its own role there, else the one its parent's membership gives (<see cref="ParentRole"/>); at a parent's level
+    /// its role at the parent. Null for every other caller and scope.
     /// </summary>
     public string? Role { get; internal init; }
+
+    /// <summary>
+    /// In a partition, the member's role at its parent, which reaches it too: what it may do here is what either role grants.
+    /// Null where it holds none there, at a parent's own level, and for every other caller.
+    /// </summary>
+    public string? ParentRole { get; internal init; }
+
+    /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
+    internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Role is null && ParentRole is null ? null : roles.GrantsOf(Role, ParentRole);
 
     /// <summary>The unit of work the handler runs in, for what Levee records beside it (a billed send); null outside a handler's.</summary>
     internal IUnitOfWork? Unit { get; set; }
@@ -334,8 +344,8 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     public bool Unscoped { get; init; }
 
     /// <summary>
-    /// At a parent's level (<see cref="ScopeLevel.Parent"/>): the parent its caller is held to (<see cref="IParentScopedPrincipal"/>),
-    /// whose own rows it reads, with no partition's; null at every other level.
+    /// At a parent's level (<see cref="ScopeLevel.Parent"/>): the parent its caller is held to (<see cref="IParentScopedPrincipal"/>)
+    /// or its input names (<see cref="IParentScopedOperation"/>), whose own rows it reads, with no partition's; null at every other level.
     /// </summary>
     public string? Parent { get; init; }
 
@@ -386,8 +396,9 @@ public enum ScopeLevel
     Partition,
 
     /// <summary>
-    /// Its caller's parent (<see cref="IParentScopedPrincipal.ParentKey"/>), with no partition: a read of the parent's own
-    /// rows (<c>EnableScopeParentIsolation</c>) and what every scope shares, and of no partition's.
+    /// A parent, its caller's (<see cref="IParentScopedPrincipal.ParentKey"/>) or its input's (<see cref="IParentScopedOperation.ParentKey"/>),
+    /// with no partition: a read of the parent's own rows (<c>EnableScopeParentIsolation</c>) and what every scope shares, and
+    /// of no partition's; or a member's write of the parent's memberships.
     /// </summary>
     Parent,
 }
@@ -656,6 +667,12 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// every other caller and scope.
     /// </summary>
     string? MemberRole => null;
+
+    /// <summary>
+    /// A member's role at the partition's parent, as the unit of work pinned it opening, which reaches the partition too; null
+    /// where none, and at a parent's own level.
+    /// </summary>
+    string? MemberParentRole => null;
 
     /// <summary>How a person's joining write found them as it opened: joined now, or a member already.</summary>
     Joined Joined => Joined.None;

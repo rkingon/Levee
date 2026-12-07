@@ -58,8 +58,13 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select case
                 when {{schema}}.levee_platform() then null
-                -- A member's transaction its membership didn't pin reads no partition, so no parent either, whatever is pinned.
-                when coalesce(current_setting('levee.membered', true), '') = 'on' and {{schema}}.levee_scope() = '' then null
+                -- A member's transaction its membership didn't pin reads no partition, so no parent either, whatever is pinned;
+                -- at a parent's level, only the parent its membership there pinned.
+                when coalesce(current_setting('levee.membered', true), '') = 'on' and {{schema}}.levee_scope() = '' then
+                  case when coalesce(current_setting('levee.scope', true), '') = ''
+                    and length(coalesce(current_setting('levee.parent_member', true), '')) > {{PinnedParent.Length}}
+                    and current_setting('levee.parent_member', true) = coalesce(current_setting('levee.parent', true), '')
+                  then substr(current_setting('levee.parent', true), {{PinnedParent.Length + 1}}) end
                 when starts_with(coalesce(current_setting('levee.parent', true), ''), '{{PinnedParent}}')
                   then nullif(substr(current_setting('levee.parent', true), {{PinnedParent.Length + 1}}), '')
                 else {{schema}}.levee_scope_parent_lookup() end $$;
@@ -234,6 +239,10 @@ public static partial class LeveeSchema
                   else
                     execute format('select array_agg(%1$I::text) from old_rows', s.partition_column) into v_touched;
                   end if;
+                  -- Before any of the mapping's rows, in one order: a founding takes the same lock shared before it reads the
+                  -- mapping, so a partition mapped as it's founded is one or the other, never both.
+                  perform pg_advisory_xact_lock(hashtextextended('{{ScopeParentTable}}:' || t.p, 0))
+                    from (select distinct p from unnest(v_touched) p where p is not null order by p) t;
                   perform set_config('levee.platform', 'on', true);
                   execute format('select string_agg(%1$I::text, '', '') from %3$s where %1$I::text = any ($1) and nullif(%2$I::text, '''') is null',
                     s.partition_column, s.parent_column, s.relation) into v_empty using v_touched;
