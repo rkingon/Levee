@@ -55,8 +55,8 @@ internal sealed record LoginAnswer(LoginAnswer.Identity[]? Identities, DateTimeO
         return JsonSerializer.SerializeToUtf8Bytes(identities).Length <= Limit ? identities : null;
     }
 
-    public ClaimsPrincipal? Principal() =>
-        Identities is null ? null : new(Identities.Select(i => new ClaimsIdentity(
+    public static ClaimsPrincipal Principal(Identity[] identities) =>
+        new(identities.Select(i => new ClaimsIdentity(
             i.Claims.Select(c => new Claim(c.Type, c.Value, c.ValueType, c.Issuer, c.OriginalIssuer)), i.AuthenticationType, i.NameType, i.RoleType)));
 }
 
@@ -110,7 +110,7 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             if (methods.Vouches.Count > 0)
             {
-                // A login attached before any provider vouched: its first answer is kept, owing nothing to an attachment no row recorded.
+                // A login attached before any provider vouched has no row yet: its first answer makes one.
                 var made = await db.Database.ExecuteSqlAsync($"""
                     insert into identity.levee_login_evidence (login_provider, provider_key, claims, answered_at, attached_at)
                     select l."LoginProvider", l."ProviderKey", {claims}::jsonb, {answer.IssuedAt}, '-infinity' from identity."AspNetUserLogins" l
@@ -156,15 +156,14 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         List<string> vouched = [];
         foreach (var row in kept)
         {
-            if (!methods.Vouches.TryGetValue(row.Provider, out var vouch)
-                || new LoginAnswer(JsonSerializer.Deserialize<LoginAnswer.Identity[]>(row.Claims!), default).Principal() is not { } principal)
+            if (!methods.Vouches.TryGetValue(row.Provider, out var vouch))
             {
                 continue;
             }
             string? said;
             try
             {
-                said = vouch(principal);
+                said = vouch(LoginAnswer.Principal(JsonSerializer.Deserialize<LoginAnswer.Identity[]>(row.Claims) ?? []));
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -183,7 +182,7 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
     {
         public required string Provider { get; init; }
 
-        public string? Claims { get; init; }
+        public required string Claims { get; init; }
     }
 
     [LoggerMessage(LogLevel.Error, "EmailVouchedBy(\"{Scheme}\")'s delegate threw, so that login vouches for nothing.")]
