@@ -218,16 +218,24 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
-        if (ours.Count == 0 || services.GetService<Dispatcher>() is not { ListsByCaller: true } dispatcher)
+        var dispatcher = services.GetService<Dispatcher>() is { ListsByCaller: true } lists ? lists : null;
+        // A credential presented and refused is no one, as a call's and GET /ops' are, never the anonymous caller it would resolve to.
+        var credential = request.Services?.GetService<IRequestCredential>();
+        if (ours.Count == 0 || (dispatcher is null && credential is null))
         {
             return listed;
         }
         var log = services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
-        Principal? caller;
+        var refused = false;
+        Principal? caller = null;
         try
         {
-            // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
-            caller = await mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services });
+            refused = credential is not null && await credential.RefusedAsync();
+            if (!refused && dispatcher is not null)
+            {
+                // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
+                caller = await mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services });
+            }
         }
         catch (BlankSubjectException e)
         {
@@ -245,6 +253,14 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
                 IdentifyFailedMessage(log, RequestMethods.ToolsList, e);
             }
             throw Refused(Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
+        }
+        if (refused)
+        {
+            throw Refused(Error.Unauthenticated("The credential presented isn't one the platform accepts."));
+        }
+        if (dispatcher is null)
+        {
+            return listed;
         }
         HashSet<OperationDescriptor> shown = [];
         // Without a caller none of them is shown: each call would answer unauthenticated.

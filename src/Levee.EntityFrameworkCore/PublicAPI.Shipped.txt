@@ -98,3 +98,4 @@ static Levee.EntityFrameworkCore.LeveeInputsExtensions.HasInputs<TRoot>(this Mic
 static Levee.EntityFrameworkCore.LeveeInputsExtensions.InputsOfAsync<TRoot>(this Microsoft.EntityFrameworkCore.DbContext! db, TRoot! root, string! name, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!
 Levee.EntityFrameworkCore.LeveeAuditRecord.Client.get -> string?
 Levee.EntityFrameworkCore.LeveeAuditRecord.Client.init -> void
+static Levee.EntityFrameworkCore.LeveeSchema.ReplayRejected(string! drain, System.Collections.Generic.IReadOnlyCollection<string!>? eventIds = null, string! schema = "public") -> string!

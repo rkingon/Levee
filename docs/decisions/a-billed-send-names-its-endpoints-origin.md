@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.10.0
 from: the maintainer
 supersedes: billed-actions-on-a-tenants-endpoint
 ---
@@ -12,7 +12,7 @@ origin of the tenant's endpoint it went to (`BilledSend.Origin`, the endpoint's 
 `provider.attempt` does, so a tenant's endpoint the platform pays for is reconciled as a vendor is. A send to a
 provider's own address names none, and so does every send recorded before. The record keeps the origin alone, never the
 path or query, which can carry the tenant's secret. A Host with a billed action starts once its installation is
-upgraded to this release's writers; an instance of 0.9.0 still running through the upgrade records by its own, naming
+upgraded to this release's writers; an instance of 0.9.x still running through the upgrade records by its own, naming
 no origin. A kept read's hit tells the send it saved by id (`saved_from`), whose record names the origin; the event
 itself doesn't repeat it.
 

@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.10.0
 from: a consumer
 ---
 
@@ -35,3 +35,10 @@ Not taken:
   `ShareAcrossScopes` table.
 - **An exchange handing back the platform's credential:** an exchange is refused under a fill before it runs, since what
   it has isn't known until it's had; a credential the platform holds is sent as itself.
+
+Not yet:
+- **A table of the same name put ahead on the search path while a fill's transaction is open:** the proof is taken as
+  the transaction begins, so a later query in it that reaches the new table reads its credentials as the proven one's.
+  A table mapped with its schema, or none put ahead of it on the search path, leaves nothing to race.
+- **The platform's own OAuth client, and a signed send's rotation, sent through the pipeline under a fill:** the tests
+  hold a tenant's OAuth client's refusal and the rotation's all-platform check on its own, not either one's send.

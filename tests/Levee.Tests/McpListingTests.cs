@@ -73,6 +73,12 @@ internal sealed class InheritedListing : ListingBase;
 /// <summary>A scoped service the caller is made from, as a host's identity lookup is.</summary>
 internal sealed record Grant(string Operation);
 
+/// <summary>A credential the request presented, which its scheme refused or took.</summary>
+internal sealed record PresentedCredential(bool Refused) : IRequestCredential
+{
+    public Task<bool> RefusedAsync() => Task.FromResult(Refused);
+}
+
 /// <summary>tools/list over a real MCP session: what the caller's grants list, and nothing a listing could leak to another.</summary>
 public sealed class McpListingTests
 {
@@ -132,6 +138,31 @@ public sealed class McpListingTests
 
         Assert.Contains(LeveeErrors.CallerUnconfirmed, lookup[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Contains("\"code\":\"internal\"", policy[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_refused_credential_is_refused_its_listing_never_listed_as_the_anonymous_caller(bool policyLists)
+    {
+        IAccessPolicy policy = policyLists ? new ListsAllGrantsNone() : new GrantingAccess();
+        await using var provider = Provider(policy, _ => throw new InvalidOperationException("No caller is made for a refused credential."),
+            more: services => services.AddScoped<IRequestCredential>(_ => new PresentedCredential(Refused: true)));
+
+        var (answers, _) = await Session(provider, "client", List());
+
+        Assert.Contains("\"code\":\"unauthenticated\"", answers[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_credential_that_holds_is_listed_as_its_caller()
+    {
+        await using var provider = Provider(new ListingAccess(), _ => ValueTask.FromResult<Principal?>(new Granted("agent", "probe.echo")),
+            more: services => services.AddScoped<IRequestCredential>(_ => new PresentedCredential(Refused: false)));
+
+        var (answers, _) = await Session(provider, "client", List());
+
+        Assert.Equal(["probe_echo"], Names(answers[0].GetProperty("result")).Where(Ours.Contains));
     }
 
     [Fact]
