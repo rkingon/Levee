@@ -9,6 +9,9 @@ public sealed class JoinRuleTests
     [Theory]
     [InlineData("""[Operation("workspaces.create", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] public sealed record Op(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }""", null)]
     [InlineData("""[Operation("invitations.accept", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)] public sealed record Op(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }""", null)]
+    [InlineData("""[Operation("organizations.accept", "person", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)] public sealed record Op(string Org) : IOperation<Unit>, IParentScopedOperation { string IParentScopedOperation.ParentKey => Org; }""", null)]
+    [InlineData("""[Operation("organizations.create", "person", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)] public sealed record Op(string Org) : IOperation<Unit>, IParentScopedOperation { string IParentScopedOperation.ParentKey => Org; }""",
+        "founds a parent")]
     [InlineData("""[Operation("workspaces.create", "person", Joins = Join.Found)] public sealed record Op(string Workspace) : IOperation<Unit>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }""",
         "only reads")]
     [InlineData("""[Operation("workspaces.create", "person", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found, Unscoped = true)] public sealed record Op(string Workspace) : IOperation<Unit>;""",

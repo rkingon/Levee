@@ -150,7 +150,9 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   parent's level (`Level = ScopeLevel.Parent`) is pinned to the caller's parent with no partition: read-only, it sees the
   parent's tables and the shared ones, no partition's and no billed send. Keys claimed across the parent's partitions
   (`IPartitionClaims`) are Levee's, reached only through its functions; a partition's routes go with it as it moves
-  ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)).
+  ([Security](security.md#work-handed-from-a-parent-to-one-of-its-partitions)). A parent has members of its own, each
+  reaching every partition under it: a member's operation at a parent's level names the parent and is pinned to their
+  membership there ([Security](security.md#membership-at-a-parents-level)).
 - **Child rows.** A table of an aggregate's parts is isolated as its root is and held to it by a key over the root's id
   and scope (`HoldChildToRoot`), so a root that loads loads every child it has; a root whose scope is its own key holds
   its children by their key to it, isolated on that column, with no copy of the scope. [Aggregates](aggregates.md) has the
@@ -468,7 +470,9 @@ The grants are an allow-list:
   `levee_membership_grant(subject, role, top)` and `levee_membership_revoke(subject, top)`, each held to the transaction's
   own partition, or its own subject, and a write ([Security](security.md#a-subject-in-many-scopes)). `levee_scope()` answers
   no scope at all in a member's transaction its membership didn't pin, so every policy holds a member out of a partition
-  it doesn't belong to.
+  it doesn't belong to. A parent's members likewise, only through `levee_parent_membership_pin(parent)` and
+  `levee_membership_pin_inherited()`, which pin a member's transaction to its membership of the parent, or of the partition
+  and its parent's, and the `levee_parent_membership_*` and `levee_parent_invitation_*` functions held to that pin.
 - **Parents:** nothing of the mapping (`levee_scope_parent`) or of the table naming its source, only `levee_parent()`,
   which the parent policies read, `levee_scope_parent_pin()`, which the unit of work pins the transaction's own parent
   with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own. For a

@@ -313,6 +313,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobChecks.StartedByHandedDelivery.Format(context.Descriptor.Name));
         }
+        if (context.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}",
+                "start it from a partition's write, or from the caller once this write has committed"));
+        }
         // Stored and read back on every run: held to the contract language, as a step's result is, so what's read is what was stored.
         if (OperationCatalog.Unreadable(typeof(TInput)) is { } unreadable)
         {
