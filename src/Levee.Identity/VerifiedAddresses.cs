@@ -1,9 +1,17 @@
+using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Levee.Identity;
 
-/// <summary>A person's confirmed email and phone number, as Identity keeps them: never one given and not proved.</summary>
-internal sealed class IdentityVerifiedAddresses(UserManager<IdentityUser> users) : IVerifiedAddresses
+/// <summary>
+/// A person's confirmed email and phone, as Identity keeps them, and each email a login's provider vouches for where the app
+/// trusts that provider to (<see cref="SignInMethods.EmailVouchedBy"/>): never one given and not proved.
+/// </summary>
+internal sealed class IdentityVerifiedAddresses(UserManager<IdentityUser> users, LoginEvidence evidence) : IVerifiedAddresses
 {
     public async Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct)
     {
@@ -12,15 +20,172 @@ internal sealed class IdentityVerifiedAddresses(UserManager<IdentityUser> users)
         {
             return [];
         }
-        List<string> confirmed = [];
+        List<string> verified = [];
         if (user is { EmailConfirmed: true, Email: { Length: > 0 } email })
         {
-            confirmed.Add(email);
+            verified.Add(email);
         }
         if (user is { PhoneNumberConfirmed: true, PhoneNumber: { Length: > 0 } phone })
         {
-            confirmed.Add(phone);
+            verified.Add(phone);
         }
-        return confirmed;
+        verified.AddRange(await evidence.VouchedAsync(user.Id, ct));
+        return verified;
     }
+}
+
+/// <summary>
+/// A provider's answer for a login: each identity of its principal as its handler made it, claims and their issuers kept,
+/// so the app's delegate reads it as it would have at the callback; null where its scheme vouches for nothing or it's too
+/// large to keep. <see cref="IssuedAt"/> is when the provider's ticket was issued, which orders one answer against another.
+/// </summary>
+internal sealed record LoginAnswer(LoginAnswer.Identity[]? Identities, DateTimeOffset IssuedAt)
+{
+    /// <summary>Past this, serialized, an answer isn't kept (and vouches for nothing), so it never outgrows its cookie or its row.</summary>
+    public const int Limit = 8 * 1024;
+
+    internal sealed record Identity(string? AuthenticationType, string NameType, string RoleType, Held[] Claims);
+
+    internal sealed record Held(string Type, string Value, string ValueType, string Issuer, string OriginalIssuer);
+
+    public static Identity[]? Of(ClaimsPrincipal principal)
+    {
+        Identity[] identities = [.. principal.Identities.Select(i => new Identity(i.AuthenticationType, i.NameClaimType, i.RoleClaimType,
+            [.. i.Claims.Select(c => new Held(c.Type, c.Value, c.ValueType, c.Issuer, c.OriginalIssuer))]))];
+        return JsonSerializer.SerializeToUtf8Bytes(identities).Length <= Limit ? identities : null;
+    }
+
+    public ClaimsPrincipal? Principal() =>
+        Identities is null ? null : new(Identities.Select(i => new ClaimsIdentity(
+            i.Claims.Select(c => new Claim(c.Type, c.Value, c.ValueType, c.Issuer, c.OriginalIssuer)), i.AuthenticationType, i.NameType, i.RoleType)));
+}
+
+/// <summary>
+/// The provider's last answer for each login, in <c>identity.levee_login_evidence</c>, once the app trusts any provider to
+/// vouch for an email: kept with the login row, so it ends with it, ordered by when the provider issued it, and judged by
+/// the app's delegate only when an address is asked for, so what's vouched is the app's current trust applied to the
+/// provider's latest word.
+/// </summary>
+internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods methods, TimeProvider time, ILogger<LoginEvidence> log)
+{
+    /// <summary>
+    /// The provider's answer for <paramref name="info"/>'s login: its claims where its scheme vouches and they fit, stamped
+    /// with when the provider's ticket was issued; one whose issue isn't known keeps no claims, so it vouches for nothing.
+    /// </summary>
+    public LoginAnswer Answer(ExternalLoginInfo info) =>
+        info.AuthenticationProperties?.IssuedUtc is { } issued
+            ? new(methods.Vouches.ContainsKey(info.LoginProvider) ? LoginAnswer.Of(info.Principal) : null, issued)
+            : new(null, time.GetUtcNow());
+
+    /// <summary>
+    /// <paramref name="login"/> just attached to <paramref name="subject"/>, in the caller's transaction: the answer it came with
+    /// is its first, and only an answer issued after this moment refreshes it. Nothing is kept where no provider vouches.
+    /// </summary>
+    public async Task AttachedAsync(string subject, UserLoginInfo login, LoginAnswer answer, CancellationToken ct)
+    {
+        if (methods.Vouches.Count == 0)
+        {
+            return;
+        }
+        await db.Database.ExecuteSqlAsync($"""
+            insert into identity.levee_login_evidence as e (login_provider, provider_key, claims, answered_at, attached_at)
+            select l."LoginProvider", l."ProviderKey", {Json(answer)}::jsonb, {answer.IssuedAt}, {time.GetUtcNow()} from identity."AspNetUserLogins" l
+            where l."LoginProvider" = {login.LoginProvider} and l."ProviderKey" = {login.ProviderKey} and l."UserId" = {subject}
+            on conflict (login_provider, provider_key) do update
+            set claims = excluded.claims, answered_at = excluded.answered_at, attached_at = excluded.attached_at
+            """, ct);
+    }
+
+    /// <summary>
+    /// A sign-in with a login <paramref name="subject"/> holds: the provider's word kept if it's the latest, issued after
+    /// the login was attached, while the login is still theirs; two of the same second that disagree keep neither until a
+    /// later one. Where no provider vouches now, an answer already kept is still replaced, so trust given again starts
+    /// from the provider's latest word.
+    /// </summary>
+    public async Task AnsweredAsync(string subject, ExternalLoginInfo info, CancellationToken ct)
+    {
+        var answer = Answer(info);
+        var claims = Json(answer);
+        try
+        {
+            if (methods.Vouches.Count > 0)
+            {
+                // A login attached before any provider vouched: its first answer is kept, owing nothing to an attachment no row recorded.
+                var made = await db.Database.ExecuteSqlAsync($"""
+                    insert into identity.levee_login_evidence (login_provider, provider_key, claims, answered_at, attached_at)
+                    select l."LoginProvider", l."ProviderKey", {claims}::jsonb, {answer.IssuedAt}, '-infinity' from identity."AspNetUserLogins" l
+                    where l."LoginProvider" = {info.LoginProvider} and l."ProviderKey" = {info.ProviderKey} and l."UserId" = {subject}
+                    on conflict (login_provider, provider_key) do nothing
+                    """, ct);
+                if (made > 0)
+                {
+                    return;
+                }
+            }
+            await db.Database.ExecuteSqlAsync($"""
+                update identity.levee_login_evidence e
+                set claims = case when {answer.IssuedAt} > e.answered_at or {claims}::jsonb is not distinct from e.claims then {claims}::jsonb end,
+                    answered_at = {answer.IssuedAt}
+                from identity."AspNetUserLogins" l
+                where e.login_provider = {info.LoginProvider} and e.provider_key = {info.ProviderKey}
+                  and l."LoginProvider" = e.login_provider and l."ProviderKey" = e.provider_key and l."UserId" = {subject}
+                  and {answer.IssuedAt} >= e.answered_at and {answer.IssuedAt} > e.attached_at
+                """, ct);
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // The login was removed meanwhile, and its answer with it.
+        }
+    }
+
+    private static string? Json(LoginAnswer answer) => answer.Identities is null ? null : JsonSerializer.Serialize(answer.Identities);
+
+    /// <summary>The emails <paramref name="subject"/>'s logins are vouched for, each judged now by its scheme's delegate.</summary>
+    public async Task<IReadOnlyList<string>> VouchedAsync(string subject, CancellationToken ct)
+    {
+        if (methods.Vouches.Count == 0)
+        {
+            return [];
+        }
+        var kept = await db.Database.SqlQuery<Kept>($"""
+            select e.login_provider as "Provider", e.claims::text as "Claims"
+            from identity.levee_login_evidence e
+            join identity."AspNetUserLogins" l on l."LoginProvider" = e.login_provider and l."ProviderKey" = e.provider_key
+            where l."UserId" = {subject} and e.claims is not null
+            """).ToListAsync(ct);
+        List<string> vouched = [];
+        foreach (var row in kept)
+        {
+            if (!methods.Vouches.TryGetValue(row.Provider, out var vouch)
+                || new LoginAnswer(JsonSerializer.Deserialize<LoginAnswer.Identity[]>(row.Claims!), default).Principal() is not { } principal)
+            {
+                continue;
+            }
+            string? said;
+            try
+            {
+                said = vouch(principal);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogVouchFailed(log, e, row.Provider);
+                continue;
+            }
+            if (Addresses.Normalize(CodeChannel.Email, said) is { } email)
+            {
+                vouched.Add(email);
+            }
+        }
+        return vouched;
+    }
+
+    private sealed class Kept
+    {
+        public required string Provider { get; init; }
+
+        public string? Claims { get; init; }
+    }
+
+    [LoggerMessage(LogLevel.Error, "EmailVouchedBy(\"{Scheme}\")'s delegate threw, so that login vouches for nothing.")]
+    private static partial void LogVouchFailed(ILogger logger, Exception exception, string scheme);
 }

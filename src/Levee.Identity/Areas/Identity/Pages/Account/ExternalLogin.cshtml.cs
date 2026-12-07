@@ -11,7 +11,7 @@ namespace Levee.Identity.Pages.Account;
 /// person's to place: a new account of its own, or added to one they have once they sign into it and confirm it there. An
 /// address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
-internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts) : PageModel
+internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, LoginEvidence evidence) : PageModel
 {
     public string? Error { get; private set; }
 
@@ -55,11 +55,12 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } user)
         {
+            await evidence.AnsweredAsync(user.Id, info, ct);
             return Done(await accounts.SignInAsync(HttpContext, user, guest, "external", Accounts.Login(info.LoginProvider, info.ProviderKey), ct, existing: true));
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         Pending = new PendingLogin(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName ?? info.LoginProvider, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl);
+            Guid.NewGuid(), ReturnUrl, Answer: evidence.Answer(info));
         Pending.Keep(HttpContext);
         return Page();
     }
@@ -78,7 +79,7 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
         var proof = Accounts.Login(pending.Provider, pending.Key);
         if (await accounts.GuestAsync(HttpContext, ct) is { } guest)
         {
-            if (!(await users.AddLoginAsync(guest, login)).Succeeded)
+            if (!await accounts.AttachAsync(guest, login, pending.Answer, ct))
             {
                 return Done(SignedIn.NotAllowed);
             }
@@ -93,7 +94,7 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
         {
             return Done(SignedIn.NotAllowed);
         }
-        if (!(await users.AddLoginAsync(made, login)).Succeeded)
+        if (!await accounts.AttachAsync(made, login, pending.Answer, ct))
         {
             // Another account took the login first: the account made for it would have no way in.
             await users.DeleteAsync(made);
@@ -131,7 +132,7 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
             return LocalRedirect(ReturnUrl);
         }
         ReturnUrl = pending.ReturnUrl;
-        if (!(await users.AddLoginAsync(user, new UserLoginInfo(pending.Provider, pending.Key, pending.Display))).Succeeded)
+        if (!await accounts.AttachAsync(user, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Answer, HttpContext.RequestAborted))
         {
             Error = $"That {pending.Display} login was just added to another account, so it wasn't added to this one.";
             return Page();

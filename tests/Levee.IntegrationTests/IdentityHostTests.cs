@@ -31,7 +31,12 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
 
     private readonly string _keys = Directory.CreateTempSubdirectory("levee-identity-").FullName;
 
-    public void Dispose() => Directory.Delete(_keys, recursive: true);
+    public void Dispose()
+    {
+        Directory.Delete(_keys, recursive: true);
+        // Each test's database leaves its idle pools behind, and a class of them outgrows the server's connections.
+        NpgsqlConnection.ClearAllPools();
+    }
 
     private sealed record Database(string Name, string Owner);
 
@@ -100,7 +105,7 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
             ["Sample:BannedWords"] = "none",
         });
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone")));
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();

@@ -10,7 +10,8 @@ namespace Levee.Identity.Pages.Account;
 /// bound to this account; one removed only while another way in still works. A guest manages none: its credentials are made
 /// by verifying.
 /// </summary>
-internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests) : PageModel
+internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, LoginEvidence evidence)
+    : PageModel
 {
     public IReadOnlyList<UserLoginInfo> Logins { get; private set; } = [];
 
@@ -57,7 +58,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("That login wasn't added. Sign in again, then add it.");
         }
-        if (!(await users.AddLoginAsync(user, info)).Succeeded)
+        if (!await accounts.AttachAsync(user, info, evidence.Answer(info), HttpContext.RequestAborted))
         {
             return await ShowAsync($"That {info.ProviderDisplayName ?? info.LoginProvider} login is another account's, so it wasn't added.");
         }

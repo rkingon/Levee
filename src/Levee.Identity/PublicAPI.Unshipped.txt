@@ -68,3 +68,4 @@ static Levee.Identity.GuestPromotion.operator !=(Levee.Identity.GuestPromotion? 
 static Levee.Identity.GuestPromotion.operator ==(Levee.Identity.GuestPromotion? left, Levee.Identity.GuestPromotion? right) -> bool
 static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
 static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+Levee.Identity.SignInMethods.EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!

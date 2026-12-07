@@ -703,7 +703,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
   opens, after the partition's turn, the pending invitation to one of the caller's verified addresses (`IVerifiedAddresses`,
-  Levee.Identity's confirmed email and phone, never one given and not proved) becomes their membership, the highest role
+  Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
+  proved) becomes their membership, the highest role
   first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
   invitation accepted. A forwarded email lets no one else in: the address is what's proved.
 - **The invitee's own.** Before they're in the tenant, a person lists the invitations to their verified addresses

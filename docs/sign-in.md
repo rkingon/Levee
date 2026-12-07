@@ -216,7 +216,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
-  account, since only a code confirms one (below).
+  account, since only a code confirms one (below); a provider the app trusts to vouch for an email
+  (`EmailVouchedBy`) has it matched by an invitation alone ([below](#an-invitations-first-sign-in)).
 - **`Guests(...)`:** below.
 
 An undeclared method has no page, no handler and nothing written: the store is the same in every app, and what isn't
@@ -285,8 +286,9 @@ browser's attempt attached to the guest (a password set before its code) ends wh
 
 An owner invites an address to their tenant ([Security](security.md#an-invitation-by-address)), and the person who
 proved that address accepts it. What's proved is the provider's: `AddLeveeIdentity` registers `IVerifiedAddresses`, each
-person's email and phone number as Identity keeps them confirmed, never one given and not proved (a password's
-registration that never confirmed its email matches nothing). The invitation's email links to the app's own invitations
+person's email and phone number as Identity keeps them confirmed, and an email an external login's provider vouches for
+where the app trusts it to, never one given and not proved (a password's registration that never confirmed its email
+matches nothing). The invitation's email links to the app's own invitations
 page, plain, and the first sign-in through it lands the person in the tenant:
 
 - **Someone new** signs in with a code sent to that address, which makes their account with it confirmed, and the page,
@@ -296,6 +298,43 @@ page, plain, and the first sign-in through it lands the person in the tenant:
   `Guests(...)` keeps for it); then the same page, the same accept. A guest can't accept before it verifies: only a person
   joins a partition.
 - **Someone with an account** signs into it as they always do; if it holds the address confirmed, the invitation is theirs.
+- **Someone whose provider vouches for it** signs in with that login, where the app trusts that provider to: the
+  invitation is theirs.
+
+A provider vouches for an email only where the app says it may, per scheme, and how its answer vouches is the app's to
+say. The address is matched by an invitation and nothing else: it never finds an account, signs anyone in by a code or
+links a login, and it isn't the account's confirmed address, which only a code makes.
+
+<!-- snippet: vouched-email -->
+```csharp
+// Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
+// matches an invitation and nothing else: never an account's address, which only a code confirms.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .ExternalLogins()
+        .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
+            && google.FindFirstValue(ClaimTypes.Email) is { } email
+            && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
+            ? email : null))
+    .AddGoogle(google =>
+    {
+        google.ClientId = builder.Configuration["Google:ClientId"]!;
+        google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
+        // Google's handler maps neither; "true" only for a JSON true, so nothing else reads as verified.
+        google.ClaimActions.MapCustomJson("email_verified",
+            user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
+        google.ClaimActions.MapJsonKey("hd", "hd");
+    });
+```
+<!-- end-snippet -->
+
+The provider's last answer is kept with the login it came with and ends with it (removed, or stripped from a guest that
+became someone else), and the app's delegate judges it each time an invitation is matched, so trust withdrawn or narrowed
+holds at once. What the provider says is learned when the login signs in: a later answer replaces the one kept, and one
+issued before the login was attached, or in the same second as another that disagrees, vouches for nothing. A scheme
+names one provider for good (Identity's logins are keyed by it), so a different provider is a new scheme. Two accounts
+can each be vouched for the same address (one by a code and one by a provider, or two providers): trusting a provider is
+letting it say who an invitation is for.
 
 An app on [an external provider](#an-external-provider) registers its own `IVerifiedAddresses`, answering only the
 addresses that provider confirmed.
@@ -604,7 +643,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
 - **At start:** a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development; a second factor with no
-  code declared, guests with no way to verify, external logins with no scheme; a sign-in operation not in the catalog, not
+  code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
+  the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
@@ -616,7 +656,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   (`scope.guest`); a password set where none is declared throws ([run-time checks](reference/run-time-checks.md#security)).
 - **The store:** a code, and a guest's link, kept as a keyed HMAC; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
-  and its account made in one transaction; a last way in removed under a lock per account.
+  and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
+  its login's row, attached with it in one transaction and removed with it, never older than the one it replaces.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
   as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
@@ -627,6 +668,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
 - **The methods:** which, declared on `o.SignIn`; a password's second factor; the operations that send a code and keep a
   guest's work, and their vendor.
+- **Which providers vouch for an email an invitation matches:** none unless the app says, and how each one's answer
+  vouches (`EmailVouchedBy`).
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.

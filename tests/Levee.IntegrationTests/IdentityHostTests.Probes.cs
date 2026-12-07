@@ -267,3 +267,16 @@ internal sealed class ListKeysCachedHandler(IApiKeys keys) : IOperationHandler<L
     public Task<Result<string>> HandleAsync(ListKeysCached operation, OperationContext context, CancellationToken ct) =>
         Misuse.RefusalAsync(() => keys.ListAsync(ct));
 }
+
+/// <summary>Accepting an invitation to a partition: the person joins as it opens, and is told the role they hold there.</summary>
+[Operation("identity.join_invited", "member.join", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record JoinInvited(string Partition) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+
+internal sealed class JoinInvitedHandler : IOperationHandler<JoinInvited, string>
+{
+    public Task<Result<string>> HandleAsync(JoinInvited operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<string>>(context.Role ?? "");
+}

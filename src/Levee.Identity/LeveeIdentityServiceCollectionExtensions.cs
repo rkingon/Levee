@@ -91,6 +91,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<Accounts>();
+        services.AddScoped<LoginEvidence>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddHostedService<IdentitySweep>();
         services.AddHostedService<SignInMethodsAtStart>();
