@@ -21,7 +21,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
     Microsoft.Extensions.Options.IOptions<IdentityOptions> identity)
 {
-    // The fields the consent page adds to the request it posts back.
+    // The fields the consent page adds to the request it posts back; the words, the server's own, kept with it and posted back.
     private static readonly string[] Answer = [ThirdParty.ConsentField, ThirdParty.DecisionField, ThirdParty.PartitionField, "__RequestVerificationToken"];
 
     /// <summary>
@@ -46,8 +46,9 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         var original = Original(http);
         if (http.Request.HasFormContentType && http.Request.Form.TryGetValue(ThirdParty.ConsentField, out var answered))
         {
-            return await AnswerAsync(http, application, subject, clientId, resource, words, original, answered.ToString(), ct);
+            return await AnswerAsync(http, application, subject, clientId, resource, original, answered.ToString(), ct);
         }
+        original[ThirdParty.WordsField] = string.Join(' ', words);
         IReadOnlyList<Membership> partitions;
         try
         {
@@ -66,13 +67,19 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     }
 
     private async Task<IResult> AnswerAsync(HttpContext http, object application, string subject, string clientId, Resource resource,
-        ImmutableArray<string> words, IReadOnlyDictionary<string, string> original, string answered, CancellationToken ct)
+        IReadOnlyDictionary<string, string> original, string answered, CancellationToken ct)
     {
         if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
+        }
+        // Exactly the words the page showed, as they were resolved when it was asked, and still the resource's own.
+        ImmutableArray<string> words = [.. (consent.Request.GetValueOrDefault(ThirdParty.WordsField) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+        if (words.IsEmpty || words.Any(w => !resource.Mark.Access.Contains(w, StringComparer.Ordinal)))
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidScope, $"{resource.Mark.Name} no longer takes what was asked; start again.");
         }
         if ((string?)http.Request.Form[ThirdParty.DecisionField] != "allow")
         {
@@ -137,14 +144,18 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         return (await authorizations.GetIdAsync(made, ct))!;
     }
 
-    /// <summary>A consent revoked: its authorization, and every token issued under it.</summary>
+    /// <summary>
+    /// A consent revoked: its authorization, and every token issued under it. Throws when the authorization's row doesn't say
+    /// so afterwards, so nothing reports a consent revoked that still holds.
+    /// </summary>
     public async Task RevokeAsync(object authorization, CancellationToken ct)
     {
-        await authorizations.TryRevokeAsync(authorization, ct);
-        if (await authorizations.GetIdAsync(authorization, ct) is { } id)
+        var id = await authorizations.GetIdAsync(authorization, ct) ?? throw new InvalidOperationException("An authorization has no id.");
+        if (!await authorizations.TryRevokeAsync(authorization, ct) && await store.ValidAsync(id, ct))
         {
-            await tokens.RevokeByAuthorizationIdAsync(id, ct);
+            throw new InvalidOperationException($"The consent {id} couldn't be revoked; it still holds.");
         }
+        await tokens.RevokeByAuthorizationIdAsync(id, ct);
     }
 
     /// <summary>
@@ -182,9 +193,14 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The member who consented is no longer a member there.");
         }
         var words = issued.GetClaims(LeveeClaims.Access);
-        if (request.IsRefreshTokenGrantType() && request.GetScopes().Remove(Scopes.OfflineAccess) is { IsEmpty: false } fewer)
+        // A refresh that names its scope is issued only those words of it; naming none of them leaves nothing to issue.
+        if (request.IsRefreshTokenGrantType() && request.Scope is not null)
         {
-            words = [.. words.Intersect(fewer, StringComparer.Ordinal)];
+            words = [.. words.Intersect(request.GetScopes(), StringComparer.Ordinal)];
+            if (words.IsEmpty)
+            {
+                return IdentityEndpoints.Refused(Errors.InvalidScope, "Ask for at least one of the access words the consent granted.");
+            }
         }
         await store.UsedAsync(clientId, ct);
         return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, id),

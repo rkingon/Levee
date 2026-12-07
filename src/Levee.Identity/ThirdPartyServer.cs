@@ -38,6 +38,7 @@ internal static class ThirdPartyComposition
         server.AddEventHandler(IssuersDiscovery.Descriptor);
         validation.AddEventHandler(ResourceAudience.Descriptor);
         validation.AddEventHandler(DelegateConsents.Descriptor);
+        validation.AddEventHandler(ResourceChallenge.Descriptor);
     }
 
     private sealed class RegisteredResources(IServiceProvider services, LeveeIdentityOptions options) : IPostConfigureOptions<OpenIddictServerOptions>
@@ -121,6 +122,30 @@ internal sealed class ResourceAudience(ThirdPartyResources resources) : IOpenIdd
             && resources.Of(mark) is { } resource)
         {
             context.ValidAudiences.Add(resource.Id);
+        }
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+/// A challenge on a marked resource made by the Host's own authorization (an endpoint that requires it) names the resource's
+/// metadata too, as the resource's own 401 does, so a client finds where to sign in either way.
+/// </summary>
+internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessChallengeContext>
+{
+    public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
+        .CreateBuilder<OpenIddictValidationEvents.ProcessChallengeContext>()
+        .UseSingletonHandler<ResourceChallenge>()
+        .SetOrder(OpenIddictValidationHandlers.AttachCustomChallengeParameters.Descriptor.Order - 500)
+        .SetType(OpenIddictValidationHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictValidationEvents.ProcessChallengeContext context)
+    {
+        if (context.Transaction.GetHttpRequest()?.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ResourceMark>() is { } mark && resources.Of(mark) is { } resource)
+        {
+            context.Parameters["resource_metadata"] = resource.Metadata(resources.Issuer);
+            context.Parameters[Parameters.Scope] = string.Join(' ', mark.Access);
         }
         return ValueTask.CompletedTask;
     }

@@ -558,7 +558,8 @@ that takes none has no consent page, no metadata route and no client but the Too
 - **The resource:** a request on a marked endpoint with no credential the Host takes is 401, `WWW-Authenticate` naming
   its metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`); every URL there and in discovery (RFC 8414 and
   OpenID's) is the issuer's, never the host a request names. A token is issued for one resource (RFC 8707's `resource`,
-  its URL the issuer's origin and the endpoint's path) and taken there alone: on `/ops`, or another resource, it's 401.
+  its URL the issuer's origin and the endpoint's path) and taken there alone, in the `Authorization` header: on `/ops`, on
+  another resource, or in the address, it's 401. A refresh that names fewer words is issued only those.
   Levee's own tokens are taken on a marked endpoint as everywhere.
 - **The client:** a client id that's an `https` URL is its metadata document, fetched as [a tenant's
   endpoint](connections.md#a-tenants-endpoint) is sent to (no private address, judged as it connects; no redirect; 5 KB at

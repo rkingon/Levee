@@ -60,8 +60,8 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         RedirectHost = back.Authority;
         Loopback = back.IsLoopback || back.Host == "localhost";
         ResourceName = resource.Mark.Name;
-        var scopes = asked.Request.TryGetValue(Parameters.Scope, out var scope) ? scope.Split(' ', StringSplitOptions.RemoveEmptyEntries) : [];
-        var words = scopes.Where(s => s != Scopes.OfflineAccess).ToList() is { Count: > 0 } chosen ? chosen : [.. resource.Mark.Access];
+        // The words as they were resolved when the consent was asked: exactly what the answer grants.
+        var words = asked.Request.GetValueOrDefault(ThirdParty.WordsField)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
         Words = [.. words.Select(w => (w, dispatcher.Summaries(w)))];
         return Page();
     }

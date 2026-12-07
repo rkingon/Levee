@@ -63,6 +63,9 @@ internal static class ThirdParty
 
     public const string PartitionField = "levee_partition";
 
+    /// <summary>The access words a consent asked for, as they were resolved when it was asked: what the page shows and the answer grants.</summary>
+    public const string WordsField = "levee_words";
+
     /// <summary>The OAuth scopes a consent never names as access words.</summary>
     public static readonly string[] Reserved = ["openid", "profile", "email", "phone", "address", "offline_access"];
 

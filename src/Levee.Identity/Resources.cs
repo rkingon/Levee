@@ -106,6 +106,12 @@ internal static class ResourceGate
             await next(http);
             return;
         }
+        // A token goes in the Authorization header alone: one in the address is in every log it passes through.
+        if (http.Request.Query.ContainsKey("access_token") || http.Request.HasFormContentType && (await http.Request.ReadFormAsync(http.RequestAborted)).ContainsKey("access_token"))
+        {
+            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Mark.Access);
+            return;
+        }
         var authenticated = await http.AuthenticateAsync();
         if (!authenticated.Succeeded || authenticated.Principal is not { } user)
         {

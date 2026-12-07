@@ -123,7 +123,15 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         app.MapLeveeIdentity();
         app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
         map?.Invoke(app);
-        await app.StartAsync(Ct);
+        try
+        {
+            await app.StartAsync(Ct);
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
         return app;
     }
 

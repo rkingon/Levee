@@ -147,32 +147,24 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
     // connection only to an address the guard vetted.
     private async Task<(Document? Document, TimeSpan Fresh, string? Why)> FetchAsync(string clientId, CancellationToken ct)
     {
-        using var http = new HttpClient(wire.Handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(10) };
+        using var http = new HttpClient(wire.Handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         using var request = new HttpRequestMessage(HttpMethod.Get, clientId);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        HttpResponseMessage response;
+        // One deadline for the headers and the body both: a host that answers its headers and then stalls holds no slot past it.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        HttpResponseMessage? response = null;
         try
         {
-            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        }
-        catch (Exception e) when (DestinationRefusedException.In(e) is { } refused)
-        {
-            return (null, default, $"its host resolved to an address that's {refused.Why}");
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            return (null, default, "it couldn't be fetched");
-        }
-        using (response)
-        {
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 return (null, default, $"it answered {(int)response.StatusCode}");
             }
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
+            await using var body = await response.Content.ReadAsStreamAsync(deadline.Token);
             var buffer = new byte[Largest + 1];
             var read = 0;
-            while (read < buffer.Length && await body.ReadAsync(buffer.AsMemory(read), ct) is var n and > 0)
+            while (read < buffer.Length && await body.ReadAsync(buffer.AsMemory(read), deadline.Token) is var n and > 0)
             {
                 read += n;
             }
@@ -184,6 +176,18 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
             var fresh = age < Shortest ? Shortest : age > Longest ? Longest : age;
             var (document, why) = Read(clientId, buffer.AsSpan(0, read));
             return (document, fresh, why);
+        }
+        catch (Exception e) when (DestinationRefusedException.In(e) is { } refused)
+        {
+            return (null, default, $"its host resolved to an address that's {refused.Why}");
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return (null, default, "it couldn't be fetched within ten seconds");
+        }
+        finally
+        {
+            response?.Dispose();
         }
     }
 

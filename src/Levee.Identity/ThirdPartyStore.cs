@@ -178,10 +178,16 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     public async Task<IAsyncDisposable> TurnAsync(string key, CancellationToken ct)
     {
         var connection = await identity.OpenConnectionAsync(ct);
-        await using (var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection))
+        try
         {
+            await using var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection);
             take.Parameters.Add(new() { Value = key });
             await take.ExecuteNonQueryAsync(ct);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
         }
         return new Turn(connection, key);
     }

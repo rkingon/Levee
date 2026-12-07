@@ -40,9 +40,23 @@ public sealed partial class IdentityHostTests
             {
                 throw new HttpRequestException("Refused.", refused);
             }
+            if (request.RequestUri.AbsoluteUri == "https://client.example/oauth/stalls.json")
+            {
+                // Its headers at once, then a body that never comes.
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Stalling()) };
+            }
             return documents.TryGetValue(request.RequestUri.AbsoluteUri, out var json)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
                 : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
+    private sealed class Stalling : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
         }
     }
 
@@ -87,6 +101,7 @@ public sealed partial class IdentityHostTests
                 {
                     app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
                     app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration");
+                    app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");
                 }
             },
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"));
@@ -271,9 +286,17 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Forbidden, keys.Status);
         Assert.Contains("error=\"insufficient_scope\", scope=\"keys\"", keys.Challenge, StringComparison.Ordinal);
 
-        // Kept going by its refresh token, as a connector reconnects for weeks.
+        // A token in the address is refused, whatever it is.
+        var addressed = await McpAsync(http, "tools/list", new { }, token: null, path: "mcp?access_token=" + token);
+        Assert.Equal(HttpStatusCode.Unauthorized, addressed.Status);
+        Assert.Contains("error=\"invalid_request\"", addressed.Challenge, StringComparison.Ordinal);
+
+        // Kept going by its refresh token, as a connector reconnects for weeks; one asking for no word it was granted gets none.
         var renewed = await RenewAsync(http, tokens);
         Assert.True(renewed.TryGetProperty("access_token", out _), renewed.ToString());
+        var none = await TokenAsync(http, ("grant_type", "refresh_token"), ("refresh_token", renewed.GetProperty("refresh_token").GetString()!),
+            ("client_id", ClientId), ("resource", Mcp), ("scope", "offline_access"));
+        Assert.Equal("invalid_scope", none.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -356,6 +379,10 @@ public sealed partial class IdentityHostTests
         using var scope = app.Services.CreateScope();
         var applications = scope.ServiceProvider.GetRequiredService<OpenIddict.Abstractions.IOpenIddictApplicationManager>();
         Assert.Null(await applications.FindByClientIdAsync("https://inside.example/client.json", Ct));
+        // A host that answers its headers and stalls its body holds the fetch no longer than its deadline.
+        using var stalled = await http.GetAsync(Start("https://client.example/oauth/stalls.json").Authorize, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, stalled.StatusCode);
+        Assert.Contains("within ten seconds", await stalled.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         // A client that prefers a key and can do without one connects as a public client.
         var tokens = await ConnectAsync(http, "dee@example.test", "Correct-horse-4", "https://client.example/oauth/prefers-a-key.json");
         Assert.True(tokens.TryGetProperty("refresh_token", out _));
@@ -447,6 +474,10 @@ public sealed partial class IdentityHostTests
             Assert.DoesNotContain("evil.example", text, StringComparison.Ordinal);
             Assert.Contains("https://app.test/", text, StringComparison.Ordinal);
         }
+        // A resource the Host's own authorization guards challenges with its metadata too.
+        using var guarded = await http.PostAsync("guarded", null, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, guarded.StatusCode);
+        Assert.Contains("resource_metadata=\"https://app.test/.well-known/oauth-protected-resource/guarded\"", guarded.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
         using var challenged = new HttpRequestMessage(HttpMethod.Post, "mcp") { Content = JsonContent.Create(new { }) };
         challenged.Headers.Host = "evil.example";
         using var answer = await http.SendAsync(challenged, Ct);
