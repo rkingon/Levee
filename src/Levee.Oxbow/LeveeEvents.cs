@@ -62,8 +62,8 @@ internal sealed record DrainRegistration(string Name, EventsFrom From, Func<ISer
 [JobKind("levee_events")]
 internal sealed record DrainEvents([property: UniqueKey] string Drain) : IJobArgs;
 
-[Brief("A drain whose receiver acts on what it's sent (a workflow), or a second destination beside a warehouse",
-    Shape = "Another AddLeveeEvents(name, EventsFrom.Now, ...) with a filter of its own (o.Filter.Committed().On<CreateInvoice>()): each drain has its own cursor, buffer and losses, starts where told, and takes what its filter selects.",
+[Brief("A second drain, or one whose receiver acts on what it's sent (a workflow)",
+    Shape = "Another AddLeveeEvents(name, EventsFrom.Now, ...) with its own filter (o.Filter.Committed().On<CreateInvoice>()): each drain has its own cursor, buffer and losses, starts where told, and takes what its filter selects.",
     Index = "`AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`",
     Doc = "docs/events.md#Several drains")]
 public static class LeveeEventsOxbowBuilderExtensions

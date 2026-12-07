@@ -312,7 +312,7 @@ public sealed class BriefTests
     {
         // Every alpha.5 trial agent hand-wrote FromSql(... for update): a lock on a parent row to hold a rule across its
         // children's rows, and a batch claimed by a worker. Each has a shape that takes no lock.
-        const string Need = "A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
+        const string Need = "A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
         var shapes = Brief.Shapes(Types).Where(s => s.Need == Need).OrderBy(s => s.Type, StringComparer.Ordinal).ToList();
 
         Assert.Equal(["IAggregateRoot", "IJobs"], shapes.Select(s => s.Type));

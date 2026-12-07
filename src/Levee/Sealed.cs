@@ -33,8 +33,8 @@ public static class Sealed
 /// the send names the row it came from.
 /// </summary>
 /// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
-[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header or several together, the query, or a segment of the URL's path",
-    Shape = "A tenant's own: a [Credential] sealed partial record of strings, secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its methods with Sealed.Of(credential) from an operation taking it [property: Secret]; the port takes the Sealed<TCredential>, the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (any shape above, or .ClientCredentials with AddLeveeConnectionClientCredentials). The first send after it's set is a job loading the connection. Each open is told, off the send's path, to an ICredentialOpenings registered in Composition. Never a credential in a plain column or handed to the adapter as text.",
+[Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
+    Shape = "A tenant's own: a [Credential] sealed partial record of strings (secrets [property: Secret]) on the app's connection aggregate as Sealed<TCredential>, set with Sealed.Of(credential) from an operation taking it [property: Secret]; the port takes the Sealed<TCredential>, the adapter sends ProviderCredential.Bearer(sealed, c => c.<YourKey>) (any shape above, or .ClientCredentials with AddLeveeConnectionClientCredentials). Its first send after it's set: a job loading the connection. Each open is told, off the send's path, to an ICredentialOpenings in Composition. Never a credential in a plain column or passed as text.",
     Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate",
     Doc = "docs/connections.md")]
 public sealed class Sealed<TCredential> : ISealed

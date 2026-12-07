@@ -14,7 +14,7 @@ namespace Levee.AspNetCore;
 /// sent through the <see cref="Dispatcher"/> as the caller the host supplies.
 /// </summary>
 [Brief("A public API of the app's own design (routes, versions)",
-    Shape = "A Projection project: MapLeveeApi(prefix, caller, document) groups the routes, each a minimal-API handler returning the operation it sends, built from its path, query and LeveeBody<T>, answered by the dispatcher (.Created(...) for a 201, .Translates(...) for a code kept for old clients); the caller a delegate the Host or Composition supplies (MapX(http => ...)); AddLeveeOpenApi(document) documents it. A route sending several operations is hand-written, through the Dispatcher, failing through LeveeProblems.",
+    Shape = "In a Projection, MapLeveeApi(prefix, caller, document) groups minimal-API routes, each returning the operation it sends from its path, query and LeveeBody<T>, answered by the dispatcher (.Created(...) for a 201, .Translates(...) for a code kept for old clients); the caller a delegate the Host or Composition supplies (MapX(http => ...)); AddLeveeOpenApi(document) documents it. A route sending several operations is hand-written through the Dispatcher, failing through LeveeProblems.",
     Index = "`MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`",
     Doc = "docs/clients.md#A public API")]
 public static class LeveeApiEndpointRouteBuilderExtensions

@@ -13,8 +13,8 @@ namespace Levee;
 /// In-process callers (the host, jobs) reach internal operations; clients reach them only through the <c>FromClient</c>
 /// methods, which refuse them.
 /// </summary>
-[Brief("A record that outlives the operation's rollback (an attempt kept when what it tried fails)",
-    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal it makes there, who caused it (context.Principal.Subject) a field of its input: it commits in its own unit of work, whether or not its caller does. A billed vendor send's record is Levee's (Billed = true), never this.",
+[Brief("A record that outlives the operation's rollback (an attempt kept when it fails)",
+    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal made there, who caused it (context.Principal.Subject) in its input: it commits in its own unit of work, whatever its caller does. A billed vendor send's record is Levee's (Billed = true), never this.",
     Index = "an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes",
     Doc = "docs/operations.md#A record that outlives its operation's rollback")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,

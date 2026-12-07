@@ -13,8 +13,8 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) referencing Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) forwarding the browser's credentials by a DelegatingHandler, then MapLeveeWeb<App>(). Its pages are server-rendered Razor components; what changes after first paint is a fragment, wired by <HxRegion>, <HxForm> and <HxButton>. An image beside its component's .razor is rendered by <Picture Image=\"@TicketCard.Images.EmptyState\" Alt=\"...\" /> (sharp in the web's ui/package.json), never an <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
-    Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, its endpoints sending through `LeveeClient`",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>) on Levee.Web: AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) forwarding the browser's credentials by a DelegatingHandler, MapLeveeWeb<App>(). Server-rendered Razor components; what changes after first paint is a fragment, wired by <HxRegion>, <HxForm>, <HxButton>. An image beside a component's .razor: <Picture Image=\"@TicketCard.Images.EmptyState\" Alt=\"...\" /> (sharp in ui/package.json), never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
+    Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions
 {

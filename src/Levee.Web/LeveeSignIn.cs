@@ -38,9 +38,9 @@ public sealed class LeveeSignInOptions
 /// the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs
 /// out. The web keeps the session; the platform still decides who it is, from the token each call carries.
 /// </summary>
-[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+[Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret) and app.MapLeveeSignIn() (POST /_levee/sign-out; GET /_levee/guest?returnUrl= starts a guest); User.LeveeCaller() is Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync.",
-    Index = "`AddLeveeSignIn` and `MapLeveeSignIn` in a web",
+    Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#Signing in")]
 public static partial class LeveeSignIn
 {

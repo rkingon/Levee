@@ -133,9 +133,9 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 /// A principal bound to one scope by its credentials (an API key issued to a tenant): an operation declared
 /// <see cref="OperationAttribute.CallerScoped"/> runs in it, so the input needn't, and can't, name another.
 /// </summary>
-[Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "An IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another.",
-    Index = "an `IScopedPrincipal`, its operations `CallerScoped = true`",
+[Brief("A caller bound to one tenant (an API key, an OAuth client)",
+    Shape = "An IScopedPrincipal, made where the app authenticates, its operations CallerScoped = true: they run in its scope, so the input can't name another.",
+    Index = "an `IScopedPrincipal`, `CallerScoped = true`",
     Doc = "LEVEE106")]
 public interface IScopedPrincipal
 {
@@ -149,8 +149,8 @@ public interface IScopedPrincipal
 /// level (<see cref="ScopeLevel.Parent"/>). It never runs across every scope, enqueues a job, starts a process or opens a
 /// subscription.
 /// </summary>
-[Brief("A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions",
-    Shape = "An IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: the database holds its partition's operations to partitions under that parent (scope.parent otherwise), its routing read [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims dedupes and routes across its partitions.",
+[Brief("A parent's caller (an organization's webhook) handing work to one of its partitions",
+    Shape = "An IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its operations are held to partitions under that parent (else scope.parent), its routing read [Operation(..., Level = ScopeLevel.Parent)], IPartitionClaims deduping and routing across them.",
     Index = "an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`",
     Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
 public interface IParentScopedPrincipal
@@ -166,7 +166,7 @@ public interface IParentScopedPrincipal
 /// opens; the scope is the input's (<see cref="IScopedOperation"/>), as for any caller.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once with LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the partition's operations admit only members whose role grants the access, held by the database, no IAdmission of the app's.",
+    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once with LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the partition's operations admit only members whose role grants the access, held by the database; no IAdmission of the app's.",
     Index = "an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberPrincipal;
@@ -191,7 +191,7 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
 /// (<see cref="IScopedPrincipal.ScopeKey"/>). The dispatcher refuses it any other partition and every scope at once
 /// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
 /// </summary>
-[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+[Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition granting the member (IMemberships.GrantAsync); a web links to /_levee/guest?returnUrl=.",
     Index = "a guest: `o.SignIn.Guests(...)`",
     Doc = "docs/sign-in.md#Guests")]

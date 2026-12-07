@@ -5,9 +5,9 @@ namespace Levee;
 /// event's, so a delivery is written once whichever partition it's routed to, and a route's, so a conversation stays where
 /// it began. Claimed in the write's own transaction, so a claim commits or rolls back with what it guards.
 /// </summary>
-[Brief("A webhook's delivery written once across an organization's projects, and its conversation kept in the project it began in",
-    Shape = "IPartitionClaims, taken by the handler of the partition write an IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, \"event:<connection>:<id>\") not Acquired is a duplicate, answered unwritten; ClaimAsync(ClaimKind.Route, \"conversation:<line>:<phone>\") held by another Partition fails the write naming it, and the route sends it there. FindAsync(key) from the parent-level read.",
-    Index = "`IPartitionClaims` in the partition's write, `FindAsync` in the parent-level read",
+[Brief("A webhook written once across an organization's projects, its conversation kept where it began",
+    Shape = "IPartitionClaims in the partition write an IParentScopedPrincipal sends: ClaimAsync(ClaimKind.Dedup, \"event:<connection>:<id>\") not Acquired is a duplicate, answered unwritten; ClaimAsync(ClaimKind.Route, \"conversation:<line>:<phone>\") held by another Partition fails the write naming it, for the route to send it there. FindAsync(key) from the parent-level read.",
+    Index = "`IPartitionClaims` in the partition's write, `FindAsync` in the parent's read",
     Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
 public interface IPartitionClaims
 {

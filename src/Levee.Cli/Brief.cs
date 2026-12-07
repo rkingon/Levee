@@ -33,10 +33,10 @@ internal static partial class Brief
     /// </summary>
     public const string Unlisted = """
         The brief lists Levee's shapes, not the app's features: build everything the app needs. A feature the index doesn't
-        name in its own words (an email, a text message, a payment) is most often a need it does name (a vendor's API over
-        HTTP, work after a commit); one with no shape at all is still built, from the shapes there are (an operation, a port
-        and its adapter, a job), and its missing shape named as Levee's gap. Never leave a feature out because the brief
-        doesn't name it, nor build a framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
+        name (an email, a text message, a payment) is most often a need it does (a vendor's API over HTTP, work after a
+        commit); one with no shape is still built, from the shapes there are (an operation, a port and adapter, a job), its
+        missing shape named as Levee's gap. Never leave a feature out because the brief doesn't name it, nor build a
+        framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
         """;
 
     /// <summary>
@@ -46,10 +46,9 @@ internal static partial class Brief
     /// <param name="source">Where that code is: the tool's own <see cref="Source"/>, or for a page shared by every version, words for it.</param>
     /// <param name="api">Where every public signature is: the version's API page.</param>
     public static string Idiomatic(string source, string api) => $"""
-        Write each need in the shape it names, as Levee's own code writes it: its types, its names, the project it lives in
-        and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
-        compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
-        page, {api}. Where a page shows too little, read the code it's compiled from before inventing:
+        Write each need in the shape it names, as Levee's own code does: its types, names, project and wiring, never an
+        equivalent of your own. The build refuses many wrong shapes, not all: compiling doesn't make it the shape. Every
+        public type and member, with its signature and summary, is on the API page, {api}. Where a page shows too little, read the code it's compiled from before inventing:
         `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at {source}
         """;
 
@@ -142,8 +141,8 @@ internal static partial class Brief
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: an agent's brief\n\n");
         text.Append(OneLine($"""
-            Read this before designing anything: every need an app meets with Levee's shape for it, how an app holds together,
-            each need's entry and the section that documents it, then every rule the build holds, with its fix, as of this version.
+            Read this before designing anything: every need with Levee's shape for it, how an app holds together, each need's
+            entry and its section, then every rule the build holds and its fix, as of this version.
 
             Before writing a need, read the section its entry names: `dotnet levee docs <page>#<heading>` prints it from this
             version, and a page's link (`jobs.md#steps`) the same way; `dotnet levee docs` lists every page and section.

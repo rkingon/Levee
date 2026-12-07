@@ -6,7 +6,7 @@ namespace Levee;
 /// port method's parameter, the keyed action's, and every method's between (LEVEE130).
 /// </summary>
 [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
-[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
+[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",
     Shape = "On the send id's parameter of the port, the keyed action and each method between, each passing its own on as handed; a handler passes operation.SendId.",
     Index = "`[SendId]` where it's carried",
     Doc = "LEVEE130")]

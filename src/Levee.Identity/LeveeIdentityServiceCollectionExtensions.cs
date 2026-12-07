@@ -22,9 +22,9 @@ namespace Levee.Identity;
 /// refresh, client credentials), and their tables are a context of each library's own on the identity role, so no
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
-[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+[Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
-    Index = "`AddLeveeIdentity` and `MapLeveeIdentity` in the Host",
+    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host",
     Doc = "docs/sign-in.md")]
 public static class LeveeIdentityServiceCollectionExtensions
 {
