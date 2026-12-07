@@ -21,5 +21,7 @@ operation reaches every tenant's, as it does from anywhere.
 
 Not taken:
 - **A delivery's caller carried through its hook and its streams:** [built since](a-deliverys-caller-through-its-hook-and-its-streams.md).
+- **A tenant's write from its deliveries:** [built since](a-platforms-delivery-handed-to-one-partition.md), handed to one
+  partition the app's routing chose.
 - **The jobs it enqueues held to the binding as they run:** each is held to the platform's level as it's enqueued, and
   runs after as any platform or unscoped job does, as a tenant binding's job runs as that tenant's.

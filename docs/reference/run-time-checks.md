@@ -173,6 +173,18 @@ The inbound source … names its connection twice (two of Connect, ConnectFrom a
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Handed from tenant
+
+```text wrap
+A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to …: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. Fix: send its operations where its binding holds them, each naming its scope in its input; hand a delivery off only from a connection bound to the platform.
+```
+
+### Handed mid send
+
+```text wrap
+A vendor's delivery's hook handed it to a partition while it sent …: what a send opens (a stream) would go on where it was opened, on either side of the handoff. Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.
+```
+
 ### Key unreachable
 
 ```text wrap
@@ -443,6 +455,12 @@ A process of … is started with a deadline, and a process's steps are operation
 
 ```text wrap
 IExternalEffects.… was called from …, …: a marker is settled by the platform's operator, in a write the audit records. Fix: call it from an operator's operation declared [Operation(..., Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]….
+```
+
+### Started by handed delivery
+
+```text wrap
+… starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.
 ```
 
 ### Started by parent

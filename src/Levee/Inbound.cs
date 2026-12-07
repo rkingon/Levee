@@ -127,6 +127,12 @@ public sealed record InboundBinding
     /// <summary>Bound to no tenant: <see cref="Platform"/>'s.</summary>
     internal bool AtPlatform => Scope is null && Parent is null && Partition is null;
 
+    /// <summary>The one partition a platform's delivery was handed to, as the inbox records it (<see cref="InboundSender.HandToAsync"/>); null before.</summary>
+    internal string? HandedTo { get; init; }
+
+    /// <summary>This attempt has handed the delivery to <see cref="HandedTo"/>: everything it sends from here runs in that partition.</summary>
+    internal bool Handed { get; init; }
+
     /// <summary>Processed in <paramref name="scope"/>, as the caller its principal is.</summary>
     public static InboundBinding InScope(string @namespace, string scope)
     {
@@ -144,7 +150,7 @@ public sealed record InboundBinding
     /// <summary>
     /// A vendor account the platform itself holds (its CMS, its own payments account): processed as the system
     /// (<see cref="SystemPrincipal"/>), in no tenant's scope and at no parent's level, so it sends only operations that are
-    /// <c>Platform</c> or <c>Unscoped</c>.
+    /// <c>Platform</c> or <c>Unscoped</c>, until its hook hands it to one partition (<see cref="InboundSender.HandToAsync"/>).
     /// </summary>
     public static InboundBinding Platform(string @namespace) => new(@namespace, null, null);
 
@@ -628,15 +634,66 @@ public sealed class InboundSender
     private readonly ProcessRun _run;
     private readonly Func<string, CancellationToken, Task<string?>> _decided;
     private readonly Func<string, string, CancellationToken, Task<string>> _decide;
+    private readonly Func<string, CancellationToken, Task<string?>> _hand;
+
+    // Sends in flight, or -1 while a handoff is: neither starts during the other, since what a send opened (a stream) would
+    // go on where it was opened.
+    private int _sending;
 
     internal InboundSender(Dispatcher dispatcher, Principal caller, ProcessRun run, Func<string, CancellationToken, Task<string?>> decided,
-        Func<string, string, CancellationToken, Task<string>> decide)
+        Func<string, string, CancellationToken, Task<string>> decide, Func<string, CancellationToken, Task<string?>> hand)
     {
         _dispatcher = dispatcher;
         _caller = caller;
         _run = run;
         _decided = decided;
         _decide = decide;
+        _hand = hand;
+    }
+
+    /// <summary>A handoff refused this attempt: the delivery ends refused with it, whatever its hook answers.</summary>
+    internal Error? HandedElsewhere { get; private set; }
+
+    /// <summary>
+    /// Hands a delivery bound to the platform to <paramref name="partition"/>, the one the app's routing chose: recorded on the
+    /// delivery the first time, so every later attempt and a replay hand it to the same, and from here everything it sends
+    /// runs in that partition's own key or one of its subscopes, as each operation's input names it
+    /// (<c>WorkScope.Partitioned(partition, "live")</c>), and nothing it enqueues or starts runs. A delivery that already wrote at the platform's level, or
+    /// was handed to another partition, is refused <see cref="LeveeErrors.InboundHandedElsewhere"/>, and ends refused.
+    /// </summary>
+    public async Task<Result<Unit>> HandToAsync(string partition, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        if (partition.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"A delivery is handed a partition, which holds no '{WorkScope.PartitionSeparator}': '{partition}'.", nameof(partition));
+        }
+        if (Dispatcher.DeliveryBinding(_caller) is not { AtPlatform: true } bound)
+        {
+            throw new InvalidOperationException(InboundChecks.HandedFromTenant.Format(partition));
+        }
+        if (Interlocked.CompareExchange(ref _sending, -1, 0) != 0)
+        {
+            throw new InvalidOperationException(InboundChecks.HandedMidSend.Format("another operation"));
+        }
+        try
+        {
+            // Recorded first, the dispatcher's hold following only what committed: a superseded attempt hands nothing.
+            var recorded = bound.Handed ? bound.HandedTo : await _hand(partition, ct);
+            if (recorded != partition)
+            {
+                HandedElsewhere = Error.Forbidden(LeveeErrors.InboundHandedElsewhere, recorded == ""
+                    ? $"The delivery wrote at the platform's level, so it isn't handed to {partition}."
+                    : $"The delivery was handed to another partition, so it isn't handed to {partition}.");
+                return HandedElsewhere;
+            }
+            Dispatcher.BindToDelivery(_caller, bound with { HandedTo = partition, Handed = true });
+            return Unit.Value;
+        }
+        finally
+        {
+            Volatile.Write(ref _sending, 0);
+        }
     }
 
     /// <summary>
@@ -646,7 +703,7 @@ public sealed class InboundSender
     public Task<Result<TResult>> ReadAsync<TResult>(IOperation<TResult> read, CancellationToken ct)
     {
         Reads(read);
-        return _dispatcher.SendAsync(read, _caller, ct);
+        return SendAsync(read, ct);
     }
 
     /// <summary>
@@ -668,7 +725,7 @@ public sealed class InboundSender
         {
             return Read<TResult>(step, recorded);
         }
-        var answered = await _dispatcher.SendAsync(read, _caller, ct);
+        var answered = await SendAsync(read, ct);
         if (!answered.IsSuccess)
         {
             return answered;
@@ -701,7 +758,30 @@ public sealed class InboundSender
     {
         // Set in this method's own context: the send, and only it, is the step's.
         ProcessStep.Current = new ProcessStep(_run, step);
-        return await _dispatcher.SendAsync(write, _caller, ct);
+        return await SendAsync(write, ct);
+    }
+
+    private async Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct)
+    {
+        for (var seen = Volatile.Read(ref _sending); ; seen = Volatile.Read(ref _sending))
+        {
+            if (seen < 0)
+            {
+                throw new InvalidOperationException(InboundChecks.HandedMidSend.Format(_dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name));
+            }
+            if (Interlocked.CompareExchange(ref _sending, seen + 1, seen) == seen)
+            {
+                break;
+            }
+        }
+        try
+        {
+            return await _dispatcher.SendAsync(operation, _caller, ct);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _sending);
+        }
     }
 
     private void Reads(IOperation read)

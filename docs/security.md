@@ -508,6 +508,10 @@ if (args is ["backfill-claims"])
 Writes at a parent's level (an organization's own: inviting a member) are membership, a partition's write
 ([below](#a-subject-in-many-scopes)).
 
+A vendor account no organization holds (the platform's own short code, every project's) hands its work the same way with
+no parent between: its delivery runs as the system, routes at the platform's level, and is handed to one partition, where
+Levee holds it from there ([Handed to one partition](inbound.md#handed-to-one-partition)).
+
 ## A subject in many scopes
 
 A person belongs to several tenants, with a role in each, and who belongs where is the scope's, never the token's.
@@ -705,7 +709,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
   opens, after the partition's turn, the pending invitation to one of the caller's verified addresses (`IVerifiedAddresses`,
-  Levee.Identity's confirmed email and phone, never one given and not proved) becomes their membership, the highest role
+  Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
+  proved) becomes their membership, the highest role
   first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
   invitation accepted. A forwarded email lets no one else in: the address is what's proved.
 - **The invitee's own.** Before they're in the tenant, a person lists the invitations to their verified addresses
