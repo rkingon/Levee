@@ -1,6 +1,6 @@
 ---
 status: held
-release: next
+release: 0.9.0
 from: the maintainer
 ---
 
