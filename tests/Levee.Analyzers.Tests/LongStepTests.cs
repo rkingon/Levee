@@ -91,6 +91,17 @@ public sealed class LongStepTests
             }, ct);
             """), "LEVEE142", "passes deadline.Token as IBuilds.BuildAsync's token, not the one it was handed" },
         { "[Port(RunsLong = true)] public interface IBuilds { Task<Result<string>> BuildAsync(string repository); }", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, ct), ct);"""),
+            "LEVEE142", "passes ct as IBuilds.BuildAsync's token, not the one it was handed" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { t = CancellationToken.None; return builds.BuildAsync(due.Repository, t); }, ct);"""),
+            "LEVEE142", "passes t as IBuilds.BuildAsync's token, not the one it was handed" },
+
+        // A member the port inherits from an interface that isn't marked is the port's all the same.
+        { "public interface IRuns { Task<Result<string>> BuildAsync(string repository); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
+        { "public interface IRuns { Task<Result<string>> BuildAsync(string repository, CancellationToken ct); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;\npublic sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Later(builds.BuildAsync)(due.Repository, t), ct);""")
+                .Replace("    public async Task RunAsync", "    private static Func<string, CancellationToken, Task<Result<string>>> Later(Func<string, CancellationToken, Task<Result<string>>> build) => build;\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "makes IBuilds.BuildAsync a delegate" },
 
         // LEVEE143: what a long step calls, and where it's called from.
         { "[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }\npublic sealed record Due(string Repository);\n"
@@ -124,6 +135,8 @@ public sealed class LongStepTests
     [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }", null, null)]
     [InlineData("[Adapter(Lifetime = AdapterLifetime.Singleton)] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }",
         "LEVEE143", "CliBuilds serves IBuilds, which runs long, as a singleton")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds, IMachines { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); public Task<Result<string>> StartAsync(CancellationToken ct) => Task.FromResult(Result<string>.Success(\"\")); }",
+        "LEVEE143", "CliBuilds serves IBuilds, which runs long, and IMachines too")]
     [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds, IQuotes { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); public Task<Result<string>> QuoteAsync(CancellationToken ct) => Task.FromResult(Result<string>.Success(\"\")); }",
         "LEVEE143", "CliBuilds serves IBuilds, which runs long, and IQuotes too")]
     [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }\n"
@@ -137,7 +150,8 @@ public sealed class LongStepTests
         "LEVEE143", "Setup registers CliBuilds by hand")]
     public async Task A_port_that_runs_long_has_an_adapter_of_each_steps_own(string adapter, string? id, string? saying)
     {
-        var application = await Application(Port + "\n[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }");
+        var application = await Application(Port + "\n[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }"
+            + "\n[Port(RunsLong = true)] public interface IMachines { Task<Result<string>> StartAsync(CancellationToken ct); }");
         Assert.Empty(application.Errors);
 
         var adapters = await Probe.CompileAsync("Adapter", """

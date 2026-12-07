@@ -106,17 +106,22 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongRepositoryMarked, at, type.Name));
             }
-            foreach (var member in type.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.Ordinary && !m.IsStatic))
+            // Its whole surface, what it inherits too: every member is called through it.
+            foreach (var member in type.AllInterfaces.Prepend(type).SelectMany(i => i.GetMembers()).OfType<IMethodSymbol>()
+                .Where(m => m.MethodKind == MethodKind.Ordinary && !m.IsStatic))
             {
-                if (!member.Parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken") && InSource(member, out var where))
+                if (!member.Parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken"))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUntimed, where, type.Name, member.Name));
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUntimed, InSource(member, out var where) ? where : at, type.Name, member.Name));
                 }
             }
         }
-        if (type.TypeKind is TypeKind.Class or TypeKind.Struct && type.AllInterfaces.FirstOrDefault(RunsLong) is { } served)
+        // The port it serves is the most derived it implements; any other way in, a second long port's included, is another port.
+        if (type.TypeKind is TypeKind.Class or TypeKind.Struct
+            && type.AllInterfaces.Where(i => Served(i) is not null).FirstOrDefault(i => !type.AllInterfaces.Any(o => !SymbolEqualityComparer.Default.Equals(o, i) && o.AllInterfaces.Contains(i, SymbolEqualityComparer.Default))) is { } served)
         {
-            if (type.AllInterfaces.FirstOrDefault(i => Served(i) is null && (Known.IsPort(i) || i.AllInterfaces.Any(Known.IsPort))) is { } other)
+            if (type.AllInterfaces.FirstOrDefault(i => !SymbolEqualityComparer.Default.Equals(i, served) && !served.AllInterfaces.Contains(i, SymbolEqualityComparer.Default)
+                && (Known.IsPort(i) || i.AllInterfaces.Any(Known.IsPort))) is { } other)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongAdapterShared, at, type.Name, served.Name, other.Name));
             }
@@ -223,7 +228,8 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortHeld, invocation.Syntax.GetLocation(), caller, resolved.Name, $"what {method.Name} resolves"));
             return;
         }
-        if (method.ContainingType is not { TypeKind: TypeKind.Interface } owner || Served(owner) is not { } called)
+        // Judged by what it's called through: a member a marked port inherits from an unmarked one is the port's all the same.
+        if (Through(invocation.Instance, method) is not { } called)
         {
             return;
         }
@@ -234,7 +240,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         }
         foreach (var argument in invocation.Arguments.Where(a => a.Parameter?.Type.ToDisplayString() == "System.Threading.CancellationToken"))
         {
-            if (!AsHanded(argument))
+            if (!AsHanded(argument, invocation))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUncancelled, argument.Syntax.GetLocation(), caller,
                     argument.ArgumentKind == ArgumentKind.DefaultValue ? "nothing" : argument.Value.Syntax.ToString(), called.Name, method.Name));
@@ -242,19 +248,69 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>
-    /// A token passed on as it was handed: a token parameter's own, the long step's lambda's or a helper's. One made in place
-    /// (<c>CancellationToken.None</c>, <c>default</c>, a source of its own) may never fire when the run is cancelled.
-    /// </summary>
-    private static bool AsHanded(IArgumentOperation argument)
+    /// <summary>The port marked to run long a member is called through (its receiver's type, or its declaring interface's), or null.</summary>
+    private static INamedTypeSymbol? Through(IOperation? instance, IMethodSymbol method) =>
+        (instance is not null && Unconverted(instance).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } receiver ? Served(receiver) : null)
+        ?? (method.ContainingType is { TypeKind: TypeKind.Interface } owner ? Served(owner) : null);
+
+    private static IOperation Unconverted(IOperation value)
     {
-        var value = argument.Value;
         while (value is IConversionOperation conversion)
         {
             value = conversion.Operand;
         }
-        return argument.ArgumentKind != ArgumentKind.DefaultValue && value is IParameterReferenceOperation;
+        return value;
     }
+
+    /// <summary>
+    /// A token passed on as it was handed: the long step's lambda's own token parameter, or the helper's it's called in, never
+    /// written there. One made in place (<c>CancellationToken.None</c>, a source of its own), captured from outside the step,
+    /// or rewritten may never fire when the run is cancelled.
+    /// </summary>
+    private static bool AsHanded(IArgumentOperation argument, IInvocationOperation invocation)
+    {
+        if (argument.ArgumentKind == ArgumentKind.DefaultValue || Unconverted(argument.Value) is not IParameterReferenceOperation { Parameter: var token })
+        {
+            return false;
+        }
+        var handed = Enclosing(invocation) is { } step
+            ? SymbolEqualityComparer.Default.Equals(token.ContainingSymbol, step.Symbol)
+            : SymbolEqualityComparer.Default.Equals(token.ContainingSymbol, invocation.SemanticModel?.GetEnclosingSymbol(invocation.Syntax.SpanStart));
+        return handed && token.RefKind == RefKind.None && !Written(Root(invocation), token);
+    }
+
+    /// <summary>The long step's lambda <paramref name="operation"/> is in, or null.</summary>
+    private static IAnonymousFunctionOperation? Enclosing(IOperation operation)
+    {
+        for (var at = operation.Parent; at is not null; at = at.Parent)
+        {
+            if (at is IAnonymousFunctionOperation lambda && LongStepLambda(lambda))
+            {
+                return lambda;
+            }
+        }
+        return null;
+    }
+
+    private static IOperation Root(IOperation operation)
+    {
+        var at = operation;
+        while (at.Parent is not null)
+        {
+            at = at.Parent;
+        }
+        return at;
+    }
+
+    /// <summary>Whether <paramref name="parameter"/> is assigned anywhere in <paramref name="body"/>, or passed by <c>ref</c> or <c>out</c>.</summary>
+    private static bool Written(IOperation body, IParameterSymbol parameter) =>
+        body.Descendants().Any(o => o switch
+        {
+            IAssignmentOperation { Target: IParameterReferenceOperation target } => SymbolEqualityComparer.Default.Equals(target.Parameter, parameter),
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Value: IParameterReferenceOperation passed } =>
+                SymbolEqualityComparer.Default.Equals(passed.Parameter, parameter),
+            _ => false,
+        });
 
     private static void OnCreation(OperationAnalysisContext context)
     {
@@ -311,7 +367,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongStepConverted, reference.Syntax.GetLocation(), caller));
         }
-        else if (reference.Method.ContainingType is { TypeKind: TypeKind.Interface } owner && Served(owner) is { } port)
+        else if (Through(reference.Instance, reference.Method) is { } port)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortConverted, reference.Syntax.GetLocation(), caller, port.Name, reference.Method.Name));
         }

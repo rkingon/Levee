@@ -286,7 +286,7 @@ public enum LongMode
     /// <summary>Blocks until released.</summary>
     Blocks,
 
-    /// <summary>Waits on its token alone, the process passing CancellationToken.None.</summary>
+    /// <summary>Never released, the process passing CancellationToken.None.</summary>
     Unbound,
 
     /// <summary>Sends a write, then answers a failure on its first call.</summary>
@@ -415,21 +415,8 @@ internal sealed class LongProcess : IProcess<LongInput>
                 }
                 break;
             case LongMode.Unbound:
-                await context.LongStepAsync<ILongWork, string>("work", async (work, t) =>
-                {
-                    run.Call();
-                    try
-                    {
-                        await Task.Delay(Timeout.InfiniteTimeSpan, t);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        run.Cancelled = true;
-                        run.PresentAfterCancel = LongStep.Current is not null;
-                        throw;
-                    }
-                    return "never";
-                }, CancellationToken.None);
+                // Never released: only the run's timeout, reaching the adapter through the step's token, ends it.
+                await context.LongStepAsync<ILongWork, string>("work", (work, t) => work.RunAsync(input.Tenant, t), CancellationToken.None);
                 break;
             case LongMode.SendsThenFails:
                 var sent = await context.LongStepAsync<ILongWork, string>("work", async (work, t) =>

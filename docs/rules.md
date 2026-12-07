@@ -3051,9 +3051,9 @@ step alone, outside any transaction, keeps the run alive and records what it ans
 Its value travels only as a parameter, by value: the one the step hands its lambda, or a helper's that lambda hands it
 to. Nothing holds it or anything made of it (`IAdapters<IBuilds>`, `Func<IBuilds>`, a list): no field, property,
 constructor's parameter, local, `ref` or `out` parameter, nor what a method answers (a factory port); no locator resolves
-it; its adapter isn't made by hand; its members aren't made a delegate. Each of its methods takes a `CancellationToken`,
-and is passed the one it was handed (the lambda's, or a helper's own parameter), never `CancellationToken.None`,
-`default` or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
+it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. Each of its methods takes a `CancellationToken`,
+and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), never
+`CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 
 Wrong: the build in the handler, its transaction held open for minutes.
