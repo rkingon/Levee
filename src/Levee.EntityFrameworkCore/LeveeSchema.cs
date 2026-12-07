@@ -73,7 +73,7 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -173,6 +173,8 @@ public static partial class LeveeSchema
             alter table {schema}.{BilledSendTable} add column if not exists connection text;
             -- The send it's sent again after, its credential refused: null for every send from before, and any other.
             alter table {schema}.{BilledSendTable} add column if not exists retry_of uuid;
+            -- The origin of the tenant's endpoint it went to, never its path: null for every send from before, and any to a provider's own address.
+            alter table {schema}.{BilledSendTable} add column if not exists origin text;
             create index if not exists {BilledSendTable}_scope_at on {schema}.{BilledSendTable} (scope, at);
             create index if not exists {BilledSendTable}_at on {schema}.{BilledSendTable} (at, id);
             alter table {schema}.{BilledSendTable} enable row level security;
@@ -200,8 +202,9 @@ public static partial class LeveeSchema
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text);
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text);
             drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid);
+            drop function if exists {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text);
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
-              p_connection text, p_retry_of uuid)
+              p_connection text, p_retry_of uuid, p_origin text)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -211,8 +214,8 @@ public static partial class LeveeSchema
                   raise exception 'A billed send is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
                 -- The id of the row the insert made, none when something skipped it (a trigger of anyone's): the send isn't made then.
-                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection, retry_of)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of)
+                insert into {schema}.{BilledSendTable} (id, at, scope, subject, operation, provider, action, connection, retry_of, origin)
+                  values (p_id, now(), v_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of, p_origin)
                   returning id into v_id;
                 -- Counted in no read's generation: a read of the record (IBilledSends) keeps nothing, and a kept read that
                 -- made the send isn't dropped by its own record.
@@ -231,16 +234,21 @@ public static partial class LeveeSchema
                   where id = p_id and outcome is null and scope is not distinct from {schema}.levee_billed_send_scope();
                 return found;
               end $$;
-            -- alpha.6's and alpha.6.1's writers, kept as ones that name no connection or no send retried: an instance of either
-            -- still running as the owner upgrades (a rolling deploy) records its sends, and one that restarts finds the writer
-            -- its start check asks for.
+            -- alpha.6's, alpha.6.1's and 0.9.0's writers, kept as ones that name no connection, no send retried or no endpoint's
+            -- origin: an instance of any still running as the owner upgrades (a rolling deploy) records its sends, and one that
+            -- restarts finds the writer its start check asks for.
+            create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text, p_retry_of uuid)
+              returns uuid language sql
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of, null) $$;
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
               p_connection text)
               returns uuid language sql
-              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, null) $$;
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, null, null) $$;
             create function {schema}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text)
               returns uuid language sql
-              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null, null) $$;
+              as $$ select {schema}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, null, null, null) $$;
+            revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text) from public;
             revoke all on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text) from public;
@@ -248,7 +256,8 @@ public static partial class LeveeSchema
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
-                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
+                execute format('grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text), '
+                  || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
                   || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to %I', {schema}.levee_runtime());

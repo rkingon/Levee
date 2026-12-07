@@ -448,7 +448,7 @@ public sealed class ProviderClient<TClient>
         {
             return new(answered, false, "", null);
         }
-        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId);
+        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId, snapshot.Endpoint?.Origin);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
@@ -611,7 +611,7 @@ public sealed class ProviderClient<TClient>
     /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
     /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
     /// </summary>
-    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf)
+    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf, string? origin)
     {
         if (!action.Billed)
         {
@@ -623,7 +623,7 @@ public sealed class ProviderClient<TClient>
         }
         return _ledger is null
             ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
-            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf);
+            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf, origin);
     }
 
     /// <summary>

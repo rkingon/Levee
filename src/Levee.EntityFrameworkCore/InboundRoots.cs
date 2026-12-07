@@ -14,7 +14,7 @@ internal enum RootLevel
 {
     Scope,
 
-    /// <summary>By the scope's partition (<c>EnableScopePartitionIsolation</c>): bound in the partition, never a subscope of it.</summary>
+    /// <summary>By the scope's partition (<c>EnableScopePartitionIsolation</c>): bound to the partition, any of its subscopes.</summary>
     Partition,
     Parent,
     Platform,
@@ -130,6 +130,8 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         {
             RootLevel.Platform => (new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
             RootLevel.Parent => (new ConnectionUnderParent(source, rowName, key, owner!), InboundBinding.UnderParent($"{rowName}/{key:D}@parent:{owner}", owner!)),
+            // Named as a scope's owner is, as it was before a partition was bound whole: its deliveries' keys and its poll's cursor carry over.
+            RootLevel.Partition => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InPartition($"{rowName}/{key:D}@scope:{owner}", owner!)),
             _ => (new ConnectionInScope(source, rowName, key, owner!), InboundBinding.InScope($"{rowName}/{key:D}@scope:{owner}", owner!)),
         };
     }

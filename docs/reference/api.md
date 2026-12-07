@@ -82,6 +82,7 @@ there to write it with.
 - `Id { get; init; } -> System.Guid`: The send's id, which its logs carry as the call's id.
 - `MayHaveReached { get; init; } -> bool`: Whether the vendor may have received it, and so may bill it: true unless nothing of it was handed to the wire.
 - `Operation { get; init; } -> string!`: The operation whose handler sent it.
+- `Origin { get; init; } -> string?`: The origin of the tenant's endpoint it was sent to (`TenantEndpoint.Origin`: its scheme, host and port), never its path or query, which can carry the tenant's secret; null for a send to the provider's own address, and for every send recorded before 0.10.0.
 - `Outcome { get; init; } -> Levee.BilledOutcome`: How it ended, as far as the app knows.
 - `Provider { get; init; } -> string!`: The provider's name, as `[Provider]` declares it.
 - `RetryOf { get; init; } -> System.Guid?`: The send this one was sent again after, when the vendor refused that one's credential and the credential was had afresh for one more (`ProviderCredentialExchange`, or Levee's own client credentials): the pair is one call the app made, the first refused (`BilledSend.Failure``provider.credential_refused`). Null for any other send.
@@ -440,7 +441,7 @@ there to write it with.
 - `Namespace { get; } -> string!`: The connection's deliveries for as long as one owner holds it: the same through a rotated secret, new once it's reassigned, so an event id its last owner's vendor account used is another delivery under the new one.
 - `Parent { get; } -> string?`: The parent its writes run under (an organization's connection, its texts routed to a project); null otherwise.
 - `static Platform(string! namespace) -> Levee.InboundBinding!`: A vendor account the platform itself holds (its CMS, its own payments account): processed as the system (`SystemPrincipal`), in no tenant's scope and at no parent's level, so it sends only operations that are `Platform` or `Unscoped`.
-- `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, or at the platform's level.
+- `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, in a partition's scopes, or at the platform's level.
 - `static UnderParent(string! namespace, string! parent) -> Levee.InboundBinding!`: Processed in partitions of `parent`, as a caller held to it (`IParentScopedPrincipal`).
 
 **`Levee.InboundConnection`**: A connection as the app keeps it, from one lookup: who its deliveries run as, where, and what verifies them. Made where the app composes (`InboundOptions.Connect`), which alone makes a principal.
@@ -457,6 +458,7 @@ there to write it with.
 - `EventId { get; init; } -> string!`
 - `Id { get; init; } -> System.Guid`
 - `InboundDelivery(System.Guid Id, string! Source, string! Connection, string! EventId, int Attempt, System.DateTimeOffset ReceivedAt) -> void`
+- `Partition { get; init; } -> string?`: The partition its connection's root is bound to (a table `EnableScopePartitionIsolation` isolates): the hook sends into whichever of its scopes it means, `WorkScope.Partitioned(delivery.Partition, "live")`, and no other partition. Null for a connection bound otherwise.
 - `ReceivedAt { get; init; } -> System.DateTimeOffset`
 - `Source { get; init; } -> string!`
 
@@ -521,6 +523,7 @@ there to write it with.
 
 - `Connection { get; } -> System.Guid`: The root's key: the connection being polled.
 - `Cursor { get; } -> string?`: Where the last page accepted ended, as its `InboundPage.Cursor` named it; null before the first.
+- `Partition { get; } -> string?`: The partition the connection's root is bound to, as `InboundDelivery.Partition`: a read names whichever of its scopes it's billed in. Null for a connection bound otherwise.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 
 **`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.
@@ -1395,7 +1398,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, and the once markers past their keeping that no job's end still waits on, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 

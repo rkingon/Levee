@@ -129,6 +129,11 @@
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
       }
     },
+    "reference/startup-checks": {
+      "fragments": {
+        "billed-to-endpoint": "providers/#which-connection-it-was-made-with"
+      }
+    },
     "reference/needs": {
       "fragments": {
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails",

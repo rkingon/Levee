@@ -31,6 +31,8 @@ Levee.ApiKey.Prefix.get -> string!
 Levee.ApiKey.Prefix.init -> void
 Levee.ApiKey.RevokedAt.get -> System.DateTimeOffset?
 Levee.ApiKey.RevokedAt.init -> void
+Levee.BilledSend.Origin.get -> string?
+Levee.BilledSend.Origin.init -> void
 Levee.Caller
 Levee.Caller.Client = 1 -> Levee.Caller
 Levee.Caller.Guest = 3 -> Levee.Caller
@@ -273,6 +275,8 @@ Levee.IInboundHook<TRecord>
 Levee.IInboundHook<TRecord>.DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
 Levee.IInboundPoll<TRecord>
 Levee.IInboundPoll<TRecord>.PollAsync(Levee.InboundPoll! poll, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.InboundPage<TRecord!>!>>!
+Levee.InboundDelivery.Partition.get -> string?
+Levee.InboundDelivery.Partition.init -> void
 Levee.InboundOptions.PollFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void
 Levee.InboundOptions.PolledBy<TPoll>(System.TimeSpan every) -> void
 Levee.InboundPage<TRecord>
@@ -283,6 +287,7 @@ Levee.InboundPage<TRecord>.Events.get -> System.Collections.Generic.IReadOnlyLis
 Levee.InboundPage<TRecord>.InboundPage(System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>! Events, string? Cursor) -> void
 Levee.InboundPoll
 Levee.InboundPoll.Connection.get -> System.Guid
+Levee.InboundPoll.Partition.get -> string?
 Levee.InboundPoll.Cursor.get -> string?
 Levee.InboundPoll.ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
 Levee.InboundPolled<TRecord>

@@ -44,8 +44,8 @@ none, each process keeps its own.
 
 - **Its input**, written canonically, so a dictionary in any order or a member added since with its default is the same
   read.
-- **Its caller**, the whole principal as its public members write it, since two credentials of one subject may be
-  answered differently; unless the read is `Shared = true`, which keeps one result for everyone in the scope (a tenant's
+- **Its caller**, the whole principal as its public members write it, and, for a vendor's delivery, the binding it's held
+  to, since two credentials of one subject may be answered differently; unless the read is `Shared = true`, which keeps one result for everyone in the scope (a tenant's
   totals, a price list) and is refused where its handler reads who's asking
   ([LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller)). A principal that can't be written as
   JSON keeps nothing, logged.

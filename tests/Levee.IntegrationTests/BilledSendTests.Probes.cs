@@ -224,7 +224,7 @@ public sealed record ListUnscopedBilledSends : IOperation<IReadOnlyList<BilledSe
 public sealed record ListEveryBilledSend : IOperation<IReadOnlyList<BilledSendView>>;
 
 public sealed record BilledSendView(Guid Id, string Provider, string Action, string Operation, string Subject, string Outcome, int? Status, string? Failure,
-    bool MayHaveReached, string? Connection = null, Guid? RetryOf = null);
+    bool MayHaveReached, string? Connection = null, Guid? RetryOf = null, string? Origin = null);
 
 internal sealed class ReadMeterHandler(MeterApi meter) : IOperationHandler<ReadMeter, decimal>
 {
@@ -300,5 +300,5 @@ internal sealed class ListBilledSendsHandler(IBilledSends sends) : IOperationHan
 
     public static IReadOnlyList<BilledSendView> Views(IReadOnlyList<BilledSend> sends) =>
         [.. sends.Select(s => new BilledSendView(s.Id, s.Provider, s.Action, s.Operation, s.Subject, s.Outcome.ToString(), s.Status, s.Failure, s.MayHaveReached,
-            s.Connection, s.RetryOf))];
+            s.Connection, s.RetryOf, s.Origin))];
 }

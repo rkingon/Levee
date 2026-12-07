@@ -123,8 +123,9 @@ public sealed class JobEndUpgradeTests
             select count(*) filter (where p.proname like 'levee_job_end%')::text || '|' || count(*) filter (where p.proname = 'levee_billed_send_begin')::text
               || '|' || has_function_privilege('app', 'levee.levee_job_end_succeed(regclass, bigint, timestamptz)', 'execute')::text
               || '|' || has_function_privilege('app', 'levee.levee_job_end_reach(regclass, bigint, timestamptz)', 'execute')::text
+              || '|' || has_function_privilege('app', 'levee.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text, regclass, bigint)', 'execute')::text
             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'levee'
             """, connection);
-        Assert.Equal("16|4|true|true", await made.ExecuteScalarAsync(Ct));
+        Assert.Equal("16|6|true|true|true", await made.ExecuteScalarAsync(Ct));
     }
 }
