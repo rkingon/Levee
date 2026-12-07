@@ -205,7 +205,8 @@
     "decisions/why-not": {
       "fragments": {
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
-        "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items"
+        "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
+        "a-quota-counted-by-an-inputs-member-sign-ups-per-address": "decisions/#a-quota-counted-by-an-inputs-member-sign-ups-per-address"
       }
     }
   }

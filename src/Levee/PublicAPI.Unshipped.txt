@@ -26,3 +26,6 @@ Levee.SignInAs.Person = 1 -> Levee.SignInAs
 Levee.SignInAs.Refused = 0 -> Levee.SignInAs
 Levee.SignInAs.Staff = 2 -> Levee.SignInAs
 *REMOVED*static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
+Levee.QuotaAttribute.Member.get -> string?
+Levee.QuotaAttribute.Member.set -> void
+Levee.QuotaBy.Member = 2 -> Levee.QuotaBy
