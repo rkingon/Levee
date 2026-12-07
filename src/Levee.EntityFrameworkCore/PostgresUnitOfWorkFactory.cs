@@ -71,7 +71,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
-    IEnumerable<OnceActions>? once = null) : IUnitOfWorkFactory
+    IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -190,6 +190,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (await OnceChecks.MissingAsync(db, once ?? [], ct) is { } unmarked)
         {
             refusals.Add(unmarked);
+        }
+        // Only where the grants are this database's to keep: a test's in-memory ledger keeps them elsewhere.
+        if (grantLedger is PostgresOAuthGrantLedger && await OAuthGrantStoreChecks.MissingAsync(db, grants ?? [], ct) is { } ungranted)
+        {
+            refusals.Add(ungranted);
         }
         if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct,
                 [.. (ending?.Processes ?? []).Order(StringComparer.Ordinal)]) is { } unending)

@@ -864,6 +864,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### App unnamed
+
+```text wrap
+… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no application name is set, so Data Protection tells this app apart by its directory, …: a node deployed to another directory reads no grant. Fix: name the app, the same on every node and never changed once grants are kept: services.AddDataProtection().SetApplicationName("<your-app>").
+```
+
 ### Clients of both kinds
 
 ```text wrap
@@ -912,10 +918,34 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … is registered as provider …, and … is provider … already: a provider's name is what its calls are logged, traced, recorded and authenticated by, so it's one registration's. Fix: give each its own name, [Provider("<your_provider>")], as the vendor's API it speaks for.
 ```
 
+### No key ring
+
+```text wrap
+… sealed under the app's Data Protection key ring, and none is registered. Fix: register the key ring every node shares, persisted and protected at rest, under one application name: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
+### No store
+
+```text wrap
+… by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>() in every Host that sends to ….
+```
+
+### Not durable
+
+```text wrap
+… by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests.
+```
+
 ### Not installed
 
 ```text wrap
 … billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Not installed
+
+```text wrap
+… by each connection's OAuth grant, and …: each grant is kept there, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
 ```
 
 ### Once key placed
@@ -930,10 +960,34 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Protector elsewhere
+
+```text wrap
+… by each connection's OAuth grant, and grants would be sealed by an IDataProtectionProvider, …, that doesn't use the key ring the app keeps: every grant it seals is lost with it, at the latest as the process ends. Fix: leave grants to the ring services.AddDataProtection() keeps: remove UseEphemeralDataProtectionProvider(), or the IDataProtectionProvider registered in place of Data Protection's own.
+```
+
+### Reachable
+
+```text wrap
+… by each connection's OAuth grant, and the runtime role holds a privilege on … itself, so a query of the app's could read or change a grant past Levee's writers. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the writers alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
+```
+
 ### Resource unregistered
 
 ```text wrap
 … authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+```
+
+### Ring per node
+
+```text wrap
+… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node reads it, on services.AddDataProtection(): .PersistKeysToDbContext<<YourKeysContext>>(), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).
+```
+
+### Ring that doesnt seal
+
+```text wrap
+… by each connection's OAuth grant, but the Data Protection key ring doesn't open what it seals: …. Fix: make the ring readable and writable by every node (its key store reachable, its keys' protection, a KMS key or a certificate, available here).
 ```
 
 ### Send id header is the keys

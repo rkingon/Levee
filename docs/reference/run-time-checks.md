@@ -1087,6 +1087,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### At parent level
+
+```text wrap
+… reached …'s OAuth grant for a connection at a parent's level (Level = ScopeLevel.Parent), where no partition's grant is kept. Fix: send it from an operation in the connection's own partition.
+```
+
 ### Billed at parent level
 
 ```text wrap
@@ -1133,6 +1139,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … was sent with a connection's own client (ProviderCredential.ClientCredentials), but … has no token endpoint for one. Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).
+```
+
+### Consent after disconnect
+
+```text wrap
+… took a consent for …'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.
 ```
 
 ### Credential changed
@@ -1312,6 +1324,12 @@ A billed send's record would be written somewhere else than the operation's own 
 ### No unit
 
 ```text wrap
+… reached …'s OAuth grant for a connection from where no unit of work keeps it (a subscription's). Fix: send it from an operation's handler, declared Effects.External.
+```
+
+### No unit
+
+```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
 ```
 
@@ -1337,6 +1355,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … was sent to a path, and … sends only to tenants' endpoints. Fix: send it to the endpoint on the connection the operation loaded, ProviderRequest.Post(<yourConnection>.Endpoint, <yourBody>).
+```
+
+### Platform
+
+```text wrap
+… reached …'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's tenant), or Unscoped = true for a connection no tenant owns.
 ```
 
 ### Primary propagates
