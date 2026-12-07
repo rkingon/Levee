@@ -413,7 +413,8 @@ server](#several-fixtures-one-server)), so its polls take no other fixture's ans
 
 ## Your choice
 
-`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's), the role, the database's name,
+`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's; an app whose `dotnet levee dev` names
+another, `<LeveeDevPostgresImage>`, gives its fixture the same), the role, the database's name,
 where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
 

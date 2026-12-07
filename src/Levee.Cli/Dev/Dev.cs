@@ -27,7 +27,7 @@ internal static partial class Dev
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         // Its real path, as check's: Razor names a component by its path from the project, and the two disagree through a link (macOS's /tmp and /var).
-        var root = Check.RealPath(Files.AppRoot(workingDirectory));
+        var root = DevDatabase.Root(workingDirectory);
         var all = Find(root);
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
@@ -49,17 +49,23 @@ internal static partial class Dev
         {
             throw new CliException(split);
         }
-        var roles = unset.Count == 0 ? null
-            : DevDatabase.Named(DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable, app.Drains).Keys, jobs, Environment.GetEnvironmentVariable, app.Drains);
-        var names = DevDatabase.For(Path.GetFileNameWithoutExtension(Files.Solution(root)));
+        // Every Host dev would give its database, not only those this run starts: a run of one makes what another would connect to.
+        var given = DevDatabase.Unset(all, jobs, Environment.GetEnvironmentVariable, app.Drains).Keys;
+        var roles = unset.Count == 0 ? null : DevDatabase.Named(given, jobs, Environment.GetEnvironmentVariable, app.Drains);
+        var names = DevDatabase.For(root);
         DevDatabase.Started? database = null;
+        string? legacy = null;
         if (unset.Count > 0 || args.Flag("reset-database"))
         {
             // Before the build, so a Docker that isn't running fails the run at once, and a container just made initializes meanwhile.
+            var image = await DevDatabase.ImageAsync(given, ct);
             var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
-            database = await DevDatabase.StartAsync(new DevDatabase.Cli(), names, args.Flag("reset-database"),
+            var docker = new DevDatabase.Cli();
+            database = await DevDatabase.StartAsync(docker, names, image, args.Flag("reset-database"),
                 moved => DevDatabase.Port(moved ?? remembered, [.. ports.Select(p => p.Port)], DevPorts.Free), ct);
             DevPorts.Remember(root, names.Container, database.Port);
+            // Said when this checkout's is made, where a developer would look for the data the app-wide one held.
+            legacy = database.Did.StartsWith("made", StringComparison.Ordinal) ? await DevDatabase.LegacyAsync(docker, names, ct) : null;
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -95,6 +101,10 @@ internal static partial class Dev
                 async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
                 app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null);
             output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles, app.Tool));
+            if (legacy is not null)
+            {
+                output.WriteLine($"  {legacy}");
+            }
             foreach (var (host, settings) in unset)
             {
                 connections[host.Project] = DevDatabase.Variables(settings, roles, names, database.Port);
@@ -109,6 +119,10 @@ internal static partial class Dev
         else if (database is not null)
         {
             output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
+            if (legacy is not null)
+            {
+                output.WriteLine($"  {legacy}");
+            }
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
