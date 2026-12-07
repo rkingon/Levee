@@ -468,11 +468,21 @@ internal sealed record StreamFacts(Entry Entry, string? TraceId, CredentialKind?
 /// One delivery to a drain. <see cref="Id"/> is stable across retries (the drain, the source, and the batch's first event),
 /// so a drain that writes an object per batch keys it by <see cref="Id"/> and a retry after a crash overwrites it rather
 /// than adding another. A retried batch may hold more than the one that failed (what committed past it since), never less
-/// at its start, so the overwrite is a superset.
+/// at its start, so the overwrite is a superset. A replay of rejected events is keyed by every event it holds
+/// (<c>{drain}.{source}.replay.{first}.{hash}</c>): its retry holds exactly the same, and no other batch shares its key.
 /// </summary>
 public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOnlyList<ProductEvent> Events)
 {
-    public string Id { get; } = $"{Drain}.{(Source == ProductEventSource.Committed ? "committed" : "observed")}.{Events[0].EventId.Replace(':', '-')}";
+    public string Id => Replay
+        ? $"{Key}.replay.{First}.{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', Events.Select(e => e.EventId)))))[..16]}"
+        : $"{Key}.{First}";
+
+    /// <summary>Whether it's the owner's replay of events the drain rejected, rather than a batch read past its cursor or buffered.</summary>
+    internal bool Replay { get; init; }
+
+    private string Key => $"{Drain}.{(Source == ProductEventSource.Committed ? "committed" : "observed")}";
+
+    private string First => Events[0].EventId.Replace(':', '-');
 }
 
 /// <summary>
@@ -909,7 +919,13 @@ internal static class EventChecks
     public static readonly RunTimeCheck Unplaceable = new(Area,
         "The drain {0} filters by type, and {1} is neither an operation in the catalog nor an event the app declares (renamed or removed), so "
         + "its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or "
-        + "the event's [ProductEvent(\"...\")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.");
+        + "the event's [ProductEvent(\"...\")] name, while its records may still be drained; once it's back, run what {2} prints as the "
+        + "database's owner, and the drain's next run delivers it.");
+
+    public static readonly RunTimeCheck ReplayNotGranted = new(Area,
+        "The drain {0}'s role may not run levee_event_replay_take and levee_event_replay_settle, so what the owner asks of its rejected events "
+        + "again waits, and the rest is drained as before. Fix: as the database's owner, run what dotnet levee db drain <your-drain-role> prints "
+        + "(LeveeSchema.DrainGrants), after the schema's upgrade.");
 
     public static readonly RunTimeCheck NoCursor = new(Area,
         "The drain {0} has no cursor row in levee_event_cursor, though its run placed one: something removed it. Fix: leave the drains' cursors "

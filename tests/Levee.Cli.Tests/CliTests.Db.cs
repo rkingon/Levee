@@ -93,4 +93,27 @@ public sealed partial class CliTests
         Assert.NotEqual(0, code);
         Assert.Contains(refusal, error, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Db_replay_asks_for_a_drains_rejections_again_every_one_or_each_named()
+    {
+        var every = (await Run(_dir, "db", "replay", "ware'house")).Output;
+        var named = (await Run(_dir, "db", "replay", "warehouse", "--event", "a1", "--event", "b'2:1", "--schema", "levee")).Output;
+
+        Assert.Contains("insert into public.levee_event_replay (drain, event_id)", every, StringComparison.Ordinal);
+        Assert.Contains("where drain = 'ware''house'\n", every.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("from levee.levee_event_rejected where drain = 'warehouse' and event_id = any (array['a1', 'b''2:1'])", named, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--events", "a1")]
+    [InlineData("a1")]
+    public async Task Db_replay_refuses_what_would_widen_it_to_every_rejection(params string[] stray)
+    {
+        var (code, output, error) = await Run(_dir, ["db", "replay", "warehouse", .. stray]);
+
+        Assert.NotEqual(0, code);
+        Assert.Contains("dotnet levee db replay takes the drain, then --event ID for each event and --schema S", error, StringComparison.Ordinal);
+        Assert.Empty(output);
+    }
 }
