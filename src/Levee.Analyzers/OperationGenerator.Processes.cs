@@ -8,7 +8,7 @@ public sealed partial class OperationGenerator
 {
     /// <summary>
     /// What each process's job keeps, published on its assembly for the catalog: its input, and each step its code records
-    /// (<c>StepAsync</c>, and each page of <c>EachPageAsync</c>). A step is found in the process, its base types, and any other
+    /// (<c>StepAsync</c>, <c>LongStepAsync</c>, and each page of <c>EachPageAsync</c>). A step is found in the process, its base types, and any other
     /// type of the assembly (a helper a process hands its context to), which counts as every process's: a step published
     /// too often is a change seen, one missed is a change no one sees.
     /// </summary>
@@ -62,6 +62,7 @@ public sealed partial class OperationGenerator
                 var (result, paged) = method.Name switch
                 {
                     "StepAsync" when method.TypeArguments.Length == 1 => (method.TypeArguments[0], false),
+                    "LongStepAsync" when method.TypeArguments.Length == 2 => (method.TypeArguments[1], false),
                     "EachPageAsync" when method.TypeArguments.Length == 2 => (method.TypeArguments[1], true),
                     _ => (null, false),
                 };

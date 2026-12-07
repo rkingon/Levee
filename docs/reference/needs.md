@@ -85,6 +85,7 @@ read the code it's compiled from before inventing:
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write
 - [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
+- [Work outside the platform that runs for minutes (a CLI, a build, a model's loop)](#work-outside-the-platform-that-runs-for-minutes-a-cli-a-build-a-models-loop) → `[Port(RunsLong = true)]`, called from `context.LongStepAsync`
 - [Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-a-report-a-search-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`; `new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`
 
 ## Every need
@@ -390,6 +391,10 @@ read the code it's compiled from before inventing:
 
 - `IJobs`: A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's. ([Jobs & processes: Committed together](../jobs.md#committed-together))
 - `LeveeOxbowServiceCollectionExtensions`: AddLeveeOxbow(jobs, o => o.Queues["default"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, "jobs")), not the app's; a process runs only the queues it works (none: it only enqueues), so some process works every queue the jobs name. ([Jobs & processes: Which process works which queue](../jobs.md#which-process-works-which-queue))
+
+### Work outside the platform that runs for minutes (a CLI, a build, a model's loop)
+
+- `ProcessContext`: A port marked [Port(RunsLong = true)], each method taking a CancellationToken, its adapter scoped; called only from a process: await context.LongStepAsync&lt;&lt;YourPort>, &lt;YourResult>>("&lt;your-step>", (port, ct) => port.&lt;YourCall>(&lt;YourArguments>, ct), ct). Never from a handler. ([Jobs & processes: A step that runs for minutes](../jobs.md#a-step-that-runs-for-minutes))
 
 ### Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)
 

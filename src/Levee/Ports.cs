@@ -40,6 +40,13 @@ public sealed class PortAttribute : Attribute
     /// have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
     /// </summary>
     public string? OfferedBy { get; set; }
+
+    /// <summary>
+    /// Its calls run for minutes outside the platform (a CLI it runs, a build, a model's loop), so it's called only from a process's
+    /// long step (<see cref="ProcessContext.LongStepAsync{TPort, T}"/>), outside any transaction, never from an operation's handler
+    /// (LEVEE142). Its adapter is the step's own: resolved for the step and disposed as it ends.
+    /// </summary>
+    public bool RunsLong { get; set; }
 }
 
 public enum AdapterLifetime

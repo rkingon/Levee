@@ -391,6 +391,36 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
 ```
 
+### Long step in call
+
+```text wrap
+Long step …, calling …, was started where an operation's call runs (its handler, a check, or a task one left running), whose transaction and connection it would hold for the whole run. Fix: call context.LongStepAsync from the process's own RunAsync, never from what it sends.
+```
+
+### Long step many
+
+```text wrap
+Long step … calls …, a set of adapters (Many), and a long step's adapter is one, resolved for it alone. Fix: a port of its own for each adapter a long step runs, [Port(RunsLong = true)] without Many.
+```
+
+### Long step repository
+
+```text wrap
+Long step … calls …, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: read or change them in an operation's handler, which a step sends (context.StepAsync).
+```
+
+### Long step secret
+
+```text wrap
+Long step …'s result … is a secret, and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
+```
+
+### Long step unmarked
+
+```text wrap
+Long step … calls …, which isn't a port marked to run long, so it's resolved and run outside the unit of work its adapter expects. Fix: mark it [Port(RunsLong = true)] if its calls run for minutes outside the platform; otherwise call it from an operation's handler, which a step sends (context.StepAsync).
+```
+
 ### Member unrestored
 
 ```text wrap

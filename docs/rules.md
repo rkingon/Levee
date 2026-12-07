@@ -3038,3 +3038,166 @@ public sealed record AcceptOrganizationInvitation(string Organization) : IOperat
 public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
 ```
 <!-- end-snippet -->
+
+## LEVEE142: A port that runs long is called only from a long step
+
+A port marked `[Port(RunsLong = true)]` runs for minutes outside the platform: a CLI the platform runs, a build, a
+model's loop. Called from an operation's handler, it holds the handler's transaction and connection open for the whole
+run; called from a process outside a step, it's unrecorded, done again on every run, and nothing tells the queue the run
+is alive. So it's called only from a process's long step (`context.LongStepAsync`), which resolves its adapter for the
+step alone, outside any transaction, keeps the run alive and records what it answers
+([A step that runs for minutes](jobs.md#a-step-that-runs-for-minutes)).
+
+Its value travels only as a parameter, by value: the one the step hands its lambda, or a helper's that lambda hands it
+to. Nothing holds it or anything made of it (`IAdapters<IBuilds>`, `Func<IBuilds>`, a list): no field, property,
+constructor's parameter, local, `ref` or `out` parameter, nor what a method answers (a factory port); no locator resolves
+it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. Each of its methods takes a `CancellationToken`,
+and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), never
+`CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
+deadline of the adapter's own is linked to that token inside the adapter.
+
+Wrong: the build in the handler, its transaction held open for minutes.
+
+<!-- snippet: levee142-wrong -->
+```csharp
+// Wrong: the build runs inside the handler, its transaction and connection held open for the minutes it takes.
+internal sealed class RunBuildHandler(IBuilds builds) : IOperationHandler<RunBuild, string>
+{
+    public Task<Result<string>> HandleAsync(RunBuild operation, OperationContext context, CancellationToken ct) =>
+        builds.BuildAsync(operation.Repository, ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the port marked, called from the process's long step with the token it hands.
+
+<!-- snippet: long-step-port -->
+```csharp
+// A build runs for minutes on a CLI, outside the platform: called only from a process's long step, with its token.
+[Port(RunsLong = true)]
+public interface IBuilds
+{
+    Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct);
+}
+
+public sealed record BuildOutcome(string Artifact);
+```
+<!-- end-snippet -->
+
+<!-- snippet: long-step -->
+```csharp
+internal sealed record ReleaseDue(string Tenant, string Repository, string Commit, Guid Note);
+
+internal sealed class ShipRelease : IProcess<ReleaseDue>
+{
+    public async Task RunAsync(ReleaseDue due, ProcessContext context, CancellationToken ct)
+    {
+        // Outside any transaction, its adapter the step's own, the run kept alive as it goes and the CLI cancelled with it.
+        // Recorded once it succeeds: a later run (a snooze, a rescue) gets the artifact back without building again.
+        var built = await context.LongStepAsync<IBuilds, BuildOutcome>("build",
+            (builds, t) => builds.BuildAsync(due.Repository, due.Commit, t), ct);
+        if (!built.IsSuccess)
+        {
+            Fail(built.Error, context);
+        }
+        // What it changes in the platform is still an operation it sends.
+        var noted = await context.StepAsync("note the release",
+            t => context.SendAsync(new PostNote(due.Note, due.Tenant, $"Released {built.Value.Artifact}"), t), ct);
+        if (!noted.IsSuccess)
+        {
+            Fail(noted.Error, context);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
+    }
+}
+```
+<!-- end-snippet -->
+
+## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
+
+A long step resolves its port's adapter in a scope of its own, for the step alone, and disposes it as the step ends.
+So what it calls is a port marked `[Port(RunsLong = true)]`: an ordinary port's adapter expects the unit of work an
+operation's handler runs in, and a repository's aggregates are loaded and saved only in one. The adapter is the step's
+own: one per step, never a set (`Many`), a singleton, an adapter that serves another port too, nor registered by hand
+(an `[AdapterSetup]`'s `AddSingleton` or `Replace`), each of which would hand two steps running at once, or a handler,
+the same instance and what it holds (a process it started, a credential opened into it).
+
+A long step is called directly, from a process's own type that no other project derives from (sealed, or not public):
+the catalog publishes each process's steps from its own source, so a step made a delegate, or run from a helper type or
+another project, is a result `dotnet levee diff` never holds across a deploy.
+
+Wrong: an ordinary port in a long step.
+
+<!-- snippet: levee143-wrong -->
+```csharp
+// Wrong: an ordinary port in a long step, its adapter made outside the unit of work it expects.
+var quoted = await context.LongStepAsync<IQuotes, decimal>("quote", (quotes, t) => quotes.QuoteAsync(due.Sku, t), ct);
+```
+<!-- end-snippet -->
+
+Right: the port marked to run long, its adapter scoped, serving it alone.
+
+<!-- snippet: long-step-adapter -->
+```csharp
+// The CLI lives as long as the step: cancelled with the run, its whole tree is killed and reaped before the step ends.
+[Adapter]
+internal sealed class CliBuilds : IBuilds
+{
+    public async Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct)
+    {
+        using var build = new Process
+        {
+            StartInfo = new ProcessStartInfo("make", ["release", $"REPOSITORY={repository}", $"COMMIT={commit}"]) { RedirectStandardOutput = true },
+        };
+        build.Start();
+        try
+        {
+            var artifact = await build.StandardOutput.ReadToEndAsync(ct);
+            await build.WaitForExitAsync(ct);
+            return build.ExitCode == 0
+                ? new BuildOutcome(artifact.Trim())
+                : Error.Unavailable("builds.failed", $"make release exited {build.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            build.Kill(entireProcessTree: true);
+            await build.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+## LEVEE144: A long step's result carries no secret
+
+What a long step answers is kept with its job and read back by every later run, sealed process or not, and its adapter
+is where a credential is opened. A result whose type declares a `[Secret]` would keep that credential for as long as the
+job's row is kept, and hand it to the process's code on every run. So a long step answers a reference (the row its secret
+is kept in, the machine's id), never the value; the adapter keeps what it opened to itself. The runtime refuses the same
+before the step runs. What declares no `[Secret]` (a `string` that happens to hold one) can't be seen: a credential is
+never answered to the app's code at all.
+
+Wrong: the machine's access token kept as the step's result.
+
+<!-- snippet: levee144-wrong -->
+```csharp
+// Wrong: the machine's access token kept as the step's result, read back by every later run.
+var started = await context.LongStepAsync<IMachines, Machine>("start", (machines, t) => machines.StartAsync(due.Image, t), ct);
+```
+<!-- end-snippet -->
+
+Right: the machine's id, its access token the adapter's own.
+
+```csharp
+public sealed record Machine(string Id);
+```

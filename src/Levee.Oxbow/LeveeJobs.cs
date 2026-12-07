@@ -574,13 +574,13 @@ internal sealed record JobAttempt(long Id, JsonElement Metadata, int Number, Dat
 /// nothing scoped.
 /// </summary>
 internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, JobEndings endings,
-    ILogger<ProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
+    ILogger<ProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow)
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value, Seal: null),
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
             cancellationToken);
 
@@ -588,7 +588,8 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
 }
 
 internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, JobTable table, IJobArgsProtector protector,
-    JobEndings endings, ILogger<SealedProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs) : IWorker<SealedProcessJob>
+    JobEndings endings, ILogger<SealedProcessJobWorker> log, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs,
+    Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow) : IWorker<SealedProcessJob>
 {
     // Its own purpose, apart from the kind's args and its steps' results, so none is read as another.
     private const string Kept = "levee_process_sealed.kept";
@@ -596,7 +597,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
             job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
-            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, job.Row.AttemptedAt!.Value,
+            new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken);
 
@@ -613,8 +614,17 @@ internal sealed record Attempt(
     long Job,
     Func<string, Func<CancellationToken, Task<string>>, CancellationToken, Task<string>> Step,
     Func<CancellationToken, Task> Heartbeat,
+    TimeSpan HeartbeatInterval,
     DateTimeOffset AttemptedAt,
-    ResultSeal? Seal);
+    ResultSeal? Seal)
+{
+    /// <summary>
+    /// How often a long step tells the queue its run is alive: as often as Oxbow writes a heartbeat (a tenth of its rescue
+    /// horizon, at most every 30 seconds), never a delay a timer can't take.
+    /// </summary>
+    public static TimeSpan HeartbeatEvery(OxbowOptions options) =>
+        TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, Math.Min(TimeSpan.FromSeconds(30).Ticks, options.RescueStuckJobsAfter.Ticks / 10)));
+}
 
 /// <summary>What a process's run needs of its end: the one it was started with, if its input declared a discard, and the attempt it's decided by.</summary>
 internal sealed record ProcessEnd(JobEnding? Ending, JobEndings Endings, JobAttempt Attempt);
@@ -746,9 +756,10 @@ internal static class Run
                     Dispatcher.Credit(principal, credential);
                     Dispatcher.RecordAs(principal, kind);
                     // Held to where it was started, the platform's work aside, whichever way the principal reaches the dispatcher.
-                    if (scope is not null || unscoped)
+                    var held = scope is not null || unscoped ? new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped } : null;
+                    if (held is not null)
                     {
-                        Dispatcher.Confine(principal, new WorkScope(scope, ReadOnly: false) { Unscoped = unscoped });
+                        Dispatcher.Confine(principal, held);
                     }
                     // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
                     // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
@@ -775,7 +786,8 @@ internal static class Run
                     }
                     var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null, attempted: current.AttemptedAt);
                     Dispatcher.HoldToAttempt(principal, run);
-                    var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat);
+                    var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat,
+                        new LongSteps(services, held, current.HeartbeatInterval, log, ct));
                     var value = input.Deserialize(type, LeveeJson.Options)
                         ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                     try

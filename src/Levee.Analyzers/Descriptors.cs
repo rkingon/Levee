@@ -707,6 +707,81 @@ internal static class Descriptors
         + "Fix: make the token the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens, which the access policy grants it alone, and send as it, without the token: <yourDispatcher>.SendAsync(new {1}(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); "
         + "or, where {1} is the sign-in that establishes its caller, declare it so: [Operation(\"<your.name>\", \"<your-access>\", Internal = true, SignsIn = true)].");
 
+    public static readonly DiagnosticDescriptor LongPortHeld = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} holds {1} as {2}, and {1} runs for minutes outside the platform ([Port(RunsLong = true)]): held, it's called wherever its holder runs, an operation's handler holding its transaction for the whole call, or a process outside any step. "
+        + "Fix: hold nothing of it; call it from a process's long step: await context.LongStepAsync<{1}, <YourResult>>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);");
+
+    public static readonly DiagnosticDescriptor LongPortCalled = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} calls {1}.{2} outside a long step, and {1} runs for minutes outside the platform ([Port(RunsLong = true)]). "
+        + "Fix: call it in the long step's lambda, on the port it hands, or in a helper the lambda hands the port to.");
+
+    public static readonly DiagnosticDescriptor LongPortConverted = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} makes {1}.{2} a delegate, which whatever holds it may call outside the long step, in an operation's handler holding its transaction. "
+        + "Fix: call it in the long step's lambda, on the port it hands.");
+
+    public static readonly DiagnosticDescriptor LongPortUntimed = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
+        + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+
+    public static readonly DiagnosticDescriptor LongPortUncancelled = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} passes {1} as {2}.{3}'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. "
+        + "Fix: pass the token it was handed: (port, ct) => port.{3}(<YourArguments>, ct)");
+
+    public static readonly DiagnosticDescriptor LongRepositoryMarked = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} is a repository marked to run long, and a repository's aggregates are loaded and saved in an operation's unit of work, never outside one. "
+        + "Fix: drop RunsLong from {0}.");
+
+    public static readonly DiagnosticDescriptor LongAdapterRegistered = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} registers {1} by hand, and {1} serves {2}, which runs long: the lifetime given here is the one each step resolves, a singleton shared by every step running at once. "
+        + "Fix: register nothing of it: the generated composition registers its [Adapter], scoped.");
+
+    public static readonly DiagnosticDescriptor LongStepOutsideProcess = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} runs long step {1}, and {0} {2}, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. "
+        + "Fix: run it from the process's own RunAsync, the process sealed or internal.");
+
+    public static readonly DiagnosticDescriptor LongStepUnmarked = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "Long step {0} calls {1}, which isn't marked to run long, so its adapter is made outside the unit of work it expects. "
+        + "Fix: mark it [Port(RunsLong = true)] on {1} if its calls run for minutes outside the platform; otherwise call it from the handler of an operation a step sends.");
+
+    public static readonly DiagnosticDescriptor LongStepRepository = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "Long step {0} calls {1}, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. "
+        + "Fix: read or change them in the handler of an operation a step sends.");
+
+    public static readonly DiagnosticDescriptor LongPortMany = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} is a set of adapters (Many) that runs long, and a long step resolves one adapter, for itself alone. "
+        + "Fix: a port per adapter, [Port(RunsLong = true)] without Many.");
+
+    public static readonly DiagnosticDescriptor LongAdapterShared = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} serves {1}, which runs long, and {2} too, so whatever holds {2} calls the same adapter outside a long step. "
+        + "Fix: split it: an adapter for {1} alone, another for {2}.");
+
+    public static readonly DiagnosticDescriptor LongAdapterSingleton = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} serves {1}, which runs long, as a singleton, so every long step running at once shares it and what it holds (a process it started, a credential opened into it). "
+        + "Fix: drop Lifetime = AdapterLifetime.Singleton from its [Adapter].");
+
+    public static readonly DiagnosticDescriptor LongStepConverted = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "{0} makes ProcessContext.LongStepAsync a delegate, a step the catalog can't find, whose result levee diff never holds across a deploy. "
+        + "Fix: call context.LongStepAsync directly.");
+
+    public static readonly DiagnosticDescriptor LongStepSecret = Rule(
+        "LEVEE144", "A long step's result carries no secret",
+        "Long step {0} answers {1}, which carries a secret ({2}), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. "
+        + "Fix: answer a reference to it (its row's id), never the value.");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -719,5 +794,6 @@ internal static class Descriptors
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
         "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130", "LEVEE131",
+        "LEVEE142", "LEVEE143", "LEVEE144",
     ];
 }

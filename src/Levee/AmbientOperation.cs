@@ -36,6 +36,9 @@ internal static class AmbientOperation
     /// <summary>Whether what runs is a task a handler or a check left running after it ended: it acts for no call.</summary>
     public static bool Expired => Running.Value is { State: State.Ended };
 
+    /// <summary>Whether anything of a call is running here, or ran and left this flow running: a handler, a check, or a task either left.</summary>
+    public static bool InCall => Running.Value is not null;
+
     /// <summary>
     /// Who what's sent now is sent for, for holding a vendor's delivery to its caller (<c>Dispatcher.HoldToDelivery</c>): the
     /// running handler's caller, a stream's included, named by its operation; or, where nothing of a call runs, the caller of
@@ -90,7 +93,8 @@ internal static class AmbientOperation
         Hook.Value = null;
         try
         {
-            return Task.Run(work, CancellationToken.None);
+            // Nor the long step's it was started in: it acts for no step either.
+            return LongStep.Without(() => Task.Run(work, CancellationToken.None));
         }
         finally
         {
