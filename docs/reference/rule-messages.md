@@ -360,7 +360,7 @@ ui/src/elements/….ts …. Fix: the file's name is its tag (a lowercase prefix,
 ```
 
 ```text wrap
-ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles, where the build declares every element the web shows, its shared Web projects' too, in ui/.levee/elements.d.ts, so document.querySelector('…') is typed … already. Fix: delete its HTMLElementTagNameMap (and the declare global block around it, if nothing else is in it)
+ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('…') is typed … already
 ```
 
 ## LEVEE031: An element enhances markup, never renders its own
@@ -488,7 +488,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE042: A component's image is shown through its member
 
 ```text wrap
-…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds; <Picture> renders it in AVIF and WebP at a few widths, with its width and height. Fix: <Picture Image="…" … /> (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
+…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image="…" … />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
 ```
 
 ```text wrap

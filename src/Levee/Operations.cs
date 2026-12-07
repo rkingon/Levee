@@ -254,7 +254,7 @@ public sealed class OperationMetadataAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A costly read asked again (a dashboard, a price list, a report)",
-    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: its result kept per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks, AcrossScopes = true too on an Unscoped read no tenant owns (a market rate). No cache, key or invalidation in the handler.",
+    Shape = "[Cached(Seconds = 60)] on the read's [Operation] record: its result kept per caller in the scope's partition until a write there commits or the seconds pass; Shared = true where it doesn't depend on who asks, AcrossScopes = true too on an Unscoped read no tenant owns (a market rate): one result for all, kept its seconds. No cache, key or invalidation in the handler.",
     Index = "`[Cached(Seconds = n)]` on the read's operation",
     Doc = "docs/caching.md#You write")]
 public sealed class CachedAttribute : Attribute
@@ -352,7 +352,7 @@ public enum Uncounted
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("A key, password, token or identifier only the handler reads (a tax id)",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record), any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest; a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...) over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting, or the Host won't start); answered only by the write issuing it.",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest; a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...) over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting, or the Host won't start); answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
     Index = "`[Secret]` on the property",
     Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;

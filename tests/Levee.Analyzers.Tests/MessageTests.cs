@@ -491,9 +491,8 @@ public sealed class MessageTests
         var shape = Fix("LEVEE030", "{1}. Fix:");
         var declared = Fix("LEVEE030", "by hand");
 
-        Assert.Equal("Fix: delete its HTMLElementTagNameMap (and the declare global block around it, if nothing else is in it) (dotnet levee explain LEVEE030)", declared);
-        Assert.Contains("the build declares every element the web shows, its shared Web projects' too, in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already. Fix:",
-            Rules.Single(r => r.Id == "LEVEE030" && r.MessageFormat.ToString(CultureInfo.InvariantCulture).Contains("by hand", StringComparison.Ordinal)).MessageFormat.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts", declared, StringComparison.Ordinal);
+        Assert.Contains("so document.querySelector('{0}') is typed {1} already", declared, StringComparison.Ordinal);
         Assert.Contains("the build types document.querySelector('{0}') as {2}", shape, StringComparison.Ordinal);
     }
 

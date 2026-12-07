@@ -400,8 +400,7 @@ export default class XTicket extends LeveeElement {
     const query = "const self: XTicket | null = document.querySelector('x-ticket');\n    this.hidden = self === null || window.tickets === 0;";
     const [problem] = element('x-ticket', `${ticket(query)}\ndeclare global {\n${map}${window}}\n`);
     assert.equal(problem.rule, 'WebElementTypes');
-    assert.match(fix(problem), /^Fix: delete its HTMLElementTagNameMap \(and the declare global block around it, if nothing else is in it\)/);
-    assert.match(format(problem), /so document\.querySelector\('x-ticket'\) is typed XTicket already\. Fix:/);
+    assert.match(fix(problem), /^Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; .* so document\.querySelector\('x-ticket'\) is typed XTicket already/);
     builds('src/elements/x-ticket.ts', `${ticket(query)}\ndeclare global {\n${window}}\n`, { element: 'x-ticket' });
   });
 

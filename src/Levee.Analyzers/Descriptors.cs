@@ -452,7 +452,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebElementTypes = Rule(
         "LEVEE030", "An element file default-exports its element, named for its tag",
-        "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles, where the build declares every element the web shows, its shared Web projects' too, in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already. Fix: delete its HTMLElementTagNameMap (and the declare global block around it, if nothing else is in it)",
+        "ui/src/elements/{0}.ts declares its tag in HTMLElementTagNameMap by hand, which nothing holds to the file: another class or a tag gone stale there still compiles. Fix: delete its HTMLElementTagNameMap, and the declare global block around it once nothing else is in it; the build declares every element the web shows, its own and its shared Web projects', in ui/.levee/elements.d.ts, so document.querySelector('{0}') is typed {1} already",
         Vite);
 
     public static readonly DiagnosticDescriptor WebRenders = Rule(
@@ -553,7 +553,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ImageByHand = Rule(
         "LEVEE042", ImageTitle,
-        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds; <Picture> renders it in AVIF and WebP at a few widths, with its width and height. Fix: <Picture Image=\"{4}\" {5} /> (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
+        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"{4}\" {5} />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
 
     public static readonly DiagnosticDescriptor ImageMadeByHand = Rule(
         "LEVEE042", ImageTitle,
