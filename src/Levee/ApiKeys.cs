@@ -114,6 +114,30 @@ internal static class CredentialLimits
         return held;
     }
 
+    /// <summary>
+    /// The access words a credential (a key, a client, <paramref name="what"/>) is issued, distinct and in one order: refused when
+    /// one is blank or no operation declares it (<see cref="LeveeErrors.AccessUnknown"/>), or its issuer doesn't hold it
+    /// (<see cref="LeveeErrors.AccessBeyondIssuer"/>).
+    /// </summary>
+    public static Result<string[]> Issuable(IReadOnlyCollection<string> access, OperationContext context, OperationCatalog catalog, LeveeOptions options, string what)
+    {
+        // A wire's array can carry a null its type says it can't.
+        if (access.Any(string.IsNullOrWhiteSpace))
+        {
+            return Error.Validation(LeveeErrors.AccessUnknown, "An access word is blank.");
+        }
+        var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var declared = catalog.All.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
+        var unknown = words.FirstOrDefault(w => !declared.Contains(w));
+        if (words.Length == 0 || unknown is not null)
+        {
+            return Error.Validation(LeveeErrors.AccessUnknown, unknown is null ? $"{what} is issued for at least one access word." : $"No operation declares the access '{unknown}'.");
+        }
+        return HeldBy(context, catalog, options) is { } held && words.FirstOrDefault(w => !held.Contains(w)) is { } beyond
+            ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't issue {what.ToLowerInvariant()} that does.")
+            : words;
+    }
+
     /// <summary>What a job or a process keeps of its caller's limit, in one order; null when nothing limits it.</summary>
     public static string[]? Stored(Principal principal) => Of(principal) is { } limit ? [.. limit.Order(StringComparer.Ordinal)] : null;
 
@@ -189,7 +213,8 @@ internal static class ApiKeyText
     /// <summary>The public id's length: 16 of 32 letters and digits, 80 bits, never reused.</summary>
     public const int PrefixLength = 16;
 
-    private const string Alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+    /// <summary>A public id's letters: no 0, 1, l or o, so one read aloud or copied by hand stays one.</summary>
+    public const string Alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
 
     public static (string Prefix, string Key, byte[] Hash) Make()
     {

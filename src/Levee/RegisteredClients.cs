@@ -91,14 +91,12 @@ internal static class ClientText
     /// <summary>The system subject whose platform unit alone reads and activates a registered client.</summary>
     public const string Resolver = "levee.clients";
 
-    private const string Alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-
-    private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create(Alphabet);
+    private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create(ApiKeyText.Alphabet);
 
     public static (string ClientId, string Secret, byte[] Hash) Make()
     {
         var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        return (Lead + RandomNumberGenerator.GetString(Alphabet, ApiKeyText.PrefixLength), secret, ApiKeyText.Hash(secret));
+        return (Lead + RandomNumberGenerator.GetString(ApiKeyText.Alphabet, ApiKeyText.PrefixLength), secret, ApiKeyText.Hash(secret));
     }
 
     /// <summary>Whether <paramref name="clientId"/> is shaped as one Levee registers: only such an id is read against the table.</summary>
