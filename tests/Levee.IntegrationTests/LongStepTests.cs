@@ -27,6 +27,7 @@ public sealed class LongStepTests(PostgresFixture postgres) : IClassFixture<Post
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Configuration["Probe:LongNamed"] = "ecs";
         // Named, so what this host's connections hold open is told from every other test's.
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { ApplicationName = name }.ConnectionString;
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
@@ -100,7 +101,10 @@ public sealed class LongStepTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal((2, 1, 1), (run.Runs, LongWork.Made - made, run.Calls));
         Assert.True(run.Disposed);
         var seen = run.Seen!;
+        // The very principal the run sends as, its credential's limits and confinement on it.
+        Assert.Same(run.Principal, seen.Caller);
         Assert.Equal(ada.Subject, seen.Caller.Subject);
+        Assert.False(seen.Scope!.Unscoped);
         Assert.Equal(tenant, seen.Scope?.Key);
         Assert.Equal(typeof(ILongWork), seen.Port);
         Assert.IsType<LongWork>(seen.Adapter);
@@ -127,6 +131,45 @@ public sealed class LongStepTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Equal("completed", await SettledAsync(started.Value));
         Assert.Null(run.Seen!.Scope);
         Assert.Equal("cron", run.Seen.Caller.Subject);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_long_step_started_in_no_ones_scope_is_held_there()
+    {
+        var (tenant, _) = NewTenant();
+        using var host = Build($"long-{tenant}");
+        await host.StartAsync(Ct);
+        var run = LongRun.For(tenant);
+        run.Release.TrySetResult();
+
+        var started = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartLongUnscoped(tenant), new SystemPrincipal("cron"), Ct);
+        Assert.True(started.IsSuccess, started.Error?.Message);
+
+        Assert.Equal("completed", await SettledAsync(started.Value));
+        // No one's scope, told from the platform's (null): what a credential is acquired for differs.
+        Assert.Equal(new WorkScope(null, ReadOnly: false) { Unscoped = true }, run.Seen!.Scope);
+        Assert.Same(run.Principal, run.Seen.Caller);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_long_step_names_the_adapter_its_ports_setting_chose()
+    {
+        var (tenant, ada) = NewTenant();
+        using var host = Build($"long-{tenant}");
+        await host.StartAsync(Ct);
+        var run = LongRun.For(tenant);
+        run.Release.TrySetResult();
+
+        var job = await StartAsync(host, ada, LongMode.Named, TimeSpan.FromSeconds(30));
+
+        Assert.Equal("completed", await SettledAsync(job));
+        var seen = run.Seen!;
+        Assert.Equal(typeof(ILongNamed), seen.Port);
+        Assert.IsType<EcsLongNamed>(seen.Adapter);
+        Assert.Equal("ecs", seen.AdapterName);
+        Assert.True(run.SameAdapter);
         await host.StopAsync(Ct);
     }
 
@@ -297,12 +340,42 @@ public enum LongMode
 
     /// <summary>Hands its context out, for a handler to try a long step with, and waits.</summary>
     Hands,
+
+    /// <summary>A long step through a port whose setting names its adapter.</summary>
+    Named,
 }
 
 [Port(RunsLong = true)]
 public interface ILongWork
 {
     Task<Result<string>> RunAsync(string tenant, CancellationToken ct);
+}
+
+/// <summary>A long port whose adapter a setting names, unset in every other test's host.</summary>
+[Port(RunsLong = true, SelectedBy = "Probe:LongNamed", Default = "cli")]
+public interface ILongNamed
+{
+    Task<Result<string>> RunAsync(string tenant, CancellationToken ct);
+}
+
+[Adapter("cli")]
+internal sealed class CliLongNamed : ILongNamed
+{
+    public Task<Result<string>> RunAsync(string tenant, CancellationToken ct) => Seen(this, tenant);
+
+    internal static Task<Result<string>> Seen(ILongNamed adapter, string tenant)
+    {
+        var run = LongRun.For(tenant);
+        run.Seen = LongStep.Current;
+        run.SameAdapter = ReferenceEquals(run.Seen?.Adapter, adapter);
+        return Task.FromResult(Result<string>.Success("named"));
+    }
+}
+
+[Adapter("ecs")]
+internal sealed class EcsLongNamed : ILongNamed
+{
+    public Task<Result<string>> RunAsync(string tenant, CancellationToken ct) => CliLongNamed.Seen(this, tenant);
 }
 
 /// <summary>What the long step's adapter does for one tenant, and what it saw.</summary>
@@ -326,6 +399,8 @@ internal sealed class LongRun
     public bool Disposed { get; set; }
 
     public LongStep? Seen { get; set; }
+
+    public Principal? Principal { get; set; }
 
     public bool SameAdapter { get; set; }
 
@@ -403,6 +478,8 @@ internal sealed class LongProcess : IProcess<LongInput>
     {
         var run = LongRun.For(input.Tenant);
         run.Ran();
+        // The first run's, which made the step; a rerun restores another.
+        run.Principal ??= context.Principal;
         switch (input.Mode)
         {
             case LongMode.Records or LongMode.Blocks:
@@ -440,6 +517,9 @@ internal sealed class LongProcess : IProcess<LongInput>
                     return done.IsSuccess ? new Kept(done.Value, "token") : done.Error;
                 }, ct);
                 break;
+            case LongMode.Named:
+                await context.LongStepAsync<ILongNamed, string>("named", (named, t) => named.RunAsync(input.Tenant, t), ct);
+                break;
             case LongMode.Hands:
                 run.Handed = context;
                 run.Started.TrySetResult();
@@ -468,6 +548,16 @@ public sealed record StartLongPlatform(string Tenant) : IOperation<long>;
 internal sealed class StartLongPlatformHandler(IJobs jobs) : IOperationHandler<StartLongPlatform, long>
 {
     public async Task<Result<long>> HandleAsync(StartLongPlatform operation, OperationContext context, CancellationToken ct) =>
+        (await jobs.StartAsync(new LongInput(operation.Tenant, LongMode.Blocks, Guid.CreateVersion7()),
+            new JobOptions(Queue: "long", MaxAttempts: 1) { Timeout = TimeSpan.FromSeconds(30) }, ct)).JobId;
+}
+
+[Operation("probe.start_long_unscoped", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Unscoped = true)]
+public sealed record StartLongUnscoped(string Tenant) : IOperation<long>;
+
+internal sealed class StartLongUnscopedHandler(IJobs jobs) : IOperationHandler<StartLongUnscoped, long>
+{
+    public async Task<Result<long>> HandleAsync(StartLongUnscoped operation, OperationContext context, CancellationToken ct) =>
         (await jobs.StartAsync(new LongInput(operation.Tenant, LongMode.Blocks, Guid.CreateVersion7()),
             new JobOptions(Queue: "long", MaxAttempts: 1) { Timeout = TimeSpan.FromSeconds(30) }, ct)).JobId;
 }
