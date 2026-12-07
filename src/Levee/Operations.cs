@@ -30,6 +30,22 @@ public interface IScopedOperation
 }
 
 /// <summary>
+/// An operation at a parent's level (<c>Level = ScopeLevel.Parent</c>) that names its parent (an organization): sent by a
+/// member of that parent (<see cref="IMemberPrincipal"/>), whose membership there the database pins as its unit of work opens,
+/// or by a caller held to that parent (<see cref="IParentScopedPrincipal"/>), a read only. A write at a parent's level changes
+/// its memberships and invitations (<see cref="IMemberships"/>, <see cref="IInvitations"/>) and nothing else (LEVEE124).
+/// </summary>
+[Brief("Who may do what",
+    Shape = "An organization's own operation, [Operation(..., Level = ScopeLevel.Parent)] on an input that's an IParentScopedOperation (ParentKey, the organization): its members read the organization's rows, list its members, and in a write grant, revoke and invite at the organization (IMemberships, IInvitations), reaching every project under it.",
+    Index = "an `IParentScopedOperation`, `Level = ScopeLevel.Parent`",
+    Doc = "docs/security.md#Membership at a parent's level")]
+public interface IParentScopedOperation
+{
+    /// <summary>The parent, as the database's parent column reads as text (an organization's id). Never null or blank.</summary>
+    string ParentKey { get; }
+}
+
+/// <summary>
 /// An edit made against the version of an aggregate its caller saw, its precondition: the root it names
 /// (<see cref="IVersionedOperation{TId}.RootId"/>) loaded at any other version refuses the edit as
 /// <see cref="LeveeErrors.Stale"/> before its handler acts on it, and is written only if it's still at that version.
@@ -180,16 +196,18 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     public bool CallerScoped { get; set; }
 
     /// <summary>
-    /// <see cref="ScopeLevel.Parent"/>: runs at its caller's parent's level (<see cref="IParentScopedPrincipal"/>), reading the
-    /// parent's own rows and none of a partition's: a read only, never a subscription or <c>[Cached]</c> (LEVEE124), and its
-    /// scope's one declaration, in place of the four above (LEVEE106).
+    /// <see cref="ScopeLevel.Parent"/>: runs at a parent's level, its caller's (<see cref="IParentScopedPrincipal"/>) or the one
+    /// its input names (<see cref="IParentScopedOperation"/>), reading the parent's own rows and none of a partition's: never a
+    /// subscription or <c>[Cached]</c>, and a write only where its input names the parent, changing its memberships (LEVEE124);
+    /// its scope's one declaration, in place of the four above (LEVEE106).
     /// </summary>
     public ScopeLevel Level { get; set; }
 
     /// <summary>
     /// A person (<see cref="IMemberPrincipal"/>) who isn't yet a member of its partition joins it as its unit of work opens,
     /// before its handler runs: <see cref="Join.Found"/> as the top role of a partition no one holds, <see cref="Join.Invited"/>
-    /// with the role an invitation to one of their verified addresses names. A partition's write only (LEVEE129).
+    /// with the role an invitation to one of their verified addresses names. A partition's write, or for an invitation a write at
+    /// the parent its input names (LEVEE129).
     /// </summary>
     public Join Joins { get; set; }
 
@@ -259,25 +277,32 @@ public sealed class CachedAttribute : Attribute
 }
 
 /// <summary>
-/// How many calls of an operation (and of every operation naming the same quota) one subject, or one scope, may make in a
-/// window: <see cref="Limit"/> per <see cref="WindowSeconds"/>, in fixed windows. A write's call is counted in its own transaction,
-/// after its admissions and its idempotency key's claim, so a repeat its key answers isn't counted and a rollback gives the call
-/// back; a read's is counted apart, before its kept answer or its handler, and stays counted. Past it, the call is refused
-/// <see cref="LeveeErrors.QuotaExceeded"/>, with the time until the window ends.
+/// How many calls of an operation (and of every operation naming the same quota) one subject, one scope, or one value of a
+/// member of its input may make in a window: <see cref="Limit"/> per <see cref="WindowSeconds"/>, in fixed windows. A write's
+/// call is counted in its own transaction, after its admissions and its idempotency key's claim, so a repeat its key answers
+/// isn't counted and a rollback gives the call back; a read's is counted apart, before its kept answer or its handler, and
+/// stays counted. Past it, the call is refused <see cref="LeveeErrors.QuotaExceeded"/>, with the time until the window ends.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A limit on how often something is done (lookups per hour, invitations per day)",
-    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit. Never a count then an insert, nor a reservation in an admission.",
-    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation",
+    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value (sign-ups per address), kept under a keyed digest. Never a count then an insert, nor a reservation in an admission.",
+    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation, `Member = nameof(...)` to count by an input's value",
     Doc = "docs/operations.md#A quota")]
 public sealed class QuotaAttribute(string name) : Attribute
 {
     /// <summary>Lowercase and dotted (<c>lookups</c>, <c>invitations.sent</c>): operations naming one quota share its count, and declare it alike.</summary>
     public string Name { get; } = name;
 
-    /// <summary>What a count is kept for: each subject, or each scope.</summary>
+    /// <summary>What a count is kept for: each subject, each scope, or each value of <see cref="Member"/>.</summary>
     public QuotaBy By { get; set; }
+
+    /// <summary>
+    /// The input's property a <see cref="QuotaBy.Member"/> quota counts by, written <c>nameof(...)</c>: a non-nullable
+    /// <c>string</c>, <c>Guid</c>, <c>int</c>, <c>long</c>, or a value object written as one of them. Values are the same
+    /// when Levee writes them the same, so a normalized value is its value object's to make (an address lower-cased by its parse).
+    /// </summary>
+    public string? Member { get; set; }
 
     /// <summary>How many calls a window allows, at least 1.</summary>
     public int Limit { get; set; }
@@ -297,6 +322,12 @@ public enum QuotaBy
 
     /// <summary>Each scope's count, whoever calls in it.</summary>
     Scope,
+
+    /// <summary>
+    /// Each value of the input's <see cref="QuotaAttribute.Member"/>'s count, whoever calls: within the scope the operation runs
+    /// in, or across the platform for one that runs in none. Kept under a keyed digest of the value, never the value.
+    /// </summary>
+    Member,
 }
 
 /// <summary>What a read whose <see cref="QuotaAttribute"/> count can't be taken does.</summary>
@@ -399,13 +430,14 @@ public sealed class PersonalAttribute : Attribute;
 /// <summary>
 /// What a number is counted in (<c>USD</c>, <c>month</c>, <c>percent</c>), published with the catalog so a warehouse reads the
 /// value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
-/// Property-only, on a numeric member: <c>[property: Unit("USD")]</c> on a positional record. The vocabulary is the app's.
+/// On a contract record's numeric member or list of numbers, <c>[property: Unit("USD")]</c>, counting its items; or on a value
+/// object written as a number, <c>[Unit("USD")]</c>, counting it wherever it's carried. The vocabulary is the app's.
 /// </summary>
 [Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
-    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
-    Index = "`[property: Unit(\"USD\")]` on a number",
+    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
+    Index = "`[property: Unit(\"USD\")]` on a number or a list of numbers, `[Unit(\"USD\")]` on a numeric value object",
     Doc = "docs/events.md#In the catalog")]
-[AttributeUsage(AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class UnitAttribute(string name) : Attribute
 {
     public string Name { get; } = name;

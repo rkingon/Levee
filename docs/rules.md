@@ -1649,11 +1649,11 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
-A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, a client registered for a
-scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else, and the mapping from
-its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
-`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and
-`[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
+A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
+client registered for a scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else,
+and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
+`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`,
+`[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1666,7 +1666,13 @@ couldn't make the record or couldn't choose one:
   Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
   no credential's, so it carries no access words. A delegate is an `IDelegatePrincipal` made from `(string Subject, string
   ScopeKey, string Client, IReadOnlySet<string> Access)`, the member, the partition and the words they consented to, and
-  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too.
+  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. Staff are made from
+  `(string Subject)` and are none of these: no `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal`,
+  `IAccessLimitedPrincipal` or `IDelegatePrincipal`, since they hold no membership and no credential's scope, and the access
+  policy grants them what they reach; and their `Kind` is `SubjectKind.Operator`, declared on the record
+  (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
+  person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
+  made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1674,13 +1680,21 @@ couldn't make the record or couldn't choose one:
 A token of a kind the app marks no record for, or whose claims don't make one, is no one's: the mapping answers null, and
 the request 401.
 
-Wrong: a person whose tenant the token carries.
+Wrong: a person whose tenant the token carries; or staff that are members, whose work the audit records as a customer's.
 
 <!-- snippet: levee044-wrong -->
 ```csharp
 // A person whose tenant the token carries: one tenant forever, and the database can't hold them to it.
 [SignedIn(Caller.Person)]
 public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+```
+<!-- end-snippet -->
+
+<!-- snippet: levee044-staff-wrong -->
+```csharp
+// Staff signed in as members: held to memberships they don't have, and what they do recorded as a customer's.
+[SignedIn(Caller.Staff)]
+public sealed record Staff(string Subject) : Principal(Subject), IMemberPrincipal;
 ```
 <!-- end-snippet -->
 
@@ -1706,6 +1720,14 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+
+// The platform's own staff, where the app's sign-in decision says so: no membership, granted by the policy, recorded as an
+// operator; and the provider's sign-in they came from (the token's sid).
+[SignedIn(Caller.Staff)]
+internal sealed record Staff(string Subject, string SessionId) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
@@ -1842,8 +1864,11 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 
   A member's `[Description]` (System.ComponentModel's) is its description in every schema: the catalog's and each MCP
   tool's. A number's `[Unit]` (`[property: Unit("USD")]`: what it's counted in, the vocabulary the app's) is its unit in
-  the catalog, which `dotnet levee diff` holds as it holds its type; one that names nothing, or is on what isn't a number
-  (an integer, a decimal, a floating point), is refused, here and for a declared event (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
+  the catalog, which `dotnet levee diff` holds as it holds its type: on a member, the number's or each item's of a list of
+  numbers; on a value object written as a number (`[Unit("cent")]` on its type), wherever the type is carried. One that
+  names nothing, is on what isn't a number (an integer, a decimal, a floating point, a value object written as one) or a
+  list of them, is on a record's type, or disagrees with its value object's own is refused, here and for a declared event
+  (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
   numbers as numbers, so a value's JSON is its value object's own (on the type, where the build sees it) and a .NET
   type's is System.Text.Json's. A contract can't loosen it either: `[JsonNumberHandling]`,
   `[JsonUnmappedMemberHandling(Skip)]`, `[JsonExtensionData]` and `[JsonIgnore]` are refused, in the build and on the wire: a
@@ -2594,21 +2619,25 @@ public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End
 ```
 <!-- end-snippet -->
 
-## LEVEE124: A parent's level only reads
+## LEVEE124: A parent's level reads, and writes only its memberships
 
-`Level = ScopeLevel.Parent` runs an operation at its caller's parent's level: the parent an `IParentScopedPrincipal` is
-held to (an organization, for its webhook), reading the parent's own rows (`EnableScopeParentIsolation`) and what every
-scope shares, and no partition's. It's a read, and only a read:
+`Level = ScopeLevel.Parent` runs an operation at a parent's level, with no partition: the parent an
+`IParentScopedPrincipal` is held to (an organization, for its webhook), or the one its input names
+(`IParentScopedOperation`), which only a member of that parent reaches ([Security](security.md#membership-at-a-parents-level)).
+It reads the parent's own rows (`EnableScopeParentIsolation`) and what every scope shares, and no partition's:
 
-- **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
-  kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
-  ([held](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
-  to the caller's parent.
+- **A write only where its input names the parent:** a member's write of the parent's memberships and invitations, its
+  records kept as no one's, never under a key a partition's records could share. Any other write at a parent's level has no
+  partition its audit, idempotency keys, billed sends and jobs are kept under
+  ([held](decisions/a-scope-at-the-parent-level.md)): write in the partition the work goes to, which the database holds to
+  the caller's parent.
+- **Never a vendor's action:** a write at a parent's level acts on nothing outside its memberships (`Effects.External`).
 - **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
 - **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
 
-The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database holds
-the rest (the transaction is read-only, and its parent pinned by the unit of work alone).
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database and the
+dispatcher hold the rest (a read's transaction is read-only and its parent pinned by the unit of work alone; a write at a
+parent's level saves, signals, sends, enqueues and starts nothing).
 
 Wrong: an organization's own write, at its level.
 
@@ -2847,7 +2876,9 @@ operation is:
 - **A write:** a read commits no membership.
 - **In the partition its input names:** an `IScopedOperation`, its key the partition joined, with no `CallerScoped`,
   `Unscoped`, `Platform` or `Level`: a caller's scope is a credential's, and no scope, or every one, is no partition to
-  join.
+  join. An invitation to an organization is accepted at its level instead (`Level = ScopeLevel.Parent` on an
+  `IParentScopedOperation`, [Security](security.md#membership-at-a-parents-level)); an organization isn't founded by a
+  person (`Join.Found` there), since its row is the platform's to write.
 - **Not a subscription:** a stream commits nothing.
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the dispatcher holds
@@ -2953,5 +2984,59 @@ internal sealed class AcmePayments(AcmePayApi acme) : IPayments
     public async Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct) =>
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
+```
+<!-- end-snippet -->
+
+## LEVEE131: An operation that names its parent runs at its level
+
+An input that's an `IParentScopedOperation` names a parent (an organization) whose members it's for: a member reaches it
+as the unit of work pins their membership of that parent, and only at its level. Declared at any other level, nothing reads
+the parent it names: the operation runs in the partition, the caller's scope, no one's or every one, and the name only looks
+like a check. So an input that names its parent is declared `Level = ScopeLevel.Parent`, and no other scope.
+
+Wrong: an organization named, in no one's scope.
+
+<!-- snippet: levee131-wrong -->
+```csharp
+// Names its organization, but runs in no one's scope: nothing pins the caller's membership of the organization it names.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Unscoped = true)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+Right: at the organization's level, its members' alone.
+
+<!-- snippet: organization-membership-contract -->
+```csharp
+// An organization's own membership, at its level: its members name it, and the database pins their membership there as each
+// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+    Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The invitee's write at the organization's level, which makes them its member.
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The platform's write that makes an organization: its first owner commits with it.
+[Operation("organizations.create", "system", Summary = "Creates an organization, its first owner with it.", Platform = true, Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
 ```
 <!-- end-snippet -->

@@ -154,7 +154,10 @@ internal sealed record RecordShape(IReadOnlyList<MemberShape> Members, [property
 /// <param name="Name">As the wire writes it: camel case, or its <c>[JsonPropertyName]</c>. Read whatever its case.</param>
 /// <param name="Default">What the wire reads it as when it's left out; none when it's required, so leaving it out is refused.</param>
 /// <param name="Description">Its own <c>[Description]</c>, or its wire name's term in its assembly's vocabulary; none when neither says one.</param>
-/// <param name="Unit">What a number is counted in, its <c>[Unit]</c>; none when it says none, so a catalog from before units reads the same.</param>
+/// <param name="Unit">
+/// What its numbers are counted in, its <c>[Unit]</c>: the member's when it's a number, each item's when it's a list of them.
+/// None when it says none, or its value object's type says it, so a catalog from before units reads the same.
+/// </param>
 internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null)
@@ -217,7 +220,9 @@ internal sealed class CaseTypeJson : JsonConverter<NamedRef>
 
 /// <summary>A value object: the one scalar its converter writes, and what it promises of it.</summary>
 /// <param name="Wire">A scalar, never null: a value object is the language's own scalar, so nothing else is one's wire.</param>
-internal sealed record ValueShape([property: JsonConverter(typeof(ScalarWireJson))] ScalarRef Wire, string? Format, string? Pattern) : TypeShape;
+/// <param name="Unit">What a numeric one is counted in, its type's <c>[Unit]</c>, read wherever it's carried; none when it says none, so a catalog from before reads the same.</param>
+internal sealed record ValueShape([property: JsonConverter(typeof(ScalarWireJson))] ScalarRef Wire, string? Format, string? Pattern,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null) : TypeShape;
 
 /// <summary>A value object's wire as the catalog names it: what isn't a scalar is no catalog this command wrote.</summary>
 internal sealed class ScalarWireJson : JsonConverter<ScalarRef>
@@ -445,6 +450,10 @@ internal static class CatalogFile
             {
                 throw Unwritten(source, $"{contract.Label} names {missing}, which its types don't describe");
             }
+            if (Miscounted(contract) is { } miscounted)
+            {
+                throw Unwritten(source, miscounted);
+            }
             foreach (var @case in contract.Types.Values.OfType<ChoiceShape>().SelectMany(c => c.Cases))
             {
                 var problem = contract.Types.TryGetValue(@case.Type.Name, out var shape)
@@ -506,6 +515,26 @@ internal static class CatalogFile
                 if (kept.Members.FirstOrDefault(m => kept.Retires(m.Name)) is { } reused)
                 {
                     return $"{contract.Label}: its type {name} has a member under {reused.Name}, a name it retired";
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Where a member says its numbers are counted in one unit and their value object's type in another, which LEVEE104
+    /// refuses, so no build writes it, or null: read, the diff would take the member's and miss what a reader of the type read.
+    /// </summary>
+    private static string? Miscounted(Contract contract)
+    {
+        foreach (var (name, shape) in contract.Types)
+        {
+            foreach (var member in (shape as RecordShape)?.Members ?? [])
+            {
+                var counted = member.Type is ListRef list ? list.Item : member.Type;
+                if (member.Unit is { } said && counted is NamedRef named && contract.Types[named.Name] is ValueShape { Unit: { } own } && own != said)
+                {
+                    return $"{contract.Label}: its type {name}'s member {member.Name} is counted in {said}, and its type {named.Name} in {own}";
                 }
             }
         }

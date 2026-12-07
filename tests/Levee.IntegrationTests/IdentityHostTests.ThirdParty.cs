@@ -466,6 +466,98 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_members_consent_is_the_apps_to_decide_as_a_persons_and_asked_again_for_every_token()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()));
+        using var http = Connector(app);
+        var gil = await UserAsync(app, "gil@example.test", "Correct-horse-21");
+        var hal = await UserAsync(app, "hal.staff@example.test", "Correct-horse-22");
+        await MemberAsync(db, "acme", gil, "owner");
+        await MemberAsync(db, "acme", hal, "owner");
+        Staffing.Staff[hal] = true;
+
+        // Asked at the consent, the client a third party's, and at every token after it, with how the member signed in.
+        var tokens = await ConnectAsync(http, "gil@example.test", "Correct-horse-21");
+        Assert.Contains(Staffing.Asked[gil], d => (d.Client, d.Method, d.ThirdParty) == (ClientId, "pwd", true));
+        var asked = Staffing.Asked[gil].Count;
+        var renewed = await RenewAsync(http, tokens);
+        Assert.True(renewed.TryGetProperty("access_token", out _), renewed.ToString());
+        Assert.All(Staffing.Asked[gil].Skip(asked), d => Assert.Equal((ClientId, "pwd", true), (d.Client, d.Method, d.ThirdParty)));
+        Assert.True(Staffing.Asked[gil].Count > asked);
+
+        // A decision that can't answer refuses nothing for good.
+        Staffing.FailingOnce[gil] = true;
+        Assert.Equal("temporarily_unavailable", (await RenewAsync(http, renewed)).GetProperty("error").GetString());
+        var held = await RenewAsync(http, renewed);
+        Assert.True(held.TryGetProperty("access_token", out _), held.ToString());
+
+        // The app refusing the client ends the consent for good, and everything issued under it.
+        Staffing.RefusedClients[ClientId] = true;
+        try
+        {
+            Assert.Equal("invalid_grant", (await RenewAsync(http, held)).GetProperty("error").GetString());
+            Assert.Equal("access_denied", Returned(await http.GetAsync(Start().Authorize, Ct))["error"]);
+        }
+        finally
+        {
+            Staffing.RefusedClients.TryRemove(ClientId, out _);
+        }
+        Assert.Equal("invalid_grant", (await RenewAsync(http, held)).GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await McpAsync(http, "tools/list", new { }, held.GetProperty("access_token").GetString())).Status);
+        var personal = (await SignInAsync(Client(app), "gil@example.test", "Correct-horse-21")).GetProperty("access_token").GetString();
+        Assert.Empty((await SendAsync(http, "identity.consents_mine", new { }, personal)).Body.EnumerateArray());
+
+        // Staff consent to nothing: a delegate holds what its member's memberships grant, so only a person's is admitted.
+        using var staff = Connector(app);
+        Assert.Equal("access_denied", Returned(await SignedInAsync(staff, Start().Authorize, "hal.staff@example.test", "Correct-horse-22"))["error"]);
+    }
+
+    [Fact]
+    public async Task A_member_consents_to_what_their_organizations_role_grants_in_a_project_under_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db);
+        using var http = Connector(app);
+        var ivy = await UserAsync(app, "ivy@example.test", "Correct-horse-23");
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var transaction = await owner.BeginTransactionAsync(Ct);
+            await using var setup = new NpgsqlCommand($"""
+                create table projects (id text primary key, organization_id text not null);
+                {LeveeSchema.ParentIsolation("projects", "organization_id")}
+                {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+                {LeveeSchema.Grants("app")}
+                select set_config('levee.platform', 'on', true);
+                insert into projects values ('rocket', 'acme-org');
+                insert into levee_parent_membership (parent, subject, role) values ('acme-org', '{ivy}', 'owner');
+                """, owner, transaction);
+            await setup.ExecuteNonQueryAsync(Ct);
+            await transaction.CommitAsync(Ct);
+        }
+        // A viewer in the project, whose role there grants no keys; the organization's owner role does.
+        await MemberAsync(db, "rocket", ivy, "viewer");
+
+        var tokens = await ConnectAsync(http, "ivy@example.test", "Correct-horse-23", scope: "integration keys");
+        var keys = await McpAsync(http, "tools/call", Call("identity_keys_list", new { scope = "rocket" }), tokens.GetProperty("access_token").GetString());
+        Assert.Equal(HttpStatusCode.OK, keys.Status);
+        Assert.False(keys.Body.GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean(), keys.Body.ToString());
+
+        // Off the project, still under the organization: the consent holds by its role alone; off both, it ends.
+        await RemoveAsync(db, "rocket", ivy);
+        var renewed = await RenewAsync(http, tokens);
+        Assert.True(renewed.TryGetProperty("access_token", out _), renewed.ToString());
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var remove = new NpgsqlCommand($"delete from levee_parent_membership where subject = '{ivy}'", owner);
+            await remove.ExecuteNonQueryAsync(Ct);
+        }
+        Assert.Equal("invalid_grant", (await RenewAsync(http, renewed)).GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task What_a_client_is_told_is_the_issuers_whatever_host_the_request_names()
     {
         var db = await DatabaseAsync();

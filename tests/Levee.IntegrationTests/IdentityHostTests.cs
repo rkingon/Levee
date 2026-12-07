@@ -32,7 +32,12 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
 
     private readonly string _keys = Directory.CreateTempSubdirectory("levee-identity-").FullName;
 
-    public void Dispose() => Directory.Delete(_keys, recursive: true);
+    public void Dispose()
+    {
+        Directory.Delete(_keys, recursive: true);
+        // Each test's database leaves its idle pools behind, and a class of them outgrows the server's connections.
+        NpgsqlConnection.ClearAllPools();
+    }
 
     private sealed record Database(string Name, string Owner);
 
@@ -57,6 +62,8 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
         await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", ["signed-in"], Ct);
         await LeveeIdentitySetup.WebClientAsync(source, "web", "web-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), Ct);
+        // A second web on the same provider (an Admin beside the Console), its own client.
+        await LeveeIdentitySetup.WebClientAsync(source, "admin", "admin-secret", new Uri(Web), new Uri("https://admin.test/signout-callback-oidc"), Ct);
         // A rerun leaves one of each, its secret the latest.
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
         return new(name, owner);
@@ -104,7 +111,8 @@ public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClass
             ["Sample:BannedWords"] = "none",
         });
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone"))));
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(roles
+            ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin"))));
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();

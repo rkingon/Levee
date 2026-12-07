@@ -448,7 +448,7 @@ public sealed class ProviderClient<TClient>
         {
             return new(answered, false, "", null);
         }
-        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId);
+        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId, snapshot.Endpoint?.Origin);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
@@ -611,7 +611,7 @@ public sealed class ProviderClient<TClient>
     /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
     /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
     /// </summary>
-    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf)
+    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf, string? origin)
     {
         if (!action.Billed)
         {
@@ -623,7 +623,7 @@ public sealed class ProviderClient<TClient>
         }
         return _ledger is null
             ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
-            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf);
+            : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf, origin);
     }
 
     /// <summary>
@@ -705,15 +705,16 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential alone: one
-    /// the call chose (a connection's, its exchange's, its own client's, a header that authenticates set by hand) or a tenant's
-    /// endpoint is refused under it, however many sends up, before anything is opened, had or sent.
+    /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential, or one sealed
+    /// on a connection the platform holds: one the call chose otherwise (a tenant's connection's, its exchange's, a header that
+    /// authenticates set by hand) or a tenant's endpoint is refused under it, however many sends up, before anything is
+    /// opened, had or sent. An exchange is refused whatever it would hand back: what it has isn't known until it's had.
     /// </summary>
     private void HoldToSharedFill(ProviderRequest request, ProviderAction action)
     {
         var tenants = request.Endpoint is not null ? "a tenant's endpoint"
             : request.Exchange is not null ? "a credential the app's exchange has"
-            : request.Credential is { } credential ? $"{credential.Connection}'s credential"
+            : request.Credential is { Platform: false } credential ? $"{credential.Connection}'s credential, not all of it sealed on a table only the platform writes"
             : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
             : null;
         if (tenants is not null && (AmbientOperation.Current as OperationContext)?.AcrossScopesFill is { } fill)

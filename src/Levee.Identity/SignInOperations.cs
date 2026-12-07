@@ -108,6 +108,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
+        foreach (var scheme in methods.Vouches.Keys)
+        {
+            if (!methods.ExternalDeclared || await schemes.GetSchemeAsync(scheme) is not { DisplayName.Length: > 0 })
+            {
+                throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
+            }
+        }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
@@ -126,6 +133,18 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
+        if (methods.Decider is { } decider)
+        {
+            // Asked at every issuance, so a kept answer would outlive the standing it read.
+            Held(catalog, known, decider.Operation, "o.SignIn.Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
+                d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(SignInAs));
+        }
+        if (methods.ClientAdmission is { } admission)
+        {
+            // Asked for every token, in the client's own scope, so it reads that scope's standing as it is now.
+            Held(catalog, known, admission.Operation, "AdmitsClients", "an internal read in the client's scope, an IScopedOperation, never [Cached]",
+                d => !d.Unscoped && !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, typeof(bool));
         }
     }
 
@@ -181,6 +200,11 @@ internal static class SignInChecks
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
         + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
+
+    public static readonly StartupCheck VouchUnoffered = new(Area,
+        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
+        + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
+        + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
 
     public static readonly StartupCheck OperationUnknown = new(Area,
         "{0}, named by {1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "

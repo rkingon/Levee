@@ -118,15 +118,18 @@ public static partial class LeveeSchema
               event jsonb not null,
               primary key (drain, event_id)
             );
+            -- The parent a member's write at its level changed (0.10.0), from the pin alone, never the input: its scope is no one's.
+            alter table {schema}.{AuditTable} add column if not exists parent text;
             -- The stamps beyond the first five are one object (p_facts), so a stamp a later release adds is a member, not a signature.
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb,
               p_facts jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
                 insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http,
-                    ui, client)
+                    ui, parent, client)
                   values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',
-                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http', p_facts->'ui', p_facts->>'client');
+                    p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http', p_facts->'ui',
+                    nullif(substr(coalesce(current_setting('levee.parent_member', true), ''), 2), ''), p_facts->>'client');
                 insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id, version_from, version_to)
                   select p_id, p_scope, a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, version_from bigint, version_to bigint);

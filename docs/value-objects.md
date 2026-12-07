@@ -155,6 +155,33 @@ takes its format from its type (`uuid`, `date`, `date-time`); `Format` adds one 
 "Examples.Kernel.SerialNumber": { "kind": "value", "wire": "string", "format": null, "pattern": "^[A-Z]{3}-[0-9]{6}$" }
 ```
 
+A value written as a number says what it's counted in on its type, `[Unit("cent")]`, and the catalog publishes it with
+its scalar, read wherever the type is carried (a member, a list's items, a result), so no member says it again:
+
+<!-- snippet: value-object-unit -->
+```csharp
+[JsonConverter(typeof(CentsJson))]
+[ValueObject(typeof(long))]
+[Unit("cent")]
+public readonly record struct Cents(long Value);
+
+internal sealed class CentsJson : JsonConverter<Cents>
+{
+    public override Cents Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetInt64());
+
+    public override void Write(Utf8JsonWriter writer, Cents value, JsonSerializerOptions options) => writer.WriteNumberValue(value.Value);
+}
+```
+<!-- end-snippet -->
+
+```json
+"Examples.Kernel.Cents": { "kind": "value", "wire": "long", "format": null, "pattern": null, "unit": "cent" }
+```
+
+`dotnet levee diff` holds it as a member's unit ([Product events](events.md#in-the-catalog)): said where none was strands
+no one; changed or no longer said is breaking, at every number it counts. A value whose unit varies from one to the next
+(an amount in its own currency) has no unit of its type: it's a record of the amount and its currency.
+
 Every JSON schema (`GET /ops`, each MCP tool's input) shows the member as that scalar, with its format, its pattern and
 the member's `[Description]`, so a client or an agent sends a matching value without reading the converter:
 
@@ -182,8 +209,8 @@ pattern is a breaking change to every operation that carries it.
 - **The build:** [LEVEE104](rules.md#levee104-operations-are-declared-whole) refuses a contract's type written by a
   converter of its own without `[ValueObject]` (no schema can read a converter, so it would be shown as anything at all),
   a `[ValueObject]` with no converter on the type, one written as something that isn't one JSON scalar (`JsonElement`, a
-  record, `Version`), an enum behind a value object, and a converter on a member instead of the type, where it would
-  outrank the type's and its check.
+  record, `Version`), an enum behind a value object, a converter on a member instead of the type, where it would
+  outrank the type's and its check, and a `[Unit]` on a value object not written as a number, or one naming nothing.
 
 <!-- snippet: value-object-wrong -->
 ```csharp

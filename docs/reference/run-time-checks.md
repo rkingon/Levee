@@ -173,6 +173,18 @@ The inbound source … names its connection twice (two of Connect, ConnectFrom a
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Handed from tenant
+
+```text wrap
+A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to …: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. Fix: send its operations where its binding holds them, each naming its scope in its input; hand a delivery off only from a connection bound to the platform.
+```
+
+### Handed mid send
+
+```text wrap
+A vendor's delivery's hook handed it to a partition while it sent …: what a send opens (a stream) would go on where it was opened, on either side of the handoff. Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.
+```
+
 ### Key unreachable
 
 ```text wrap
@@ -445,6 +457,12 @@ A process of … is started with a deadline, and a process's steps are operation
 IExternalEffects.… was called from …, …: a marker is settled by the platform's operator, in a write the audit records. Fix: call it from an operator's operation declared [Operation(..., Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]….
 ```
 
+### Started by handed delivery
+
+```text wrap
+… starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.
+```
+
 ### Started by parent
 
 ```text wrap
@@ -517,6 +535,14 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.
 ```
 
+## Operations
+
+### Unwritten
+
+```text wrap
+…'s quota counts by a …, which declares it's written as a …, but its converter wrote …, so what it counts by isn't one value however it's sent. Fix: write the scalar its [ValueObject(typeof(…))] declares.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects
@@ -552,7 +578,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### Stream under shared fill
 
 ```text wrap
-… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
+… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
 ```
 
 ## Postgres
@@ -623,10 +649,16 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 … runs as …, a caller held to a parent (IParentScopedPrincipal), and …'s Levee schema can't hold it to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Parent membership not installed
+
+```text wrap
+Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership there (an installation from before 0.10.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Quota uncounted
 
 ```text wrap
-The quota … can't be counted: …'s Levee schema has no levee_quota_take the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
+The quota … can't be counted: …'s Levee schema has no … the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
 ```
 
 ### Step keys not installed
@@ -661,6 +693,12 @@ No drain named … is registered here: a job for it was enqueued by a process th
 An S3EventDrain's prefix is the folder its objects are keyed under, so it ends in '/' and doesn't start with one (or is empty, the bucket's root), and "…" doesn't. Fix: new S3EventDrain(<yourS3>, <yourBucket>, "…").
 ```
 
+### Replay not granted
+
+```text wrap
+The drain …'s role may not run levee_event_replay_take and levee_event_replay_settle, so what the owner asks of its rejected events again waits, and the rest is drained as before. Fix: as the database's owner, run what dotnet levee db drain <your-drain-role> prints (LeveeSchema.DrainGrants), after the schema's upgrade.
+```
+
 ### Tracked no event
 
 ```text wrap
@@ -670,10 +708,16 @@ An S3EventDrain's prefix is the folder its objects are keyed under, so it ends i
 ### Unplaceable
 
 ```text wrap
-The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.
+The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; once it's back, run what … prints as the database's owner, and the drain's next run delivers it.
 ```
 
 ## Security
+
+### At parent write
+
+```text wrap
+… writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it …. Fix: ….
+```
 
 ### Blank subject
 
@@ -685,6 +729,12 @@ A principal was made with the subject …, so the audit would record what it wro
 
 ```text wrap
 … lists IConsents from a [Cached] read, and a consent revoked on the sign-in pages moves no generation of the app's, so a kept answer would outlive it. Fix: take [Cached] off the read.
+```
+
+### Changed by join
+
+```text wrap
+… joins its caller by an invitation (Joins = Join.Invited) and asked to …: the accepting write joins and does nothing else, so no invitation grants more than it names. Fix: … from a member's own write, whose role there grants it.
 ```
 
 ### Claimed by unheld
@@ -705,16 +755,34 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
 ```
 
+### Client registered
+
+```text wrap
+The Tool registered the client …, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
+```
+
 ### Found outside parent level
 
 ```text wrap
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
+### Found parent outside platform
+
+```text wrap
+… asked IMemberships to found the parent … as …, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.
+```
+
 ### From read
 
 ```text wrap
 … revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
+```
+
+### Invitation by join
+
+```text wrap
+… joins its caller by an invitation (Joins = Join.Invited) and asked IInvitations to …: the accepting write joins and does nothing else. Fix: … from a member's own write, whose role there grants it.
 ```
 
 ### Invitation not the persons
@@ -732,7 +800,7 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### Invitation outside partition
 
 ```text wrap
-… asked IInvitations to … …: an invitation is a partition's. Fix: ….
+… asked IInvitations to … …: an invitation is a partition's or, at its level, a parent's. Fix: ….
 ```
 
 ### Invitations cached
@@ -757,6 +825,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### List cached
+
+```text wrap
+… listed registered clients from a [Cached] read, and a client's activation is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
 ### Mine cached
@@ -807,16 +881,40 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
+### Outside handler
+
+```text wrap
+IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
 ### Outside partition
 
 ```text wrap
-… asked IMemberships to … …: a membership is a partition's. Fix: ….
+… asked IMemberships to … …: a membership is a partition's or, at its level, a parent's. Fix: ….
 ```
 
 ### Outside scope
 
 ```text wrap
 … asked IApiKeys to … …: a key is a scope's. Fix: ….
+```
+
+### Outside scope
+
+```text wrap
+… asked IRegisteredClients to … …: a client is a scope's. Fix: ….
+```
+
+### Parent level job
+
+```text wrap
+… is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. Fix: send it as the caller does, or enqueue a partition's operation instead.
+```
+
+### Parent write sent
+
+```text wrap
+… sends …, a write at a parent's level, from inside its own operation, which holds its caller's memberships until it commits, so the write could wait on it forever. Fix: send … from the caller, as its own request, before or after ….
 ```
 
 ### Password undeclared
@@ -1304,7 +1402,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Tenants sent across scopes
 
 ```text wrap
-… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it; or take AcrossScopes off …, so each scope's caller is answered its own.
+… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes("<your_table>"); or take AcrossScopes off …, so each scope's caller is answered its own.
 ```
 
 ### Token changed

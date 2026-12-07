@@ -179,11 +179,12 @@ own isolation" before it's found. In that transaction it:
 - **proves the table's isolation** from its policies, once per database: row-level security forced, and exactly the
   policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
   Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
-  `EnableScopePartitionIsolation` the same, in the partition, never one of its subscopes; `EnableScopeParentIsolation`
-  `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated any other way doesn't start;
+  `EnableScopePartitionIsolation` to the owner's partition, its own key or any of its subscopes, since the row is every
+  subscope's; `EnableScopeParentIsolation` `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated
+  any other way doesn't start;
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
   the model makes of it;
-- **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row, sealed,
+- **makes the caller:** a `ConnectionInScope` (its scope the partition, for a partition's root) or a `ConnectionUnderParent` (each naming the source and the row, sealed,
   so nothing outside Levee makes or derives one), or, for a root every scope shares, a `SystemPrincipal` named the same
   way. The app's access policy grants it by its source. Each is no one's account, so its writes are recorded as the
   platform acting (`SubjectKind.System`), and a [drain](events.md) counts none of them as a customer's; a scope's or a
@@ -219,6 +220,51 @@ still processes in it.
 [Operation("acme.event", "acme-events", Summary = "Keeps an event Acme sent for the tenant's account.", Internal = true, CallerScoped = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+**A partition's** (a tenant whose live and test modes share one connection, its root isolated by the tenant): the hook
+sends into whichever scope of the partition the event belongs to, named from `InboundDelivery.Partition` (a poll's read,
+from `InboundPoll.Partition`), and Levee refuses any other partition `scope.violation`. Which subscope is "live" is the
+app's: name it from the record, so every attempt names the same one, or record it with `DecideAsync` when it's read from
+state that may change, since a write sent to another scope on a later attempt is another write. The access policy grants
+the connection where `request.Scope.Partition == c.Scope`. A delivery accepted before 0.10.0 stays bound to the
+partition's own key, as it was accepted, and its `Partition` is null.
+
+<!-- snippet: connection-partition-contract -->
+```csharp
+// A payment Acme made for a tenant's account, kept in the mode it was made in: the scope the hook names, one of the tenant's
+// own, which Levee holds the tenant's connection to.
+[Operation("acme.payment", "acme-payments", Summary = "Keeps a payment Acme made for the tenant's account.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepAcmePayment(string Scope, Guid Payment, decimal Amount) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-partition-source -->
+```csharp
+// Acme's payments for a tenant whose live and test modes share one connection, its root isolated by the tenant: each kept in
+// the mode Acme made it in, named from the event, so every attempt names the same one. Levee holds it to the tenant.
+public sealed class AcmePaymentsInbound : IInboundSource<AcmePayment>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(AcmePayment payment, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        // Null only for a delivery kept before its root bound the tenant whole: held, as it was accepted, to the tenant's own key.
+        if (delivery.Partition is not { } tenant)
+        {
+            return Error.Forbidden("acme.unbound", "The payment was accepted for the tenant's own key, not one of its modes.");
+        }
+        var kept = await send.WriteAsync("keep", new KeepAcmePayment(WorkScope.Partitioned(tenant, payment.Live ? "live" : "test"), payment.Id, payment.Amount), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
 ```
 <!-- end-snippet -->
 
@@ -478,9 +524,10 @@ refused `inbound.binding_changed`, never processed as whoever holds it now. A co
 a new namespace, so an event id its last owner's vendor account used is another delivery under the new one.
 
 Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
-before its handler reads anything: its scope, a partition of its parent, which the unit of work pins, or, bound to the
-platform, no tenant's scope; so is every job its handlers enqueue and every stream they open, what its items send
-included, whatever the policy would let the caller reach. A payload naming another tenant is refused `scope.violation`.
+before its handler reads anything: its scope, a scope of its partition, a partition of its parent, which the unit of work pins, or, bound to the
+platform, no tenant's scope until its hook hands it to one partition, and that partition's scopes after; so is every job
+its handlers enqueue and every stream they open, what its items send included, whatever the policy would let the caller
+reach. A payload naming another tenant is refused `scope.violation`.
 Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, and the hook itself,
 a Composition service it calls that dispatches as its own included. A send or a stream opened there as anyone else, in
 the same scope or not, is refused before it runs.
@@ -492,6 +539,8 @@ the same scope or not, is refused before it runs.
   it decides and read back on every attempt after, so a rerun takes the same route. One that doesn't decide yet answers
   `inbound.undecided`, recording nothing, and the delivery is tried again later.
 - **`ReadAsync(read)`**: a read sent now, whose answer may differ on every attempt.
+- **`HandToAsync(partition)`**: a platform's delivery handed to the one partition its routing chose
+  ([Handed to one partition](#handed-to-one-partition)).
 
 ## A vendor account the platform holds
 
@@ -500,6 +549,7 @@ its deliveries to the platform: a root every scope shares (`ShareAcrossScopes`) 
 caller a `SystemPrincipal` Levee names for the source and the row ([From a connection](#from-a-connection)). Its deliveries run as the system at no tenant's level, so the hook sends only operations that are `Platform`
 (across every scope) or `Unscoped` (only what every scope shares): one in a tenant's scope is refused `scope.violation`,
 whatever the policy lets the system do, and one at a parent's level `scope.caller`, since the system is held to no parent.
+A delivery that belongs in one tenant's partition is handed there ([Handed to one partition](#handed-to-one-partition)).
 
 <!-- snippet: inbound-platform-source -->
 ```csharp
@@ -540,7 +590,81 @@ shares (`LeveeSchema.Shared`), which an `Unscoped` one only reads. The jobs its 
 they're enqueued; each runs after as any platform or unscoped job does. A connection bound to the platform whose caller
 isn't the system is the app's bug, thrown as it's accepted; one whose caller is no longer the system by the time its
 delivery is processed is refused `inbound.binding_changed`. Its deliveries are the platform's to list and replay: no
-tenant's operation sees them.
+tenant's operation sees them, the partition one was handed to included.
+
+### Handed to one partition
+
+A vendor account the platform holds can still carry a tenant's work: one short code, or one polled inbox, every project
+shares, each text belonging to the project its keyword or conversation names. The hook routes it, at the platform's level,
+then hands the delivery to that partition with `HandToAsync(partition)`; from there, everything it sends runs in the
+partition's own key or one of its subscopes, which each operation's input names (`WorkScope.Partitioned(project, "live")`),
+as the system still. Which partition, and which subscope is "live", are the app's; that the delivery writes in that one
+partition and nowhere else is Levee's.
+
+<!-- snippet: inbound-handoff-contract -->
+```csharp
+// The platform's own short code, one number every project shares: which project a texted keyword belongs to, read across every
+// scope, then the text written into that project's live scope, where Levee holds the delivery once it's handed there.
+[Operation("short_code.route", "system", Summary = "Which project a keyword texted to the platform's short code belongs to.", Platform = true,
+    Internal = true)]
+public sealed record RouteShortCodeText(string Keyword) : IOperation<ShortCodeRoute>;
+
+[Operation("short_code.receive", "system", Summary = "Writes a text sent to the platform's short code into the project it was routed to.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record ReceiveShortCodeText(string Scope, string Connection, string EventId, string Phone, [property: Personal] string Body)
+    : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-handoff-source -->
+```csharp
+// The platform's short code, a vendor account no project holds: each text routed to the project its keyword names, then handed
+// there, so its writes land in that project and nowhere else. The route is decided once, so a retry hands it to the same one.
+public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(ShortCodeText text, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var route = await send.DecideAsync("route", new RouteShortCodeText(text.Keyword), r => r.Project is not null, ct);
+        if (!route.IsSuccess)
+        {
+            return route.Error;
+        }
+        var project = route.Value.Project!;
+        var handed = await send.HandToAsync(project, ct);
+        if (!handed.IsSuccess)
+        {
+            return handed.Error;
+        }
+        var received = await send.WriteAsync("receive",
+            new ReceiveShortCodeText(WorkScope.Partitioned(project, "live"), delivery.Connection, delivery.EventId, text.Phone, text.Body), ct);
+        return received.IsSuccess ? Unit.Value : received.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Once:** the handoff is recorded on the delivery by the attempt that makes it, before anything is sent there. A later
+  attempt, or a replay, hands it to the same partition again; one that names another is refused
+  `inbound.handed_elsewhere`, and the delivery ends refused, whatever the hook makes of it. Decide the route
+  (`DecideAsync`), so a retry reads the answer the first attempt acted on.
+- **Platform or partition, never both:** a delivery that wrote at the platform's level is handed nowhere
+  (`inbound.handed_elsewhere`), and one handed to a partition writes nothing at the platform's level, on this attempt or
+  any after; before it's handed again, a later attempt reads at the platform's level to route, and writes nothing. A
+  delivery accepted before 0.10.0 is taken to have written at the platform's level.
+- **Held there:** once handed, a `Platform` or `Unscoped` operation, or another partition, is refused `scope.violation`,
+  from the hook, a handler's nested send or a stream's item; a `CallerScoped` one, or one at a parent's level, is refused
+  `scope.caller`, since the system is scoped nowhere and held to no parent. A job is refused as it's enqueued, `IPlatformJobs.EnqueueAsAsync`
+  included, and a process as it's started: either would run later where nothing holds it to the partition. The database
+  holds each write the same, as the system, in the partition the delivery was handed to.
+- **Between sends:** a handoff while a send is still running, or a send while a handoff is, is a bug, thrown: what that
+  send opened would go on on the other side of it. Await each in turn.
 
 ## How a delivery ends
 
@@ -571,8 +695,9 @@ no protector doesn't start.
 `IInboundDeliveries`, from an operation's handler, in its own transaction and scope: `ListAsync` reads what a source
 received and how each ended, never a payload; `ReplayAsync`, from a write's handler, processes one that failed, was
 refused or was rejected again, with a new budget of attempts and what its writes committed and what it decided kept, so
-it resumes where it was. A tenant's operation reaches its own; a delivery bound under a parent is replayed by a platform
-operation, since a parent's own level writes nothing.
+it resumes where it was. A tenant's operation reaches its own, and any scope of a partition reaches the partition's,
+as its connection is every subscope's; a delivery bound under a parent is replayed by a platform operation, since a
+parent's own level writes nothing.
 
 <!-- snippet: inbound-replay-contract -->
 ```csharp
@@ -732,8 +857,9 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
 
 - **The database:** the inbox is Levee's table, reached only through its functions. A job that processes a delivery is
   made by the inbox's accept alone, as its owner, so no caller queues processing of a delivery it didn't accept. A
-  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (no tenant's, as the
-  system, for the platform's), so a superseded worker's
+  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (a scope of its
+  partition, for a partition's; no tenant's, as the system, for the platform's, until it's handed to one partition, and only
+  that partition's after), so a superseded worker's
   write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
   held. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
@@ -745,7 +871,8 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
   registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
   0.0.1-alpha.6.9 (0.9.0, for a poll), or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
   Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)).
-- **At run time:** a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
+- **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
+  enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
   and a send for a delivery (from its hook, a handler or a stream's item) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 

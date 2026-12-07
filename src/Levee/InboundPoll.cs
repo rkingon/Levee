@@ -31,16 +31,23 @@ public sealed class InboundPoll
     private readonly Dispatcher _dispatcher;
     private readonly Principal _caller;
 
-    internal InboundPoll(Dispatcher dispatcher, Principal caller, Guid connection, string? cursor)
+    internal InboundPoll(Dispatcher dispatcher, Principal caller, Guid connection, string? cursor, string? partition)
     {
         _dispatcher = dispatcher;
         _caller = caller;
         Connection = connection;
         Cursor = cursor;
+        Partition = partition;
     }
 
     /// <summary>The root's key: the connection being polled.</summary>
     public Guid Connection { get; }
+
+    /// <summary>
+    /// The partition the connection's root is bound to, as <see cref="InboundDelivery.Partition"/>: a read names whichever of
+    /// its scopes it's billed in. Null for a connection bound otherwise.
+    /// </summary>
+    public string? Partition { get; }
 
     /// <summary>Where the last page accepted ended, as its <see cref="InboundPage{TRecord}.Cursor"/> named it; null before the first.</summary>
     public string? Cursor { get; }
@@ -164,7 +171,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         Result<PolledPage>? page = null;
         try
         {
-            page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor), leased.Token);
+            page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition), leased.Token);
         }
         catch (OperationCanceledException) when (leased.IsCancellationRequested && !ct.IsCancellationRequested)
         {

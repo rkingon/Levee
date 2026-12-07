@@ -130,6 +130,10 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
     public Task<Result<Quote>> PriceAsAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("prices/p").WithCredential(credential), ct);
 
+    [ProviderAction("price.at", Acts.Reads)]
+    public Task<Result<Quote>> PriceAtAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Quote>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
+
     [ProviderAction("quote.as", Acts.Reads)]
     public Task<Result<Quote>> QuoteAsAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get("quotes/p").WithCredential(credential), ct);

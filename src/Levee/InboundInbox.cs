@@ -152,14 +152,22 @@ internal interface IInboundQueue
 
 /// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c> or <c>poll</c>.</summary>
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
-    string? Scope, string? Parent, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
+    string? Scope, string? Parent, string? Partition, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
 {
+    /// <summary>Where a platform's delivery was handed, as <see cref="InboundBinding.HandedTo"/>: what each attempt starts from.</summary>
+    public string? HandedTo { get; init; }
+
     /// <summary>A webhook's connection still needs a key to be its connection; a poll's needs only its root and <c>where</c>.</summary>
     public bool Keyed => Via != "poll";
 
-    // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as.
+    /// <summary>The binding it was accepted under: what its processing is held to, whatever its connection binds now.</summary>
+    public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition);
+
+    // A platform's delivery binds only the system: a same-named caller of another kind isn't who it was accepted as. One
+    // accepted before a partition's root bound the partition whole binds it still, held as it was to the partition's own key.
     public bool Binds(Principal caller, InboundBinding binding) =>
-        caller.Subject == Subject && binding.Namespace == Namespace && binding.Scope == Scope && binding.Parent == Parent
+        caller.Subject == Subject && binding.Namespace == Namespace && binding.Parent == Parent
+        && (binding.Scope == Scope && binding.Partition == Partition || binding.Partition is { } partition && Partition is null && Scope == partition)
         && (!binding.AtPlatform || caller is SystemPrincipal);
 }
 
@@ -188,6 +196,12 @@ internal interface IInbox
     Task<string> DecideAsync(Guid receipt, string step, string result, CancellationToken ct);
 
     Task<string?> DecisionAsync(Guid receipt, string step, CancellationToken ct);
+
+    /// <summary>
+    /// Hands a platform's delivery to <paramref name="partition"/> by its job's running attempt, unless it's handed already:
+    /// what's recorded (empty once it wrote at the platform's level), or throws <see cref="AttemptSuperseded"/>.
+    /// </summary>
+    Task<string?> HandAsync(Guid receipt, JobLink job, DateTimeOffset attempted, string partition, CancellationToken ct);
 
     /// <summary>How the delivery ended, by the attempt still running, or throws <see cref="AttemptSuperseded"/>.</summary>
     Task SettleAsync(JobLink job, DateTimeOffset attempted, string state, string? code, string? reason, CancellationToken ct);
@@ -490,6 +504,14 @@ internal static class InboundChecks
         "The inbound source {0}'s connection is bound to the platform, but its caller, a {1}, isn't the system: a vendor account the platform holds acts for no tenant or member. "
         + "Fix: make the connection's caller a SystemPrincipal named for the vendor's account (new SystemPrincipal(\"<vendor account>\")), where the app composes.");
 
+    public static readonly RunTimeCheck HandedFromTenant = new(Area,
+        "A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to {0}: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. "
+        + "Fix: send its operations where its binding holds them, each naming its scope in its input; hand a delivery off only from a connection bound to the platform.");
+
+    public static readonly RunTimeCheck HandedMidSend = new(Area,
+        "A vendor's delivery's hook handed it to a partition while it sent {0}: what a send opens (a stream) would go on where it was opened, on either side of the handoff. "
+        + "Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.");
+
     public static readonly RunTimeCheck ReadWrites = new(Area,
         "{0} was sent as a delivery's read, but it writes: a write sent so would run again on every attempt. Fix: send it with WriteAsync(step, ...), as a named step.");
 
@@ -524,10 +546,25 @@ public sealed partial class Dispatcher
 
     /// <summary>
     /// Holds every operation <paramref name="principal"/> sends, reads included, to <paramref name="binding"/>: its scope, a
-    /// partition of its parent (the unit of work pins which), or, bound to the platform, no tenant's scope (a <c>Platform</c>
-    /// or <c>Unscoped</c> operation), before its handler reads anything.
+    /// scope of its partition, a partition of its parent (the unit of work pins which), or, bound to the platform, no tenant's scope (a <c>Platform</c>
+    /// or <c>Unscoped</c> operation) or, once handed, a scope of the partition it was handed to, before its handler reads anything.
     /// </summary>
     internal static void BindToDelivery(Principal principal, InboundBinding binding) => Bound.AddOrUpdate(principal, binding);
+
+    /// <summary>The binding <paramref name="principal"/>'s delivery holds it to; null when it sends for none.</summary>
+    internal static InboundBinding? DeliveryBinding(Principal principal) => Bound.TryGetValue(principal, out var binding) ? binding : null;
+
+    /// <summary>
+    /// What a delivery handed to a partition may not enqueue: a job runs later, as whoever the app restores, where nothing holds
+    /// it to that partition.
+    /// </summary>
+    internal static Error? HandedOff(string operation, Principal principal) =>
+        IsHanded(principal)
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{operation} is enqueued by a vendor's delivery handed to a partition, which nothing holds there as the job runs.")
+            : null;
+
+    /// <summary>Whether <paramref name="principal"/> sends for a platform's delivery its hook handed to a partition.</summary>
+    internal static bool IsHanded(Principal principal) => Bound.TryGetValue(principal, out var binding) && binding.Handed;
 
     /// <summary>
     /// A delivery's hook, its handlers and the streams they open send only as the delivery's caller: one sent as anyone else
@@ -550,15 +587,20 @@ public sealed partial class Dispatcher
         }
         var scope = scoped.Value;
         var fits = binding.AtPlatform
-            ? scope.Platform || scope.Unscoped
+            ? binding.Handed
+                ? scope.Partition == binding.HandedTo && !scope.Unscoped && scope.Parent is null
+                // Handed on an earlier attempt: it reads at the platform's level to route again, and writes only once handed.
+                : (scope.Platform || scope.Unscoped) && (descriptor.ReadOnly || binding.HandedTo is null)
             : binding.Scope is { } key
                 ? scope.Key == key && !scope.Unscoped && scope.Parent is null
+                : binding.Partition is { } partition
+                ? scope.Partition == partition && !scope.Unscoped && scope.Parent is null
                 : principal is IParentScopedPrincipal held && held.ParentKey == binding.Parent
                   && !scope.Unscoped && (scope.Parent == binding.Parent || (scope.Parent is null && scope.Key is not null));
         return fits
             ? scoped
             : Error.Forbidden(LeveeErrors.ScopeViolation,
                 $"{descriptor.Name} would run {(scope.Key is { } where ? $"in {where}" : scope.Parent is { } parent ? $"at {parent}'s level" : scope.Unscoped ? "in no one's scope" : "across every scope")}, "
-                + "outside where its vendor's delivery was accepted.");
+                + (binding.HandedTo is not null ? "outside the partition its vendor's delivery was handed to." : "outside where its vendor's delivery was accepted."));
     }
 }

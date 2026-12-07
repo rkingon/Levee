@@ -22,8 +22,13 @@ public sealed class DrainStateTests(PostgresFixture postgres) : IClassFixture<Po
         await OwnerSetup.ExecuteAsync(owner, $"revoke update on public.levee_event_cursor from {drain}", Ct);
         var revoked = await OwnerSetup.StateAsync(owner, "public", Ct);
 
+        await OwnerSetup.ExecuteAsync(owner, $"grant update on public.levee_event_cursor to {drain}; revoke execute on function public.levee_event_replay_settle(text, text[], text) from {drain}", Ct);
+        var unsettling = await OwnerSetup.StateAsync(owner, "public", Ct);
+
         Assert.Contains(drain, granted.Drains!);
         Assert.DoesNotContain(drain, revoked.Drains!);
+        // One that can't settle what the owner asks again isn't granted as a drain is now either.
+        Assert.DoesNotContain(drain, unsettling.Drains!);
         // Still a reader of every scope's audit, so another role named as the drains' is refused while it is.
         Assert.Contains(drain, revoked.DrainReaders!);
     }

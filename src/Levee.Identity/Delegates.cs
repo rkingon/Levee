@@ -25,10 +25,10 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     private static readonly string[] Answer = [ThirdParty.ConsentField, ThirdParty.DecisionField, ThirdParty.PartitionField, "__RequestVerificationToken"];
 
     /// <summary>
-    /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>): asks their
-    /// consent, or, answering it, grants it.
+    /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
+    /// <paramref name="proof"/>'s sign-in): asks their consent, or, answering it, grants it.
     /// </summary>
-    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user)
+    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof)
     {
         var ct = http.RequestAborted;
         if (request.GetResources() is not [var named] || resources.Find(named) is not { } resource)
@@ -46,7 +46,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         var original = Original(http);
         if (http.Request.HasFormContentType && http.Request.Form.TryGetValue(ThirdParty.ConsentField, out var answered))
         {
-            return await AnswerAsync(http, application, subject, clientId, resource, original, answered.ToString(), ct);
+            return await AnswerAsync(http, application, subject, clientId, resource, original, answered.ToString(), proof, ct);
         }
         original[ThirdParty.WordsField] = string.Join(' ', words);
         IReadOnlyList<Membership> partitions;
@@ -67,7 +67,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     }
 
     private async Task<IResult> AnswerAsync(HttpContext http, object application, string subject, string clientId, Resource resource,
-        IReadOnlyDictionary<string, string> original, string answered, CancellationToken ct)
+        IReadOnlyDictionary<string, string> original, string answered, Proof proof, CancellationToken ct)
     {
         if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
@@ -90,28 +90,27 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "The partition chosen wasn't one offered.");
         }
-        string? role;
+        IReadOnlySet<string>? held;
         try
         {
-            role = await dispatcher.MemberRoleAsync(subject, partition, ct);
+            held = await dispatcher.MemberGrantsAsync(subject, partition, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             return IdentityEndpoints.Refused(Errors.TemporarilyUnavailable, "Your membership couldn't be read; try again.");
         }
-        if (role is null)
+        if (held is null)
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're no longer a member there.");
         }
-        var held = dispatcher.Grants(role);
         if (words.Where(w => !held.Contains(w)).ToList() is { Count: > 0 } beyond)
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope,
-                $"{LeveeErrors.AccessBeyondIssuer}: your role there doesn't grant {string.Join(", ", beyond)}, so you can't let a client do it.");
+                $"{LeveeErrors.AccessBeyondIssuer}: no role you hold there grants {string.Join(", ", beyond)}, so you can't let a client do it.");
         }
         var authorization = await GrantAsync(application, subject, clientId, partition, resource, words, ct);
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, authorization),
+        return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, authorization, proof),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -180,16 +179,16 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return IdentityEndpoints.Refused(Errors.InvalidTarget, "The token is for the resource it was consented for.");
         }
-        string? role;
+        IReadOnlySet<string>? held;
         try
         {
-            role = await dispatcher.MemberRoleAsync(issued.GetClaim(Claims.Subject)!, partition, ct);
+            held = await dispatcher.MemberGrantsAsync(issued.GetClaim(Claims.Subject)!, partition, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             return IdentityEndpoints.Refused(Errors.TemporarilyUnavailable, "The membership couldn't be read; try again.");
         }
-        if (role is null)
+        if (held is null)
         {
             // No longer a member there: the consent goes, and every token issued under it.
             if (await authorizations.FindByIdAsync(id, ct) is { } authorization)
@@ -209,19 +208,28 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             }
         }
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, id),
+        return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, id, Proof.Of(issued, guest: false)),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    /// <summary>A delegate's token's claims: the member, the partition, the client, the words; for the one resource.</summary>
+    /// <summary>
+    /// A delegate's token's claims: the member, the partition, the client, the words; for the one resource. How the member's
+    /// sign-in was proved rides in the code and the refresh token, for the app's decision at every issuance; no session id, since
+    /// the consent, not the browser's sign-in, is what the delegate's session is.
+    /// </summary>
     private async Task<ClaimsPrincipal> PrincipalAsync(string subject, string partition, string clientId,
-        string resource, IEnumerable<string> words, string authorization)
+        string resource, IEnumerable<string> words, string authorization, Proof proof)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, subject)
             .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Delegate))
             .SetClaim(LeveeClaims.Scope, partition)
-            .SetClaim(LeveeClaims.Client, clientId);
+            .SetClaim(LeveeClaims.Client, clientId)
+            .SetClaim(SignInEvidence.Method, proof.Method);
+        if (proof.Login is { } login)
+        {
+            claims.SetClaim(SignInEvidence.Login, login);
+        }
         var granted = words.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         foreach (var word in granted)
         {

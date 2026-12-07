@@ -27,6 +27,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
+    public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
+
     /// <summary>
     /// The mail vendor's wire, faked in this Host: the one that works the queue, so a job's or a process's mail reaches it,
     /// where a Host of a test's own would leave the queue to this one and its real vendor.
@@ -231,6 +234,11 @@ prints when the test fails. Work no test started (a job the Host's worker runs) 
 (a refused write left no row; the audit names the operation). `LeveePostgres.App` is the app's role, the login the
 Host connects as.
 
+What Levee records of a vendor's billed sends is read without SQL on Levee's table: `LeveePostgres.BilledSendsAsync(scope)`
+(the scaffold's fixture has it as `pipeline.BilledSendsAsync(tenant)`) is every send recorded in that scope, oldest first, as
+the `BilledSend` an `IBilledSends` read in its handler gets. It reads as the app's role, held to the scope by row-level
+security as an operation of that tenant is, so it never reads another tenant's sends, or the platform's.
+
 It connects as production does, over verified TLS: the container serves a certificate a CA of its own signed
 (`LeveePostgres.RootCertificate`), and every connection string here is `SSL Mode=VerifyFull` against it. The Host is
 given `LeveePostgres.Settings`, the Postgres settings `LeveeDataSource.Create` reads (the server, the root, `SslMode`
@@ -286,8 +294,9 @@ operation's handler, and a billed one only from an operation's, so a test of the
 `AdapterOperation.Enter()` (`Levee.Testing`): what follows runs as such a handler would, and the key is held as in
 production. A billed send there is recorded by `services.AddLeveeBilledSendRecorder()`, whose `Sends` the test asserts.
 A test that a billed send is recorded (kept even when what follows it fails) goes through the vendor's adapter over
-`AddLeveeVendorWire`, in a pipeline test reading `IBilledSends`, or alone over `AddLeveeBilledSendRecorder()`: a
-development stand-in chosen by the port's setting never reaches `Levee.Http`, so a test through it records nothing
+`AddLeveeVendorWire`, in a pipeline test reading its tenant's sends (`await pipeline.BilledSendsAsync(tenant)`,
+[above](#what-the-database-holds)), or alone over `AddLeveeBilledSendRecorder()`: a development stand-in chosen by the
+port's setting never reaches `Levee.Http`, so a test through it records nothing
 ([Vendor calls](providers.md#testing-an-adapter)).
 
 <!-- snippet: adapter-keyed-test -->
@@ -404,7 +413,8 @@ server](#several-fixtures-one-server)), so its polls take no other fixture's ans
 
 ## Your choice
 
-`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's), the role, the database's name,
+`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's; an app whose `dotnet levee dev` names
+another, `<LeveeDevPostgresImage>`, gives its fixture the same), the role, the database's name,
 where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
 

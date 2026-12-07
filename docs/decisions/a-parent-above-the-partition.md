@@ -27,4 +27,4 @@ Not taken:
   named would take the database lookup this does once, in the policy.
 
 Not yet: [a scope at the parent level](a-scope-at-the-parent-level.md), so that an organization's own writes are held
-to it rather than run as the platform's.
+to it rather than run as the platform's; its membership is [built](membership-at-a-parents-level.md).

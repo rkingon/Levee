@@ -140,11 +140,6 @@ internal static class ProviderChecks
         "{0}.{1} sends its key and its send id in one header, {2}: a key is the same on every send of one act, and a send id is each send's own. "
         + "Fix: name the header the vendor reads a request's id from, apart from its key's.");
 
-    public static readonly StartupCheck BilledToEndpoint = new("Vendor calls",
-        "{0}.{1} is billed, and {0} sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint "
-        + "isn't a vendor the platform pays. Fix: take Billed off {0}.{1}; a vendor that bills is a provider of its own, "
-        + "AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).");
-
     public static readonly StartupCheck EndpointTokened = new("Vendor calls",
         "{0} sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and "
         + "hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off {0}; a send to a tenant's "
@@ -169,7 +164,8 @@ internal static class ProviderChecks
     public static readonly RunTimeCheck TenantsSentAcrossScopes = new("Vendor calls",
         "{0} {1} carries {2} and was sent under {3}, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential "
         + "answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration "
-        + "authenticates it; or take AcrossScopes off {3}, so each scope's caller is answered its own.");
+        + "authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes(\"<your_table>\"); "
+        + "or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "

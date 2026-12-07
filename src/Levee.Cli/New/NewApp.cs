@@ -584,6 +584,9 @@ internal static partial class NewApp
 
                     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
 
+                    /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
+                    public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
+
                     public async ValueTask InitializeAsync()
                     {
                         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions

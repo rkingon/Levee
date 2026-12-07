@@ -11,7 +11,7 @@ internal static partial class Db
     public static void Run(Args args, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, jobs-guard, roles, isolate, share, child, grants or drain"))
+        switch (args.Positional(0, "schema, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
         {
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
@@ -87,8 +87,19 @@ internal static partial class Db
                 // After the app's grants: the audit, every scope's, and the drains' cursors, to a role of their own.
                 output.WriteLine(LeveeSchema.DrainGrants(Identifier(args.Positional(1, "the drains' role"), "role"), schema));
                 return;
+            case "replay":
+                // Every option but these refused: a mistyped --event mustn't widen the request to every rejection the drain has.
+                var drain = args.Positional(1, "the drain");
+                var stray = args.Count > 2 ? args.Positionals(2)[0] : args.Named.FirstOrDefault(n => n is not ("event" or "schema")) is { } option ? $"--{option}" : null;
+                if (stray is not null)
+                {
+                    throw new CliException($"dotnet levee db replay takes the drain, then --event ID for each event and --schema S, not {stray}.");
+                }
+                var events = args.Options("event");
+                output.WriteLine(LeveeSchema.ReplayRejected(drain, events.Count == 0 ? null : events, schema));
+                return;
             case var other:
-                throw new CliException($"There's no db command {other}: schema, jobs-guard, roles, isolate, share, child, grants or drain.");
+                throw new CliException($"There's no db command {other}: schema, jobs-guard, roles, isolate, share, child, grants, drain or replay.");
         }
     }
 

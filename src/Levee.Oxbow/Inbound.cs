@@ -99,17 +99,24 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             await Settle("refused", LeveeErrors.InboundBindingChanged);
             return;
         }
-        InboundAcceptor.Fits(source, connection.Caller, connection.Binding);
+        // Held to what it was accepted under, never wider: the connection may bind more now than it did then. An earlier
+        // attempt's handoff is where this one may write, once it hands the delivery there again.
+        var binding = receipt.Binding with { HandedTo = receipt.HandedTo };
+        InboundAcceptor.Fits(source, connection.Caller, binding);
         // This attempt's own copy: a Connect that hands every delivery the same principal would otherwise share its holds.
         var caller = connection.Caller with { };
         var run = ProcessRun.OfDelivery(receipt.Id, (sent, token) => sent.GetRequiredService<IInbox>().HoldAsync(receipt.Id, job, attempted, token), seal);
         Dispatcher.HoldToAttempt(caller, run);
-        Dispatcher.BindToDelivery(caller, connection.Binding);
+        Dispatcher.BindToDelivery(caller, binding);
         var send = new InboundSender(dispatcher, caller, run,
             (step, token) => OwnAsync((inbox, t) => inbox.DecisionAsync(receipt.Id, step, t), token),
-            (step, result, token) => OwnAsync((inbox, t) => inbox.DecideAsync(receipt.Id, step, result, t), token));
+            (step, result, token) => OwnAsync((inbox, t) => inbox.DecideAsync(receipt.Id, step, result, t), token),
+            (partition, token) => OwnAsync((inbox, t) => inbox.HandAsync(receipt.Id, job, attempted, partition, t), token));
         var body = Convert.FromBase64String(seal.Open(receipt.Payload!));
-        var delivery = new InboundDelivery(receipt.Id, receipt.Source, receipt.Connection, receipt.EventKey, receipt.Attempts, receipt.ReceivedAt);
+        var delivery = new InboundDelivery(receipt.Id, receipt.Source, receipt.Connection, receipt.EventKey, receipt.Attempts, receipt.ReceivedAt)
+        {
+            Partition = binding.Partition,
+        };
         Result<Unit> delivered;
         // Held across the hook's awaits: a Composition service it calls that sends as its own is refused, as a handler's send is.
         using (AmbientOperation.Deliver(caller, $"{source.Type.Name}.DeliverAsync"))
@@ -122,6 +129,12 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
                 return;
             }
             delivered = await delivering;
+        }
+        // A refused handoff ends the delivery, whatever the hook made of it: its writes would otherwise split across partitions.
+        if (send.HandedElsewhere is { } elsewhere)
+        {
+            await Settle("refused", elsewhere.Code);
+            return;
         }
         if (delivered.IsSuccess)
         {

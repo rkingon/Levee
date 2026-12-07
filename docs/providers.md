@@ -400,8 +400,9 @@ connection initializer or a list of hosts. A billed send outside any operation's
 admission, a hosted loop, a Tool's own work) has no operation or scope to be held to, so it's refused before anything is
 sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
 needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
-what it recorded ([below](#testing-an-adapter)). A Host that registers a billed action doesn't start against an
-installation from before 0.0.1-alpha.6.1, or a runtime role not granted the record's writers, until its owner upgrades
+what it recorded ([below](#testing-an-adapter)); a pipeline test reads its tenant's with `LeveePostgres.BilledSendsAsync`
+([Testing](testing.md#what-the-database-holds)). A Host that registers a billed action doesn't start against an
+installation from before 0.10.0, or a runtime role not granted the record's writers, until its owner upgrades
 it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postgres.md#setup-as-the-owner)).
 
 #### Which connection it was made with
@@ -437,6 +438,12 @@ name each member that goes on the wire, `ProviderCredential.Bearer(sealed, c => 
 `.Headers(sealed, (name, c => c.Account), ...)`, `.Query` and `.Path`, opened only as the send is made, in the operation
 that loaded it, and named on the record as its row, never as text the adapter passes ([A tenant's vendor
 connection](connections.md)).
+
+A billed action on a tenant's endpoint (`AddLeveeEndpointProvider`), one the platform pays for, is recorded as any vendor's
+is, and its record names the endpoint's origin, `BilledSend.Origin` (`https://hooks.tenant.example`), never its path or
+query, which can carry the tenant's secret: two tenants' endpoints under one provider reconcile apart, as
+`provider.attempt` tells them apart ([A tenant's endpoint](connections.md#a-tenants-endpoint)). A send to the provider's
+own address names none.
 
 HTTP Basic (RFC 7617) is the username and password joined by a colon, as UTF-8, in base64, encoded as it's sent: a
 username holding a colon, or either holding a control character, is refused where it's made, or, sealed, answered
@@ -915,8 +922,8 @@ A test that proves a billed send was recorded (the lookup kept even when the cha
 adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
 `Levee.Http`, so nothing it does is a send, billed or recorded, and a test through it proves nothing of the record. Point
 the port at the vendor's adapter, fake its wire with `AddLeveeVendorWire`, and read the record where the test runs: in a
-pipeline test, through `IBilledSends` (an operation of the app's that reads them, or the owner's connection), as
-production keeps it; in a test of the adapter alone, `AddLeveeBilledSendRecorder()`'s `Sends`.
+pipeline test, the tenant's sends as production keeps them, `LeveePostgres.BilledSendsAsync(tenant)` (read as the
+app's role, held to that scope); in a test of the adapter alone, `AddLeveeBilledSendRecorder()`'s `Sends`.
 
 A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials`, faked the same
 way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's

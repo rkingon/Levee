@@ -1,44 +1,64 @@
 namespace Levee;
 
 /// <summary>
-/// Who belongs to the operation's partition, with which role: Levee's one table, read by the dispatcher and by row-level
-/// security, so a partition's operation admits only its members with no admission of the app's. Changed in the operation's
-/// own transaction, so a membership commits or rolls back with the write that grants it.
+/// Who belongs to the operation's partition, or at a parent's level to its parent, with which role: Levee's tables, read by
+/// the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with
+/// no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write
+/// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one, in the operation's transaction; leaving no holder of the partition's top role is refused scope.last_owner. MineAsync() from an unscoped read lists the caller's partitions.",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one, in the operation's transaction; leaving no holder of the partition's top role is refused scope.last_owner. In a member's write at an organization's level (Level = ScopeLevel.Parent, IParentScopedOperation) the same calls change the organization's members, who reach every project under it. MineAsync() from an unscoped read lists the caller's partitions and organizations (Membership.Level). FoundParentAsync(parent, subject) makes an organization's first owner in the platform's write that creates it.",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
 {
-    /// <summary>The partition's members, each with their role. From any operation in a partition.</summary>
+    /// <summary>
+    /// The partition's own members, each with their role, from any operation in a partition (its parent's members aren't
+    /// listed: they're the parent's); at a parent's level, the parent's, from a member's operation there.
+    /// </summary>
     Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct);
 
     /// <summary>
     /// Makes <paramref name="subject"/> a member of the operation's partition with <paramref name="role"/>, or changes their
-    /// role: from a partition's write. Demoting the last holder of the top role fails the operation with
-    /// <see cref="LeveeErrors.LastOwner"/>.
+    /// role: from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of
+    /// the top role fails the operation with <see cref="LeveeErrors.LastOwner"/>: in a partition, none of its own and none
+    /// through its parent.
     /// </summary>
     Task GrantAsync(string subject, string role, CancellationToken ct);
 
     /// <summary>
-    /// Removes <paramref name="subject"/> from the operation's partition: from a partition's write. False when they weren't a
-    /// member; removing the last holder of the top role fails the operation with <see cref="LeveeErrors.LastOwner"/>.
+    /// Removes <paramref name="subject"/> from the operation's partition, or at a parent's level from the parent: from a write
+    /// there. False when they weren't a member; removing the last holder of the top role fails the operation with
+    /// <see cref="LeveeErrors.LastOwner"/>.
     /// </summary>
     Task<bool> RevokeAsync(string subject, CancellationToken ct);
 
     /// <summary>
-    /// The calling member's own partitions, each with their role: from an unscoped read a member
-    /// (<see cref="IMemberPrincipal"/>) sends, before it's in any partition (a workspace switcher). Never another subject's.
+    /// The calling member's own partitions and parents, each with their role and its <see cref="Membership.Level"/>: from an
+    /// unscoped read a member (<see cref="IMemberPrincipal"/>) sends, before it's in any partition (a workspace switcher).
+    /// Never another subject's; a partition reached through a parent is the parent's, listed once.
     /// </summary>
     Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Makes <paramref name="subject"/> the first member of <paramref name="parent"/> (an organization), as the top role: from
+    /// the platform's write that makes the parent's row (<c>Platform = true</c>), so its first owner commits with it. A parent
+    /// with a member already fails the operation with <see cref="LeveeErrors.Taken"/>.
+    /// </summary>
+    Task FoundParentAsync(string parent, string subject, CancellationToken ct);
 }
 
-/// <summary>A member of a partition.</summary>
+/// <summary>A member of a partition, or of a parent.</summary>
 public sealed record PartitionMember(string Subject, string Role);
 
-/// <summary>A partition the caller is a member of, and their role there.</summary>
-public sealed record Membership(string Partition, string Role);
+/// <summary>
+/// A partition the caller is a member of, and their role there; or at <see cref="ScopeLevel.Parent"/> a parent, <c>Partition</c> its key.
+/// </summary>
+public sealed record Membership(string Partition, string Role)
+{
+    /// <summary>Whether it's a partition's membership or a parent's, which reaches every partition under it.</summary>
+    public ScopeLevel Level { get; init; }
+}
 
 /// <summary>
 /// The roles a partition's members hold, each with the access words it grants, declared once
@@ -78,12 +98,40 @@ public sealed class MembershipRoles
         return this;
     }
 
+    /// <summary>
+    /// Delivers each invitation to a parent (<see cref="IInvitations.InviteAsync"/> at a parent's level) through the app's own
+    /// operation, as <see cref="Invitations{TOperation}"/> does a partition's: made from the invitation, its
+    /// <see cref="InvitationDelivery.Level"/> <see cref="ScopeLevel.Parent"/> and its <see cref="InvitationDelivery.Partition"/>
+    /// the parent's key. Declared apart, so a partition's email is never sent for an organization. Without it, an invitee finds
+    /// theirs once signed in.
+    /// </summary>
+    public MembershipRoles ParentInvitations<TOperation>(Func<InvitationDelivery, TOperation> send) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        ParentDelivery = new(typeof(TOperation), invitation => send(invitation));
+        return this;
+    }
+
     internal InvitationSender? Delivery { get; private set; }
+
+    internal InvitationSender? ParentDelivery { get; private set; }
+
+    /// <summary>Whether <paramref name="operation"/> is one an invitation is delivered through.</summary>
+    internal bool Delivers(Type operation) => Delivery?.Operation == operation || ParentDelivery?.Operation == operation;
 
     internal sealed record InvitationSender(Type Operation, Func<InvitationDelivery, IOperation<Unit>> Make);
 
     /// <summary>The access words <paramref name="role"/> grants.</summary>
     internal IReadOnlySet<string> GrantsOf(string role) => _roles.FirstOrDefault(r => r.Role == role).Grants ?? [];
+
+    /// <summary>What a member's own role and the one its parent's membership gives grant together: neither takes the other's place.</summary>
+    internal IReadOnlySet<string> GrantsOf(string? role, string? parentRole) =>
+        new HashSet<string>((role is null ? Enumerable.Empty<string>() : GrantsOf(role)).Concat(parentRole is null ? Enumerable.Empty<string>() : GrantsOf(parentRole)),
+            StringComparer.Ordinal);
+
+    /// <summary>Whether either of a member's roles here grants <paramref name="access"/>.</summary>
+    internal bool Grants(string? role, string? parentRole, string access) =>
+        (role is not null && Grants(role, access)) || (parentRole is not null && Grants(parentRole, access));
 
     /// <summary>The top role, which no change leaves a partition without; null when none is declared.</summary>
     internal string? Top => _roles.Count > 0 ? _roles[0].Role : null;
@@ -102,7 +150,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Staff)] ((string Subject), Kind => SubjectKind.Operator, no membership: the policy grants it), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); a person's, staff's or guest's may take string SessionId too (the token's sid); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn]` on the app's principal records",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute
@@ -133,6 +181,33 @@ public enum Caller
     /// the member chose and the access words they consented to.
     /// </summary>
     Delegate,
+
+    /// <summary>
+    /// The platform's own staff, signed in as people are, decided per sign-in by the app (<c>o.SignIn.Decides</c>): no
+    /// <see cref="IMemberPrincipal"/>, holding no membership, granted by the access policy, its <see cref="Principal.Kind"/>
+    /// <see cref="SubjectKind.Operator"/>.
+    /// </summary>
+    Staff,
+}
+
+/// <summary>
+/// What the app's sign-in decision answers for an attempt to sign into one of its clients (Levee.Identity's
+/// <c>o.SignIn.Decides</c>): refused, or the kind of caller the tokens it issues name. A person's attempt is admitted as a
+/// <see cref="Person"/> or <see cref="Staff"/>, a guest's only as a <see cref="Guest"/>; any other answer refuses it.
+/// </summary>
+public enum SignInAs
+{
+    /// <summary>Not into this client: the default, so an answer the handler never set refuses.</summary>
+    Refused,
+
+    /// <summary>A person, held to their memberships (<see cref="Caller.Person"/>).</summary>
+    Person,
+
+    /// <summary>The platform's own staff (<see cref="Caller.Staff"/>), granted by the access policy, holding no membership.</summary>
+    Staff,
+
+    /// <summary>A guest, still held to its own partition (<see cref="Caller.Guest"/>).</summary>
+    Guest,
 }
 
 /// <summary>The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.</summary>
@@ -141,7 +216,7 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>client</c>, <c>platform</c>, <c>guest</c> or <c>delegate</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>platform</c>, <c>guest</c> or <c>delegate</c>.</summary>
     public const string Caller = "levee_caller";
 
     /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
@@ -149,6 +224,12 @@ public static class LeveeClaims
 
     /// <summary>An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.</summary>
     public const string Access = "levee_access";
+
+    /// <summary>
+    /// The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's <c>sid</c>): the same across its
+    /// refreshes, another for each sign-in; a device's approval is a session of its own.
+    /// </summary>
+    public const string SessionId = "sid";
 
     /// <summary>A delegate's client: the id of the third-party client acting for the member.</summary>
     public const string Client = "levee_client";
@@ -160,6 +241,7 @@ public static class LeveeClaims
         Levee.Caller.Client => "client",
         Levee.Caller.Platform => "platform",
         Levee.Caller.Guest => "guest",
+        Levee.Caller.Staff => "staff",
         Levee.Caller.Delegate => "delegate",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
@@ -171,6 +253,7 @@ public static class LeveeClaims
         "client" => Levee.Caller.Client,
         "platform" => Levee.Caller.Platform,
         "guest" => Levee.Caller.Guest,
+        "staff" => Levee.Caller.Staff,
         "delegate" => Levee.Caller.Delegate,
         _ => null,
     };
@@ -206,6 +289,26 @@ internal static class MembershipChecks
         + "Fix: take [Cached] off the read; it costs one lookup by the caller's subject.");
 
     public static readonly RunTimeCheck OutsidePartition = new(Area,
-        "{0} asked IMemberships to {1} {2}: a membership is a partition's. "
+        "{0} asked IMemberships to {1} {2}: a membership is a partition's or, at its level, a parent's. "
         + "Fix: {3}.");
+
+    public static readonly RunTimeCheck ParentLevelJob = new(Area,
+        "{0} is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. "
+        + "Fix: send it as the caller does, or enqueue a partition's operation instead.");
+
+    public static readonly RunTimeCheck AtParentWrite = new(Area,
+        "{0} writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it {1}. "
+        + "Fix: {2}.");
+
+    public static readonly RunTimeCheck ParentWriteSent = new(Area,
+        "{0} sends {1}, a write at a parent's level, from inside its own operation, which holds its caller's memberships until it commits, so the write could wait on it forever. "
+        + "Fix: send {1} from the caller, as its own request, before or after {0}.");
+
+    public static readonly RunTimeCheck ChangedByJoin = new(Area,
+        "{0} joins its caller by an invitation (Joins = Join.Invited) and asked to {1}: the accepting write joins and does nothing else, so no invitation grants more than it names. "
+        + "Fix: {1} from a member's own write, whose role there grants it.");
+
+    public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
+        "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "
+        + "Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.");
 }

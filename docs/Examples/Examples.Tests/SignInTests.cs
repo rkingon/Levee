@@ -4,10 +4,13 @@ using Examples.Composition;
 using Examples.Contracts;
 using Levee;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Examples.Tests;
 
-/// <summary>What sign-in sends as the system: a code's email, and a guest's work kept for the member it became.</summary>
+/// <summary>
+/// What sign-in sends as the system: a code's email, a guest's work kept for the member it became, and who signs into which web.
+/// </summary>
 [Collection(PipelineFixture.Name)]
 public sealed class SignInTests(PipelineFixture pipeline)
 {
@@ -48,5 +51,36 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.True(kept.IsSuccess, kept.Error?.Message);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byGuest.Error!.Kind, byGuest.Error.Code));
         Assert.Equal([new MyTenant(partition, "owner")], theirs.Value);
+    }
+
+    [Fact]
+    public async Task Admin_is_the_operators_alone_and_the_portal_its_members_and_guests()
+    {
+        var (operator_, member) = ($"ops-{Guid.NewGuid():N}", $"ada-{Guid.NewGuid():N}");
+        await using (var owner = new NpgsqlConnection(pipeline.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var seed = new NpgsqlCommand($"""
+                begin;
+                select set_config('levee.platform', 'on', true);
+                insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{operator_}', now());
+                commit;
+                """, owner);
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+
+        var answers = new List<SignInAs>();
+        foreach (var (subject, client, guest, thirdParty) in new[]
+        {
+            (operator_, "admin", false, false), (member, "admin", false, false), (member, "portal", false, false), (operator_, "portal", false, false),
+            (member, "portal", true, false), (member, "admin", true, false), (member, "https://connector.example/client", false, true),
+        })
+        {
+            answers.Add((await Dispatcher.SendAsync(new DecideSignIn(subject, client, guest, thirdParty), SignIn, Ct)).Value);
+        }
+        var byPerson = await Dispatcher.SendAsync(new DecideSignIn(member, "admin", false, false), new Person(member), Ct);
+
+        Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused, SignInAs.Person], answers);
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
 }

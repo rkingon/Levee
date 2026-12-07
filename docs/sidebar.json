@@ -129,6 +129,11 @@
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
       }
     },
+    "reference/startup-checks": {
+      "fragments": {
+        "billed-to-endpoint": "providers/#which-connection-it-was-made-with"
+      }
+    },
     "reference/needs": {
       "fragments": {
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails",
@@ -147,7 +152,8 @@
         "data-that-belongs-to-one-tenant-a-team-a-household-an-account": "reference/needs/#data-that-belongs-to-one-tenant-a-team-an-account",
         "field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member": "reference/needs/#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member-and-a-numbers-unit",
         "signing-in-while-developing-with-no-web-curl-an-mcp-client-a-test-over-http": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http",
-        "signing-in-while-developing-before-the-apps-identity-provider-is-wired": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http"
+        "signing-in-while-developing-before-the-apps-identity-provider-is-wired": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http",
+        "a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it": "reference/needs/#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-an-oauth-client"
       }
     },
     "reference/run-time-checks": {
@@ -187,7 +193,8 @@
         "a-tenants-endpoint": "decisions/#built",
         "jobs": "decisions/#built",
         "product-events": "decisions/#built",
-        "gaps-the-audits-and-trials-found": "decisions/#built"
+        "gaps-the-audits-and-trials-found": "decisions/#built",
+        "0100": "decisions/#built"
       }
     },
     "sign-in": {
@@ -199,7 +206,9 @@
     },
     "decisions/why-not": {
       "fragments": {
-        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
+        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
+        "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
+        "a-quota-counted-by-an-inputs-member-sign-ups-per-address": "decisions/#a-quota-counted-by-an-inputs-member-sign-ups-per-address"
       }
     }
   }

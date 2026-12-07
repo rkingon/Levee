@@ -63,7 +63,8 @@ public sealed record LeveePostgresOptions
 
     /// <summary>
     /// For an app that drains product events (<c>AddLeveeEvents</c>): a role of its own for the drains, granted
-    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>.
+    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>. Made with the other roles
+    /// before <see cref="Migrate"/>, so a migration may name it; granted after Levee's grants.
     /// </summary>
     public string? DrainRole { get; init; }
 }
@@ -82,12 +83,16 @@ public sealed class LeveePostgres : IAsyncDisposable
 
     private readonly SharedServers.Claim? _claim;
 
+    private readonly string _schema;
+
     private int _disposed;
 
-    private LeveePostgres(PostgresServer server, SharedServers.Claim? claim, string owner, string app, string? jobs, string? drain, IReadOnlyDictionary<string, string?> settings)
+    private LeveePostgres(PostgresServer server, SharedServers.Claim? claim, string schema, string owner, string app, string? jobs, string? drain,
+        IReadOnlyDictionary<string, string?> settings)
     {
         _server = server;
         _claim = claim;
+        _schema = schema;
         Owner = owner;
         App = app;
         Jobs = jobs;
@@ -141,7 +146,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
             await ExecuteAsync(owner, $"""
-                {OwnerSetup.Roles([role, .. jobsRole is null ? Array.Empty<string>() : [jobsRole]])}
+                {OwnerSetup.Roles([role, .. new[] { jobsRole, options.DrainRole }.OfType<string>()])}
                 {(options.LeveeSchema ? OwnerSetup.LeveeSchema(options.Schema) : "")}
                 {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema() : "")}
                 """, ct).ConfigureAwait(false);
@@ -160,14 +165,12 @@ public sealed class LeveePostgres : IAsyncDisposable
             string? drain = null;
             if (options.DrainRole is { } drainRole)
             {
-                await ExecuteAsync(owner, $"""
-                    {OwnerSetup.Roles(drainRole)}
-                    {EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema)}
-                    """, ct).ConfigureAwait(false);
+                // After Levee's grants, which name the runtime role the drains' grants refuse to be.
+                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema), ct).ConfigureAwait(false);
                 drain = OwnerSetup.As(owner, drainRole);
             }
             claim?.Set();
-            return new LeveePostgres(server, claim, owner, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
+            return new LeveePostgres(server, claim, options.Schema, owner, OwnerSetup.As(owner, role), jobsRole is null ? null : OwnerSetup.As(owner, jobsRole), drain,
                 Configured(owner, server.Tls.RootCertificate, ("app", role), ("jobs", jobsRole), ("drain", options.DrainRole)));
         }
         catch
@@ -204,6 +207,49 @@ public sealed class LeveePostgres : IAsyncDisposable
             configured[$"Postgres:Logins:{login}:Password"] = OwnerSetup.Password;
         }
         return configured;
+    }
+
+    /// <summary>
+    /// The billed vendor sends recorded under <paramref name="scope"/> (a tenant's key; <c>""</c> for an unscoped operation's),
+    /// oldest first: what a pipeline test asserts of the sends its operations made, read as the app's role, held to that scope
+    /// by row-level security as <c>IBilledSends</c> is in a handler, never as the owner past it.
+    /// </summary>
+    public async Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        await using var connection = new Npgsql.NpgsqlConnection(App);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var tx = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using (var readOnly = new Npgsql.NpgsqlCommand("set transaction read only", connection, tx))
+        {
+            await readOnly.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        // Each setting the policy reads, as the unit of work sets them for a tenant's operation, so no default of the role's
+        // (a member's unpinned transaction, a parent's level) reads another scope's or none. Its own statement: a setting
+        // made in the read itself may come after its rows.
+        await using (var scoped = new Npgsql.NpgsqlCommand("""
+            select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.membered', '', true),
+              set_config('levee.member', '', true), set_config('levee.parent', '', true)
+            """, connection, tx))
+        {
+            scoped.Parameters.Add(new() { Value = scope });
+            await scoped.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        // Row-level security holds it to the scope; the scope named again is what lets (scope, at) serve it.
+        await using var read = new Npgsql.NpgsqlCommand(
+            $"select {BilledSendRows.Columns} from {OwnerSetup.Identifier(_schema)}.{EntityFrameworkCore.LeveeSchema.BilledSendTable} where scope = $1 order by at, id",
+            connection, tx);
+        read.Parameters.Add(new() { Value = scope });
+        await using var rows = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        T? Field<T>(string column) => rows.GetOrdinal(column) is var at && rows.IsDBNull(at) ? default : rows.GetFieldValue<T>(at);
+        var sends = new List<BilledSend>();
+        while (await rows.ReadAsync(ct).ConfigureAwait(false))
+        {
+            sends.Add(new BilledSendRows.Row(Field<Guid>("Id"), Field<DateTimeOffset>("At"), Field<string>("Provider")!, Field<string>("Action")!,
+                Field<string>("Operation")!, Field<string>("Subject")!, Field<string>("Outcome"), Field<int?>("Status"), Field<string>("Failure"),
+                Field<bool?>("MayHaveReached"), Field<string>("Connection"), Field<Guid?>("RetryOf"), Field<string>("Origin"), Field<long?>("ElapsedMs")).Send());
+        }
+        return sends;
     }
 
     /// <summary>Runs <paramref name="sql"/> as the owner.</summary>

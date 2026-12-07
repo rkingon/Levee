@@ -315,7 +315,7 @@ web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends 
 in that tenant, on that database. It says what it did to the database in one line:
 
 ```text
-Postgres: levee-acme-billing-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. dotnet levee dev --reset-database starts it empty.
+Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. Its owner is postgres, password levee. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
 ```
 
 `dotnet watch` on one web is the development command too. In Development the host runs the web's Vite (installing when its
@@ -331,7 +331,11 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
-variable `Levee__Platform`), and once every process listens, `dev` lists where to open each. The scaffold's
+variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
+at sign-in, its links, its CORS), and once every process listens, `dev` lists where to open each. A web `dev` doesn't
+run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the one its `launchSettings.json` names, unless `dev` has given that
+port to something else; with neither, `dev` sets none, and what the Host's own settings say stands
+([the decision](decisions/dev-gives-each-host-every-webs-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
 `appsettings.Development.json`) or run `dotnet levee dev`.
@@ -1196,9 +1200,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
   cookie ([Sign-in](sign-in.md#guests)). Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
   replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
-- **Who the session is, a person or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()` is
-  `Caller.Person`, `Caller.Guest`, or null for no one (and for a session signed in before its provider named it, until it
-  signs in again). What the caller may do is still the platform's to decide:
+- **Who the session is, a person, staff or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()`
+  is `Caller.Person`, `Caller.Staff`, `Caller.Guest`, or null for no one (and for a session signed in before its provider
+  named it, until it signs in again); which web each may sign into is the app's sign-in decision
+  ([Sign-in](sign-in.md#staff-and-who-signs-into-which-web)). What the caller may do is still the platform's to decide:
 
 <!-- snippet: web-caller -->
 ```razor

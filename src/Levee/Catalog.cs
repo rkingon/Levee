@@ -33,7 +33,7 @@ internal static class SendChecks
 
     public static readonly RunTimeCheck StreamUnderSharedFill = new(Area,
         "{0} was {1} under {2}, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's "
-        + "own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
+        + "own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
         + "the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take "
         + "AcrossScopes off {2}.");
 }
@@ -202,13 +202,13 @@ public abstract class OperationDescriptor
         new OperationDescriptor<TOperation, TResult>(name, summary, access, effects, idempotency, platform, @internal, metadata ?? [], errors ?? [], callerScoped,
             unscoped, resultNullable, level, Join.None);
 
-    /// <summary>A descriptor whose operation joins its caller to its partition: what the generator makes for <c>Joins</c>.</summary>
+    /// <summary>A descriptor whose operation joins its caller to its partition, or its parent: what the generator makes for <c>Joins</c>.</summary>
     public static OperationDescriptor CreateJoining<TOperation, TResult>(string name, string summary, string access, Effects effects,
         Idempotency idempotency, Join joins, bool @internal = false, IReadOnlyList<Attribute>? metadata = null, IReadOnlyList<string>? errors = null,
-        bool resultNullable = false)
+        bool resultNullable = false, ScopeLevel level = ScopeLevel.Partition)
         where TOperation : class, IOperation<TResult> =>
         new OperationDescriptor<TOperation, TResult>(name, summary, access, effects, idempotency, platform: false, @internal, metadata ?? [], errors ?? [], false,
-            false, resultNullable, ScopeLevel.Partition, joins);
+            false, resultNullable, level, joins);
 
     /// <summary>A subscription's descriptor. Its result type is the type of each item.</summary>
     public static OperationDescriptor CreateSubscription<TSubscription, TItem>(string name, string summary, string access, bool platform,
@@ -381,7 +381,8 @@ public sealed class OperationCatalog
     private static void RefuseParentLevelEffects(IEnumerable<OperationDescriptor> operations)
     {
         var refused = operations.Where(o => o.Level == ScopeLevel.Parent)
-            .Select(o => (o.Name, Why: ParentLevel.Refusal(o.Streams, !o.ReadOnly, o.Cached is not null)))
+            .Select(o => (o.Name, Why: ParentLevel.Refusal(o.Streams, !o.ReadOnly, o.Cached is not null, typeof(IParentScopedOperation).IsAssignableFrom(o.InputType),
+                o.Effects.HasFlag(Effects.External))))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)
         {
@@ -394,7 +395,10 @@ public sealed class OperationCatalog
     {
         var refused = operations.Where(o => o.Joins != Join.None)
             .Select(o => (o.Name, o.Joins, Why: JoinFit.Refusal(o.Streams, o.Effects.HasFlag(Effects.Write),
-                typeof(IScopedOperation).IsAssignableFrom(o.InputType) && !o.Platform && !o.Unscoped && !o.CallerScoped && o.Level == ScopeLevel.Partition)))
+                typeof(IScopedOperation).IsAssignableFrom(o.InputType) && !o.Platform && !o.Unscoped && !o.CallerScoped && o.Level == ScopeLevel.Partition,
+                typeof(IParentScopedOperation).IsAssignableFrom(o.InputType) && !typeof(IScopedOperation).IsAssignableFrom(o.InputType) && !o.Platform && !o.Unscoped
+                    && !o.CallerScoped && o.Level == ScopeLevel.Parent,
+                o.Joins == Join.Found)))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)
         {

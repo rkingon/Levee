@@ -1345,7 +1345,6 @@ static Levee.Invitation.operator !=(Levee.Invitation? left, Levee.Invitation? ri
 static Levee.Invitation.operator ==(Levee.Invitation? left, Levee.Invitation? right) -> bool
 static Levee.InvitationDelivery.operator !=(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
 static Levee.InvitationDelivery.operator ==(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
-static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.PendingInvitation.operator !=(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 static Levee.PendingInvitation.operator ==(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 const Levee.LeveeErrors.ProviderDestinationRefused = "provider.destination_refused" -> string!
@@ -1516,3 +1515,81 @@ override Levee.Consent.GetHashCode() -> int
 override Levee.Consent.ToString() -> string!
 static Levee.Consent.operator !=(Levee.Consent? left, Levee.Consent? right) -> bool
 static Levee.Consent.operator ==(Levee.Consent? left, Levee.Consent? right) -> bool
+Levee.IRegisteredClients
+Levee.IRegisteredClients.IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!
+Levee.IRegisteredClients.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.RegisteredClient!>!>!
+Levee.IRegisteredClients.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IssuedClient
+Levee.IssuedClient.<Clone>$() -> Levee.IssuedClient!
+Levee.IssuedClient.ClientId.get -> string!
+Levee.IssuedClient.ClientId.init -> void
+Levee.IssuedClient.Deconstruct(out System.Guid Id, out string! ClientId, out string! Secret) -> void
+Levee.IssuedClient.Equals(Levee.IssuedClient? other) -> bool
+override Levee.IssuedClient.Equals(object? obj) -> bool
+override Levee.IssuedClient.GetHashCode() -> int
+Levee.IssuedClient.Id.get -> System.Guid
+Levee.IssuedClient.Id.init -> void
+Levee.IssuedClient.IssuedClient(System.Guid Id, string! ClientId, string! Secret) -> void
+static Levee.IssuedClient.operator !=(Levee.IssuedClient? left, Levee.IssuedClient? right) -> bool
+static Levee.IssuedClient.operator ==(Levee.IssuedClient? left, Levee.IssuedClient? right) -> bool
+Levee.IssuedClient.Secret.get -> string!
+Levee.IssuedClient.Secret.init -> void
+override Levee.IssuedClient.ToString() -> string!
+Levee.RegisteredClient
+Levee.RegisteredClient.<Clone>$() -> Levee.RegisteredClient!
+Levee.RegisteredClient.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.RegisteredClient.Access.init -> void
+Levee.RegisteredClient.ActivatedAt.get -> System.DateTimeOffset?
+Levee.RegisteredClient.ActivatedAt.init -> void
+Levee.RegisteredClient.ClientId.get -> string!
+Levee.RegisteredClient.ClientId.init -> void
+Levee.RegisteredClient.Deconstruct(out System.Guid Id, out string! ClientId, out System.Collections.Generic.IReadOnlyList<string!>! Access, out string! IssuedBy, out System.DateTimeOffset IssuedAt, out System.DateTimeOffset? ActivatedAt, out System.DateTimeOffset? RevokedAt) -> void
+Levee.RegisteredClient.Equals(Levee.RegisteredClient? other) -> bool
+override Levee.RegisteredClient.Equals(object? obj) -> bool
+override Levee.RegisteredClient.GetHashCode() -> int
+Levee.RegisteredClient.Id.get -> System.Guid
+Levee.RegisteredClient.Id.init -> void
+Levee.RegisteredClient.IssuedAt.get -> System.DateTimeOffset
+Levee.RegisteredClient.IssuedAt.init -> void
+Levee.RegisteredClient.IssuedBy.get -> string!
+Levee.RegisteredClient.IssuedBy.init -> void
+static Levee.RegisteredClient.operator !=(Levee.RegisteredClient? left, Levee.RegisteredClient? right) -> bool
+static Levee.RegisteredClient.operator ==(Levee.RegisteredClient? left, Levee.RegisteredClient? right) -> bool
+Levee.RegisteredClient.RegisteredClient(System.Guid Id, string! ClientId, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ActivatedAt, System.DateTimeOffset? RevokedAt) -> void
+Levee.RegisteredClient.RevokedAt.get -> System.DateTimeOffset?
+Levee.RegisteredClient.RevokedAt.init -> void
+Levee.RegisteredClient.State.get -> Levee.RegisteredClientState
+override Levee.RegisteredClient.ToString() -> string!
+Levee.RegisteredClientState
+Levee.RegisteredClientState.Active = 1 -> Levee.RegisteredClientState
+Levee.RegisteredClientState.Pending = 0 -> Levee.RegisteredClientState
+Levee.RegisteredClientState.Revoked = 2 -> Levee.RegisteredClientState
+const Levee.LeveeClaims.SessionId = "sid" -> string!
+Levee.BilledSend.Origin.get -> string?
+Levee.BilledSend.Origin.init -> void
+Levee.Caller.Staff = 5 -> Levee.Caller
+static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!
+Levee.InboundDelivery.Partition.get -> string?
+Levee.InboundDelivery.Partition.init -> void
+Levee.InboundPoll.Partition.get -> string?
+Levee.InboundSender.HandToAsync(string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+const Levee.LeveeErrors.InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!
+Levee.IMemberships.FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.IParentScopedOperation
+Levee.IParentScopedOperation.ParentKey.get -> string!
+Levee.InvitationDelivery.Level.get -> Levee.ScopeLevel
+Levee.InvitationDelivery.Level.init -> void
+Levee.Membership.Level.get -> Levee.ScopeLevel
+Levee.Membership.Level.init -> void
+Levee.MembershipRoles.ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
+Levee.OperationContext.ParentRole.get -> string?
+Levee.PendingInvitation.Level.get -> Levee.ScopeLevel
+Levee.PendingInvitation.Level.init -> void
+Levee.SignInAs
+Levee.SignInAs.Guest = 3 -> Levee.SignInAs
+Levee.SignInAs.Person = 1 -> Levee.SignInAs
+Levee.SignInAs.Refused = 0 -> Levee.SignInAs
+Levee.SignInAs.Staff = 2 -> Levee.SignInAs
+Levee.QuotaAttribute.Member.get -> string?
+Levee.QuotaAttribute.Member.set -> void
+Levee.QuotaBy.Member = 2 -> Levee.QuotaBy

@@ -109,8 +109,8 @@ public static class IdentityEndpoints
     // token; a web asking for a guest, with no one signed in, starts one; anyone else signs in first, unless the client asked
     // that no one be asked.
     private static async Task<IResult> AuthorizeAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-        SignInMethods methods, GuestStore guests, Accounts accounts, LeveeIdentityOptions options, IOptions<IdentityOptions> identity, TimeProvider time,
-        IOpenIddictApplicationManager applications)
+        SignInMethods methods, GuestStore guests, Accounts accounts, SignInDecisions decisions, LeveeIdentityOptions options, IOptions<IdentityOptions> identity,
+        TimeProvider time, IOpenIddictApplicationManager applications)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         var ct = http.RequestAborted;
@@ -118,7 +118,7 @@ public static class IdentityEndpoints
         if (await applications.FindByClientIdAsync(request.ClientId!, ct) is { } application
             && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
         {
-            return await ThirdPartyAsync(http, request, application, users, signIn, guests, methods, time);
+            return await ThirdPartyAsync(http, request, application, users, signIn, guests, methods, decisions, time);
         }
         var asked = (string?)request[GuestParameter];
         // A web's alone: a public client (a native app) starts its guest by the guest grant, where its attestation is asked.
@@ -137,12 +137,14 @@ public static class IdentityEndpoints
             var promoting = row is { Live: true, Member: not null };
             if (!promoting && (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user)))
             {
-                return await CallerAsync(users, identity.Value, options, user, guest, request.GetScopes());
+                var proof = Proof.Of(cookie, guest);
+                var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId ?? ""), ct);
+                return Refusal(decided) ?? await CallerAsync(users, identity.Value, options, user, decided.Kind!.Value, proof, request.GetScopes());
             }
         }
         else if (wantsGuest && asked == "1" && !request.HasPromptValue(PromptValues.Login))
         {
-            return await GuestAsync(http, users, guests, accounts, options, identity.Value, request);
+            return await GuestAsync(http, users, guests, accounts, decisions, options, identity.Value, request);
         }
         if (request.HasPromptValue(PromptValues.None) || !methods.Any)
         {
@@ -155,8 +157,10 @@ public static class IdentityEndpoints
             [IdentityConstants.ApplicationScheme]);
     }
 
+    // A member's consent to a third-party client: the app decides whether they sign into it, as it does for its own clients,
+    // and only as a person, since a delegate holds no more than its member's memberships.
     private static async Task<IResult> ThirdPartyAsync(HttpContext http, OpenIddictRequest request, object application, UserManager<IdentityUser> users,
-        SignInManager<IdentityUser> signIn, GuestStore guests, SignInMethods methods, TimeProvider time)
+        SignInManager<IdentityUser> signIn, GuestStore guests, SignInMethods methods, SignInDecisions decisions, TimeProvider time)
     {
         if (http.RequestServices.GetService<Delegates>() is not { } delegates)
         {
@@ -173,7 +177,10 @@ public static class IdentityEndpoints
         if (recent && cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
             && await guests.FindAsync(user.Id, http.RequestAborted) is not { Live: true } && await signIn.CanSignInAsync(user))
         {
-            return await delegates.AuthorizeAsync(http, request, application, user);
+            var proof = Proof.Of(cookie, guest: false);
+            var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true }, http.RequestAborted);
+            return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
+                ?? await delegates.AuthorizeAsync(http, request, application, user, proof);
         }
         if (!methods.Any)
         {
@@ -186,15 +193,19 @@ public static class IdentityEndpoints
             [IdentityConstants.ApplicationScheme]);
     }
 
-    // A guest, started for a web that asked for one: an account of nothing, a few an hour per client address, signed in on this
-    // browser (so verifying later promotes it) for as long as a guest lasts unused.
+    // A guest, started for a web that asked for one and admits guests: an account of nothing, a few an hour per client address,
+    // signed in on this browser (so verifying later promotes it) for as long as a guest lasts unused.
     private static async Task<IResult> GuestAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, Accounts accounts,
-        LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request)
+        SignInDecisions decisions, LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request)
     {
         var methods = options.SignIn;
         var ct = http.RequestAborted;
         var user = new IdentityUser();
         user.UserName = user.Id;
+        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId ?? "", Accounts.GuestMethod, null), ct)) is { } refused)
+        {
+            return refused;
+        }
         if (!await guests.StartAsync(user.Id, http.Connection.RemoteIpAddress?.ToString(), methods.GuestsPerAddressPerHour, ct))
         {
             return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address; try again later.");
@@ -203,21 +214,31 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        await accounts.GuestCookieAsync(http, user, methods.GuestLifetime);
-        return await CallerAsync(users, identity, options, user, guest: true, request.GetScopes());
+        var session = await accounts.GuestCookieAsync(http, user, methods.GuestLifetime);
+        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes());
     }
 
+    // The app's say on who signs into this client, as the browser asks: a refusal the client is told at once; null admits.
+    private static IResult? Refusal(SignInDecisions.Decided decided) => decided switch
+    {
+        { Unanswered: true } => Refused(Errors.TemporarilyUnavailable, "Whether you may sign in here couldn't be decided just now; try again."),
+        { Kind: null } => Refused(Errors.AccessDenied, "This account doesn't sign in here."),
+        _ => null,
+    };
+
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-        IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, LeveeIdentityOptions options)
+        IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions,
+        IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, LeveeIdentityOptions options, RegisteredClientUnit registered,
+        ClientAdmissions admissions)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         if (request.IsClientCredentialsGrantType())
         {
-            return await ClientAsync(applications, request);
+            return await ClientAsync(applications, registered, admissions, request, http.RequestAborted);
         }
         if (request.GrantType == GuestGrant && options.SignIn.Guest is not null)
         {
-            return await NativeGuestAsync(http, users, guests, options, identity.Value, request);
+            return await NativeGuestAsync(http, users, guests, decisions, options, identity.Value, request);
         }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
@@ -236,28 +257,67 @@ public static class IdentityEndpoints
             var thirdParty = application is not null && ThirdParty.Kind(await applications.GetPropertiesAsync(application, http.RequestAborted)) is not null;
             if (thirdParty || issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate))
             {
-                return thirdParty && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate)
-                    && http.RequestServices.GetService<Delegates>() is { } delegates && await signIn.CanSignInAsync(user)
-                    ? await delegates.RedeemAsync(request, issued, user, http.RequestAborted)
-                    : Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                if (!(thirdParty && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate)
+                    && http.RequestServices.GetService<Delegates>() is { } delegates && await signIn.CanSignInAsync(user)))
+                {
+                    return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                }
+                // The member's say on this client, asked again for every token: any answer but a person's ends the consent for good.
+                var asked = await decisions.DecideAsync(Proof.Of(issued, guest: false).Attempt(subject, request.ClientId!) with { ThirdParty = true },
+                    http.RequestAborted);
+                if (asked.Unanswered)
+                {
+                    return Refused(Errors.TemporarilyUnavailable, "Whether this sign-in still holds couldn't be decided just now; try again.");
+                }
+                if (asked.Kind != Caller.Person)
+                {
+                    if (issued.GetAuthorizationId() is { } consent && await authorizations.FindByIdAsync(consent, http.RequestAborted) is { } authorization)
+                    {
+                        await delegates.RevokeAsync(authorization, http.RequestAborted);
+                    }
+                    return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                }
+                return await delegates.RedeemAsync(request, issued, user, http.RequestAborted);
             }
             // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
             var row = await guests.FindAsync(subject, http.RequestAborted);
             var guest = row is { Live: true, Member: null };
-            if (row is { Live: true, Member: not null } || guest != (issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest))
+            var kind = LeveeClaims.Parse(issued.GetClaim(LeveeClaims.Caller));
+            if (row is { Live: true, Member: not null } || kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
                 || !guest && !await signIn.CanSignInAsync(user))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            return await CallerAsync(users, identity.Value, options, user, guest, issued.GetScopes());
+            // Asked again for every token: the grant is the kind it was issued as, for its client, or it ends.
+            var proof = Proof.Of(issued, guest);
+            var client = request.ClientId ?? issued.GetPresenters().FirstOrDefault() ?? "";
+            var decided = await decisions.DecideAsync(proof.Attempt(subject, client), http.RequestAborted);
+            if (decided.Unanswered)
+            {
+                return Refused(Errors.TemporarilyUnavailable, "Whether this sign-in still holds couldn't be decided just now; try again.");
+            }
+            if (decided.Kind != kind)
+            {
+                // Ended for good: a refresh token kept and presented once the app answers otherwise again is no one's.
+                if (issued.GetAuthorizationId() is { } id)
+                {
+                    if (await authorizations.FindByIdAsync(id, http.RequestAborted) is { } authorization)
+                    {
+                        await authorizations.TryRevokeAsync(authorization, http.RequestAborted);
+                    }
+                    await tokens.RevokeByAuthorizationIdAsync(id, http.RequestAborted);
+                }
+                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+            }
+            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes());
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }
 
     // A native app's guest, started at its token endpoint with no browser: asked of the app's attestation when it registered one,
     // counted per attested device, or else per client address as a web's guest is; no cookie, the app keeps its tokens.
-    private static async Task<IResult> NativeGuestAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, LeveeIdentityOptions options,
-        IdentityOptions identity, OpenIddictRequest request)
+    private static async Task<IResult> NativeGuestAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, SignInDecisions decisions,
+        LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request)
     {
         var methods = options.SignIn;
         var ct = http.RequestAborted;
@@ -271,6 +331,10 @@ public static class IdentityEndpoints
         }
         var user = new IdentityUser();
         user.UserName = user.Id;
+        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId!, Accounts.GuestMethod, null), ct)) is { } refused)
+        {
+            return refused;
+        }
         bool started;
         if (attested.Device is { } device)
         {
@@ -293,7 +357,8 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        return await CallerAsync(users, identity, options, user, guest: true, request.GetScopes());
+        // A session of its own, kept across the grant's refreshes, as a web's guest's cookie is.
+        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(Guid.NewGuid().ToString("N"), Accounts.GuestMethod, null), request.GetScopes());
     }
 
     /// <summary>Whether <paramref name="clientId"/> is a native app registered, as it is now, to start guests.</summary>
@@ -338,22 +403,28 @@ public static class IdentityEndpoints
     }
 
     private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
-        bool guest, IEnumerable<string> scopes) =>
-        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, guest ? options.SignIn.GuestLifetime : null),
+        Caller kind, Proof proof, IEnumerable<string> scopes) =>
+        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 
-    /// <summary>A person's token's claims: who they are, and that they're a person; where they belong is their memberships.</summary>
-    internal static Task<ClaimsPrincipal> PersonPrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes) => PrincipalAsync(users, identity, user, scopes, guestLifetime: null);
-
-    // A guest's, given how long it lasts unused, is held to its own partition, its subject.
-    private static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes, TimeSpan? guestLifetime)
+    /// <summary>
+    /// A person's, staff's or guest's token's claims: who they are, which kind the app decided, the provider's sign-in they came
+    /// from; where a person belongs is their memberships. A guest's, given how long it lasts unused, is held to its own
+    /// partition, its subject.
+    /// </summary>
+    internal static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
+        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime)
     {
         var subject = await users.GetUserIdAsync(user);
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, subject)
-            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(guestLifetime is null ? Caller.Person : Caller.Guest));
+            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(kind))
+            .SetClaim(LeveeClaims.SessionId, proof.Session)
+            .SetClaim(SignInEvidence.Method, proof.Method);
+        if (proof.Login is { } login)
+        {
+            claims.SetClaim(SignInEvidence.Login, login);
+        }
         if (guestLifetime is { } lifetime)
         {
             // Its own partition, its subject: the generated mapping honors no other.
@@ -368,22 +439,40 @@ public static class IdentityEndpoints
         claims.SetScopes(scopes).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
         claims.SetDestinations(c => c.Type switch
         {
-            // Which kind of caller, in the identity token too, so a web tells a guest from a person from its own cookie.
-            Claims.Subject or LeveeClaims.Caller => [Destinations.AccessToken, Destinations.IdentityToken],
+            // Which kind of caller, and which sign-in, in the identity token too, so a web tells them apart from its own cookie.
+            Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId => [Destinations.AccessToken, Destinations.IdentityToken],
             LeveeClaims.Scope => [Destinations.AccessToken],
+            // How the sign-in was proved stays in the code and the refresh token, for the app's decision at every issuance.
             _ => [],
         });
         return new ClaimsPrincipal(claims);
     }
 
-    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token.
-    private static async Task<IResult> ClientAsync(IOpenIddictApplicationManager applications, OpenIddictRequest request)
+    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token. A
+    // client a scope registered is its row's: read, admitted, then activated, and only what the activation answers is its token.
+    private static async Task<IResult> ClientAsync(IOpenIddictApplicationManager applications, RegisteredClientUnit registered, ClientAdmissions admissions,
+        OpenIddictRequest request, CancellationToken ct)
     {
-        if (request.ClientId is not { } id || await applications.FindByClientIdAsync(id) is not { } application)
+        if (request.ClientId is not { } id || await applications.FindByClientIdAsync(id, ct) is not { } application)
         {
             return Refused(Errors.InvalidClient, "The client isn't registered.");
         }
-        var properties = await applications.GetPropertiesAsync(application);
+        var properties = await applications.GetPropertiesAsync(application, ct);
+        if (RegisteredClientUnit.CopyOf(properties) is { } row)
+        {
+            if (await registered.ResolveAsync(id, ct) is not { } live || live.Id != row)
+            {
+                return Refused(Errors.InvalidClient, "The client isn't registered.");
+            }
+            // Admitted before it's activated, so a client refused stays pending.
+            if (Refusal(await admissions.AdmitAsync(new(id, live.ScopeKey, live.Access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refusal)
+            {
+                return refusal;
+            }
+            return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row
+                ? ClientToken(id, Caller.Client, bound.ScopeKey, bound.Access, bound.Id, request)
+                : Refused(Errors.InvalidClient, "The client isn't registered.");
+        }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
         var platform = properties.TryGetValue(PlatformProperty, out var flag) && flag.ValueKind == JsonValueKind.True;
         string[] access = properties.TryGetValue(AccessProperty, out var words) && words.ValueKind == JsonValueKind.Array
@@ -393,10 +482,26 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.UnauthorizedClient, "The client is registered for neither one scope nor the platform, or for no access.");
         }
+        if (!platform && Refusal(await admissions.AdmitAsync(new(id, scope!, access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refused)
+        {
+            return refused;
+        }
+        return ClientToken(id, platform ? Caller.Platform : Caller.Client, platform ? null : scope, access, null, request);
+    }
+
+    private static IResult? Refusal(ClientAdmissions.Admitted admitted) => admitted switch
+    {
+        ClientAdmissions.Admitted.No => Refused(Errors.UnauthorizedClient, "The client isn't issued a token here just now."),
+        ClientAdmissions.Admitted.Unanswered => Refused(Errors.TemporarilyUnavailable, "Whether the client is issued a token couldn't be decided just now; try again."),
+        _ => null,
+    };
+
+    private static IResult ClientToken(string id, Caller kind, string? scope, IEnumerable<string> access, Guid? row, OpenIddictRequest request)
+    {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, id)
-            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(platform ? Caller.Platform : Caller.Client));
-        if (!platform)
+            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(kind));
+        if (scope is not null)
         {
             claims.SetClaim(LeveeClaims.Scope, scope);
         }
@@ -404,8 +509,14 @@ public static class IdentityEndpoints
         {
             claims.AddClaim(LeveeClaims.Access, word);
         }
+        if (row is { } registered)
+        {
+            // What the Host and introspection read the row by as the token is used.
+            claims.SetClaim(RegisteredClientUnit.RegisteredProperty, registered.ToString());
+        }
         claims.SetScopes(request.GetScopes()).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
-        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access ? [Destinations.AccessToken] : []);
+        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access or RegisteredClientUnit.RegisteredProperty
+            ? [Destinations.AccessToken] : []);
         return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -418,8 +529,11 @@ public static class IdentityEndpoints
         {
             var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
             var who = signedIn.FindFirstValue(http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType);
+            var session = cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
             // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
-            if ((hint?.GetClaim(Claims.Subject) ?? await EndSessionHint.BoundAsync(http, applications)) is not { } named || named != who)
+            var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
+            // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
+            if (named is not var (hinted, hintedSession) || hinted != who || hintedSession is not null && hintedSession != session)
             {
                 if (!methods.Any)
                 {
@@ -441,4 +555,31 @@ public static class IdentityEndpoints
             [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
             [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description,
         }), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+}
+
+/// <summary>
+/// The provider's sign-in a token comes from: its session id (the cookie's sign-in, or a device's approval), how it was proved,
+/// and the external login that proved it, kept in the code and the refresh token so every issuance asks the app with them.
+/// </summary>
+internal sealed record Proof(string Session, string Method, string? Login)
+{
+    public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login));
+
+    /// <summary>The cookie's sign-in, as authorizing or approving a device reads it.</summary>
+    public static Proof Of(AuthenticateResult cookie, bool guest)
+    {
+        var items = cookie.Properties?.Items;
+        return new(items?.TryGetValue(Accounts.SignInId, out var id) == true && !string.IsNullOrEmpty(id) ? id : Guid.NewGuid().ToString("N"),
+            guest ? Accounts.GuestMethod : Accounts.Proved(cookie)?.Method ?? "",
+            items?.TryGetValue(SignInEvidence.Login, out var login) == true ? login : null);
+    }
+
+    /// <summary>
+    /// A code's or a refresh token's, as it was issued; one issued before Levee kept a session id takes its authorization's,
+    /// so two replicas refreshing it at once agree.
+    /// </summary>
+    public static Proof Of(ClaimsPrincipal issued, bool guest) =>
+        new(issued.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session ? session : issued.GetAuthorizationId() ?? Guid.NewGuid().ToString("N"),
+            guest ? Accounts.GuestMethod : issued.GetClaim(SignInEvidence.Method) ?? "",
+            issued.GetClaim(SignInEvidence.Login));
 }

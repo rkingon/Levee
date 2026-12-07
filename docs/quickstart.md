@@ -45,7 +45,7 @@ With Docker running, an app made with a web (`--web Portal`) is one command from
 dotnet levee dev
 ```
 
-It builds the app, starts a Postgres for it in Docker (`levee-acme-billing-dev`, kept between runs), sets that database up
+It builds the app, starts a Postgres for it in Docker (the checkout's own, `levee-acme-billing-dev-<checkout>`, kept between runs), sets that database up
 as its owner would, then runs the Host and each web under `dotnet watch`, the Host connected as the app's role. Open the
 web it lists, sign in at `/_levee/sign-in` with any subject and tenant (Development's stand-in for the app's identity
 provider, asking for the claims the scaffold's Host reads, the app's to change), and its pages send operations as that
@@ -153,7 +153,7 @@ A build the tool starts that stalls is killed, and the command fails with what i
 | `Levee.Http` | Outbound provider calls for a Levee platform's adapters: a typed client per vendor through IHttpClientFactory, each action safe to repeat by nature or by the vendor's idempotency key, so retries are Levee's, the vendor's failures as Levee's, an event per attempt, and a vendor's OAuth 2.0 client-credentials token had, kept and had again. |
 | `Levee.Mcp` | Levee's catalog over MCP: a tool per operation, through the dispatcher, no logic of its own. |
 | `Levee.Cli` | dotnet levee: print an agent's brief, scaffold a Levee app, generate operations and vendors' adapters, list and publish the catalog and hold the build to it, print the database's schema and grants. |
-| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security; an in-memory recorder of billed vendor sends, a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter; and a web's signed-in session, for a test of what its pages send. |
+| `Levee.Testing` | Postgres for an app's pipeline tests as production has it: Levee's schema run by the owner, the app connected as a role that owns nothing and doesn't bypass row-level security, a scope's billed vendor sends read as that role; an in-memory recorder of billed vendor sends, a fake of a vendor's wire under its provider's own pipeline, for a test of an adapter; and a web's signed-in session, for a test of what its pages send. |
 <!-- end-generated -->
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface, for its own clients and agents, which reach it through

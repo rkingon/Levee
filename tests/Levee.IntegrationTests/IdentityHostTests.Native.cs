@@ -133,6 +133,49 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task The_app_decides_a_native_guest_at_its_grant_and_each_refresh_and_each_grant_is_a_sign_in_of_its_own()
+    {
+        var db = await DatabaseAsync();
+        await NativeAsync(db);
+        await NativeAsync(db, "kiosk");
+        await using var app = await HostAsync(db, m =>
+        {
+            Guests(m);
+            Decided(m);
+        });
+        using var native = Client(app);
+
+        var (status, guest) = await GuestGrantAsync(native);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var who = await WhoAsync(native, guest);
+        Assert.Equal("Visitor", who.Kind);
+        Assert.False(string.IsNullOrEmpty(who.Session));
+        Assert.Contains(Staffing.Asked[who.Subject], d => (d.Client, d.Method, d.ThirdParty) == ("app", "guest", false));
+        // Its session holds across refreshes; another grant is another.
+        var refreshed = await TokenAsync(native, ("grant_type", "refresh_token"), ("refresh_token", guest.GetProperty("refresh_token").GetString()!), ("client_id", "app"));
+        Assert.Equal(who.Session, (await WhoAsync(native, refreshed)).Session);
+        Assert.NotEqual(who.Session, (await WhoAsync(native, (await GuestGrantAsync(native)).Body)).Session);
+
+        // A client the app admits no guest to starts none.
+        var (_, refused) = await GuestGrantAsync(native, "kiosk");
+        Assert.Equal("access_denied", Error(refused));
+
+        // Refused later, the next refresh ends it for good.
+        Staffing.RefusedClients["app"] = true;
+        try
+        {
+            Assert.Equal("invalid_grant", Error(await TokenAsync(native, ("grant_type", "refresh_token"),
+                ("refresh_token", refreshed.GetProperty("refresh_token").GetString()!), ("client_id", "app"))));
+        }
+        finally
+        {
+            Staffing.RefusedClients.TryRemove("app", out _);
+        }
+        Assert.Equal("invalid_grant", Error(await TokenAsync(native, ("grant_type", "refresh_token"),
+            ("refresh_token", refreshed.GetProperty("refresh_token").GetString()!), ("client_id", "app"))));
+    }
+
+    [Fact]
     public async Task A_native_guest_signing_into_an_account_it_already_has_is_merged_into_it()
     {
         var db = await DatabaseAsync();

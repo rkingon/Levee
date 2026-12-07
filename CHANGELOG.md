@@ -1,5 +1,295 @@
 # Changelog
 
+## 0.10.0 (2026-12-07)
+
+What a consumer was blocked on is now Levee's. An organization has members of its own, granted, revoked and invited at its level and reaching every project under it, and staff sign in as staff, never as a tenant's member; the app decides who signs into which web at every sign-in token Levee issues. A tenant issues its own OAuth clients in its write, read on every call and admitted by the app at the token endpoint. Inbound work reaches a partition's subscopes, and a delivery the platform receives hands itself to the one partition the app routes it to. A billed send to a tenant's endpoint names its origin, a quota counts by an input's member under a keyed digest, and a unit rides on a value object and a list's numbers. Around them: a drain's rejected events replayed on the owner's ask, and `dotnet levee dev` giving each checkout a database of its own. Several are coordinated upgrades: the schema and grants first, then every Host, in the order the notes below give.
+
+**Upgrading:**
+
+- **Run `UpgradeLeveeSchema` and the grants again, before deploying:** a Host with a billed action doesn't start until
+  the installation's billed-send writers name a tenant endpoint's origin, and a read of `IBilledSends` (a reconciling
+  Host's, with no billed action of its own) fails until then. An instance of 0.9.x still running through the upgrade
+  keeps recording by its own writer, which names none.
+- **Run `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the grants:** the inbox keeps a delivery bound
+  to a partition apart from one bound to a scope (`bound_partition`), and `levee_inbound_accept` and
+  `levee_inbound_poll_accept` take it; it records where a platform's delivery was handed (`handed_to`) and which wrote at
+  the platform's level. A Host with an inbound source over an inbox from before 0.10.0 doesn't start, and one of 0.9.x
+  over the upgraded inbox answers every webhook 503 (the vendor retries) and polls nothing, so upgrade every Host that
+  accepts or processes deliveries with it; one an older worker refused `inbound.binding_changed` in between is replayed
+  with `IInboundDeliveries.ReplayAsync`.
+- **A connection whose root's table is isolated by partition (`EnableScopePartitionIsolation`) now sends into any scope of
+  its partition,** where it sent into the partition's own key alone: the access policy still grants each operation, and
+  Levee still refuses another partition. A delivery kept before the upgrade is processed as it was accepted, in the
+  partition's own key.
+- **Run every Host and worker on this release before an organization's first member is granted**, after
+  `migrationBuilder.UpgradeLeveeSchema()` and the runtime role's grants (`dotnet levee db grants`), as for any release: an
+  earlier one pins a project's own members alone, so it refuses, and a worker cancels, what an organization's role admits.
+- **A partition under a parent is taken**: a founding write (`Joins = Join.Found`) of a partition the parent mapping
+  already names answers `scope.taken`, where it made its founder the owner of a project the platform had made.
+- **An accepting write (`Joins = Join.Invited`) joins and does nothing more**: a grant, a revoke, an invitation or its revoke
+  from its handler fails it, so no invitation grants more than it names.
+- **LEVEE124 is "A parent's level reads, and writes only its memberships"**, and its message says "runs at a parent's
+  level" where it said "at its caller's parent's level".
+- **`dotnet levee dev` makes each checkout a database of its own, `levee-<app>-dev-<checkout>`, set up afresh on its first
+  run:** the app-wide `levee-<app>-dev` isn't used, copied or removed, since a checkout on an earlier Levee still uses
+  it. Dev names it with how to retire it once none does: `docker rm --force --volumes levee-<app>-dev`, then
+  `docker volume rm levee-<app>-dev` when its data is that volume (dev says so); a volume of that name left alone carries
+  nothing that says it's dev's, so dev never names it (`docker volume inspect` it before removing it).
+- **To replay a drain's rejections, run `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`), then the drains'
+  grants again (`dotnet levee db drain <role>`):** the upgrade adds the owner's requests (`levee_event_replay`) and the two
+  functions the drain's role settles them through. Until then a drain drains as before, and one whose role isn't granted
+  them says so as it runs.
+- **A platform's delivery accepted before 0.10.0 is handed nowhere:** it's taken to have written at the platform's level,
+  so a hook calling `HandToAsync` ends it refused `inbound.handed_elsewhere`, and a replay does too. Let pending ones
+  settle before deploying a hook that hands work to a partition.
+- **A quota counted by a member needs the schema of 0.10.0:** `migrationBuilder.UpgradeLeveeSchema()` as the owner, then
+  Levee's grants; a Host declaring one doesn't start until its role may run `levee_quota_take_value`. A quota by subject
+  or scope keeps every count it has.
+- **Deploy this release to every replica before declaring `o.SignIn.Decides`:** an earlier replica's token endpoint makes
+  every grant that isn't a guest's a person, a staff session's included.
+- **A `[SignedIn]` record that takes `string SessionId` is made only from a token carrying `sid`:** access tokens issued
+  before the upgrade carry none, so they're answered 401 until their session's next refresh (a web's within `Recheck`).
+  A record without it is made as before.
+- **Run the Tool's `LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, before deploying the identity
+  provider:** sign-in's store keeps when each external login was attached and its provider's last answer
+  (`identity.levee_login_evidence`), written as any login is attached, whether or not a provider vouches for it.
+  `UpgradeLeveeSchema` doesn't make it.
+- **Run every Host that validates or introspects a token on this release before a tenant registers a client
+  (`IRegisteredClients`):** one from before doesn't read the client's row, so it honors a revoked client's token until
+  it expires.
+- **A `switch` over `Caller` meets `Caller.Staff`, and `User.LeveeCaller()` can answer it.**
+
+### Levee
+- **`BilledSend.Origin`:** the origin of the tenant's endpoint a billed send went to (its scheme, host and port), never
+  its path or query; null for a send to a provider's own address and for every send recorded before
+  ([decision](docs/decisions/a-billed-send-names-its-endpoints-origin.md)).
+- **`InboundDelivery.Partition` and `InboundPoll.Partition`:** the partition a connection's root is bound to, so the hook
+  names the subscope it writes into, `WorkScope.Partitioned(delivery.Partition, "live")`, and a poll's read the one it's
+  billed in. See [Three levels](docs/inbound.md#three-levels).
+- **A `[Cached]` read keys a delivery's caller by the binding it's held to:** one held to a partition's own key isn't
+  answered what one held to the whole partition read.
+- **Membership on an organization**: `IParentScopedOperation` names the organization an operation runs at
+  (`Level = ScopeLevel.Parent`), held by the database to its caller's own membership there; `IMemberships` and
+  `IInvitations` at that level read and change the organization's members and invitations, never leaving it without a
+  holder of the top role. A role there reaches every project under the organization, added to the project's own
+  (`OperationContext.ParentRole`). See [Security](docs/security.md#membership-at-a-parents-level).
+- **`IMemberships.FoundParentAsync(parent, subject)`**: an organization's first owner, from the platform's write that makes it.
+- **`Membership.Level` and `PendingInvitation.Level`**: `MineAsync` lists organizations beside partitions, told apart.
+- **`MembershipRoles.ParentInvitations(...)`**: an organization's invitation email, declared apart from a tenant's
+  (`InvitationDelivery.Level`).
+- **A write at a parent's level saves, signals, sends, enqueues and starts nothing**: each refused with its fix.
+- **`[Unit("cent")]` on a value object written as a number** counts it wherever a contract carries it: published once in
+  `catalog.json`, on its type beside its scalar, and held by `dotnet levee diff` at every member, list item and result
+  that carries it ([decision](docs/decisions/a-unit-on-a-value-objects-type.md)).
+- **`[property: Unit("USD")]` on a list of numbers** counts its items, published on the member as a number's
+  ([decision](docs/decisions/a-unit-on-a-lists-items.md)).
+- **`EventBatch.Id` of a replay is its own,** `{drain}.{source}.replay.{first}.{hash}`, from every event it holds: a sink
+  keyed by the batch writes a replay beside the batches it was rejected from, never over one.
+- **`InboundSender.HandToAsync(partition)`:** a delivery bound to the platform (one short code, or one polled inbox, every
+  project shares) hands itself to the one partition the app's routing chose, and everything it sends from there runs in
+  that partition's own key or one of its subscopes, as the system. Recorded once, so a retry or a replay hands it to the
+  same partition; another, or one after a write at the platform's level, ends the delivery refused
+  `inbound.handed_elsewhere`. Once handed, a job isn't enqueued and a process isn't started from it. A platform's delivery
+  accepted before 0.10.0 is taken to have written at the platform's level, and is handed nowhere. See
+  [Handed to one partition](docs/inbound.md#handed-to-one-partition).
+- **A `[Cached(Shared = true)]` read keys a vendor's delivery by its binding too:** what another caller's read reached
+  isn't answered to a delivery its binding would refuse it.
+- **`[Quota(..., By = QuotaBy.Member, Member = nameof(Address))]`** counts each value of an input's member, whoever sends
+  it (sign-ups per address): in the scope the operation runs in, or across the platform for one in none. A `string`,
+  `Guid`, `int` or `long`, or a value object written as one, never nullable; counted as Levee writes it, so wire values
+  that read alike count alike. Operations sharing the quota count a member of one type in one kind of place, or the Host
+  doesn't start ([decision](docs/decisions/a-quota-counted-by-an-input-member.md)).
+- **`IRegisteredClients`: a tenant registers its own server's OAuth client** in its scope's write, as `IApiKeys` issues a
+  key: bound to the scope key whole, limited to the access words it's issued and to what its issuer holds (an
+  organization's role included), its secret answered once and kept as a SHA-256 hash in `levee_registered_client`.
+  `ListAsync` answers each with its `State`: `Pending` until its first token, `Active`, `Revoked`
+  ([decision](docs/decisions/oauth-clients-registered-in-a-scopes-write.md)).
+- **`Caller.Staff`:** the platform's own staff, signed in as people are, a token's `levee_caller` of `staff`, mapped to
+  the app's `[SignedIn(Caller.Staff)]` record: no member, holding no membership, granted by the access policy, recorded as
+  an operator. See [Sign-in](docs/sign-in.md#staff-and-who-signs-into-which-web).
+- **`SignInAs`:** what the app's sign-in decision answers: `Person`, `Staff`, `Guest` or `Refused`.
+- **`LeveeClaims.SessionId` (`sid`):** the provider's sign-in a person's, staff's or guest's token came from, which their
+  record may take as `string SessionId`.
+
+### Levee.EntityFrameworkCore
+- **`levee_billed_send.origin`**, written by `levee_billed_send_begin`'s new form (and its job's); 0.9.x's forms forward
+  to it, naming none.
+- **A partition's root binds its deliveries and polls to the partition:** `ConnectionInScope`, its scope the partition,
+  runs in the bare key or any subscope; the dispatcher refuses another partition, every scope, no one's and a parent's
+  level `scope.violation`, and `levee_inbound_hold` refuses a write outside the partition. A scope of the partition lists
+  and replays its deliveries.
+- **An organization's members and invitations**, Levee's tables beside a partition's, and the audit's `parent` column,
+  naming the organization a member's write there changed.
+- **`LeveeSchema.ReplayRejected(drain, eventIds)`:** the owner asks for a drain's rejected events again, every one (no ids)
+  or each named; the drain's next run delivers each as it was kept. See
+  [Replaying what a drain rejected](docs/events.md#replaying-what-a-drain-rejected).
+- **`LeveeSchema.DrainGrants` grants `levee_event_replay_take` and `levee_event_replay_settle`:** the drain's role takes and
+  settles what the owner asked, and can neither ask nor erase a rejection nobody asked about.
+- **The inbox holds a platform's delivery to the platform's level or the one partition it was handed to, never both:**
+  `levee_inbound_hold` refuses a write anywhere else, and `levee_inbound_hand` records the partition by the running
+  attempt alone.
+- **A member's count is kept under a keyed digest, never the value:** the Host sends the value's SHA-256, and
+  `levee_quota_take_value` counts its HMAC by a secret made with Levee's schema (`levee_quota_secret`, the owner's alone),
+  keyed with the quota's name and the scope, so every Host counts one value alike. A Host counting by a member starts
+  only where its role may run the function.
+- **`LeveeSchema` keeps the registered clients' table**, reached by the app's role through Levee's functions alone;
+  `LeveeSchema.Upgrade` adds it to an earlier installation, and its grants follow once it's there.
+- **A table keeping a sealed credential is proven `ShareAcrossScopes` or not, held for share, as a read kept across
+  scopes, or anything it sends, begins its transaction**, and a credential loaded from such a table there is marked the
+  platform's.
+- **`IBilledSends` and Levee.Testing's reader read a send's record one way**, so a test reads back what a handler does.
+
+### Levee.Oxbow
+- **A drain's run replays what the owner asked:** each event as it was kept, its id and source preserved (an observed one
+  too), to the drain as it is now: what its filter no longer takes is let go, what it can't place or its receiver refuses
+  is rejected again, at rest until asked again. A replay's batch has a key of its own (`EventBatch.Id`,
+  `{drain}.{source}.replay.{first}.{hash}`) and is kept in flight before it's delivered, so a retry after a lost answer is
+  the same batch; it waits for an ordinary batch in flight, and one that fails is sent again next run, holding back
+  nothing past the cursor.
+- **A record a type-filtered drain can't place names the command that replays it,** `dotnet levee db replay <drain>
+  --event <id>`, where it said to send it again from `levee_event_rejected`.
+- **`IJobs.StartAsync`, `IJobs.EnqueueAsync` and `IPlatformJobs.EnqueueAsAsync` from a delivery handed to a partition**
+  are refused: each would run later where nothing holds it to the partition.
+
+### Levee.Identity
+- **A registered client takes its token at `connect/token` by client credentials:** its first request that presents its
+  secret hands it to the provider, and every token request and every call with one of its tokens reads its row, so a
+  client revoked stops at once, at the Host, at introspection and on a stream it opened.
+- **`o.SignIn.AdmitsClients(attempt => new <YourAdmission>(attempt.ScopeKey))`:** the app's internal read in the client's
+  own scope, asked for every client-credentials token of a scope's client (the Tool's too), so a suspended tenant or a
+  mode not served is issued none.
+- **A refused bearer is never an anonymous MCP call on a Host without API keys**: `AddLeveeIdentity` registers the
+  request's refusal as `AddLeveeApiKeys` did.
+- **`LeveeIdentitySetup` refuses to make a client a scope registered its own.**
+- **`o.SignIn.Decides(attempt => new <YourDecision>(...))`:** who signs into which client, as what, the app's internal,
+  unscoped read, asked as someone signs into a client (authorize, a device's approval) and for every token issued, with
+  the subject, the client, how the sign-in was proved and the external login's claims (`SignInAttempt`,
+  `ExternalSignIn`). A refusal or another kind ends the session for good; a decision that can't answer is
+  `temporarily_unavailable`. Checked at start: internal, unscoped, a read, never `[Cached]`.
+- **Every person's, staff's and guest's token carries `sid`**, in its identity token too and told at introspection: the
+  provider's sign-in, the same across refreshes, a device's approval its own. Signing out at once with a hint holds its
+  `sid` to the browser's sign-in.
+- **A guest's browser approves no device, and an approval holds the account as authorizing does** (its stamp, lockout).
+- **A pending external login too large for its cookie is refused** on the page, rather than lost.
+- **The app's sign-in decision (`o.SignIn.Decides`) holds 0.9.1's ways in too:** a member's consent to a third-party
+  client is asked at the consent and at every token after it, with `SignInAttempt.ThirdParty` set, and admitted only as a
+  person, a refusal revoking the consent; a native app's guest grant is asked before a guest starts and at each refresh
+  ([decision](docs/decisions/who-signs-into-which-web-is-the-apps.md)).
+- **A native app's guest grant carries `sid`,** a new one per grant kept across its refreshes; a delegate's token carries
+  none ([decision](docs/decisions/the-session-id-on-a-signed-in-record.md)).
+- **A consent in a project is held to the member's role there and their organization's together,** at the consent and at
+  each refresh ([decision](docs/decisions/membership-at-a-parents-level.md)).
+- **`o.SignIn.ExternalLogins().EmailVouchedBy("<scheme>", login => ...)`:** an external login's provider the app trusts
+  vouches for an email an invitation matches (`IVerifiedAddresses`), and for nothing else: it never finds, signs into or
+  links an account, and it isn't the account's confirmed address. The provider's last answer is kept on its login's row,
+  removed with it, replaced only by a later one, and judged by the app's delegate each time an invitation is matched. A
+  scheme it names that the sign-in page doesn't offer refuses the Host's start
+  ([decision](docs/decisions/a-providers-vouched-email-matches-an-invitation.md)).
+- **`LeveeIdentitySetup.MigrateAsync` adds `identity.levee_login_evidence`**, where those answers are kept.
+
+### Levee.Web
+- **`User.LeveeCaller()` answers `Caller.Staff`**, and a refresh answered `temporarily_unavailable` keeps the session on
+  the token it has, asked again at the next request.
+
+### Levee.Http
+- **A tenant's endpoint takes a billed action:** `AddLeveeEndpointProvider` no longer refuses
+  `[ProviderAction(..., Billed = true)]` at start; each send is recorded as a vendor's is, naming its endpoint's origin
+  ([guide](docs/providers.md#which-connection-it-was-made-with)).
+- **A read kept `AcrossScopes` is sent with a credential sealed on a connection the platform holds**, its table
+  `ShareAcrossScopes`, proven from its policies in the fill's own transaction as an inbound root's table is; any other connection's credential, an
+  exchange and a tenant's endpoint are refused under it as before
+  ([decision](docs/decisions/a-platforms-connection-sent-under-a-read-kept-for-everyone.md)).
+- **A billed action's brief names `LeveePostgres.BilledSendsAsync`** for a pipeline test's read of its sends.
+
+### Levee.Mcp
+- **A refused credential's `tools/list` is refused `unauthenticated`,** as its calls and `GET /ops` are, where it listed
+  what the anonymous caller would see (a revoked or unknown API key, a registered client's token that doesn't verify).
+
+### Levee.Cli
+- **`dotnet levee diff` holds a number's unit wherever it's said:** at a list's items (`amounts[]`) and at every place a
+  value object's type is carried; where it's said (the member, or the type) is no change. A catalog whose member and
+  value object disagree on a unit is refused.
+- **A database per checkout:** `dotnet levee dev`, `dev tool` and `--reset-database` use the checkout's own Postgres, the
+  hash of the app root's real path, so two worktrees of one app run side by side, each on its own data; the container
+  and its volume carry the app's, the checkout's and the machine's labels, and one of their name without them is refused,
+  never used or removed ([decision](docs/decisions/dev-makes-a-database-per-checkout.md)).
+- **`<LeveeDevPostgresImage>`:** the image dev's Postgres runs (`pgvector/pgvector:pg17` for an app that needs pgvector),
+  as each Host evaluates the property, `postgres:17-alpine` where none names one; data another image wrote is refused,
+  with `--reset-database` as the fix ([Postgres](docs/postgres.md#in-development)).
+- **`dotnet levee dev down`:** stops the checkout's Postgres, its data kept.
+- **`dotnet levee dev prune`:** removes the app's containers and volumes whose checkout is gone (its directory confirmed
+  not there, made on this machine), read by their labels, never their names; every checkout still there keeps its own.
+- **`dotnet levee dev` gives each Host and the Tool every web's URL as `Levee:Webs:<Web>`:** by the name dev lists the
+  web by (`Levee:Webs:Site`), where it listens this run, else the URL dev last gave it (kept in `.levee/dev-urls.json`),
+  else its `launchSettings.json`'s;
+  `dotnet levee dev tool` gives the Tool the same, so it registers each web's sign-in redirects where the web runs
+  ([the decision](docs/decisions/dev-gives-each-host-every-webs-url.md)).
+- **`dotnet levee db replay <drain> [--event ID]... [--schema S]`:** prints the owner's request for a drain's rejected
+  events again, every one or each named; any other argument is refused rather than widening it to every rejection.
+- **`dotnet levee new`'s `PipelineFixture` has `BilledSendsAsync(tenant)`**, the tenant's billed sends read as above.
+
+### Levee.Testing
+- **`BilledSendRecorder` records the origin** as the database does.
+- **`LeveePostgres.BilledSendsAsync(scope)` reads a scope's billed sends** in a pipeline test, as the `BilledSend` an
+  `IBilledSends` read gets, read as the app's role and held to that scope by row-level security: no SQL on Levee's
+  table as the owner ([decision](docs/decisions/levee-testing-reads-a-scopes-billed-sends.md)).
+- **`LeveePostgres` makes the drains' role before `Migrate`:** `DrainRole` is made with the app's and the jobs role, so a
+  migration that names it finds it; its grants still follow Levee's, after the migration
+  ([decision](docs/decisions/testing-makes-every-role-before-migrate.md)).
+
+### Levee.Analyzers
+- **LEVEE131: An operation that names its parent runs at its level.**
+- **LEVEE124** allows a write at a parent's level whose input names the parent, and refuses its `Effects.External`;
+  **LEVEE129** allows `Join.Invited` there and refuses `Join.Found`.
+- **LEVEE104 and LEVEE119 take a `[Unit]` on a list of numbers and on a numeric value object**, and refuse one on a value
+  object not written as a number, on a record's type, naming nothing (`null` too), or a member's that disagrees with its
+  value object's.
+- **LEVEE044 holds a staff record's shape:** `(string Subject)`, none of `IMemberPrincipal`, `IScopedPrincipal`,
+  `IParentScopedPrincipal` or `IAccessLimitedPrincipal`, its `Kind` `SubjectKind.Operator`; a person's, staff's or
+  guest's record may take `string SessionId`, mapped from `sid`.
+- **LEVEE044 maps staff and delegates side by side,** and refuses a `[SignedIn(Caller.Delegate)]` record taking
+  `SessionId`, or a staff record that's an `IDelegatePrincipal`.
+
+### Docs
+- [Value objects](docs/value-objects.md#on-the-wire) and [Product events](docs/events.md#in-the-catalog) show a unit on a
+  list and on a value object's type, and where the catalog publishes each.
+- **The docs' Tool registers the web's client from `Levee:Webs:Site`**, its redirect `/signin-oidc` and signed-out
+  address `/signout-callback-oidc` under it, rather than two typed addresses ([Sign-in](docs/sign-in.md#clients)).
+- **[Replaying what a drain rejected](docs/events.md#replaying-what-a-drain-rejected),** and
+  [the decision](docs/decisions/a-drains-rejected-events-replayed.md).
+- [Operations](docs/operations.md#counted-by-a-member-of-the-input) shows a quota counted by a member: what's one value,
+  where it's counted, what's kept, and what holds one limit across a deploy.
+- [Sign-in](docs/sign-in.md#registered-clients) shows a scope's registered clients and their admission, and
+  [revoking](docs/sign-in.md#revoking-and-whats-immediate) what's immediate for them.
+- **The platform's own connection:** [Connections](docs/connections.md#the-platforms-own-connection) shows the platform's own connection;
+  [Caching](docs/caching.md#kept-for-every-tenant) says what a read kept for every tenant may be sent with, and that a
+  vendor's licence for keeping its answer is the app's.
+- **[Staff, and who signs into which web](docs/sign-in.md#staff-and-who-signs-into-which-web)**, and the decisions it
+  records.
+- [Testing](docs/testing.md#what-the-database-holds) and [Vendor calls](docs/providers.md#testing-an-adapter) read a
+  pipeline test's billed sends with `BilledSendsAsync`.
+- **Sign-in: an invitation accepted by an email a trusted provider vouches for**, with Google's example
+  ([sign-in](docs/sign-in.md#an-invitations-first-sign-in)).
+- **The roadmap's 0.10.0 section leaves:** each of its items is a built decision
+  ([a billed send names its endpoint's origin](docs/decisions/a-billed-send-names-its-endpoints-origin.md),
+  [a quota counted by an input's member](docs/decisions/a-quota-counted-by-an-input-member.md),
+  [a unit on a list's numeric items](docs/decisions/a-unit-on-a-lists-items.md)). What 0.9.1 slotted into 0.10.0 and it
+  didn't take stays held: [`levee new --sign-in`](docs/decisions/levee-new-with-sign-in.md) and
+  [a delegate in a sub-scope](docs/decisions/a-delegate-in-a-sub-scope.md).
+- **[Kinds of root sharing one id](docs/decisions/a-held-root-named-by-its-entity-type.md) are held:** each kind keys its
+  root by a typed id of its own, as [a root's id of its own type](docs/decisions/a-roots-id-of-its-own-type.md) has it.
+- **What 0.10.0 left is named in its decisions' "Not yet":** a job a partition's delivery enqueues and the poll hook,
+  each not yet held to the partition
+  ([its decision](docs/decisions/a-partitions-connection-writing-into-its-subscopes.md)); a table put ahead on the
+  search path inside a fill's transaction, and the platform's own OAuth client and a signed rotation sent under a fill
+  ([its decision](docs/decisions/a-platforms-connection-sent-under-a-read-kept-for-everyone.md)).
+
+### Repository
+- **0.9.1's installation is an upgrade the suite proves:** its `db schema` and `db grants` in
+  `tests/Levee.IntegrationTests/Upgrades/0.9.1/`, upgraded to what 0.10.0 installs.
+- **The solution packs without warnings:** the Web SDK's projects that don't pack (the examples' Host and web, the web
+  sample) no longer warn that they can't be packaged.
+
 ## 0.9.1 (2026-12-07)
 
 Two callers that couldn't reach a Levee app now can. A third party a member consents to (Claude's and ChatGPT's MCP connectors, any MCP client) connects through `Levee.Identity`: discovered from the resource's 401, its client id a metadata document fetched through the same checks as a tenant's endpoint, a consent page that grants access words no wider than the member holds, a `Caller.Delegate` whose token is bound to its one resource and named in the audit, and consents the member lists and revokes. A native app's guest builds before anyone signs in: a guest grant at the token endpoint, held per address or per attested device, carried into the system browser's sign-in by a single-use proof so the member keeps what the guest made. Both are opt-in; an app that turns neither on pays for neither. Around them, what a trial of both found: `dotnet levee dev` honours the launch profile's https URLs, a third-party client's loopback redirect may change its port, and a compiled example opens an MCP server to connectors.
@@ -73,214 +363,3 @@ Two callers that couldn't reach a Levee app now can. A third party a member cons
 - **A release publishes when it merges:** Publish runs KeyBump's actions on every push to main and publishes each
   release `CHANGELOG.md` has that no tag does, then tags it and makes its GitHub release; it no longer waits for a tag
   pushed by hand. See [RELEASING.md](RELEASING.md).
-
-## 0.9.0 (2026-12-07)
-
-What every app still wrote by hand is Levee's. A tenant brings its own endpoint, and Levee holds where the call may go and what it carries: the URL a value on the connection, its credential bound to its origin, no private destination, each send signed by the tenant's secret. A vendor action with no idempotency key is done once, an effect outside `Levee.Http` leaves a marker before it acts, a paid public read is kept for every tenant, an answer is read only so far, a vendor with no webhook is polled into the same inbox, and every send is metered as a product event. An operation declares its quota, a recompute is held to the inputs it read, a table can be the platform's alone, and a write past the unit of work (raw SQL, `ExecuteUpdate`) is held to its aggregate's version by the database. Sign-in links an external login to the account that exists, brings a guest back on another browser, and a founding sees everything written. A process records how it gave up, nullability holds at every depth, a member carries its unit, and events drain into S3 (`Levee.S3`). Upgrading takes one owner migration, `UpgradeLeveeSchema()` then `HoldAggregates<TContext>()`, before a Host starts.
-
-**Upgrading:**
-
-- **A null inside a list, a map's value or a generic record's member is refused where the contract says it isn't
-  nullable:** `List<string>` takes no `[null]` now, as `List<string?>` does; a caller sending one is answered
-  `invalid_input` naming where (`$.lines[2]`), and a handler answering one fails `internal`. `dotnet levee diff` names
-  each such place (`input.lines[] no longer takes null`); declare it nullable where a null is meant, then write the
-  catalog again ([decision](docs/decisions/nullability-inside-result-collections.md)).
-- **Every aggregate's tables are held by Levee's triggers, and a Host doesn't start until they are:** add one migration, run
-  by the owner, after the ones that create your aggregates' tables, and call it again in each later migration that adds a
-  root, a child table, or renames one of their columns:
-  `migrationBuilder.UpgradeLeveeSchema(); migrationBuilder.HoldAggregates<YourDbContext>();` (the context is built from its
-  `DbContextOptions<YourDbContext>` constructor; for any other, `migrationBuilder.Sql(LeveeSchema.HoldAggregates(model))`).
-  Run Levee's grants again after it ([Aggregates](docs/aggregates.md#database-guarantees)).
-- **A raw write of a child row now moves its root's version:** one committed after an operation loaded the aggregate and
-  before its save is `store.stale` where it was `internal`, and one in the same operation, before a save of that root, makes
-  that save stale. Write an aggregate through its root or past the unit of work, and past it last.
-- **A versioned operation that writes another aggregate's root past the unit of work** (raw SQL, `ExecuteUpdate`), or
-  inserts one, is refused `internal`; one that writes its own root set-based is held to the version its caller saw.
-- **A `Conflicts` create keyed by `context.NewId()` with nothing unique to refuse its repeat now fails `internal` as it
-  commits:** take the id from the input, declare a unique natural key (`HasIndex(...).IsUnique()`), or declare it
-  `Idempotent` ([its decision](docs/decisions/conflicts-on-a-create-whose-id-levee-picks.md)).
-- **An invitation's email is sent as the platform, `InvitationSender.Subject` (`levee.invitations`):** grant the delivery
-  operation's access to it, `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null`,
-  which matches it as it's enqueued and as its job runs; until then an invitation is refused. `InvitationDelivery` gains
-  `InvitedBy`. Deliveries already queued run as their inviter: keep the old grant, and give the operation's new member a
-  default (`string? InvitedBy = null`), until they've drained; deploy every node before the old grant goes, since a node
-  from before can't run a delivery enqueued as the platform.
-- **Run `UpgradeLeveeSchema` and the grants:** a founding reads the audit by partition through a new index on it, built
-  as the upgrade runs (on a large audit, a while), and probes every isolated table for the partition's rows. Index a
-  table's scope column if it isn't, or a founding reads it whole.
-- **Run the Tool's `LeveeIdentitySetup.MigrateAsync`:** sign-in's store keeps registrations waiting on their code and
-  guests' links. An unconfirmed account from before is kept.
-- **A Host route sending an operation whose input carries a `[Secret]` as a principal it makes there fails the build
-  (LEVEE045):** make the link's principal where the app authenticates, from the token, and send as it; a sign-in that
-  establishes its caller says so, `[Operation(..., SignsIn = true)]`.
-- **A sealed credential on an entity that gains a `TenantEndpoint` no longer opens:** every sealed credential on a row with an endpoint is held to its origin, and one sealed before the row had an endpoint wasn't. Its send answers `provider.credential_unreadable`; have the tenant supply it again, which seals it held to the endpoint. A vendor's key the tenant brings belongs on a connection of its own, with no endpoint.
-- **Run `UpgradeLeveeSchema` and the grants again:** a Host whose jobs or processes declare a discard doesn't start until the installation can mark a job whose run handed an unbilled send that changes a vendor to the wire, and a Host with an inbound source until its inbox counts a later copy that took a rejected delivery's place.
-- **`quota.exceeded` answers HTTP 429**, where it answered 503: still `Unavailable`, transient, with `Retry-After`. A `Levee.Client` from before reads it as `platform.unreachable`, its wait kept.
-- **A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule:** a test that relied on a background poll drives it (`wire.PollAsync(source, connection, ct)`), or its fixture says `PollsInBackground()` as it composes.
-- **`MayHaveReached` is true after an unbilled keyed or idempotent send the run handed over**, a 4xx answer included: a discard that read `false` there now reads `true`.
-- **Run `UpgradeLeveeSchema`:** a billed send's writers stop counting in a read's generation, so a tenant's `[Cached]` read that bills a vendor is answered again and drops none of the tenant's other kept reads. Until the owner upgrades, each send still drops the tenant's kept reads, as before; the writers an earlier release calls keep working through a rolling deploy.
-- **What's kept for a `[Cached]` read is a result and the billed sends its fill made:** every key carries the format, so what an earlier release kept is never answered and the first call after a deploy runs its handler.
-- **A delivery's hook, and each item of a stream a delivery's handler opens, send only as the delivery's caller:** a send there as anyone else (a Composition service the hook calls that dispatches as its own) is refused before it runs, a bug thrown as a handler's is. Send it through the hook's `InboundSender`, or a handler's or a stream's `context.Principal`.
-- **The once markers need this release's schema and grants:** run `LeveeSchema.Upgrade` (`migrationBuilder.UpgradeLeveeSchema()`) and the runtime role's grants (`dotnet levee db grants`) before a Host that declares an `Acts.Once` action starts, or one that calls `IExternalEffects` serves; a Host doesn't start while the runtime role may write `levee_once` past its writers.
-- **A read handed to `SendAsync` that only throws (`_ => throw ...`) names its parameter's type**, `(ProviderReply _) => throw ...`: it would bind to the overload with a landed read as well.
-- **A source's hook is `IInboundHook<TRecord>`, which `IInboundSource<TRecord>` extends:** `DeliverAsync` moved there, so a source compiles as it did; code that names `IInboundSource<TRecord>.DeliverAsync` explicitly names `IInboundHook<TRecord>.DeliverAsync`. A source polled needs the owner's schema upgrade (`LeveeSchema.Upgrade`) and the runtime role's grants again; a Host with a polled source over an inbox from before 0.9.0 doesn't start.
-- **A keyed send's send id is marked where it's carried, and the build refuses one made on the way (LEVEE130, LEVEE023):** mark the send id's parameter `[SendId]` on the port's method, the keyed action and any method between (`Task<Result<Unit>> ChargeAsync(Guid subscription, [SendId] string sendId, CancellationToken ct)`). An adapter passes on the parameter its port's method marks as handed, and a handler passes a member of its operation (`operation.SendId`): a key built in the handler that sends (`$"invitation:{operation.Invitation}"`) moves to where the send is decided, into the operation's input (for an operation Levee sends, the lambda that makes it in the app's composition).
-
-### Levee
-- **Nullability at every depth:** the contract wire, its schemas and the catalog hold a list's items, a map's values and
-  a generic record's members to the contract's annotations, as they held a member and a result
-  ([Clients](docs/clients.md#whats-in-it)).
-- **A retried write's self-committing child is sent once:** a keyed write that rolled back and is retried is answered
-  what each write its handler sent committed on its own, matched by its place among the parent's sends of that operation
-  ([A record that outlives its operation's rollback](docs/operations.md#a-record-that-outlives-its-operations-rollback)).
-- **A member's unit:** `[property: Unit("USD")]` on a contract record's numeric member, published with the catalog
-  (`"unit": "USD"`) so a warehouse reads the value by it ([In the catalog](docs/events.md#in-the-catalog)).
-- **`[Quota(name, By, Limit, WindowSeconds)]`:** an operation's calls counted by subject or scope in fixed windows, a
-  write's in its own transaction (a rollback gives the call back, a key's repeat isn't counted), a read's apart (refused
-  when it can't be counted, unless `WhenUncounted = Uncounted.Allow`); past the limit, `quota.exceeded` with the time until the
-  window ends ([Operations](docs/operations.md#a-quota)).
-- **`IReadVersionedOperation<TId>.ReadInputs`:** a write held to the fingerprint of the inputs it read, refused
-  `store.stale` only when they moved, not over every write of the root ([A value derived from an aggregate](docs/derived.md#its-inputs)).
-- **A flush from a `DetectedAllChanges` handler is refused** as one inside the save is.
-- **`[Operation(..., SignsIn = true)]`:** the operation that establishes who its caller is, the one a Host may send a
-  credential to as a principal it makes ([LEVEE045](docs/rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)).
-- **An invitation's email whatever becomes of its inviter:** enqueued with the invitation and run as the platform
-  (`InvitationSender.Subject`), the inviter named in its input (`InvitationDelivery.InvitedBy`)
-  ([security](docs/security.md#an-invitation-by-address)).
-- **`TenantEndpoint`:** where a tenant has the platform send, a value on the app's connection aggregate; `TenantEndpoint.Of(url)` judges its syntax (https, no user info or fragment, no private IP literal), `provider.endpoint_refused` otherwise. Its origin is kept in the clear, its path and query sealed on its row ([guide](docs/connections.md#a-tenants-endpoint)).
-- **`provider.endpoint_refused` and `provider.destination_refused`:** a URL that can't be a tenant's endpoint, and an endpoint that resolved, as it connected, to an address a tenant may not reach.
-- **A delivery whose record didn't read is logged at `Warning`** (its source, event id and what didn't read, never a value), and a later copy of the same event (the vendor's retry, a poll's) takes its place and is processed afresh; `InboundDeliveryView.Reopened` counts them. The record's naming is the source's `o.Naming` ([guide](docs/inbound.md#how-a-delivery-ends), [decision](docs/decisions/a-later-copy-of-a-delivery-that-didnt-read.md)).
-- **`JobDiscarded.MayHaveReached` counts unbilled sends that change a vendor** (`Acts.ByKey`, `Acts.Idempotently`, through a provider or a tenant's endpoint), marked on the job as each is handed to the wire ([guide](docs/jobs.md#a-job-that-ends-unfinished), [decision](docs/decisions/unbilled-sends-in-may-have-reached.md)).
-- **`quota.exceeded` answers 429**, read back at 429 or 503 ([decision](docs/decisions/quota-exceeded-answers-429.md)).
-- **`[Cached(Shared = true, AcrossScopes = true)]`:** on an `Unscoped` read of what no tenant owns (a market rate, a public search), one result for every caller in every scope, kept its seconds whatever commits. A tenant's credential sent under it (an `Authorization` or `Cookie` header set by hand included) is refused before anything leaves, a stream is neither opened nor read under it, and a kept read it sends is neither answered from the cache nor kept ([guide](docs/caching.md#kept-for-every-tenant), [decision](docs/decisions/a-paid-public-read-kept-for-everyone.md)).
-- **`ProductEvent.Provider` (`ProductEventProvider`), kind `provider.attempt`:** each attempt of a provider's send as an observed product event, under the call whose handler made it; and each billed send a kept read saved a call, `outcome: saved`, `saved_from` its id ([guide](docs/events.md#a-vendors-sends), [decision](docs/decisions/a-providers-sends-metered.md)).
-- **A delivery's caller held through its hook and its streams:** what `DeliverAsync` sends outside any handler, and what a stream's items send, as another principal, in the same scope or not, is refused; one as the caller is held to the delivery's binding ([decision](docs/decisions/a-deliverys-caller-through-its-hook-and-its-streams.md)).
-- **`IExternalEffects.OnceAsync(effect, key, act, landed, ct)`:** an effect outside `Levee.Http` done once per key from an External operation's handler, its marker committed before it acts; a run that may have acted reads `landed` (`Landing.Of`, `Landing<T>.Absent`, `Landing<T>.Unknown`) and acts again only on absent, else answers `effect.may_have_acted` ([decision](docs/decisions/interrupted-run-of-an-external-operation.md)).
-- **`IExternalEffects.PendingAsync` and `SettleAsync(marker, landed, ct)`:** the platform's operator lists the pending markers and settles one, in a platform write.
-- **`effect.in_flight` and `effect.may_have_acted`:** another run holds the effect's key; it may have acted and nothing says whether.
-- **A job's discard is told an effect done once may have acted** (`JobDiscarded.MayHaveReached`): its marker landed, or pending once handed over.
-- **A vendor polled into the inbox:** `o.PolledBy<TPoll>(every)` beside `ConnectFrom`, or `o.PollFrom<TRoot>(where)` for a vendor with no webhook (its source an `IInboundHook<TRecord>` alone); `IInboundPoll<TRecord>.PollAsync(poll, ct)` reads the connection's events since `poll.Cursor` with `poll.ReadAsync(read)`, as the connection, and answers an `InboundPage<TRecord>` of `InboundPolled<TRecord>(eventId, record)` and the next cursor. Each event is kept under its webhook's key, so what both bring is one delivery ([guide](docs/inbound.md#polled), [decision](docs/decisions/a-vendor-polled-into-the-inbox.md)).
-- **Refused as a source is registered:** a poll from `Connect` or of an `IdentifyByBody` source, a poll of another record, one every less than a second, a `PollFrom` with no poll, a hook alone that takes webhooks, and a connection named twice; `MapLeveeWebhook` refuses a source that takes no webhook, and a poll's read that writes is refused.
-- **`[SendId]`:** marks a parameter as a send id, made once by the operation that decides to send and carried as made to the action that keys on it ([LEVEE130](docs/rules.md#levee130-a-send-id-is-made-where-the-send-is-decided), [decision](docs/decisions/key-made-where-its-sent.md)).
-
-### Levee.EntityFrameworkCore
-- **`HasInputs(name, ...).WithParts(...)` and `InputsOfAsync(root, name, ct)`:** a root's inputs named in the model, and
-  their fingerprint taken where the root is read ([its decision](docs/decisions/a-recompute-held-to-the-inputs-it-read.md)).
-- **`EnablePlatformOnly(table)` (`LeveeSchema.PlatformOnly`):** a table only platform operations
-  read and write, granted and taken by the start check as Levee's other isolations
-  ([its decision](docs/decisions/a-table-only-the-platform-reaches.md)).
-- **`HoldAggregates<TContext>()` (`LeveeSchema.HoldAggregates(model)`):** each root's table and child table held by
-  triggers: a raw child write moves its root's version, and a versioned operation is held to one aggregate and its caller's
-  version whatever writes it ([one aggregate per transaction](docs/decisions/one-aggregate-per-transaction-in-the-database.md),
-  [raw SQL against a child table](docs/decisions/raw-sql-against-a-child-table.md),
-  [set-based writes](docs/decisions/set-based-writes-held-to-a-version.md)).
-- **Each save runs in a savepoint of Levee's own,** so the history names an update whatever EF's `AutoSavepointsEnabled`
-  ([its decision](docs/decisions/history-without-automatic-savepoints.md)).
-- **`levee_quota` and `levee_quota_take`** in Levee's schema (`UpgradeLeveeSchema`), granted by `Grants`, swept with expired
-  keys.
-- **A founding that sees everything written:** `scope.taken` also where the audit names the partition (from before writes
-  were counted too), or any isolated table holds a row of it (a platform's write, a backfill's, raw SQL's), read as the
-  platform for that check alone ([security](docs/security.md#a-tenant-founded-by-a-person)).
-- **A `TenantEndpoint` column:** `text`, its origin and its sealed path, mapped by `AddLeveeConventions()`; every sealed credential on its row is sealed held to its origin, so a changed endpoint, by the app or by hand, leaves them unopenable. An entity keeps one endpoint at most.
-- **`levee_job_reached` and `levee_job_end_reach`:** the mark, committed beside the run as a billed send's record is, held to its attempt and caller; swept once the job's row is gone. **`levee_inbound.reopened`.**
-- **The `HoldAggregates` start check's fix** says the migration that creates the tables, after them, will do.
-- **A billed send counts in no read's generation:** `levee_billed_send_begin` and `levee_billed_send_end` no longer move the partition's generation; a read of `IBilledSends` keeps nothing, nor does any read it's part of; a partition with one is still taken to a founding, which reads the sends themselves.
-- **`levee_once`:** the markers, written through Levee's writers beside the operation, read by the runtime role held to its scope, swept 30 days after they end with the expired keys, once their job's end is recorded; a partition with one is taken to a founding.
-- **`levee_inbound_cursor`:** each polled connection's cursor and lease, by source and owner's namespace, reached through Levee's functions alone; a delivery records the way it came in (`via`, `webhook` or `poll`). A poll's page is kept, and its cursor advanced, in one transaction that holds the root for share, or none of it is.
-
-### Levee.Oxbow
-- **A process that gives up, recorded:** `IDiscardedAs<TDiscard>` on a process's input sends its discard once as the process
-  ends unfinished (its attempts spent, its caller no longer restored), its success recorded as its run returns, and its
-  billed sends named by its job so the end says whether one may have reached its vendor ([Jobs](docs/jobs.md#a-job-that-ends-unfinished)).
-- **A request host's observations drained:** a Host that works no queue (`AddLeveeOxbow(jobs: null)`) registers its
-  drains, schedules none of their jobs, and sends the reads, refusals and streams it observes on each drain's own role
-  ([Drains](docs/events.md#drains)).
-- **A job of Levee's own enqueued as the platform:** the invitation's delivery, held to the queue's insert policy as the
-  platform for its insert alone.
-- **Polls held in a test's Host:** no fan-out scheduled, and none queued run, while a faked wire holds them.
-- **A fan-out per polled source** (`levee_inbound_poll:<source>`, every `every`, on the source's queue), enqueueing one connection's poll at a time.
-
-### Levee.S3
-- **`S3EventDrain(s3, bucket, prefix)`, a new package:** a product-event drain into S3, or a store that speaks its API
-  (R2, MinIO, through the client's `ServiceURL` and `ForcePathStyle`): each batch one JSON Lines object at
-  `{prefix}{source}/{EventBatch.Id}.jsonl`, its lines as `JsonLinesEventDrain` writes them, so a retry overwrites it, and
-  a PUT that fails throws, so the batch is delivered again ([Events](docs/events.md#you-write)).
-
-### Levee.Identity
-- **An external login linked to an account that exists:** a login no account holds asks whether the person is new or has
-  an account; having one, they sign into it and confirm adding the login, never added silently. The Logins page adds one
-  within ten minutes of a sign-in and removes one, never the last way in that still works ([sign-in](docs/sign-in.md#an-external-login-added-to-an-account)).
-- **An abandoned registration removed:** a password's registration whose code never came is removed by the sweep an hour
-  on; an account unconfirmed by design is kept ([sign-in](docs/sign-in.md#the-providers-sweep)).
-- **A guest beyond one browser:** a link the guest keeps brings another browser, or a cleared one, back to it, its key
-  after a `#` that no server sees ([sign-in](docs/sign-in.md#guests)). A credential a lost or abandoned attempt attached to a
-  guest ends when it becomes a person by another; a guest manages no passkeys or logins.
-- **Sign-in's stores log the SQL they run at `Debug`**, so the provider's sweep stays out of a Host's Information log.
-
-### Levee.Web
-- **`/_levee/guest/link?returnUrl=` (`LeveeSignIn.GuestLinkPath`):** a guest's way back, made on the provider's page; a
-  return comes back through `/_levee/guest?resume=1`, which takes that guest and never starts another ([webs](docs/web.md#signing-in)).
-
-### Levee.Http
-- **`AddLeveeEndpointProvider<TClient>(options, localhost)`:** a typed client that sends only to tenants' endpoints (`ProviderRequest.Post(endpoint, body)`, `Get`, `Put`, `Patch`, `Delete`), each connection made to an address judged as it's made (no loopback, private, link-local, CGNAT, metadata, multicast, reserved, or IPv6 form of IPv4), through Levee's own transport: no redirect, proxy, cookie, client certificate, HTTP/3, handler of the app's or default header. `localhost: true` is Development's alone, refused at start anywhere else. Its actions aren't billed (`Billed = true` is refused as it's registered): a tenant's endpoint isn't a vendor the platform pays.
-- **`ProviderCredential.Signed(slots, s => s.Secret)`:** a send signed as Standard Webhooks sign one, under every live slot of a rotation, per attempt at the wire; a write's `webhook-id` is its `Acts.ByKey` key, a read's minted for the call.
-- **The job's mark is committed at the transport's edge**, last before the hand-off; one that can't be kept sends nothing (`store.unavailable`).
-- **Every attempt metered:** a provider's, a tenant's endpoint's and a client-credentials token endpoint's, through the app's drains where it registers one: its provider, action, connection, an endpoint's origin, attempt, outcome, duration and call id. Nothing is written per send, and nothing is built without a drain.
-- **`Acts.Once`:** an action the vendor holds to no key, held to one send per key by Levee's marker, sent `SendAsync(request.WithIdempotencyKey(sendId), landed, ct)`; its claim is checked at the last handler before each hand-off, the wire's 2xx lands it (and its 401 leaves it unsent) whatever is thrown after, and a later run sends again only where its read says absent, once the call's `TotalTimeout` has passed since the earlier hand-off ([decision](docs/decisions/vendor-without-a-header-idempotency-key.md)).
-- **An answer read only so far:** every provider's answer is read up to `ProviderOptions.MaxAnswerBytes` (4 MiB, set per registration), a tenant's endpoint's and a token endpoint's included; past it, the send is `provider.unexpected_response`, never tried again ([decision](docs/decisions/an-answer-read-only-so-far.md)).
-
-### Levee.Cli
-- **What a process keeps is in the catalog:** `catalog.json` gains `processes`, each process's input and its steps'
-  results by name, and `dotnet levee diff` and `check` hold them as a queued job's input and a kept answer, a retirement
-  dropped there included ([What's in it](docs/clients.md#whats-in-it)). Writing the catalog again records them.
-- **`dotnet levee diff` holds a member's unit:** one changed or no longer said is breaking, one added isn't.
-- **`dotnet levee db platform <table>`:** prints `EnablePlatformOnly`'s SQL.
-- **`dotnet levee dev` makes the drains' role** in an app that registers a drain, grants it and gives each Host its login ([decision](docs/decisions/dev-makes-the-drain-role.md)).
-- **`levee new --output .` adds its tools to the repository's own manifest**, at its root or in `.config`, never a second ([decision](docs/decisions/a-tool-manifest-shared-with-the-repository.md)).
-- **`generate adapter`** marks `[SendId]` where the adapter passes the send id on, and writes a placeholder `<Name>:Url` for a port no setting selects, so the Host starts with only its key to set.
-- **`dotnet levee generate adapter --acts idempotently|bykey|once`:** an adapter whose actions act at the vendor, each
-  port method an action of that kind, its test sending it inside `AdapterOperation.Enter()`. `bykey` and `once` key each
-  on the send id the port's method marks `[SendId]`, passed on as handed (LEVEE130), and refuse a method that marks none;
-  `once` writes its landed read too, and its test keeps the markers with `AddLeveeOnceRecorder()` and answers each status
-  that read takes. `--billed` writes any kind billed ([guide](docs/providers.md#scaffolding-an-adapter),
-  [decision](docs/decisions/scaffolding-adapters-whose-actions-act.md)).
-
-### Levee.Testing
-- **`AddLeveeEndpointResolver().Resolves(host, addresses)`:** what a tenant's endpoint's host resolves to in a test, beside the faked wire, which judges each send's destination as production's connection would.
-- **`VendorSend.SignedWith(secret)`:** whether a send was signed under a Standard Webhooks secret.
-- **`VendorWire.PollAsync(source, connection, ct)`** drives one poll (`InboundPollEnd`), and **`PollsInBackground()`** keeps the schedule ([decision](docs/decisions/polls-held-in-a-host-with-a-faked-wire.md)).
-- **`LeveeStandardWebhook.Delivery(path, secret, body, ...)`** takes the `whsec_` text, as the connection and `SignedWith` do.
-- **`services.AddLeveeOnceRecorder()`:** an `Acts.Once` action's marker kept in memory for a test of the adapter alone, inside `AdapterOperation.Enter()`; assert its `Marks`.
-
-### Levee.Analyzers
-- **LEVEE104 and LEVEE119 refuse a `[Unit]` that names nothing, or one on what isn't a number.**
-- **LEVEE123 holds a process's input's discard** as it holds a job's operation's, in any scope kind.
-- **LEVEE045:** a Host sending an operation whose input carries a `[Secret]` as a principal it makes there (inline, a local,
-  a static or read-only field), unless the operation is `SignsIn`.
-- **LEVEE121 refuses `AcrossScopes`** on any read that isn't `Unscoped` and `Shared`, as the catalog does.
-- **LEVEE023 holds an `Acts.Once` action as keyed,** its key reading a `[SendId]` parameter, and refuses one sent without its landed read; LEVEE004 refuses SQL calling the markers' writers.
-- **LEVEE130, a send id is made where the send is decided:** what's passed to a `[SendId]` parameter is the method's own marked parameter, the one an adapter's method implements from a port that marks it, or a member of a handler's operation; never an interpolation, a call, a local or `context.NewId()`, and never one the method writes. A method implementing an interface's is held by the interface's mark, never its own alone; and a method or lambda that marks one isn't made a delegate whose parameter doesn't. Judged by the mark, so it holds across projects.
-- **LEVEE023 refuses a keyed action's key that reads no parameter marked `[SendId]`**, whatever the action's kind, or one an interface the action implements doesn't mark.
-
-### Docs
-- **[A value derived from an aggregate](docs/derived.md)** rewritten around a campaign's estimate held to its inputs, with no
-  read-again loop; **[Operations](docs/operations.md#a-quota)** gains a quota.
-- **Decisions:** an external login linked to an account that exists, an abandoned registration removed, a guest beyond one
-  browser, a founding that sees everything written, an invitation's email whatever becomes of its inviter, built; a link's
-  token checked by its handler, refused (built).
-- **Derived values:** a root a version-held operation names is keyed by a typed id of its own, and why ([decision](docs/decisions/a-roots-id-of-its-own-type.md)).
-- **Jobs:** a compiled process discard; what `MayHaveReached` covers; `IJobPrincipals` for members' jobs; why `StartAsync` answers `Enqueued` ([decision](docs/decisions/start-answers-the-job-not-a-result.md)).
-- **Inbound, testing, events, aggregates, providers, quickstart:** a source's naming, polls in tests, the S3 drain's `IAmazonS3`, `HoldAggregates` in the tables' own migration, what an `Acts.Once` read sees, and the changelog linked.
-- **[Vendor calls](docs/providers.md#an-action-the-vendor-holds-to-no-key) and [Jobs](docs/jobs.md#an-effect-done-once):** an action and an effect done once.
-- **[The roadmap](docs/roadmap.md) is 0.10.0's:** 0.9.0's section leaves, each of its items a built decision, and 0.10.0
-  holds what 0.9.0 left: [a billed action on a tenant's endpoint](docs/decisions/billed-actions-on-a-tenants-endpoint.md),
-  [a quota counted by an input's member](docs/decisions/a-quota-counted-by-an-input-member.md) and
-  [a unit on a list's numeric items](docs/decisions/a-unit-on-a-lists-items.md), each held until it's built.
-- **The changelog is linked** from the README, the docs' index and the roadmap, with its earlier releases in
-  `docs/changelog/`.
-- **The docs name no consumer's domain:** the example port is shipping rates (`IShippingRates`), the secret input an
-  identity check (`VerifyIdentity`), the derived value a campaign's estimate, and a tenant a team in `IScopedOperation`'s
-  summary, a team or an account in its brief and LEVEE106's fix.
-- **The brief, tightened:** needs that said one thing twice are one (a fragment, a billed call and its record, a
-  credential in one header or several, a delivery kept and replayed, signing in while developing), the same shapes in
-  fewer words, leaving room under its size and its index's for what's next. `[Unit]` is briefed beside the vocabulary.

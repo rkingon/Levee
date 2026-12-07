@@ -23,9 +23,70 @@ public sealed partial class GeneratorTests
     [InlineData("decimal Amount", "\" \"", "Amount carries a [Unit] that names none")]
     [InlineData("string Amount", "\"USD\"", "Amount carries [Unit(\"USD\")] but is a string, not a number")]
     [InlineData("System.DateOnly Due", "\"day\"", "Due carries [Unit(\"day\")] but is a System.DateOnly, not a number")]
+    [InlineData("decimal Amount", "null!", "Amount carries a [Unit] that names none")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<decimal?> Amounts", "\"USD\"", null)]
+    [InlineData("int[] Months", "\"month\"", null)]
+    [InlineData("byte?[] Levels", "\"percent\"", null)]
+    [InlineData("System.Collections.Generic.List<byte> Levels", "\"percent\"", null)]
+    [InlineData("byte[] Levels", "\"percent\"", "Levels carries [Unit(\"percent\")] but is a byte[], not a number or a list of them")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<string> Codes", "\"USD\"", "Codes carries [Unit(\"USD\")] but is a System.Collections.Generic.IReadOnlyList<string>, not a number")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyList<decimal>> Amounts", "\"USD\"", "not a number or a list of them")]
+    [InlineData("System.Collections.Generic.IReadOnlyDictionary<string, decimal> Amounts", "\"USD\"", "not a number or a list of them")]
+    [InlineData("Rate Apr", "\"percent\"", null)]
+    [InlineData("System.Collections.Generic.IReadOnlyList<Rate?> Aprs", "\"percent\"", null)]
+    [InlineData("Money Total", "\"USD\"", null)]
+    [InlineData("Money Total", "\"EUR\"", "Total carries [Unit(\"EUR\")], but its type Money is counted in USD, so a reader can't tell which it is")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<Money> Totals", "\"EUR\"", "Totals carries [Unit(\"EUR\")], but its type Money is counted in USD")]
     public async Task A_unit_is_named_and_on_a_number(string member, string unit, string? refused)
     {
-        var output = await CompileCheck("", $"[property: Unit({unit})] {member}");
+        var output = await CompileCheck(Valued("Rate", "decimal") + Valued("Money", "decimal", "[Unit(\"USD\")]"), $"[property: Unit({unit})] {member}");
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE104").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        if (refused is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        Assert.Contains(refused, Assert.Single(found), StringComparison.Ordinal);
+    }
+
+    /// <summary>A value object written as a number, by its own converter, with what its type says.</summary>
+    private static string Valued(string name, string wire, string attributes = "") => $$"""
+        [System.Text.Json.Serialization.JsonConverter(typeof({{name}}Json))][ValueObject(typeof({{wire}}))]{{attributes}} public readonly record struct {{name}}({{wire}} Value);
+        public sealed class {{name}}Json : System.Text.Json.Serialization.JsonConverter<{{name}}>
+        {
+            public override {{name}} Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+            public override void Write(System.Text.Json.Utf8JsonWriter w, {{name}} v, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+        }
+
+        """;
+
+    /// <summary>A value object's own unit counts it wherever it's carried: one naming none, or on a value not written as a number, gives a reader nothing to count by.</summary>
+    [Theory]
+    [InlineData("decimal", "[Unit(\"USD\")]", "Money Total", null)]
+    [InlineData("long", "[Unit(\"cent\")]", "System.Collections.Generic.IReadOnlyList<Money?> Totals", null)]
+    [InlineData("decimal", "[Unit(\" \")]", "Money Total", "Total carries a [Unit] that names none")]
+    [InlineData("string", "[Unit(\"USD\")]", "Money Total", "Total is a value object written as string that carries [Unit(\"USD\")]")]
+    [InlineData("System.Guid", "[Unit(\"USD\")]", "Money Total", "Total is a value object written as System.Guid that carries [Unit(\"USD\")]")]
+    public async Task A_value_objects_unit_is_named_and_on_a_number(string wire, string unit, string member, string? refused)
+    {
+        var output = await CompileCheck(Valued("Money", wire, unit), member);
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE104").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        if (refused is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        Assert.Contains(refused, Assert.Single(found), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Unit(\"USD\")]", "carries [Unit(\"USD\")], but a record isn't a number")]
+    [InlineData("", null)]
+    public async Task A_records_type_is_no_number_to_count(string unit, string? refused)
+    {
+        var output = await CompileCheck($"{unit} public sealed record Line(decimal Amount);", "Line Line");
 
         var found = output.Errors.Where(e => e.Id == "LEVEE104").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).ToList();
         if (refused is null)

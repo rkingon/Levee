@@ -22,6 +22,14 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 
+// The platform's own staff, where the app's sign-in decision says so: no membership, granted by the policy, recorded as an
+// operator; and the provider's sign-in they came from (the token's sid).
+[SignedIn(Caller.Staff)]
+internal sealed record Staff(string Subject, string SessionId) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;

@@ -24,4 +24,5 @@ level as data of its own:
 - **Old and new Hosts**, during a rolling deploy, would set different settings.
 
 Membership reaches the same keys and needs none of it: it's a partition's. Membership at a parent's level (a member of an
-organization reaching every project under it) is not yet: no level column until a consumer needs one.
+organization reaching every project under it) is [built](membership-at-a-parents-level.md): an organization's own members,
+changed by a member's write at its level that writes nothing else and keeps its records as no one's.

@@ -232,13 +232,12 @@ public sealed class TenantEndpointTests
     }
 
     [Fact]
-    public void A_billed_action_or_a_token_is_refused_as_its_endpoint_client_is_registered()
+    public void A_token_is_refused_as_its_endpoint_client_is_registered_and_a_billed_action_isnt()
     {
-        var billed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeEndpointProvider<BilledHooks>());
+        _ = new ServiceCollection().AddLeveeEndpointProvider<BilledHooks>();
         var tokened = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeEndpointProvider<Hooks>()
             .AddLeveeClientCredentials<object>(_ => new ClientCredentials(new Uri("https://auth.test/token"), "id", "secret")));
 
-        Assert.Contains("isn't a vendor the platform pays", billed.Message, StringComparison.Ordinal);
         Assert.Contains("client credentials", tokened.Message, StringComparison.Ordinal);
         _ = new ServiceCollection().AddLeveeEndpointProvider<Hooks>();
         // A vendor's own header of these names is its contract: refused only on a send that's signed.
@@ -264,7 +263,7 @@ public sealed class TenantEndpointTests
     public void A_credential_opens_for_an_endpoint_only_from_its_row_and_held_to_the_origin_it_goes_to()
     {
         var slot = new SealedSlot("db", "public", "hooks", "secret", Guid.CreateVersion7());
-        static ISealed Held(SealedSlot at, string? origin) => ((ISealed)Sealed<EndpointSecret>.Read([1])).Bind([1], at, null, typeof(object), origin);
+        static ISealed Held(SealedSlot at, string? origin) => ((ISealed)Sealed<EndpointSecret>.Read([1])).Bind([1], at, null, typeof(object), origin, platform: false);
         var endpoint = new OpenedEndpoint(new Uri("https://b.test/in"), "https://b.test", slot with { Column = "endpoint" });
 
         EndpointChecks.Hold(Held(slot, "https://b.test"), endpoint, "hooks", "deliver", "c");

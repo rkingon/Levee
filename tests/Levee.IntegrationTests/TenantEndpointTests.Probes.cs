@@ -104,6 +104,11 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
         hooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, new HookEvent("once")).WithIdempotencyKey(key).WithCredential(credential),
             _ => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct);
 
+    /// <summary>Billed: a tenant's endpoint the platform pays for, each send recorded naming its origin.</summary>
+    [ProviderAction("deliver.billed", Acts.Reads, Billed = true, SendIdHeader = "x-send-id")]
+    public Task<Result<Unit>> DeliverBilledAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
+        hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
+
     [ProviderAction("ping", Acts.Reads)]
     public Task<Result<Unit>> PingAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
@@ -187,6 +192,7 @@ public enum HookSigning
     VendorSigned,
     VendorExchangeUnset,
     Once,
+    Billed,
 }
 
 [Operation("probe.hook_deliver", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -210,6 +216,8 @@ internal sealed class DeliverHookHandler(IHookConnections connections, HookApi h
                     Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Signed(new Sealed<HookSecret>?[] { null }, s => s.Secret))), ct);
             case HookSigning.Once:
                 return await hooks.DeliverOnceAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+            case HookSigning.Billed:
+                return await hooks.DeliverBilledAsync(connection.Endpoint!, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
             case HookSigning.Stamped:
                 return await hooks.DeliverStampedAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
         }

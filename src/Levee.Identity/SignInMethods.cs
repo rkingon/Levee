@@ -1,3 +1,5 @@
+using System.Security.Claims;
+
 namespace Levee.Identity;
 
 /// <summary>
@@ -24,6 +26,15 @@ public sealed class SignInMethods
     internal CodeDelivery? Sms { get; private set; }
 
     internal GuestPromoter? Guest { get; private set; }
+
+    internal SignInDecider? Decider { get; private set; }
+
+    internal ClientAdmitter? ClientAdmission { get; private set; }
+
+    private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
+
+    /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
+    internal IReadOnlyDictionary<string, Func<ClaimsPrincipal, string?>> Vouches => _vouches;
 
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
@@ -77,6 +88,24 @@ public sealed class SignInMethods
     }
 
     /// <summary>
+    /// Trusts the external login <paramref name="scheme"/> to vouch for an email an invitation matches (<c>IVerifiedAddresses</c>),
+    /// and nothing else: the address never finds, signs into or links an account, since only a code confirms one.
+    /// <paramref name="email"/> reads the provider's last answer for a login (its claims, as its handler made them) and answers
+    /// the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed
+    /// holds at once, and what the provider says is learned at each sign-in with the login.
+    /// </summary>
+    public SignInMethods EmailVouchedBy(string scheme, Func<ClaimsPrincipal, string?> email)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
+        ArgumentNullException.ThrowIfNull(email);
+        if (!_vouches.TryAdd(scheme, email))
+        {
+            throw new ArgumentException($"{scheme} already vouches for an email: one delegate per scheme.", nameof(scheme));
+        }
+        return this;
+    }
+
+    /// <summary>
     /// A code sent by email, single use, short-lived and rate-limited, delivered by the app's own operation:
     /// <paramref name="send"/> makes it from the code (an internal, unscoped operation, its code a <c>[property: Secret]</c>),
     /// and Levee sends it as the system, so the app's port reaches its vendor.
@@ -109,7 +138,39 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// Who signs into which of the app's clients, and as what: <paramref name="decide"/> makes the app's internal, unscoped
+    /// read from each attempt, which Levee sends as the system and which answers <see cref="SignInAs"/>. It's asked as a
+    /// person or a guest signs into a client (authorizing, approving a device) and again for every token issued (the code
+    /// exchanged, each refresh): a refusal, or an answer other than the kind the session was issued as, ends that session.
+    /// Undeclared, every account signs in as a person and every guest as a guest, and no one as staff.
+    /// </summary>
+    public SignInMethods Decides<TOperation>(Func<SignInAttempt, TOperation> decide) where TOperation : IOperation<SignInAs>
+    {
+        ArgumentNullException.ThrowIfNull(decide);
+        Decider = new(typeof(TOperation), attempt => decide(attempt));
+        return this;
+    }
+
+    /// <summary>
+    /// Whether a scope's client is issued a token now (its project suspended, its mode not served): <paramref name="admit"/> makes
+    /// the app's internal read in the client's scope from each attempt, which Levee sends as the system in that scope key, whole,
+    /// and which answers whether to issue it. Asked for every client-credentials token of a client bound to a scope (one a scope
+    /// registered, or the Tool's), never the platform's: false refuses that token, and the next request asks again. What each
+    /// call may do is the operations' <c>IAdmission</c>, as for any caller. Undeclared, every client is issued its token.
+    /// </summary>
+    public SignInMethods AdmitsClients<TOperation>(Func<ClientAttempt, TOperation> admit) where TOperation : IOperation<bool>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(admit);
+        ClientAdmission = new(typeof(TOperation), attempt => admit(attempt));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+
+    internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
+
+    internal sealed record ClientAdmitter(Type Operation, Func<ClientAttempt, IOperation<bool>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
@@ -123,3 +184,33 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 /// verified address or credential already belonged to).
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
+
+/// <summary>
+/// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)
+/// is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of
+/// that sign-in: <c>pwd</c>, <c>pwd+otp</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>, or empty for a
+/// session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
+/// </summary>
+public sealed record SignInAttempt(string Subject, string Client, string Method, ExternalSignIn? Login)
+{
+    /// <summary>A guest's attempt, admitted only as <see cref="SignInAs.Guest"/>.</summary>
+    public bool Guest => Method == Accounts.GuestMethod;
+
+    /// <summary>
+    /// A member consenting to a third-party client (an MCP connector), whose token acts for them as a delegate: admitted only as
+    /// <see cref="SignInAs.Person"/>, since a delegate holds no more than its member's memberships.
+    /// </summary>
+    public bool ThirdParty { get; init; }
+}
+
+/// <summary>
+/// The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and
+/// value alone, issued by the scheme, as they were at that sign-in.
+/// </summary>
+public sealed record ExternalSignIn(string Provider, IReadOnlyList<System.Security.Claims.Claim> Claims);
+
+/// <summary>
+/// A scope's client asking for a token, as the app's admission (<see cref="SignInMethods.AdmitsClients{TOperation}"/>) is asked
+/// it: its <c>client_id</c>, the full scope key it's bound to (mode and all), and the access words it was issued.
+/// </summary>
+public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<string> Access);

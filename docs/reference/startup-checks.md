@@ -298,7 +298,7 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ### Parent level acts
 
 ```text wrap
-… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
+… runs at a parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
 ```
 
 ### Read answers secret
@@ -522,7 +522,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Unfit
 
 ```text wrap
-… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, and WhenUncounted = Uncounted.Allow only on a read.
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -591,6 +591,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Quota by member not installed
+
+```text wrap
+… … counted by a member of its input (By = QuotaBy.Member), and …'s Levee schema can't count one (an installation from before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### Registered twice
@@ -742,19 +748,19 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Membership's …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Delivery unknown
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
+…, named by LeveeOptions.Membership's …, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
 ```
 
 ### Delivery unmarked
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+…, named by LeveeOptions.Membership's …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
 ```
 
 ### Delivery without jobs
@@ -829,6 +835,12 @@ The resource … is marked for '…', which no operation declares, so a client c
 The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
 ```
 
+### Vouch unoffered
+
+```text wrap
+AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
+```
+
 ## Settings
 
 ### No configuration
@@ -851,12 +863,6 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ```
 
 ## Vendor calls
-
-### Billed to endpoint
-
-```text wrap
-….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).
-```
 
 ### Clients of both kinds
 

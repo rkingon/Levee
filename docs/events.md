@@ -187,9 +187,27 @@ app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by a
 catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
 them was built on the published catalog.
 
-A number a warehouse reads by its unit (dollars, months, a rate) says it on its member, `[property: Unit("USD")]`, and
-the catalog publishes it there (`"unit": "USD"`), on an event's members and an operation's alike: a description isn't
-data. The vocabulary is the app's; a unit names something and is on a number (an integer, a decimal, a floating point).
+A number a warehouse reads by its unit (dollars, months, a rate) says it once, where the number is declared, and the
+catalog publishes it there, on an event's members and an operation's alike: a description isn't data. On a member,
+`[property: Unit("USD")]`, it's the member's (`"unit": "USD"`): the number's, or each item's of a list of numbers
+(`"type": "list<decimal>", "unit": "USD"`). On a value object written as a number, `[Unit("cent")]`, it's the type's,
+published with its scalar (`"kind": "value", "wire": "long", ..., "unit": "cent"`) and read wherever the type is carried:
+a member, a list's items, a result. So a reader takes a number's unit from its member, else from its value object's type,
+as it takes its scalar.
+
+<!-- snippet: event-units -->
+```csharp
+// A list's unit counts its items; a value object's is its type's, so the member says none.
+[ProductEvent("Invoice Paid")]
+public sealed record InvoicePaid(Cents Total, [property: Unit("day")] IReadOnlyList<int> DaysLate);
+```
+<!-- end-snippet -->
+
+The vocabulary is the app's; a unit names something and counts a number (an integer, a decimal, a floating point, or a
+value object written as one) or a list of them. A member's unit that disagrees with its value object's is refused, and
+one that agrees isn't published again. A unit that varies from one value to the next (an amount in its own currency)
+isn't a type's: it's data, a record of the amount and its currency. The unit is the catalog's alone: no JSON schema
+(`GET /ops`, OpenAPI, an MCP tool) carries it, and the build, not the host's start, holds it.
 
 An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
@@ -220,8 +238,8 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A declared event renamed (its record under a new name) | yes | As an operation's. |
 | A declared event removed | yes | As one left out. |
 | A declared event added | no | |
-| A member's unit said where none was | no | |
-| A member's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else. |
+| A number's unit said where none was | no | |
+| A number's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else: held at each number it counts, a member's, a list's items (`amounts[]`), and every place a value object's type is carried. Where it's said (the member, or its value object's type) is no change. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
 
 ## The cursor
@@ -278,7 +296,8 @@ of the audit still moves its cursor.
   so a typo can't compile. An operation is found by its catalog name and a declared event by its declared name, the one the
   catalog holds steady, so its record may move namespace or be renamed. A record a type-filtered drain can't place (an
   operation no longer in the catalog, an event the app no longer declares) is recorded in `levee_event_rejected` and
-  counted, never left out unseen. Several widen the selection to each.
+  counted, never left out unseen, and [replayed](#replaying-what-a-drain-rejected) once its name is back. Several widen
+  the selection to each.
 - `Committed()` or `Observed()`: by source. A committed-only drain has no buffer at all.
 - `Outcomes(ProductEventOutcome.Ok, ...)`.
 - `WithoutSubjects(SubjectKind.Operator)`: not what the platform's own operators did (the company's staff, acting in a
@@ -312,6 +331,33 @@ one) until the batch is taken, and a transient failure never skips anything. A d
 payload its receiver refuses whatever it's sent) throws `ProductEventsRejectedException(eventIds, reason)`: those are
 recorded in `levee_event_rejected` (the drain, the event as it was built, the reason), counted on
 `levee.events.rejected`, and skipped, and the rest of the batch goes on.
+
+### Replaying what a drain rejected
+
+A rejection is kept until the owner asks for it again, once its cause is fixed (the receiver takes the payload now, the
+operation's name is back): every one the drain rejected, or each by its id, as the database's owner runs what this
+prints (`LeveeSchema.ReplayRejected(drain, ids)` in the app's Tool):
+
+```sh
+dotnet levee db replay warehouse                      # every event the drain rejected
+dotnet levee db replay warehouse --event 0193a7c4-...  # those named, an --event each
+```
+
+The drain's next run delivers each as it was kept (its id, its source and every member, observed ones included, which
+nothing else could send again) to the drain as it is now: what its filter no longer takes is let go, and what it still
+can't place is rejected again. A replay's batch is its own (`EventBatch.Id` is `{drain}.{source}.replay.{first}.{hash}`
+of every event it holds), never an ordinary batch's key, and is kept as in flight before it's delivered: a retry after a
+lost answer delivers exactly it again, whatever the batch size, the filter or what was asked since, so an object written
+per batch is overwritten with the same events. Delivered, an event is no longer rejected, so a rewound cursor sends it as
+any other; rejected again, it's back at rest with its new reason and counted again, until the owner asks again. A run
+replays before it reads past its cursor, unless a batch is in flight there, which it delivers first, skipping what that
+batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor.
+One run at a time holds the drain, so two never send a replay at once.
+
+The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
+functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor
+erase a rejection nobody asked about. An installation not yet upgraded, or a role not yet granted them
+(`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why.
 
 ## Lag
 
@@ -348,6 +394,7 @@ contract declares it.
   what committed; each record carries the transaction that wrote it, and a drain reads below the oldest still running.
   A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit, its cursor and its
   rejections and nothing else, and never the runtime role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
+  A replay is the owner's to ask: the drain's role settles what was asked and asks nothing.
 
 ## Your choice
 
@@ -365,5 +412,3 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
 - [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
   operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
-- [A unit on a list's numeric items](decisions/a-unit-on-a-lists-items.md): held; the list's `[Description]` says it until
-  then.

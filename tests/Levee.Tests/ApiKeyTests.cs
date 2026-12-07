@@ -169,7 +169,8 @@ public sealed class ApiKeyTests
         while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
         {
             said.Add(line);
-            if (line == "event: keepalive")
+            // Revoked once the item is read: revoked on the opening keepalive, a first item slower than the recheck is rightly never sent.
+            if (line.Contains("data: {\"number\":1}", StringComparison.Ordinal))
             {
                 keys.Revoke(key);
             }

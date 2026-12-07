@@ -75,11 +75,24 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_quota_take(text, text, text, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer) to {role}';
               end if;
+              -- An installation from before 0.10.0 counts no member's value until the owner upgrades it, and such a quota's operation is refused.
+              if to_regprocedure('{schema}.levee_quota_take_value(text, text, bytea, integer, integer)') is not null then
+                execute 'grant execute on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) to {role}';
+              end if;
               -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one. Its
               -- record is read by the role and written only through the writers: its policies are its own, not an app table's.
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              -- An installation from before 0.10.0 names no billed send's endpoint origin until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              if to_regprocedure('{JobBilledSendFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {JobBilledSendFunctions(schema)[0]} to {role}';
+              end if;
+              -- 0.9.x's writer, which forwards to this release's: granted where it's there, so an instance of 0.9.x still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
@@ -117,12 +130,12 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
               end if;
-              -- An installation from before alpha.6.7 keeps no vendor's deliveries until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
+              -- An installation from before 0.10.0 (alpha.6.7, for any) keeps no vendor's deliveries until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.9.0 polls no vendor until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_poll_claim(text, text, text, interval)') is not null then
+              -- An installation from before 0.10.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
@@ -133,9 +146,17 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_membership_found(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", JoinFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_parent_membership_pin(text)') is not null then
+                execute 'grant execute on function {string.Join(", ", ParentMembershipFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.8.0 keeps no API keys until the owner upgrades it.
               if to_regprocedure('{schema}.levee_api_key_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ApiKeyFunctions(schema))} to {role}';
+              end if;
+              -- An installation from before 0.10.0 registers no clients until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_registered_client_resolve(text)') is not null then
+                execute 'grant execute on function {string.Join(", ", RegisteredClientFunctions(schema))} to {role}';
               end if;
               -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
@@ -346,7 +367,8 @@ public static partial class LeveeSchema
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
+    /// for good (<c>levee_event_rejected</c>), with what the owner asked of those again taken and settled through two functions
+    /// (<c>levee_event_replay_take</c>, <c>levee_event_replay_settle</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
@@ -383,6 +405,10 @@ public static partial class LeveeSchema
               execute 'grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role}';
               execute 'grant select, insert, update on {schema}.{EventCursorTable} to {role}';
               execute 'grant select, insert on {schema}.{EventRejectedTable} to {role}';
+              -- The replay's requests are the owner's: the role takes and settles them through these, and reaches the table not at all.
+              if to_regprocedure('{EventReplayFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", EventReplayFunctions(schema))} to {role}';
+              end if;
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';

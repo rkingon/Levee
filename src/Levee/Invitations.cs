@@ -9,30 +9,36 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt) (the address [property: Personal]; a role beyond the inviter's is access.beyond_issuer), RevokeAsync(id), ListAsync(); the invitee's unscoped MineAsync() and DeclineAsync(id); accepting is their write in the partition, [Operation(..., Effects = Effects.Write, Joins = Join.Invited)], matched against IVerifiedAddresses (else scope.uninvited). Its email, an internal operation of the app's, o.Membership(m => m....Invitations(invite => new <YourSendInvitation>(invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), is a job enqueued with it as the platform (InvitationSender.Subject), which the policy grants.",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt) (the address [property: Personal]; a role beyond the inviter's is access.beyond_issuer), RevokeAsync(id), ListAsync(); the invitee's unscoped MineAsync() and DeclineAsync(id); accepting is their write in the partition, [Operation(..., Effects = Effects.Write, Joins = Join.Invited)], matched against IVerifiedAddresses (else scope.uninvited). Its email, an internal operation of the app's, o.Membership(m => m....Invitations(invite => new <YourSendInvitation>(invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), is a job enqueued with it as the platform (InvitationSender.Subject), which the policy grants. At an organization's level (Level = ScopeLevel.Parent, IParentScopedOperation) the same calls invite to the organization, accepted by the invitee's write there with Joins = Join.Invited, delivered through o.Membership(m => m.ParentInvitations(...)).",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 public interface IInvitations
 {
     /// <summary>
     /// Invites <paramref name="address"/> to the operation's partition as <paramref name="role"/> until
-    /// <paramref name="expiresAt"/>: from a partition's write. An address already invited and not yet answered is invited again,
-    /// the same invitation refreshed. Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or
+    /// <paramref name="expiresAt"/>: from a partition's write, or to the parent from a member's write at its level. An address
+    /// already invited and not yet answered is invited again, the same invitation refreshed. Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or
     /// phone number, and <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what its caller doesn't hold (a member,
     /// by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is
     /// enqueued with it, as the platform (<see cref="InvitationSender.Subject"/>), its inviter named in its input.
     /// </summary>
     Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
 
-    /// <summary>Revokes the partition's invitation <paramref name="id"/>: false when it has none of that id still pending. From a partition's write.</summary>
+    /// <summary>
+    /// Revokes the partition's invitation <paramref name="id"/>, or at a parent's level the parent's: false when it has none of
+    /// that id still pending. From a write there.
+    /// </summary>
     Task<bool> RevokeAsync(Guid id, CancellationToken ct);
 
-    /// <summary>The partition's invitations, each with its state. From an operation in the partition, never a [Cached] one.</summary>
+    /// <summary>
+    /// The partition's invitations, each with its state, from an operation in the partition, never a [Cached] one; at a parent's
+    /// level the parent's, from a member's operation there.
+    /// </summary>
     Task<IReadOnlyList<Invitation>> ListAsync(CancellationToken ct);
 
     /// <summary>
-    /// The invitations pending for the calling person's verified addresses, across every partition: from an unscoped read a member
-    /// (<see cref="IMemberPrincipal"/>) sends, never a [Cached] one.
+    /// The invitations pending for the calling person's verified addresses, across every partition and parent, each with its
+    /// <see cref="PendingInvitation.Level"/>: from an unscoped read a member (<see cref="IMemberPrincipal"/>) sends, never a [Cached] one.
     /// </summary>
     Task<IReadOnlyList<PendingInvitation>> MineAsync(CancellationToken ct);
 
@@ -47,8 +53,12 @@ public interface IInvitations
 public sealed record Invitation(Guid Id, [property: Personal] string Address, string Role, string InvitedBy, DateTimeOffset InvitedAt, DateTimeOffset ExpiresAt,
     InvitationState State, DateTimeOffset? EndedAt);
 
-/// <summary>An invitation pending for the caller, as the invitee sees it.</summary>
-public sealed record PendingInvitation(Guid Id, string Partition, string Role, DateTimeOffset ExpiresAt);
+/// <summary>An invitation pending for the caller, as the invitee sees it: <c>Partition</c> the parent's key at <see cref="ScopeLevel.Parent"/>.</summary>
+public sealed record PendingInvitation(Guid Id, string Partition, string Role, DateTimeOffset ExpiresAt)
+{
+    /// <summary>Whether it's to a partition or to a parent, which is accepted at the parent's level.</summary>
+    public ScopeLevel Level { get; init; }
+}
 
 /// <summary>Where an invitation is: pending until it's answered, revoked, or past its expiry.</summary>
 public enum InvitationState
@@ -66,7 +76,14 @@ public enum InvitationState
 /// <see cref="Id"/> is the invitation's, the same for each refresh of it. It's sent as the platform
 /// (<see cref="InvitationSender.Subject"/>), so it goes whatever becomes of its inviter.
 /// </summary>
-public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy);
+public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy)
+{
+    /// <summary>
+    /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>ParentInvitations</c>, its
+    /// <see cref="Partition"/> the parent's key.
+    /// </summary>
+    public ScopeLevel Level { get; init; }
+}
 
 /// <summary>Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.</summary>
 public static class InvitationSender
@@ -79,8 +96,8 @@ public static class InvitationSender
 
 /// <summary>
 /// The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed,
-/// never one given and not proved. Levee.Identity's, registered by <c>AddLeveeIdentity</c>; an app on another provider registers
-/// its own. Levee alone asks, for the calling person.
+/// or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by
+/// <c>AddLeveeIdentity</c>; an app on another provider registers its own. Levee alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses
 {
@@ -144,37 +161,41 @@ internal sealed class InvitationDeliveryAtStart : IStartCheck
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         List<string> problems = [];
-        if ((services.GetService(typeof(LeveeOptions)) as LeveeOptions)?.Roles.Delivery is not { } delivery)
+        var roles = (services.GetService(typeof(LeveeOptions)) as LeveeOptions)?.Roles;
+        foreach (var (delivery, declared) in new[] { (roles?.Delivery, "Invitations"), (roles?.ParentDelivery, "ParentInvitations") })
         {
-            return Task.FromResult<IReadOnlyList<string>>(problems);
-        }
-        var name = delivery.Operation.Name;
-        var descriptor = (services.GetService(typeof(OperationCatalog)) as OperationCatalog)?.Find(delivery.Operation);
-        var known = services.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as Microsoft.Extensions.DependencyInjection.IServiceProviderIsService;
-        if (descriptor is null || (known is not null && !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit)))))
-        {
-            problems.Add(InvitationChecks.DeliveryUnknown.Format(name));
-        }
-        else if (!descriptor.Internal || !descriptor.Unscoped || descriptor.Platform)
-        {
-            problems.Add(InvitationChecks.DeliveryMisdeclared.Format(name));
-        }
-        else if (Unmarked(delivery) is { } why)
-        {
-            problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why));
-        }
-        if (services.GetService(typeof(IPlatformJobs)) is null)
-        {
-            problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Membership", name));
+            if (delivery is null)
+            {
+                continue;
+            }
+            var name = delivery.Operation.Name;
+            var descriptor = (services.GetService(typeof(OperationCatalog)) as OperationCatalog)?.Find(delivery.Operation);
+            var known = services.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as Microsoft.Extensions.DependencyInjection.IServiceProviderIsService;
+            if (descriptor is null || (known is not null && !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit)))))
+            {
+                problems.Add(InvitationChecks.DeliveryUnknown.Format(name, declared));
+            }
+            else if (!descriptor.Internal || !descriptor.Unscoped || descriptor.Platform)
+            {
+                problems.Add(InvitationChecks.DeliveryMisdeclared.Format(name, declared));
+            }
+            else if (Unmarked(delivery, declared == "ParentInvitations" ? ScopeLevel.Parent : ScopeLevel.Partition) is { } why)
+            {
+                problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why, declared));
+            }
+            if (services.GetService(typeof(IPlatformJobs)) is null)
+            {
+                problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Membership", name));
+            }
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 
     /// <summary>Why the operation made for an invitation doesn't carry its address to the handler, or keeps it in the audit; null when it holds.</summary>
-    internal static string? Unmarked(MembershipRoles.InvitationSender delivery)
+    internal static string? Unmarked(MembershipRoles.InvitationSender delivery, ScopeLevel level = ScopeLevel.Partition)
     {
         const string first = "first@example.test", second = "second@example.test";
-        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter"));
+        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
         if (made.GetType() != delivery.Operation)
         {
             return $"is made as {made.GetType().Name}, not the declared {delivery.Operation.Name}";
@@ -183,7 +204,7 @@ internal sealed class InvitationDeliveryAtStart : IStartCheck
         {
             return "is made without the invitation's address, so it would be sent to no one";
         }
-        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter"));
+        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
         var redacted = LeveeJson.Redact(made, delivery.Operation);
         return redacted.Contains(first, StringComparison.Ordinal) || redacted != LeveeJson.Redact(other, delivery.Operation)
             ? "keeps the address in a member the audit records whole"
@@ -196,16 +217,20 @@ internal static class InvitationChecks
     private const string Area = "Security";
 
     public static readonly StartupCheck DeliveryUnknown = new(Area,
-        "{0}, named by LeveeOptions.Membership's Invitations, isn't an operation of the catalog with a handler, so no invitation is delivered. "
+        "{0}, named by LeveeOptions.Membership's {1}, isn't an operation of the catalog with a handler, so no invitation is delivered. "
         + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.");
 
+    public static readonly RunTimeCheck InvitationByJoin = new(Area,
+        "{0} joins its caller by an invitation (Joins = Join.Invited) and asked IInvitations to {1}: the accepting write joins and does nothing else. "
+        + "Fix: {1} from a member's own write, whose role there grants it.");
+
     public static readonly StartupCheck DeliveryMisdeclared = new(Area,
-        "{0}, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. "
+        "{0}, named by LeveeOptions.Membership's {1}, isn't declared as an invitation's delivery is sent. "
         + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
         + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
 
     public static readonly StartupCheck DeliveryUnmarked = new(Area,
-        "{0}, named by LeveeOptions.Membership's Invitations, {1}. "
+        "{0}, named by LeveeOptions.Membership's {2}, {1}. "
         + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.");
 
     public static readonly StartupCheck DeliveryWithoutJobs = new(Area,
@@ -217,7 +242,7 @@ internal static class InvitationChecks
         + "Fix: invite in the handler of the partition's write, awaited before it returns.");
 
     public static readonly RunTimeCheck InvitationOutsidePartition = new(Area,
-        "{0} asked IInvitations to {1} {2}: an invitation is a partition's. Fix: {3}.");
+        "{0} asked IInvitations to {1} {2}: an invitation is a partition's or, at its level, a parent's. Fix: {3}.");
 
     public static readonly RunTimeCheck InvitationNotThePersons = new(Area,
         "{0} asked IInvitations to {1} as {2}{3}: a person's own invitations are read and declined by them, before they're in the partition. "

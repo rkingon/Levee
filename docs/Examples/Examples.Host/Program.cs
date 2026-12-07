@@ -31,13 +31,16 @@ builder.Services.AddLeveeOpenApi("public");
 // begin-snippet: identity-host
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
-// methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, and guests who keep
-// what they made once they verify; and the third-party clients a member lets act for them (Connectors.cs).
+// methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
+// they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
+// decide; and the third-party clients a member lets act for them (Connectors.cs).
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
-        .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
+        .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
+        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty))
+        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey)))
     .AddLeveeApiKeys();
 // end-snippet
 

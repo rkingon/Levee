@@ -17,6 +17,9 @@ public sealed partial class ScaffoldDevTests : IDisposable
     // Its own app name, so its container and volume are no other run's.
     private readonly string _name = $"Acme.Dev{Guid.NewGuid().ToString("N")[..8]}";
 
+    /// <summary>The database dev makes for the scaffold's checkout, as dev names it from the app's real path.</summary>
+    private DevDatabase.Names Database => DevDatabase.For(_name, Check.RealPath(Path.Combine(_dir, _name)));
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
@@ -43,8 +46,10 @@ public sealed partial class ScaffoldDevTests : IDisposable
 
     public void Dispose()
     {
-        var container = DevDatabase.For(_name).Container;
-        foreach (var args in new[] { new[] { "rm", "--force", container }, ["volume", "rm", "--force", container] })
+        // A run skipped before it scaffolded made nothing, and there's no path to name it by.
+        string[][] removals = Directory.Exists(Path.Combine(_dir, _name))
+            ? [["rm", "--force", "--volumes", Database.Container], ["volume", "rm", "--force", Database.Volume]] : [];
+        foreach (var args in removals)
         {
             try
             {
@@ -111,7 +116,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         try
         {
             await UntilListening(running, said, _steps.Next("dev"));
-            Assert.Matches($@"Postgres: {DevDatabase.For(_name).Container} on 127\.0\.0\.1:\d+, database {DevDatabase.For(_name).Database}, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
+            Assert.Matches($@"Postgres: {Database.Container} on 127\.0\.0\.1:\d+, database {Database.Database}, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
             var host = HostUrl().Match(said.Text).Groups[1].Value;
 
             using var http = new HttpClient { BaseAddress = new Uri(host), Timeout = _steps.Next("operation") };
@@ -230,7 +235,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
     private static partial Regex HostUrl();
 
     /// <summary>Why Docker can't run a container here, or null when it can.</summary>
-    private static string? Docker()
+    internal static string? Docker()
     {
         try
         {

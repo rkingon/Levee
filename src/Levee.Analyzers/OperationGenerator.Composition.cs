@@ -201,7 +201,7 @@ public sealed partial class OperationGenerator
     {
         var types = $"{op.Type.ToDisplayString(Global)}, {op.Result.ToDisplayString(Argument)}";
         // A join only where it fits (LEVEE129 refuses the rest): its overload takes no other scope.
-        var joins = op.Joins != 0 && !op.Streams && !op.Platform && !op.CallerScoped && !op.Unscoped && !op.ParentLevel;
+        var joins = op.Joins != 0 && !op.Streams && !op.Platform && !op.CallerScoped && !op.Unscoped;
         var flags = $"{(joins ? $"(global::Levee.Join){op.Joins}" : op.Platform ? "true" : "false")}, {(op.Internal ? "true" : "false")}"
             + (op.Metadata.Count == 0 ? "" : $", metadata: new global::System.Attribute[] {{ {string.Join(", ", op.Metadata)} }}")
             + (op.Errors.Count == 0 || op.Streams ? "" : $", errors: new string[] {{ {string.Join(", ", op.Errors.Select(Literal))} }}")

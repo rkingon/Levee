@@ -8,12 +8,13 @@ public sealed partial class Dispatcher
     private sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
 
     /// <summary>
-    /// <paramref name="subject"/>'s role in <paramref name="partition"/>, read as their own unit opens there; null when they're no
-    /// member of it. A failure to read is thrown, never answered as no membership.
+    /// The access words <paramref name="subject"/> holds in <paramref name="partition"/>, read as their own unit opens there: their
+    /// role's there and their organization's role's together, as the dispatcher holds them; null when they're no member of
+    /// either. A failure to read is thrown, never answered as no membership.
     /// </summary>
-    internal async Task<string?> MemberRoleAsync(string subject, string partition, CancellationToken ct)
+    internal async Task<IReadOnlySet<string>?> MemberGrantsAsync(string subject, string partition, CancellationToken ct)
     {
-        await using var services = OwnedScope.Of(scopes, log, "a member's role");
+        await using var services = OwnedScope.Of(scopes, log, "a member's roles");
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         IUnitOfWork unit;
         try
@@ -26,7 +27,7 @@ public sealed partial class Dispatcher
         }
         await using (unit)
         {
-            return unit.MemberRole;
+            return unit.MemberRole is null && unit.MemberParentRole is null ? null : options.Roles.GrantsOf(unit.MemberRole, unit.MemberParentRole);
         }
     }
 
@@ -34,9 +35,6 @@ public sealed partial class Dispatcher
     internal Task<IReadOnlyList<Membership>> MemberPartitionsAsync(string subject, CancellationToken ct) =>
         InUnitAsync(new WorkScope(null, ReadOnly: true) { Unscoped = true }, new Member(subject), "a member's partitions",
             (unit, token) => unit.GetRequiredService<IMemberPartitions>().MineAsync(token), ct);
-
-    /// <summary>What the access words <paramref name="role"/> grants are, as the roles declare them.</summary>
-    internal IReadOnlySet<string> Grants(string role) => options.Roles.GrantsOf(role);
 
     /// <summary>The access words some operation of the catalog declares.</summary>
     internal bool Declares(string access) => catalog.All.Any(o => o.Access == access);
