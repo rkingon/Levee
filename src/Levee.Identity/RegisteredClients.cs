@@ -38,7 +38,7 @@ internal sealed class RegisteredClientUnit(Dispatcher dispatcher)
         properties.TryGetValue(RegisteredProperty, out var row) && row.ValueKind == JsonValueKind.String && Guid.TryParse(row.GetString(), out var id) ? id : null;
 
     /// <summary>A copy's application property, and its token's claim, naming the row it was made from.</summary>
-    public const string RegisteredProperty = "levee_registered";
+    public const string RegisteredProperty = "levee_scope_client";
 }
 
 /// <summary>

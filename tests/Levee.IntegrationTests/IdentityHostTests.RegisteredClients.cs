@@ -51,7 +51,7 @@ public sealed partial class IdentityHostTests
         var issued = await RegisterAsync(app, ada, "acme:live", "signed-in", "integration");
         var test = await RegisterAsync(app, ada, "acme:test", "anywhere");
 
-        Assert.StartsWith("lvc_", issued.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("lvs_", issued.ClientId, StringComparison.Ordinal);
         Assert.Equal(ProbeClientState.Pending, (await ListedAsync(app, ada, "acme:live", issued.ClientId)).State);
         // A wrong secret is refused before anything is handed to the provider.
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, issued.ClientId, issued.Secret[..^2] + "zz")));

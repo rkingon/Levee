@@ -25,6 +25,10 @@ no secret kept or carried anywhere else. A client's token read against its row o
 and what "revoked" has to mean for a credential a tenant hands out.
 
 Not taken:
+- **0.9.1's client registration:** a client a third party registers (a metadata document, dynamic registration) is a
+  public client a member consents to, by authorization code, its token a `Caller.Delegate`'s; a scope's client is a
+  confidential server bound to its scope by the tenant's write, its token by client credentials. They share the provider
+  and nothing else: a scope's client id leads `lvs_`, never a third party's `lvc_`, and neither is ever taken for the other.
 - **The hand-over as a job:** it would carry the secret, or a hash only Levee reads, to a process that may not compose
   sign-in at all; the client's own first request carries the one and reaches the other.
 - **Pending until the secret is delivered:** the secret is delivered once, as the write's answer; one lost is a revoke and

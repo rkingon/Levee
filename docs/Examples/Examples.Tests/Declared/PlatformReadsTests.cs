@@ -60,7 +60,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
         var revoked = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
         var again = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
 
-        Assert.StartsWith("lvc_", registered.Value.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
         var client = Assert.Single(listed.Value);
         Assert.Equal((id, registered.Value.ClientId, true), (client.Id, client.ClientId, client.Pending));
         Assert.True(revoked.Value);

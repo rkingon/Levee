@@ -83,10 +83,10 @@ internal interface IRegisteredClientStore
     Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct);
 }
 
-/// <summary>A registered client's id and secret: <c>lvc_</c> and a public id; 256 random bits, of which only a SHA-256 hash is kept.</summary>
+/// <summary>A registered client's id and secret: <c>lvs_</c> and a public id; 256 random bits, of which only a SHA-256 hash is kept.</summary>
 internal static class ClientText
 {
-    public const string Lead = "lvc_";
+    public const string Lead = "lvs_";
 
     /// <summary>The system subject whose platform unit alone reads and activates a registered client.</summary>
     public const string Resolver = "levee.clients";
