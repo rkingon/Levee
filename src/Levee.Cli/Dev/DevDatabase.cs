@@ -92,9 +92,18 @@ internal static partial class DevDatabase
             return kept;
         }
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var made = Guid.NewGuid().ToString("N");
-        File.WriteAllText(file, made + "\n");
-        return made;
+        var made = Path.Combine(Path.GetDirectoryName(file)!, $"dev-machine.{Guid.NewGuid():N}");
+        File.WriteAllText(made, Guid.NewGuid().ToString("N") + "\n");
+        try
+        {
+            // Never over one another run published first: what it labeled must stay this machine's.
+            File.Move(made, file, overwrite: false);
+        }
+        catch (IOException) when (File.Exists(file))
+        {
+            File.Delete(made);
+        }
+        return File.ReadAllText(file).Trim();
     }
 
     private static string Slug(string app, char separator) =>
@@ -586,10 +595,9 @@ internal static partial class DevDatabase
             }
             (container, volume) = (null, null);
         }
-        if (volume is not null && volume.Labels.GetValueOrDefault(ImageLabel) is var made && made != image)
+        if (volume is not null)
         {
-            throw new CliException($"{names.Volume} holds data {made ?? "an image dev didn't record"} wrote, and the app's Hosts now name {image} ({ImageProperty}): "
-                + $"one image's Postgres isn't held to read another's. Fix: dotnet levee dev --reset-database, which makes it afresh on {image}; or name {made ?? DefaultImage} again.");
+            Wrote(volume, names, image);
         }
         if (container is { Running: true, Port: { } running })
         {
@@ -619,9 +627,20 @@ internal static partial class DevDatabase
         if (volume is null)
         {
             await MustAsync(docker, CreateVolume(names, image), ct);
+            // docker volume create answers with one that's there, made meanwhile by another run, whoever's it is.
+            Wrote(await OursAsync(docker, names, names.Volume, ct) ?? throw new CliException($"docker volume create {names.Volume} made nothing. Fix: run dotnet levee dev again."), names, image);
         }
         var chosen = await RunAsync(docker, names, image, port, null, ct);
         return new(chosen, reset ? "made afresh" : "made");
+    }
+
+    private static void Wrote(Volume volume, Names names, string image)
+    {
+        if (volume.Labels.GetValueOrDefault(ImageLabel) is var made && made != image)
+        {
+            throw new CliException($"{names.Volume} holds data {made ?? "an image dev didn't record"} wrote, and the app's Hosts now name {image} ({ImageProperty}): "
+                + $"one image's Postgres isn't held to read another's. Fix: dotnet levee dev --reset-database, which makes it afresh on {image}; or name {made ?? DefaultImage} again.");
+        }
     }
 
     /// <summary>
@@ -736,7 +755,8 @@ internal static partial class DevDatabase
         {
             var ran = await Child.RunAsync(Child.Dotnet(["msbuild", h.Project, .. Child.NoNodeReuse, $"-getProperty:{ImageProperty}", "-nologo"]), Child.Evaluate, ct);
             return ran.Code == 0 ? (h, (string?)ran.Output.Trim())
-                : throw new CliException($"Reading {h.Name}'s {ImageProperty} failed:{Environment.NewLine}{ran.Said}".TrimEnd());
+                : throw new CliException($"Reading {h.Name}'s {ImageProperty} (dotnet msbuild -getProperty) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
+                    + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(h.Project)} or what it imports, then run it again.");
         })));
 
     /// <summary>
@@ -777,7 +797,8 @@ internal static partial class DevDatabase
         List<string> said = [];
         foreach (var id in await ListAsync(docker, ["container", "ls", "--all", "--quiet", "--no-trunc", .. filters], ct))
         {
-            if (await ContainerAsync(docker, id, ct) is { } container && Gone(container.Labels))
+            // Its data its own volume, as dev makes it: --volumes takes whatever else it mounts anonymously.
+            if (await ContainerAsync(docker, id, ct) is { } container && Gone(container.Labels) && container.Volume is { } data && data == container.Name)
             {
                 await MustAsync(docker, ["rm", "--force", "--volumes", id], ct);
                 said.Add($"Removed {container.Name ?? id}, the container of {container.Labels[CheckoutLabel]}, which is gone.");

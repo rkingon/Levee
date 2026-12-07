@@ -61,6 +61,7 @@ public sealed class DevCheckoutTests : IDisposable
         Assert.Equal([
             "info --format {{.ServerVersion}}", $"container inspect {Names.Container}", $"volume inspect {Names.Volume}",
             $"volume create {labels} --label levee.dev.image={Image} {Names.Volume}",
+            $"volume inspect {Names.Volume}",
             $"run --detach --name {Names.Container} --publish 127.0.0.1:5433:5432 --volume {Names.Volume}:/var/lib/postgresql/data "
                 + $"--env POSTGRES_PASSWORD=levee --env POSTGRES_DB=acme_desk --env PGDATA=/var/lib/postgresql/data {labels} {Image}",
         ], docker.Ran);
@@ -161,6 +162,37 @@ public sealed class DevCheckoutTests : IDisposable
         await Start(docker, DevDatabase.For("Acme.Desk", "/work/acme-desk", "another-machine"));
 
         await Assert.ThrowsAsync<CliException>(() => Start(docker, Names));
+    }
+
+    [Fact]
+    public async Task A_volume_another_run_made_between_the_look_and_the_create_is_checked_before_its_attached()
+    {
+        var docker = new FakeDocker();
+        docker.Meanwhile = volume => docker.Volumes[volume] = new(StringComparer.Ordinal)
+        {
+            ["levee.dev"] = "postgres", ["levee.dev.app"] = "Acme.Desk", ["levee.dev.checkout"] = "/work/acme-desk", ["levee.dev.machine"] = "another-machine",
+            ["levee.dev.image"] = Image,
+        };
+
+        await Assert.ThrowsAsync<CliException>(() => Start(docker, Names));
+
+        Assert.DoesNotContain(docker.Ran, r => r.StartsWith("run ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_volume_this_checkout_made_meanwhile_on_another_image_is_refused_before_its_attached()
+    {
+        var docker = new FakeDocker();
+        docker.Meanwhile = volume => docker.Volumes[volume] = new(StringComparer.Ordinal)
+        {
+            ["levee.dev"] = "postgres", ["levee.dev.app"] = "Acme.Desk", ["levee.dev.checkout"] = "/work/acme-desk", ["levee.dev.machine"] = Machine,
+            ["levee.dev.image"] = "pgvector/pgvector:pg17",
+        };
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => Start(docker, Names));
+
+        Assert.StartsWith($"{Names.Volume} holds data pgvector/pgvector:pg17 wrote", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(docker.Ran, r => r.StartsWith("run ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -276,6 +308,21 @@ public sealed class DevCheckoutTests : IDisposable
         ], said);
         Assert.Equal([Names.Container, Other.Container, unreadable.Container, elsewhere.Container, otherApp.Container], docker.Containers.Keys);
         Assert.Equal([Names.Volume, Other.Volume, unreadable.Volume, elsewhere.Volume, otherApp.Volume], docker.Volumes.Keys);
+    }
+
+    [Fact]
+    public async Task Prune_keeps_a_gone_checkouts_container_whose_data_isnt_its_own_volume()
+    {
+        var docker = new FakeDocker();
+        var gone = DevDatabase.For("Acme.Desk", "/work/acme-desk-old", Machine);
+        await Start(docker, gone);
+        docker.Containers[gone.Container] = docker.Containers[gone.Container] with { Volume = "3f2a9c" };
+        docker.Volumes.Remove(gone.Volume);
+
+        var said = await DevDatabase.PruneAsync(docker, Names, _ => true, Ct);
+
+        Assert.StartsWith("Nothing to prune", said[0], StringComparison.Ordinal);
+        Assert.True(docker.Containers.ContainsKey(gone.Container));
     }
 
     [Fact]

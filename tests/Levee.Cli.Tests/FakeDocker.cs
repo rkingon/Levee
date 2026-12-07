@@ -22,6 +22,9 @@ internal sealed class FakeDocker : DevDatabase.IDocker
     /// <summary>An answer of its own for a command, by its first words (<c>start</c>, <c>container inspect</c>), over the kept state.</summary>
     public Dictionary<string, (int Code, string Said)> Answers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>What another run does between dev's look and its <c>volume create</c>, by the volume's name.</summary>
+    public Action<string>? Meanwhile { get; set; }
+
     public Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
     {
         Ran.Add(string.Join(' ', args));
@@ -58,6 +61,7 @@ internal sealed class FakeDocker : DevDatabase.IDocker
 
     private (int, string) Volume(string[] rest)
     {
+        Meanwhile?.Invoke(rest[^1]);
         Volumes.TryAdd(rest[^1], Labels(rest));
         return (0, rest[^1]);
     }

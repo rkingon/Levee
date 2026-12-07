@@ -46,8 +46,10 @@ public sealed partial class ScaffoldDevTests : IDisposable
 
     public void Dispose()
     {
-        var container = Database.Container;
-        foreach (var args in new[] { new[] { "rm", "--force", "--volumes", container }, ["volume", "rm", "--force", container] })
+        // A run skipped before it scaffolded made nothing, and there's no path to name it by.
+        string[][] removals = Directory.Exists(Path.Combine(_dir, _name))
+            ? [["rm", "--force", "--volumes", Database.Container], ["volume", "rm", "--force", Database.Volume]] : [];
+        foreach (var args in removals)
         {
             try
             {
