@@ -9,8 +9,9 @@ using Microsoft.Extensions.Hosting;
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 // end-snippet
-var web = builder.Configuration.GetSection("Identity:Web") is { } client && client["ClientId"] is { Length: > 0 } id
-    ? new WebClient(id, client["Secret"]!, new Uri(client["Redirect"]!), new Uri(client["SignedOut"]!))
+// Levee:Webs:Site is unset until dotnet levee dev knows the web's URL; a later run registers it.
+var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
+    ? new WebClient(id, builder.Configuration["Identity:Web:Secret"]!, new Uri($"{site.TrimEnd('/')}/signin-oidc"), new Uri($"{site.TrimEnd('/')}/signout-callback-oidc"))
     : null;
 await OwnerWork.RunAsync(owner, builder.Configuration["Postgres:Logins:app:Username"] ?? "app", builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs",
     builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity", web, args, CancellationToken.None);

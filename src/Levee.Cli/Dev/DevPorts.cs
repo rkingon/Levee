@@ -135,21 +135,61 @@ internal static class DevPorts
     }
 
     /// <summary>
-    /// Keeps each assigned port by its project's name, beside what's remembered of projects not run this time. A Host of
-    /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise.
+    /// Keeps each assigned port by its project's name, and every URL it was given beside it (<see cref="RememberedUrls"/>),
+    /// beside what's remembered of projects not run this time. A Host of <paramref name="chosen"/> that doesn't listen gives up
+    /// what it was remembered by, which no project would take otherwise, and a port given to one is no longer another's, so
+    /// both files name who has each.
     /// </summary>
     internal static void Remember(string root, IReadOnlyList<Assigned> assigned, IReadOnlyList<Dev.Runnable>? chosen = null)
     {
         var ports = Remembered(root);
+        var urls = RememberedUrls(root);
         foreach (var quiet in chosen?.Where(r => !r.Listens) ?? [])
         {
             ports.Remove(Path.GetFileNameWithoutExtension(quiet.Project));
+            urls.Remove(Path.GetFileNameWithoutExtension(quiet.Project));
         }
         foreach (var each in assigned)
         {
+            var held = Reserved([each]);
+            foreach (var stale in ports.Where(p => held.Contains(p.Value)).Select(p => p.Key).ToList())
+            {
+                ports.Remove(stale);
+            }
+            foreach (var (key, given) in urls.ToList())
+            {
+                urls[key] = [.. given.Where(l => !held.Contains(l.Port))];
+            }
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
+            urls[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = [new Launched(each.Scheme, each.Port), .. each.Also];
         }
         Write(root, ports);
+        System.IO.File.WriteAllText(UrlsFile(root), JsonSerializer.Serialize(
+            new SortedDictionary<string, string[]>(urls.Where(u => u.Value.Count > 0).ToDictionary(u => u.Key, u => u.Value.Select(l => l.Url).ToArray()), StringComparer.Ordinal),
+            Indented) + "\n");
+    }
+
+    /// <summary>
+    /// Where the URLs dev last gave each project are kept, beside its ports: a port's scheme, and the ports beside it (its
+    /// https), which <see cref="File"/>'s one port per project doesn't say.
+    /// </summary>
+    internal static string UrlsFile(string root) => Path.Combine(root, ".levee", "dev-urls.json");
+
+    /// <summary>The URLs dev last gave each project, by its name; none for one it hasn't, or a file that doesn't read.</summary>
+    internal static Dictionary<string, IReadOnlyList<Launched>> RememberedUrls(string root)
+    {
+        var file = UrlsFile(root);
+        try
+        {
+            return System.IO.File.Exists(file) && JsonSerializer.Deserialize<Dictionary<string, string[]>>(System.IO.File.ReadAllText(file)) is { } read
+                ? new(read.ToDictionary(r => r.Key, r => (IReadOnlyList<Launched>)[.. r.Value
+                    .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var parsed) ? new Launched(parsed.Scheme, parsed.Port) : null).OfType<Launched>()]), StringComparer.Ordinal)
+                : new(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new(StringComparer.Ordinal);
+        }
     }
 
     /// <summary>Keeps a port of something else dev runs (the app's Postgres, by its container's name), which no project then takes.</summary>

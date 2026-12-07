@@ -25,7 +25,9 @@ internal static class DevTool
                 + "Fix: dotnet levee new --tool writes one, as src/<YourApp>.Tool; add it to the app's solution."),
             _ => throw new CliException(DevDatabase.SeveralTools(app.Tools)),
         };
-        var given = DevDatabase.Unset(Dev.Find(root), app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
+        var all = Dev.Find(root);
+        Dev.OneWebPerName(all);
+        var given = DevDatabase.Unset(all, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (given.Count == 0)
         {
             throw new CliException("No Host of the app runs on dev's database: each names a Postgres:Host of its own, or none runs in Development. "
@@ -37,6 +39,7 @@ internal static class DevTool
         var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
         var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, image, moved => DevDatabase.Port(moved ?? remembered, [], DevPorts.Free), ct);
         DevPorts.Remember(root, names.Container, started.Port);
+        var webs = Webs(root, all);
         var owner = DevDatabase.Connection(names, started.Port);
         await DevDatabase.KeptAsync(new DevDatabase.Npgsql(owner), roles, names, ct);
 
@@ -54,7 +57,7 @@ internal static class DevTool
         // Its output is its own, as it writes it; nothing's kept, and a stop never repeats what it was given (a secret).
         try
         {
-            var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: false), Timeout.InfiniteTimeSpan, stop.Token,
+            var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: false, webs), Timeout.InfiniteTimeSpan, stop.Token,
                 line => Say(output, line), line => Say(error, line), keep: false, shown: $"dotnet run --project {tool}");
             return ran.Code;
         }
@@ -64,6 +67,10 @@ internal static class DevTool
             return 130;
         }
     }
+
+    /// <summary>Each web's URL, none of them run here: where dev last gave it, which a verb registering its redirects must match.</summary>
+    internal static IReadOnlyDictionary<string, string> Webs(string root, IReadOnlyList<Dev.Runnable> all) =>
+        Dev.WebUrls(all, [], DevPorts.Remembered(root), DevPorts.RememberedUrls(root), DevPorts.Settings);
 
     private static void Say(TextWriter writer, string line)
     {
