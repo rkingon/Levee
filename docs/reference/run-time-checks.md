@@ -1339,6 +1339,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.
 ```
 
+### Key missing
+
+```text wrap
+… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand the SDK the send id as its idempotency key, and Levee the same, <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
+```
+
 ### Key query set by hand
 
 ```text wrap
@@ -1361,6 +1367,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### Once
+
+```text wrap
+… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand the SDK and Levee one send id, <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
 ```
 
 ### Once handed twice
@@ -1429,6 +1441,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
 ```
 
+### Sent again
+
+```text wrap
+… …'s SDK sent a second request in one call of the action, which isn't sent: a call is one send of its action, and Levee's retries are its attempts, so an SDK's own retry would send it again past what the action declares. Fix: set the SDK's own retries off (AWS: MaxErrorRetry = 0); an operation the SDK sends in several requests is one action per request.
+```
+
 ### Sent from discard
 
 ```text wrap
@@ -1481,6 +1499,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … …'s record, send …, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.
+```
+
+### Undeclared
+
+```text wrap
+…'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
 ```
 
 ## Webs

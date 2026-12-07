@@ -11,6 +11,8 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null,
     string? connection = null, OpenedEndpoint? endpoint = null, TakenMessage? taken = null)
 {
+    public HttpMethod Method => method;
+
     /// <summary>The tenant's endpoint it's sent to, or null for its vendor's address.</summary>
     public OpenedEndpoint? Endpoint => endpoint;
 

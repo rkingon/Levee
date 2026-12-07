@@ -982,8 +982,38 @@ HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme ca
 HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
 ```
 
-A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
-handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
+A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this. One that takes an
+`HttpClient` is handed its typed client's transport, `ProviderClient<T>.Transport()`, and nothing looser: the call written
+as the argument of a vendor's own parameter of exactly `HttpClient` (the SDK's constructor), or as what's returned by a
+member overriding or implementing a vendor's that returns exactly one (AWS's `HttpClientFactory.CreateHttpClient`). A
+vendor's is a referenced assembly that isn't the app's (built with Levee), Levee's or .NET's. Kept anywhere (a field, a
+local, a lambda, a sink taking `object`, a helper of the app's) it's an `HttpClient` of the adapter's own, and refused. Each
+SDK call is a send, made in an action (`SendAsync(t => <the SDK's call>, ct)`), held as one: a keyed action's hands the SDK
+and Levee one key in the key language (`SendAsync(..., sendId, ct)`), an action done once makes none, and its call
+answers `Error.Unavailable` only with the vendor's wait, as a read does
+([a vendor reached by its SDK](providers.md#a-vendor-reached-by-its-sdk)).
+
+```csharp
+// Wrong: the transport kept, an HttpClient of the adapter's own that anything can send through
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    private readonly HttpClient _kept = s3.Transport();
+
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => _kept;
+}
+
+// Right: handed to the SDK as it asks, and each SDK call made in an action
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => s3.Transport();
+}
+
+[ProviderAction("objects.put", Acts.Idempotently, Billed = true)]
+public Task<Result<PutObjectResponse>> PutAsync(PutObjectRequest put, CancellationToken ct) =>
+    s3.SendAsync<PutObjectResponse>(async t => await sdk.PutObjectAsync(put, t), ct);
+```
+
+The rule doesn't hold a vendor's types inside
 its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that
 gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
 nowhere but the adapter's mapping. Nor a key interpolated into a path by hand (`$"{apiKey}/info.json"`): a key is a

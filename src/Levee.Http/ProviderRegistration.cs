@@ -68,8 +68,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
 
 /// <summary>
 /// What a call is at the vendor: one of a typed client's actions, as its method declares it (<paramref name="Key"/> is where a
-/// keyed one sends its key), or the bound on a send no action declared (<see cref="Bounded"/>). The send path reads a call's
-/// contract here alone.
+/// keyed one sends its key). The send path reads a call's contract here alone.
 /// </summary>
 internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bool Billed, string? SendIdHeader = null)
 {
@@ -79,24 +78,11 @@ internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bo
     /// <summary>An exchange that may never be sent twice (a refresh token or an authorization code, spent as it's sent): <see cref="UnrepeatableActionAttribute"/>.</summary>
     public bool Unrepeatable { get; init; }
 
-    /// <summary>Whether a <c>[ProviderAction]</c> declared it; false for <see cref="Bounded"/>.</summary>
-    public bool Declared { get; init; } = true;
-
     /// <summary>
     /// Whether an attempt that may have reached the vendor may be sent again: a billed one may have been charged, one done
-    /// once may have acted, an unrepeatable one spent what it sent, and one no action declared has nothing holding a repeat.
+    /// once may have acted, and an unrepeatable one spent what it sent.
     /// </summary>
-    public Resend Resend => Billed || Acts == Acts.Once || Unrepeatable || !Declared ? Resend.BeforeTheWire : Resend.Freely;
-
-    /// <summary>
-    /// A send no <c>[ProviderAction]</c> declared (a request a vendor's SDK built), held to the most it may be within its call:
-    /// it may change the vendor, so it's sent only from an External operation's handler (<see cref="Acts.Idempotently"/>
-    /// selects that, its deadline and its job's reach mark, never a free repeat); no key holds a repeat, so it's sent again
-    /// only before the wire. Across runs it's only as safe as what it does, and it's recorded nowhere: so it's for what
-    /// reads, unbilled, or what the vendor holds by a key the SDK sends that's the same on every run; anything billed, or
-    /// that acts with no such key, is a declared action (billed, <see cref="Acts.ByKey"/> under the app's key) instead.
-    /// </summary>
-    public static ProviderAction Bounded(string name) => new(name, Acts.Idempotently, null, Billed: false) { Declared = false };
+    public Resend Resend => Billed || Acts == Acts.Once || Unrepeatable ? Resend.BeforeTheWire : Resend.Freely;
 }
 
 /// <summary>Whether a call's attempt is sent again (<see cref="ProviderAction.Resend"/>).</summary>

@@ -605,12 +605,124 @@ its retry cover a body that stalls. Levee's retries are a call's only attempts. 
 attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
 keyed action under its one key), refused at the wire where it may not be sent again once it may have reached the vendor
 (a billed action, one done once). A send after a refused credential is a call of its own, recorded as a retry of the
-first; a job's next run is a call of the job's.
+first; a job's next run is a call of the job's. An SDK's call is one request, so one call ([below](#a-vendor-reached-by-its-sdk)).
 
 Any other resilience handler is taken out of the provider's pipeline (one added to its builder, or every client's from
 `ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`, as Aspire's service defaults add), since it
 would wait out a vendor's `Retry-After` inside the call. No redirect is followed, since one followed would carry the
 body and every header but `Authorization` (a vendor's API key) wherever the vendor pointed.
+
+## A vendor reached by its SDK
+
+A vendor reached only by its SDK (AWS's, whose requests the SDK signs) is reached through the provider's pipeline all the
+same: the typed client hands the SDK its transport, `ProviderClient<T>.Transport()`, and each SDK call is made in one of
+its actions, `SendAsync(t => <the SDK's call>, ct)`, so the one request it sends has the provider's timeouts, retries,
+failures, records and logs, as that action ([its decision](decisions/a-vendors-sdk-on-a-providers-pipeline.md)):
+
+<!-- snippet: provider-sdk -->
+```csharp
+// Each SDK call made in an action, so what its request does at S3 is declared where it's made.
+[Provider("aws_s3")]
+internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
+{
+    // The bucket keeps no versions: the same key and bytes land the same object however often they're sent. S3 bills each
+    // request, so each is recorded, and sent again only before the wire.
+    [ProviderAction("objects.put", Acts.Idempotently, Billed = true)]
+    public Task<Result<PutObjectResponse>> PutAsync(PutObjectRequest put, CancellationToken ct) =>
+        s3.SendAsync<PutObjectResponse>(async t => await sdk.PutObjectAsync(put, t), ct);
+
+    [ProviderAction("objects.head", Acts.Reads, Billed = true)]
+    public Task<Result<GetObjectMetadataResponse?>> HeadAsync(string bucket, string key, CancellationToken ct) =>
+        s3.SendAsync<GetObjectMetadataResponse?>(async t =>
+        {
+            try
+            {
+                return await sdk.GetObjectMetadataAsync(bucket, key, t);
+            }
+            // The SDK reads the answer Levee hands it back: its 404 is no object.
+            catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Result<GetObjectMetadataResponse?>.Success(null);
+            }
+        }, ct);
+}
+```
+<!-- end-snippet -->
+
+The transport is handed straight to the SDK, the argument of its own `HttpClient` parameter or returned from its HTTP client
+factory, and nothing else holds it. It owns no connection, so an SDK that caches it or disposes it changes
+nothing; the SDK is set to the provider's origin, and its own retries off:
+
+<!-- snippet: provider-sdk-setup -->
+```csharp
+// AWS's SDK asks a factory for its HttpClient: it's handed the provider's transport, and nothing else.
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => s3.Transport();
+}
+
+// On the provider's origin (path-style, so the bucket isn't a host of its own), its own retries off: Levee's are the call's.
+internal sealed class S3Sdk(S3Transport transport, S3Address address, AWSCredentials credentials) : AmazonS3Client(credentials, new AmazonS3Config
+{
+    ServiceURL = address.Url.AbsoluteUri,
+    AuthenticationRegion = address.Region,
+    ForcePathStyle = true,
+    MaxErrorRetry = 0,
+    HttpClientFactory = transport,
+});
+
+internal sealed record S3Address(Uri Url, string Region);
+
+internal static class S3Setup
+{
+    [AdapterSetup]
+    internal static void AddS3(IServiceCollection services, IConfiguration configuration)
+    {
+        var address = new S3Address(new Uri(configuration["AwsS3:Url"] ?? "https://s3.us-east-1.amazonaws.com/"), configuration["AwsS3:Region"] ?? "us-east-1");
+        services.AddLeveeProvider<S3Api>(http => http.BaseAddress = address.Url);
+        services.AddSingleton(address);
+        services.AddSingleton<S3Transport>();
+        services.AddSingleton<IAmazonS3, S3Sdk>();
+        // AWS's own chain (the environment's, a profile's, the instance's role), signed by the SDK: no handler of the provider's.
+        services.TryAddSingleton(_ => DefaultAWSCredentialsIdentityResolver.GetCredentials());
+    }
+}
+```
+<!-- end-snippet -->
+
+Kept anywhere else, it's an `HttpClient` of the adapter's own, and the build refuses it
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)):
+
+<!-- snippet: levee023-sdk-wrong -->
+```csharp
+// Wrong: the transport kept, an HttpClient of the adapter's own that anything can send through.
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    private readonly HttpClient _kept = s3.Transport();
+
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => _kept;
+}
+```
+<!-- end-snippet -->
+
+Each SDK call is one call of its action, held as a typed request is before anything leaves: its request on the provider's
+origin, an action that acts sent only from an External operation's handler, a billed one recorded. Whatever Levee doesn't
+answer itself (a 2xx, a 4xx but 401) is handed back to the SDK as its answer, read whole within the attempt, and the SDK's
+reading of it, its exceptions, is the action's to map in its call. What Levee answers (a rate limit or the vendor
+unavailable, [Failures](#failures), a 401 as `provider.credential_refused`, a redirect as `provider.unexpected_response`)
+is the call's answer, whatever the SDK made of it. An answer to HEAD keeps its `Content-Length`, the object's, past
+`MaxAnswerBytes`; a body past it (a large object's GET) is `provider.unexpected_response`, since an SDK's answer isn't streamed.
+
+A keyed SDK call hands the SDK the send id as its idempotency key and Levee the same, `SendAsync(t => <the SDK's call with
+sendId>, sendId, ct)`: the request the SDK built must carry that key, once, where the action says, or it's refused before
+anything leaves. An SDK has no read of the vendor's Levee can run first, so an action done once (`Acts.Once`) is never an
+SDK's call.
+
+What the SDK sends is never sent undeclared: a request made outside any of its typed client's actions (an SDK call in the
+adapter, a paginator enumerated after its action returned, a task the SDK left running) is refused before its body is
+read, and so is a second request in one action's call (the SDK's own retry, an operation it sends in several requests,
+which is one action per request). A body is read within the call's `TotalTimeout`, a stalled one `provider.unavailable`,
+and one whose action has ended by then isn't sent.
 
 ## Authentication
 
@@ -977,7 +1089,7 @@ name) is named before anything is written, with what chooses it (`--project`, `-
 
 - **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
-  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place
+  sends HTTP, the transport a typed client hands its vendor's SDK is handed straight to it, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); a send id is passed on as handed, from
   the operation's input to the key ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); an External operation declares
   `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); an adapter's
@@ -994,7 +1106,8 @@ name) is named before anything is written, with what chooses it (`--project`, `-
   of its headers), one named twice or in the action's key or send id header, a path credential with no segment named for it or a segment
   with no path credential, an exchange that answers no credential, an `Acts.Once` action sent without its read or another with one, an
   action that acts sent from a marker's read ([run-time checks](reference/run-time-checks.md#vendor-calls));
-  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
+  a form whose member isn't one value; a request off its provider's origin; an SDK's request outside its client's actions, a
+  second in one call, a keyed one without the action's key, or one done once; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
   an attempt a handler hands to the wire twice where it may not be sent again;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
@@ -1027,5 +1140,3 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   `IAdapters<TPort>`.
 - [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
   (a user's consent, a connection's grant kept and refreshed): the adapter's, its token sent per call.
-- [A vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md): the vendor's HTTP API,
-  through `Levee.Http`.
