@@ -35,6 +35,11 @@ internal static partial class DevDatabase
 
     public const string IdentityRole = "identity";
 
+    /// <summary>An app that drains product events (<c>AddLeveeEvents</c>): its drains' own role, <c>Postgres:Logins:drain</c>.</summary>
+    public const string DrainLogin = "drain";
+
+    public const string DrainRole = "drain";
+
     /// <summary>Its Tool's: the owner's.</summary>
     public const string OwnerLogin = "owner";
 
@@ -66,7 +71,7 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false)
+        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false)
     {
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
@@ -85,12 +90,13 @@ internal static partial class DevDatabase
         var solution = Files.Solution(root);
         var projects = Files.SolutionProjects(solution);
         var tools = Files.ProjectsOf(root, "Tool");
-        var manifest = Path.Combine(root, ".config", "dotnet-tools.json");
+        var manifest = new[] { Path.Combine(root, ".config", "dotnet-tools.json"), Path.Combine(root, "dotnet-tools.json") }.FirstOrDefault(File.Exists) ?? "";
         var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
+        var sources = projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f)))).ToList();
         return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tools,
-            [.. projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f))))
+            [.. sources
                 .Select(f => (f.Project, f.Text, Id: MigrationId().Match(f.Text)))
                 .Where(f => f.Id.Success)
                 .Select(f => new Migration(f.Id.Groups[1].Value, f.Project, f.Text.Contains("AddLeveeSchema(", StringComparison.Ordinal), InstallsJobs(f.Text)))
@@ -100,7 +106,9 @@ internal static partial class DevDatabase
             ToolInstallsJobs: InstallsJobs(owned),
             ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal),
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
-            ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal));
+            ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
+            Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
+            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal));
     }
 
     private static bool InstallsJobs(string code) =>
@@ -135,11 +143,14 @@ internal static partial class DevDatabase
 
     /// <summary>
     /// The logins dev gives each Host it runs in Development with no <c>Postgres:Host</c> of its own, with the server they're
-    /// on: <see cref="AppLogin"/> and, for an app with jobs, <see cref="JobsLogin"/>. A Host with its own is left out.
+    /// on: <see cref="AppLogin"/> and, for an app with jobs, <see cref="JobsLogin"/>; sign-in's and the drains' where they're
+    /// used. A Host with its own is left out.
     /// </summary>
-    internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment) =>
+    internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment,
+        bool drains = false) =>
         chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
-            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. SignsIn(r) ? [IdentityLogin] : Array.Empty<string>()]);
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. SignsIn(r) ? [IdentityLogin] : Array.Empty<string>(),
+                .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
     /// <summary>Whether a Host signs people in with Levee.Identity, whose stores connect as a role of their own.</summary>
     internal static bool SignsIn(Dev.Runnable host) => SignsIn(host.Project);
@@ -147,14 +158,15 @@ internal static partial class DevDatabase
     internal static bool SignsIn(string project) => File.Exists(project) && File.ReadAllText(project).Contains("Levee.Identity", StringComparison.Ordinal);
 
     /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>
-    internal sealed record Roles(string App, string? Jobs, string? Identity = null)
+    internal sealed record Roles(string App, string? Jobs, string? Identity = null, string? Drain = null)
     {
-        public string[] All => [App, .. Jobs is null ? [] : new[] { Jobs }, .. Identity is null ? [] : new[] { Identity }];
+        public string[] All => [App, .. Jobs is null ? [] : new[] { Jobs }, .. Identity is null ? [] : new[] { Identity }, .. Drain is null ? [] : new[] { Drain }];
 
         public string Of(string login) => login switch
         {
             JobsLogin => Jobs ?? JobsRole,
             IdentityLogin => Identity ?? IdentityRole,
+            DrainLogin => Drain ?? DrainRole,
             _ => App,
         };
     }
@@ -165,13 +177,14 @@ internal static partial class DevDatabase
     /// <see cref="JobsRole"/> where none does. Read from every Host dev would give its database, not only those this run
     /// starts, so a run of one can't make roles another wouldn't connect as.
     /// </summary>
-    internal static Roles Named(IEnumerable<Dev.Runnable> hosts, bool jobs, Func<string, string?> environment)
+    internal static Roles Named(IEnumerable<Dev.Runnable> hosts, bool jobs, Func<string, string?> environment, bool drains = false)
     {
         var all = hosts.ToList();
         var app = Name(all, AppLogin, AppRole, environment);
         var worker = jobs ? Name(all, JobsLogin, JobsRole, environment) : null;
         var signing = all.Where(SignsIn).ToList();
         var identity = signing.Count > 0 ? Name(signing, IdentityLogin, IdentityRole, environment) : null;
+        var drain = drains ? Name(all, DrainLogin, DrainRole, environment) : null;
         if (app == worker)
         {
             throw new CliException($"The Hosts name {app} as both the app's role and the jobs role (Postgres:Logins:{AppLogin}:Username and Postgres:Logins:{JobsLogin}:Username), "
@@ -182,7 +195,13 @@ internal static partial class DevDatabase
             throw new CliException($"The Hosts name {identity} as both sign-in's role (Postgres:Logins:{IdentityLogin}:Username) and the {(identity == app ? "app's role" : "jobs role")}, "
                 + "and no connection of the app's reads a password's hash. Fix: a role of its own for sign-in's store, as its Username in the Hosts' settings.");
         }
-        return new(app, worker, identity);
+        if (drain is not null && (drain == app || drain == worker || drain == identity))
+        {
+            throw new CliException($"The Hosts name {drain} as both the drains' role (Postgres:Logins:{DrainLogin}:Username) and "
+                + $"{(drain == app ? "the app's role" : drain == worker ? "the jobs role" : "sign-in's role")}, and a drain reads every scope's audit, "
+                + "which no other connection of the app's may. Fix: a role of its own for the drains, as its Username in the Hosts' settings.");
+        }
+        return new(app, worker, identity, drain);
     }
 
     private static string Name(IReadOnlyList<Dev.Runnable> hosts, string login, string fallback, Func<string, string?> environment)
@@ -201,7 +220,7 @@ internal static partial class DevDatabase
         if (Unmakeable(name) is { } why)
         {
             var where = named.First(n => n.Value == name);
-            throw new CliException($"{where.Host.Name}'s {key} is {name} ({where.Where}), which dev can't make the app's {(login == JobsLogin ? "jobs role" : "role")}: "
+            throw new CliException($"{where.Host.Name}'s {key} is {name} ({where.Where}), which dev can't make the app's {login switch { JobsLogin => "jobs role", DrainLogin => "drains' role", _ => "role" }}: "
                 + $"{why}. Fix: name a role of the app's own there, such as {fallback}.");
         }
         return name;
@@ -254,12 +273,16 @@ internal static partial class DevDatabase
             + $"appsettings.Development.json or user secrets), where dotnet watch reads them: a file linked only into bin/ isn't read; or run dotnet levee dev --no-database.";
     }
 
-    /// <summary>Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's): for the developer to set.</summary>
-    internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment) =>
+    /// <summary>
+    /// Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's in an
+    /// app that registers none): for the developer to set.
+    /// </summary>
+    internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment, bool drains = false) =>
         [.. Json(Path.Combine(Path.GetDirectoryName(project)!, "appsettings.json")) is { } settings
             && Section(settings.RootElement, "Postgres:Logins") is { ValueKind: JsonValueKind.Object } logins
             ? logins.EnumerateObject().Select(s => s.Name)
-                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && SignsIn(project)) && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
+                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && SignsIn(project)) && !(n == DrainLogin && drains)
+                    && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
 
     /// <summary>
@@ -613,7 +636,7 @@ internal static partial class DevDatabase
                 where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_%'
                   and c.relname not like 'levee\_%' and c.relname not like 'oxbow\_%' and c.relname <> '__EFMigrationsHistory'
                   and n.nspname <> 'identity'
-                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read'))
+                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read', 'levee_platform_only'))
                 order by 1
                 """, connection);
             var unheld = new List<string>();
@@ -639,7 +662,7 @@ internal static partial class DevDatabase
     internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build)
     {
         var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
-        foreach (var login in new[] { AppLogin, roles.Jobs is null ? null : JobsLogin, roles.Identity is null ? null : IdentityLogin }.OfType<string>())
+        foreach (var login in new[] { AppLogin, roles.Jobs is null ? null : JobsLogin, roles.Identity is null ? null : IdentityLogin, roles.Drain is null ? null : DrainLogin }.OfType<string>())
         {
             foreach (var (key, value) in Settings(login, OwnerSetup.As(connection, roles.Of(login))))
             {
@@ -756,6 +779,21 @@ internal static partial class DevDatabase
             }
             did.Add(app.ToolGrantsIdentity ? "sign-in's store granted by its Tool" : $"{identity} granted sign-in's store");
         }
+        if (roles.Drain is { } drain)
+        {
+            // After Levee's grants, which name the runtime role the drains' grants refuse to be.
+            if (!app.ToolGrantsDrains)
+            {
+                await owner.ExecuteAsync(Levee.EntityFrameworkCore.LeveeSchema.DrainGrants(drain, Schema), ct);
+            }
+            else if ((await owner.StateAsync(ct)).Drains?.Contains(drain) != true)
+            {
+                throw new CliException($"The app's Tool grants the drains (it calls LeveeSchema.DrainGrants), so dev doesn't, but once it ran {drain} couldn't read "
+                    + $"every scope's audit and move a drain's cursor. Fix: grant the role the Tool is given (Postgres:Logins:{DrainLogin}:Username) "
+                    + $"LeveeSchema.DrainGrants({drain}) on every run of it.");
+            }
+            did.Add(app.ToolGrantsDrains ? "the drains granted by its Tool" : $"{drain} granted the drains' reads");
+        }
         return new(did, await owner.UnheldAsync(ct));
     }
 
@@ -783,9 +821,10 @@ internal static partial class DevDatabase
     internal static string? GrantedElsewhere(OwnerState state, Roles roles)
     {
         var others = new[] { (Role: state.Runtime, Named: roles.App, Login: AppLogin), (Role: state.Worker, Named: roles.Jobs, Login: JobsLogin) }
+            .Concat((state.DrainReaders ?? new HashSet<string>()).Select(d => (Role: (string?)d, Named: roles.Drain, Login: DrainLogin)))
             .Where(o => o.Role is not null && o.Named is not null && o.Role != o.Named).ToList();
         return others.Count == 0 ? null
-            : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {(o.Login == JobsLogin ? "jobs role" : "app's role")}"))}, "
+            : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {o.Login switch { JobsLogin => "jobs role", DrainLogin => "drains' role", _ => "app's role" }}"))}, "
                 + $"while the Hosts name {string.Join(" and ", others.Select(o => $"{o.Named} (Postgres:Logins:{o.Login}:Username)"))}: granting "
                 + $"{(others.Count == 1 ? "that" : "those")} too would leave {string.Join(" and ", others.Select(o => o.Role))} reaching it. "
                 + "Fix: dotnet levee dev --reset-database, which starts it empty and makes the roles the Hosts name; or name "
@@ -846,7 +885,7 @@ internal static partial class DevDatabase
     internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles, string? tool = null)
     {
         var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
-            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}. "
+            + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}{(roles.Drain is { } drains ? $", the drains as {drains}" : "")}. "
             + $"Its owner is {Owner}, password {OwnerSetup.Password}{(tool is null ? "" : $"; dotnet levee dev tool -- <args> runs {Path.GetFileNameWithoutExtension(tool)} as it")}. "
             + "dotnet levee dev --reset-database starts it empty.";
         if (provisioned.Unheld.Count == 0)

@@ -23,6 +23,7 @@ internal sealed class ProviderClientCredentials
     private readonly IHttpClientFactory _http;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
+    private readonly ObservedEvents? _events;
     private readonly Lock _lock = new();
     private ClientCredentialsToken? _held;
     private Task<Result<ClientCredentialsToken>>? _exchange;
@@ -53,6 +54,7 @@ internal sealed class ProviderClientCredentials
         _http = services.GetRequiredService<IHttpClientFactory>();
         _log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http");
         _time = services.GetRequiredService<TimeProvider>();
+        _events = ObservedEvents.In(services);
     }
 
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
@@ -107,11 +109,13 @@ internal sealed class ProviderClientCredentials
     private Task<Result<ClientCredentialsToken>> Exchange(ClientCredentials client)
     {
         var ended = new TaskCompletionSource<Result<ClientCredentialsToken>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Metered as the send that started it, the one whose wait it began.
+        var caller = AmbientOperation.Metered;
         _ = AmbientOperation.Detached(async () =>
         {
             try
             {
-                var had = await ExchangeAsync(client);
+                var had = await ExchangeAsync(client, caller);
                 lock (_lock)
                 {
                     if (had.IsSuccess)
@@ -134,7 +138,7 @@ internal sealed class ProviderClientCredentials
         return ended.Task;
     }
 
-    private async Task<Result<ClientCredentialsToken>> ExchangeAsync(ClientCredentials credentials)
+    private async Task<Result<ClientCredentialsToken>> ExchangeAsync(ClientCredentials credentials, ProviderCaller? caller)
     {
         var http = _http.CreateClient(_endpoint.ClientName);
         http.Timeout = Timeout.InfiniteTimeSpan;
@@ -145,7 +149,7 @@ internal sealed class ProviderClientCredentials
             throw new InvalidOperationException(ClientCredentialsChecks.EndpointMoved.Format(Provider, ClientCredentials.Shown(_origin),
                 http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
         }
-        var client = new ProviderClient<ClientCredentialsEndpoint>(http, _endpoint, _log, _time);
+        var client = new ProviderClient<ClientCredentialsEndpoint>(http, _endpoint, _log, _time, events: _events, caller: caller);
         var form = _options.Authentication == TokenEndpointAuthentication.Body
             ? new ClientCredentialsForm("client_credentials", credentials.ClientId, credentials.Secret, _options.Scope)
             : new ClientCredentialsForm("client_credentials", null, null, _options.Scope);

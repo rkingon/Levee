@@ -30,9 +30,32 @@ internal interface IReadCache
 /// <param name="Generation">The partition's generation and the shared one, read before anything else in the transaction.</param>
 internal sealed record ReadGeneration(string Target, string Generation);
 
+/// <summary>A billed send a kept read's fill made, kept with its result: what a call that result answers saved.</summary>
+internal sealed record SavedSend(
+    [property: System.Text.Json.Serialization.JsonPropertyName("id")] Guid Id,
+    [property: System.Text.Json.Serialization.JsonPropertyName("provider")] string Provider,
+    [property: System.Text.Json.Serialization.JsonPropertyName("action")] string Action);
+
+/// <summary>What's kept under a read's key: its result as the wire wrote it, and the billed sends its fill made.</summary>
+internal sealed record KeptRead(
+    [property: System.Text.Json.Serialization.JsonPropertyName("result")] JsonElement Result,
+    [property: System.Text.Json.Serialization.JsonPropertyName("saved")] IReadOnlyList<SavedSend> Saved)
+{
+    public string Write() => JsonSerializer.Serialize(this);
+
+    /// <summary>What <paramref name="kept"/> holds; thrown as unreadable where it isn't this shape.</summary>
+    public static KeptRead Read(string kept) =>
+        JsonSerializer.Deserialize<KeptRead>(kept) is { Result.ValueKind: not JsonValueKind.Undefined, Saved: not null } read
+            ? read
+            : throw new JsonException("What's kept isn't a result and the sends it saved.");
+}
+
 /// <summary>A <see cref="CachedAttribute"/> read's key, and whether its result may leave the process.</summary>
 internal static class ReadCacheKeys
 {
+    // What a key's value is written as: moved with its shape, so no store answers one release's with another's.
+    private const string Format = "2";
+
     // A result kept under a build's handler and contracts is a build's: another build's is another key.
     private static readonly ConcurrentDictionary<OperationDescriptor, string> Builds = new();
 
@@ -79,9 +102,10 @@ internal static class ReadCacheKeys
     /// <summary>
     /// The key of <paramref name="operation"/>'s result: its name and input as written canonically, the build that answers it
     /// (the app's assemblies, its handler's and its contracts'), the app's version, the scope, the database and generation it's
-    /// read at, and the caller unless the read is <see cref="CachedAttribute.Shared"/>, as the whole principal, since two
-    /// credentials of one subject may be answered differently. Hashed, so no input or subject is in the store's keys. Null where
-    /// the caller can't be written, so its result isn't told from another's.
+    /// read at (none for one kept <see cref="CachedAttribute.AcrossScopes"/>, kept its seconds whatever commits), and the
+    /// caller unless the read is <see cref="CachedAttribute.Shared"/>, as the whole principal, since two credentials of one
+    /// subject may be answered differently. Hashed, so no input or subject is in the store's keys. Null where the caller can't
+    /// be written, so its result isn't told from another's.
     /// </summary>
     public static string? Of(OperationDescriptor descriptor, CachedAttribute cached, IOperation operation, WorkScope scope, Principal principal,
         ReadGeneration generation, Func<Type> handler, string? appVersion)
@@ -101,8 +125,8 @@ internal static class ReadCacheKeys
             .Select(t => t.Assembly.ManifestModule.ModuleVersionId.ToString("N")).Distinct().Order(StringComparer.Ordinal)));
         var input = Convert.ToHexString(Dispatcher.StepHash(scope, operation, descriptor.InputType));
         // As a JSON array, so no part's text can run into the next's.
-        var parts = JsonSerializer.Serialize(new[] { generation.Target, generation.Generation, App.Value, build, appVersion ?? "", scope.Key ?? "",
-            scope.Unscoped ? "unscoped" : "scoped", caller, input });
+        var parts = JsonSerializer.Serialize(new[] { Format, generation.Target, cached.AcrossScopes ? "" : generation.Generation, App.Value, build,
+            appVersion ?? "", scope.Key ?? "", scope.Unscoped ? "unscoped" : "scoped", caller, input });
         return $"levee:read:{descriptor.Name}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(parts)))}";
     }
 

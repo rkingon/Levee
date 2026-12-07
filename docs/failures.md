@@ -50,9 +50,8 @@ caller gets the error, and nothing of the write commits.
   action is safe to send again. A vendor's answer is never `Unavailable` unless it names a wait: what an action reads
   came after Levee answered what's transient, so a refusal of the caller's input is `Validation`, a credential the vendor
   refused `provider.credential_refused` (`reply.CredentialRefused`, `Forbidden`), and an answer the platform didn't
-  expect `provider.unexpected_response` (`reply.Unexpected`), none retried. A connection's sealed credential that won't
-  open is `provider.credential_unreadable` (`Forbidden`, never retried), and one whose key the ring can't reach now
-  `provider.credential_unavailable` (`Unavailable`, retried with the job's backoff)
+  expect `provider.unexpected_response` (`reply.Unexpected`), none retried. A sealed credential that won't open is
+  `provider.credential_unreadable`, or `provider.credential_unavailable` while its key can't be reached
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
 - **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path: `fields` is an
   `IReadOnlyDictionary<string, IReadOnlyList<string>>`, each field's path (`lines[0].quantity`) to its messages, as

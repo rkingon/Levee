@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.Analyzers.Tests" />
+    <InternalsVisibleTo Include="Levee.Tests" />
     <!-- The vendor's wire, faked, answers as the provider's wire writes and reads its records. -->
     <InternalsVisibleTo Include="Levee.Testing" />
   </ItemGroup>
@@ -17,6 +18,8 @@
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
     <!-- A credential an entity keeps is sealed under the app's Data Protection key ring. -->
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
+    <!-- A tenant's endpoint on localhost is Development's alone. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

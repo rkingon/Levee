@@ -13,8 +13,19 @@ internal static class AmbientOperation
     // so such a task is told from a call sent by no one at all.
     private static readonly AsyncLocal<Holder?> Running = new();
 
+    // A vendor's delivery's caller, across its hook's awaits, where no handler runs: ended as the hook returns, as a handler's is.
+    private static readonly AsyncLocal<HookHolder?> Hook = new();
+
     /// <summary>The handler running, or null: none, a check, or one that has ended.</summary>
     public static ICallContext? Current => Running.Value is { State: State.Handler } holder ? holder.Context : null;
+
+    /// <summary>
+    /// Who the running handler's call is, as the dispatcher observed it (how it came in, how its caller was established): what a
+    /// vendor's send is metered as. Null where no handler runs; a context entered without one (an adapter's test) is the app's.
+    /// </summary>
+    public static ProviderCaller? Metered => Running.Value is { State: State.Handler, Context: { } context } holder
+        ? holder.Caller ?? new ProviderCaller(context.Principal, context.Scope, context.Descriptor.Name, Entry.App, null)
+        : null;
 
     /// <summary>
     /// Whether a check is running (an access policy, an admission), or the dispatcher's own code around a call's checks and
@@ -26,10 +37,34 @@ internal static class AmbientOperation
     public static bool Expired => Running.Value is { State: State.Ended };
 
     /// <summary>
+    /// Who what's sent now is sent for, for holding a vendor's delivery to its caller (<c>Dispatcher.HoldToDelivery</c>): the
+    /// running handler's caller, a stream's included, named by its operation; or, where nothing of a call runs, the caller of
+    /// the delivery whose hook it is (<see cref="Deliver"/>). Null in a check, or a task one of them left running.
+    /// </summary>
+    public static (Principal Principal, string Name)? Caller => Running.Value switch
+    {
+        { State: State.Handler, Context: { } context } => (context.Principal, context.Descriptor.Name),
+        null => Hook.Value is { Ended: false } hook ? (hook.Caller, hook.Name) : null,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Makes <paramref name="caller"/> the caller what <paramref name="name"/> (a delivery's hook) sends outside any handler is
+    /// sent for, until the result is disposed.
+    /// </summary>
+    public static HookRestore Deliver(Principal caller, string name)
+    {
+        var outer = Hook.Value;
+        var hook = new HookHolder(caller, name);
+        Hook.Value = hook;
+        return new HookRestore(outer, hook);
+    }
+
+    /// <summary>
     /// Makes <paramref name="context"/> current until the result is disposed, and what ran before it current again after: around
     /// a handler's code, and nothing else of the call's.
     /// </summary>
-    public static Restore Enter(ICallContext context) => Hold(new Holder(State.Handler, context));
+    public static Restore Enter(ICallContext context, ProviderCaller? caller = null) => Hold(new Holder(State.Handler, context) { Caller = caller });
 
     /// <summary>
     /// Makes no operation current until the result is disposed, for a call of its own whose handler hasn't run yet: what runs
@@ -50,7 +85,9 @@ internal static class AmbientOperation
     public static Task Detached(Func<Task> work)
     {
         var outer = Running.Value;
+        var hook = Hook.Value;
         Running.Value = null;
+        Hook.Value = null;
         try
         {
             return Task.Run(work, CancellationToken.None);
@@ -58,6 +95,7 @@ internal static class AmbientOperation
         finally
         {
             Running.Value = outer;
+            Hook.Value = hook;
         }
     }
 
@@ -80,6 +118,8 @@ internal static class AmbientOperation
         public State State { get; set; } = state;
 
         public ICallContext? Context { get; } = context;
+
+        public ProviderCaller? Caller { get; init; }
     }
 
     public readonly struct Restore(Holder? outer, Holder ended) : IDisposable
@@ -88,6 +128,24 @@ internal static class AmbientOperation
         {
             ended.State = State.Ended;
             Running.Value = outer;
+        }
+    }
+
+    internal sealed class HookHolder(Principal caller, string name)
+    {
+        public Principal Caller { get; } = caller;
+
+        public string Name { get; } = name;
+
+        public bool Ended { get; set; }
+    }
+
+    public readonly struct HookRestore(HookHolder? outer, HookHolder ended) : IDisposable
+    {
+        public void Dispose()
+        {
+            ended.Ended = true;
+            Hook.Value = outer;
         }
     }
 }

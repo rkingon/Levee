@@ -259,6 +259,28 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.Equal(["Bearer token-1", "Bearer token-1"], _wire.Calls.Select(c => c.Authorization));
     }
 
+    /// <summary>An exchange runs on no caller's time, and is metered as the send whose wait started it.</summary>
+    [Fact]
+    public async Task A_token_exchange_is_metered_as_the_send_that_started_it()
+    {
+        var observed = new ObservedBuffer("test", 100);
+        await using var services = Build(more: s => s.AddSingleton(new ObservedEvents([observed], null)));
+
+        using (AdapterOperation.Enter(Effects.Read))
+        {
+            await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+        }
+
+        var sends = new List<ProductEvent>();
+        while (observed.Reader.TryRead(out var sent))
+        {
+            sends.Add(sent);
+        }
+        Assert.Equal([("ledger_client_credentials token", "2xx", 1, AdapterOperation.Name), ("ledger balance", "2xx", 1, AdapterOperation.Name)],
+            sends.Select(e => (e.Event, e.Provider!.Outcome, e.Provider.Attempt ?? 0, e.Operation)));
+        Assert.NotEqual(sends[0].Provider!.Call, sends[1].Provider!.Call);
+    }
+
     [Fact]
     public async Task A_client_sent_in_the_body_is_two_fields_of_the_form()
     {

@@ -90,6 +90,7 @@ there to write it with.
 
 **`Levee.CachedAttribute`**: A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed by its input, the database it reads, its scope's partition and the caller (unless `CachedAttribute.Shared`), and dropped by any write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still authorized as it's answered. A read only, never a subscription, a platform one or one whose input holds a `SecretAttribute` (LEVEE121).
 
+- `AcrossScopes { get; set; } -> bool`: One result for every caller in every scope, kept its `CachedAttribute.Seconds` whatever commits: a read of what no tenant owns (a market rate, a public search), `Unscoped` and `CachedAttribute.Shared` alone (LEVEE121). What it's sent to a vendor with is the platform's own credential; a tenant's, anywhere under it, is refused before it's sent.
 - `CachedAttribute() -> void`
 - `Seconds { get; set; } -> int`: How long a result is kept at most, from 1 second to a day: a write in the partition drops it sooner.
 - `Shared { get; set; } -> bool`: One result for every caller in the scope, where the handler reads nothing of who asks (LEVEE041); otherwise each caller's is their own.
@@ -304,6 +305,12 @@ there to write it with.
 
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 
+**`Levee.IExternalEffects`**: An effect outside the platform done once per key the app decides on (a message over SMTP, an SDK's own call): a marker commits before it acts, in a transaction of its own, so a run after a crash, a rollback or a lost answer finds it and acts again only once a read says it never landed. `IExternalEffects.OnceAsync` from the handler of an operation declaring `Effects.External`; `IExternalEffects.PendingAsync` and `IExternalEffects.SettleAsync` are an operator's, from a `OperationAttribute.Platform` operation.
+
+- `OnceAsync(string! effect, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!>! act, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<Levee.Unit>!>>!>? landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Runs `act` once for `key`: a marker of `effect` under the key commits before it runs, and ends landed once it succeeds. A run that finds the marker landed answers success and runs nothing; one that finds it in flight (another run holds it) answers `LeveeErrors.EffectInFlight`; one that finds an earlier run may have acted runs `landed`, acting again only when it answers `Landing.Absent`, and answers `LeveeErrors.EffectMayHaveActed` when it answers `Landing.Unknown` or there's none. A failure `act` answers leaves the marker pending, as it may have acted. `act` runs under a token cancelled at its lease, five minutes.
+- `PendingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingEffect!>!>!`: Every marker still pending, every scope's, oldest first: from a platform operation.
+- `SettleAsync(System.Guid marker, bool landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Settles a pending marker no run holds, as the operator found it at the vendor: landed, so the next run does nothing, or not, so it acts. Written in the operation's own transaction, from a platform operation declaring `Effects.Write`: audited, and rolled back with it. False when no pending marker free of a run has that id.
+
 **`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
 
 - `FlushAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
@@ -315,16 +322,24 @@ there to write it with.
 - `ListAsync(string! source, System.DateTimeOffset since, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.InboundDeliveryView!>!>!`: The deliveries of `source` last received since `since`, oldest first, at most `take`.
 - `ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.InboundReplay>!`: Processes a delivery that failed, was refused or was rejected again, from the handler of an operation that writes: a new budget of attempts, and what its writes committed and what it decided kept, so it resumes where it was.
 
-**`Levee.IInboundSource<TRecord>`**: A vendor's deliveries to the platform (an inbound text, a payment's event), declared once in a Projection: how one is verified, which event it is, and what it sends through the pipeline. Levee keeps each verified delivery before the vendor is answered, then processes it as the connection it came for, through `IInboundSource.DeliverAsync`, at least once.
+**`Levee.IInboundHook<TRecord>`**: What a vendor's delivery does in the platform, whichever way it came in: a webhook's source (`IInboundSource`) is one. A vendor with no webhook implements this alone, its connections polled (`InboundOptions.PollFrom`).
 
 - `DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: What the delivery does in the platform, sent through `send` as its connection: run again until it succeeds, refuses, or its attempts are spent, so each write is a named step answered what it committed. A refusal ends the delivery, kept and replayable; a failure that may pass (`Error.Transient`) tries it again later.
+
+**`Levee.IInboundPoll<TRecord>`**: A vendor's connection read on a schedule into the inbox its webhook feeds, as a backstop for a delivery the webhook dropped, or as the only way in for a vendor with none: each connection's events since its cursor, read as the connection, kept under the event keys a webhook's deliveries are (so what both bring is one delivery), and processed by the source's hook.
+
+- `PollAsync(Levee.InboundPoll! poll, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.InboundPage<TRecord!>!>>!`: The connection's events since `InboundPoll.Cursor`, read through `InboundPoll.ReadAsync`, and the cursor the next poll starts from. A refusal (`Error.Transient` false: a credential the vendor refused, its Forbidden) backs the connection off; a failure that may pass is polled again next time. The page's events are kept all together with the cursor it names, or none are and the cursor stays.
+
+**`Levee.IInboundSource<TRecord>`**: A vendor's deliveries to the platform (an inbound text, a payment's event), declared once in a Projection: how one is verified, which event it is, and what it sends through the pipeline. Levee keeps each verified delivery before the vendor is answered, then processes it as the connection it came for, through `IInboundHook.DeliverAsync`, at least once.
+
+- `DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`
 - `EventId(Levee.InboundEnvelope! envelope) -> string?`: The vendor's id for the event, read from what its signature covers (a signed header, a member of the raw body), never the bound record: a delivery whose payload doesn't bind still has one. Null when there's none, which keeps the delivery unprocessed, unless the source identifies deliveries by their body (`InboundOptions.IdentifyByBody`).
 - `Verify(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now) -> bool`: Whether the vendor signed `envelope` with the connection's `material`: constant time, its timestamp's skew bounded where the vendor signs one (`InboundSignatures`). Where accounts share material, also whether the account the envelope names is the connection's.
 
 **`Levee.IInvitations`**: Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number) and the role it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared `Joins = Join.Invited`, by a person one of whose verified addresses it names (`IVerifiedAddresses`); who holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 
 - `DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Declines the invitation `id` to one of the calling person's verified addresses: from an unscoped write a member sends. False when none of theirs is pending by that id.
-- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the caller.
+- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the platform (`InvitationSender.Subject`), its inviter named in its input.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: The partition's invitations, each with its state. From an operation in the partition, never a [Cached] one.
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!`: The invitations pending for the calling person's verified addresses, across every partition: from an unscoped read a member (`IMemberPrincipal`) sends, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the partition's invitation `id`: false when it has none of that id still pending. From a partition's write.
@@ -359,7 +374,7 @@ there to write it with.
 
 **`Levee.IOperation<TResult>`**: A capability of the platform. Declared with `OperationAttribute`; handled by exactly one handler.
 
-**`Levee.IPageQueued<TCursor>`**: What a page of a walk answers (`ProcessContext.EachPageAsync`): how many jobs it queued, the cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements it with its own members (`record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>`).
+**`Levee.IPageQueued<TCursor>`**: What a page of a walk answers (`ProcessContext.EachPageAsync`): how many jobs it queued, the cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements it with its own members (`record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued<Guid>`).
 
 - `Done { get; } -> bool`: Whether this was the last page: one that read fewer roots than it asked for.
 - `Next { get; } -> TCursor`: The cursor past the page's last root, which the next page reads from.
@@ -380,12 +395,13 @@ there to write it with.
 
 **`Levee.IReadVersionedOperation<TId>`**: A write derived from a root it only read (a summary, a recompute), held to the version it read that root at: the root (`IReadVersionedOperation.ReadRootId`) loaded at any other version refuses the call `LeveeErrors.Stale` before its handler acts on it, and as the call commits, after its last save, the root is locked for share and its version compared again: moved, gone, or not the operation's scope's, the call is refused `LeveeErrors.Stale` and nothing it wrote commits. So an older, slower recompute never lands over a newer one. A write of that root in the same call moves its version, so it's refused too: an edit is an `IVersionedOperation`, which one operation may be as well. `TId` keys one root, as an `IVersionedOperation`'s does; implemented explicitly, on an operation that writes (LEVEE114).
 
+- `ReadInputs { get; } -> string?`: The fingerprint of the root's inputs as it was read (the adapter's `InputsOfAsync`, over the members its model names with `HasInputs`), or null: set, a root moved since `IReadVersionedOperation.ReadVersion` holds the write only if those inputs moved, so a write of the root that changes nothing it was derived from (a rename) doesn't make it stale.
 - `ReadRootId { get; } -> TId`: The id of the one root the write was derived from.
 - `ReadVersion { get; } -> uint`: The root's version as it was read: its `Version`.
 
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
-**`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
+**`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
 
 - `ScopeKey { get; } -> string!`: Never null or blank: the dispatcher refuses an operation without its scope.
 
@@ -454,6 +470,7 @@ there to write it with.
 - `InboundDeliveryView(System.Guid Id, string! Source, string! Connection, string! EventId, Levee.InboundState State, string? Code, int Attempts, System.DateTimeOffset ReceivedAt, System.DateTimeOffset LastReceivedAt, System.DateTimeOffset? SettledAt, bool Replayable) -> void`
 - `LastReceivedAt { get; init; } -> System.DateTimeOffset`
 - `ReceivedAt { get; init; } -> System.DateTimeOffset`
+- `Reopened { get; init; } -> int`: How many times a later copy of it took its place after its record didn't read, each processed afresh.
 - `Replayable { get; init; } -> bool`
 - `SettledAt { get; init; } -> System.DateTimeOffset?`
 - `Source { get; init; } -> string!`
@@ -488,9 +505,29 @@ there to write it with.
 - `MaxAttempts { get; set; } -> int`: How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.
 - `MaxBytes { get; set; } -> int`: The largest body taken: over it, 413 as it's read.
 - `Naming { get; set; } -> System.Text.Json.Serialization.JsonKnownNamingPolicy`: How the vendor names members on the wire, where its record's `[JsonPropertyName]` doesn't say; camelCase when unset.
+- `PollFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
+- `PolledBy<TPoll>(System.TimeSpan every) -> void`
 - `Queue { get; set; } -> string!`: The queue its processing runs on; some process works it.
 - `ReplayFor { get; set; } -> System.TimeSpan`: How long a delivery that didn't process keeps its payload, to be replayed.
 - `Retain { get; set; } -> System.TimeSpan`: How long a delivery's key is kept after it was last received, so the vendor's retries are its duplicates: the app's choice, at least the vendor's retry window.
+
+**`Levee.InboundPage<TRecord>`**: A page of a connection's events, oldest first, and the cursor the next poll starts from (null: from the start again).
+
+- `Cursor { get; init; } -> string?`
+- `Events { get; } -> System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>!`
+- `InboundPage(System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>! Events, string? Cursor) -> void`
+
+**`Levee.InboundPoll`**: One poll of one connection: which, where the last page ended, and its one way to the vendor, a read as the connection.
+
+- `Connection { get; } -> System.Guid`: The root's key: the connection being polled.
+- `Cursor { get; } -> string?`: Where the last page accepted ended, as its `InboundPage.Cursor` named it; null before the first.
+- `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
+
+**`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.
+
+- `EventId { get; } -> string!`
+- `InboundPolled(string! EventId, TRecord! Record) -> void`
+- `Record { get; } -> TRecord!`
 
 **`Levee.InboundReplay`**: What a replay did.
 
@@ -535,14 +572,19 @@ there to write it with.
 - `Role { get; init; } -> string!`
 - `State { get; init; } -> Levee.InvitationState`
 
-**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`. `InvitationDelivery.Id` is the invitation's, the same for each refresh of it.
+**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`, invited by `InvitationDelivery.InvitedBy` (their subject). `InvitationDelivery.Id` is the invitation's, the same for each refresh of it. It's sent as the platform (`InvitationSender.Subject`), so it goes whatever becomes of its inviter.
 
 - `Address { get; init; } -> string!`
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `Id { get; init; } -> System.Guid`
-- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void`
+- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void`
+- `InvitedBy { get; init; } -> string!`
 - `Partition { get; init; } -> string!`
 - `Role { get; init; } -> string!`
+
+**`Levee.InvitationSender`**: Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.
+
+- `const Subject = "levee.invitations" -> string!`: The subject of the `SystemPrincipal` each delivery is enqueued as, and of the job it runs as.
 
 **`Levee.InvitationState`**: Where an invitation is: pending until it's answered, revoked, or past its expiry.
 
@@ -607,6 +649,15 @@ there to write it with.
 - `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 - `JsonLinesEventDrain(string! directory) -> void`
 
+**`Levee.Landing`**
+
+- `static Of<T>(T value) -> Levee.Landing<T>!`
+
+**`Levee.Landing<T>`**: What a read of the outside found of an effect sent before under its key: it landed, with what it made (`Landing.Of`); the vendor never acted on it (`Landing.Absent`), which a read says only where the vendor documents it as authoritative; or it can't tell (`Landing.Unknown`), which leaves it to a discard or an operator.
+
+- `static Absent { get; } -> Levee.Landing<T>!`: The vendor never acted on it: sent again.
+- `static Unknown { get; } -> Levee.Landing<T>!`: The read can't tell: nothing is sent again.
+
 **`Levee.LeveeAdaptsAttribute`**: Generated: one per port an adapter in the assembly implements, with the adapter's name if it has one, and its lifetime.
 
 - `LeveeAdaptsAttribute(System.Type! port, string? name, Levee.AdapterLifetime lifetime) -> void`
@@ -663,6 +714,8 @@ there to write it with.
 - `const Contention = "store.contention" -> string!`: Concurrent transactions collided (a serialization failure, a deadlock): try again.
 - `const DeviceDenied = "device.denied" -> string!`: The person asked to approve a device's sign-in denied it: the device isn't signed in.
 - `const DeviceExpired = "device.expired" -> string!`: A device's sign-in code expired before the person answered it: start the sign-in again.
+- `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
+- `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
 - `const GuestElsewhere = "scope.guest" -> string!`: A guest (`IGuestPrincipal`) sent work to a partition that isn't its own, or across every scope: nothing was read. A guest reaches its own partition and what's in no one's, whatever the access policy grants.
 - `const IdempotencyMismatch = "idempotency.mismatch" -> string!`: The idempotency key was sent before with other input: a key names one request.
 - `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once.
@@ -681,10 +734,13 @@ there to write it with.
 - `const ParentElsewhere = "scope.parent" -> string!`: A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
 - `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
-- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send puts on the wire: nothing was sent, and nothing helps until the tenant enters it again.
+- `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points elsewhere.
+- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A URL taken as a tenant's endpoint (`TenantEndpoint.Of(url)`) isn't one the platform sends to: not https, user info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
+- `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent for this window: try again after the error's `Error.RetryAfter`, when the window ends. Answered 429 over HTTP: the caller's own rate, not the platform down.
 - `const RoleRefused = "scope.role" -> string!`: A member's role in the partition doesn't grant the operation's access (`LeveeOptions.Membership`): nothing was read.
 - `const ScopeMissing = "scope.missing" -> string!`: An input-scoped operation's scope key is missing or blank.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: The operation declares no scope, or more than one: its contract is wrong (LEVEE106).
@@ -744,6 +800,12 @@ there to write it with.
 - `RefuseUndeclaredErrors { get; set; } -> bool`: A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
 - `SubscriptionKeepAlive { get; set; } -> System.TimeSpan`: How often a projection streaming a subscription writes something, so an idle proxy doesn't close it.
 - `SubscriptionRecheck { get; set; } -> System.TimeSpan`: How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that.
+
+**`Levee.LeveeProcessAttribute`**: Generated: one per process the assembly runs (an `IProcess`), what its job keeps as the catalog shows it: its input, read strictly on every run, and each step's recorded result, read tolerantly, for `dotnet levee catalog` to publish and `diff` to hold across a deploy that a run outlives.
+
+- `Contract { get; } -> string!`: What it keeps as the catalog's JSON: its input, its steps by name, and every type they reach.
+- `Input { get; } -> System.Type!`
+- `LeveeProcessAttribute(System.Type! input, string! contract) -> void`
 
 **`Levee.LeveeRefusesAttribute`**: Generated: one per code an access policy or admission in the assembly declares it refuses with.
 
@@ -813,6 +875,7 @@ there to write it with.
 - `Name { get; } -> string!`
 - `OperationAttribute(string! name, string! access) -> void`
 - `Platform { get; set; } -> bool`: Acts across every scope: its unit of work sees every tenant's rows. An operator's, declared, never the default (LEVEE106): what touches no one's rows is `OperationAttribute.Unscoped`.
+- `SignsIn { get; set; } -> bool`: Establishes who its caller is: a sign-in, sent from the Host as a principal made there, with the credential it checks in its input (a `SecretAttribute` member). Any other operation carrying a secret, sent that way, fails the build (LEVEE045): a link's token is the app's authentication's to turn into a principal, never a handler's to compare.
 - `Summary { get; set; } -> string!`
 - `Unscoped { get; set; } -> bool`: In no one's scope: its unit of work sees no tenant's rows, only what every scope shares (`LeveeSchema.Shared`). For what anyone may call that reads nothing of a tenant's: a health check, a public lookup.
 
@@ -855,6 +918,7 @@ there to write it with.
 - `Effects { get; } -> Levee.Effects`
 - `Errors { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The codes its handler fails with, as declared; Levee's own (`LeveeErrors`) come on top.
 - `Get<TMetadata>() -> TMetadata?`
+- `HoldingResult(string! nulls) -> Levee.OperationDescriptor!`: Where its result takes null below its own place, as the generator read it from the contract (`!<?>`: a list whose items take null), which no type holds at run time. Generated, never written by hand (LEVEE020).
 - `Idempotency { get; } -> Levee.Idempotency`
 - `InputType { get; } -> System.Type!`
 - `Internal { get; } -> bool`: The platform's own: never projected to a client.
@@ -901,6 +965,15 @@ there to write it with.
 - `Role { get; init; } -> string!`
 - `Subject { get; init; } -> string!`
 
+**`Levee.PendingEffect`**: A pending marker: an effect that may have acted, and nothing has said whether.
+
+- `Effect { get; init; } -> string!`: What it does: the app's name for it, or `<provider> <action>` for an `Acts.Once` action.
+- `Key { get; init; } -> string!`: The key it was done under.
+- `Marker { get; init; } -> System.Guid`: Its id, which `IExternalEffects.SettleAsync` settles.
+- `PendingEffect(System.Guid Marker, string? Scope, string! Effect, string! Key, System.DateTimeOffset Since) -> void`
+- `Scope { get; init; } -> string?`: The scope it was made in: a tenant's key, `""` for an unscoped operation's, null for a platform's.
+- `Since { get; init; } -> System.DateTimeOffset`: When it was first made.
+
 **`Levee.PendingInvitation`**: An invitation pending for the caller, as the invitee sees it.
 
 - `ExpiresAt { get; init; } -> System.DateTimeOffset`
@@ -919,7 +992,7 @@ there to write it with.
 - `Many { get; set; } -> bool`: A set, not a choice: every adapter serves it, and the application takes them all (`IEnumerable<TPort>`): integrations, channels, modules. Whatever routes among them is the application's.
 - `OfferedBy { get; set; } -> string?`: For a set (`PortAttribute.Many`) of named adapters: the setting listing those this deployment offers (`Texting:Offered` = `sandbox, acme`, or an array), so one it doesn't offer is neither registered nor asked for its settings, and `IAdapters` names only those offered. Unset, it offers none. A name the set doesn't have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
 - `PortAttribute() -> void`
-- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:HomePrices` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
+- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:ShippingRates` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
 
 **`Levee.PortSelection`**: Called by the generated composition for every port bound by a setting. The setting is read as the port is first resolved, so a process that never uses a port (a Tool reusing the app's composition) needn't set it; a Host checks every one as it starts.
 
@@ -981,11 +1054,12 @@ there to write it with.
 - `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry.
 - `Input { get; init; } -> System.Text.Json.JsonElement?`: The operation's input, redacted.
 - `Is<T>() -> bool`
-- `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, or `events.dropped`.
+- `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `ProductEvent.Provider`), or `events.dropped`.
 - `Operation { get; init; } -> string?`: The operation that ran (its catalog name), or that a declared event was tracked in.
 - `Outcome { get; init; } -> string?`: `ok`, `refused` (the platform said no), `failed` (a bug, or something unavailable: the store, a vendor) or `cancelled`.
 - `ProductEvent() -> void`
 - `Properties { get; init; } -> System.Text.Json.JsonElement?`: A declared event's own members, redacted; the count of an `events.dropped`.
+- `Provider { get; init; } -> Levee.ProductEventProvider?`: For a `provider.attempt`: a vendor's send, observed as each attempt ends, under the operation whose handler made it; or one a kept read saved. Null for every other kind.
 - `Result { get; init; } -> System.Text.Json.JsonElement?`: What it answered, redacted: a committed write's, or a read's.
 - `Scope { get; init; } -> string?`: The scope it ran in; null at platform scope, in no scope, or before it had one.
 - `Source { get; init; } -> string!`: `committed` (read from the audit: complete) or `observed` (buffered in the process: best effort).
@@ -1024,6 +1098,19 @@ there to write it with.
 - `Ok = 0 -> Levee.ProductEventOutcome`
 - `Refused = 1 -> Levee.ProductEventOutcome`
 
+**`Levee.ProductEventProvider`**: A vendor's send, as a `provider.attempt` event records it: one attempt of it, or a send a kept read answered without making (`saved`).
+
+- `Action { get; init; } -> string!`: The action, as `[ProviderAction]` names it.
+- `Attempt { get; init; } -> int?`: Which attempt of its call it was, from 1; null for one saved.
+- `Call { get; init; } -> string?`: The call's id, every attempt's: a billed send's own id, as its record and the vendor's logs name it. Null for one saved.
+- `Connection { get; init; } -> string?`: The connection its credential names; null for the provider's own.
+- `Name { get; init; } -> string!`: The provider, as `[Provider]` names it.
+- `Origin { get; init; } -> string?`: A tenant's endpoint's origin (its scheme, host and port), never its path; null for a provider's own address.
+- `Outcome { get; init; } -> string!`: The class of the status the attempt was answered with (`2xx`, `4xx`, `5xx`), Levee's code for how it failed unanswered (`provider.unavailable`), or `saved`.
+- `ProductEventProvider(string! Name, string! Action, string! Outcome) -> void`
+- `SavedFrom { get; init; } -> string?`: For one saved, the billed send whose answer the kept read holds: that send's `ProductEventProvider.Call`.
+- `Status { get; init; } -> int?`: The status it was answered with, when it was.
+
 **`Levee.ProductEventSource`**: Where a product event was read from.
 
 - `Committed = 0 -> Levee.ProductEventSource`: The audit: written in the write's own transaction, complete and replayable.
@@ -1041,6 +1128,20 @@ there to write it with.
 
 - `EventIds { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The `ProductEvent.EventId`s it will never take.
 - `ProductEventsRejectedException(System.Collections.Generic.IReadOnlyCollection<string!>! eventIds, string! reason) -> void`
+
+**`Levee.QuotaAttribute`**: How many calls of an operation (and of every operation naming the same quota) one subject, or one scope, may make in a window: `QuotaAttribute.Limit` per `QuotaAttribute.WindowSeconds`, in fixed windows. A write's call is counted in its own transaction, after its admissions and its idempotency key's claim, so a repeat its key answers isn't counted and a rollback gives the call back; a read's is counted apart, before its kept answer or its handler, and stays counted. Past it, the call is refused `LeveeErrors.QuotaExceeded`, with the time until the window ends.
+
+- `By { get; set; } -> Levee.QuotaBy`: What a count is kept for: each subject, or each scope.
+- `Limit { get; set; } -> int`: How many calls a window allows, at least 1.
+- `Name { get; } -> string!`: Lowercase and dotted (`lookups`, `invitations.sent`): operations naming one quota share its count, and declare it alike.
+- `QuotaAttribute(string! name) -> void`
+- `WhenUncounted { get; set; } -> Levee.Uncounted`: What a read does when its count can't be taken (the count is apart from its transaction): refused, unless declared `Uncounted.Allow`.
+- `WindowSeconds { get; set; } -> int`: How long a window is, from 1 second to 31 days; windows start on the epoch's multiples of it, by the database's clock.
+
+**`Levee.QuotaBy`**: What a `QuotaAttribute` counts by.
+
+- `Scope = 1 -> Levee.QuotaBy`: Each scope's count, whoever calls in it.
+- `Subject = 0 -> Levee.QuotaBy`: Each caller's own count (`Principal.Subject`), wherever it calls.
 
 **`Levee.RefusesAttribute`**: On an `IAccessPolicy` or `IAdmission`: the codes it refuses with. They apply to every operation, so the catalog lists them once (`OperationCatalog.Refusals`), and a literal code it doesn't declare fails the build (LEVEE111).
 
@@ -1079,6 +1180,10 @@ there to write it with.
 **`Levee.SecretAttribute`**: Shown once. On an input, of any type (a value object written by its own converter included): read by the handler as it was sent, write-only in every schema, replaced in the audit, outcomes and product events, its marker in a key's kept hash, keyed by the seal in a process step's (an unsealed process refuses to send it from a step), and in a job's stored input only sealed; a read found by one isn't cached (LEVEE121). On a result: answered by the write that makes it (an issued key) and never again, so a keyed retry of that write isn't replayed and a read never answers one (LEVEE116). Personal data that's shown every time is `PersonalAttribute`. Property-only, so on a positional record it must be `[property: Secret]`: a bare `[Secret]` there would land on the constructor parameter and protect nothing.
 
 - `SecretAttribute() -> void`
+
+**`Levee.SendIdAttribute`**: Marks a parameter as a send id: what names one send the app means at a vendor, made once by the operation that decides to send and carried as it was made to the action that keys on it, so every run of that send carries the same one. On the port method's parameter, the keyed action's, and every method's between (LEVEE130).
+
+- `SendIdAttribute() -> void`
 
 **`Levee.Setting`**: Generated: one parameter of a settings record, as its registration binds it.
 
@@ -1123,10 +1228,25 @@ there to write it with.
 - `override Kind { get; } -> Levee.SubjectKind`
 - `SystemPrincipal(string! Subject) -> void`
 
+**`Levee.TenantEndpoint`**: Where a tenant has the platform send (its webhook's URL, its own service serving the app's contract): a value on the app's connection aggregate, saved by the unit of work, its origin kept in the clear and its path and query sealed under the row it's saved on, since a catch-hook's URL is itself a credential and no app can tell which ones are. An adapter sends to it, in the operation that loaded the connection; no handler passes a URL, so a send goes only where the connection points. Every sealed credential on the same row is held to its origin: a changed endpoint leaves them unopenable.
+
+- `static Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>`: `url` as a tenant's endpoint, judged by its syntax alone (no lookup): https, a host, no user info or fragment, an IP literal in no range a tenant may not reach (loopback, private, link-local, CGNAT, reserved, multicast, unspecified, unique-local, IPv6 forms of IPv4). Its host is judged again by every address it resolves to as each connection is made. Refused `LeveeErrors.ProviderEndpointRefused`, the URL never quoted.
+- `Origin { get; } -> string!`: The scheme, host and port it's sent to (`https://hooks.example.com`): what records, logs and spans name, never its path.
+
+**`Levee.Uncounted`**: What a read whose `QuotaAttribute` count can't be taken does.
+
+- `Allow = 1 -> Levee.Uncounted`: Let through, uncounted, and logged.
+- `Refuse = 0 -> Levee.Uncounted`: Refused, `LeveeErrors.StoreUnavailable`: no call goes uncounted.
+
 **`Levee.Unit`**
 
 - `Unit() -> void`
 - `static readonly Value -> Levee.Unit`
+
+**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. Property-only, on a numeric member: `[property: Unit("USD")]` on a positional record. The vocabulary is the app's.
+
+- `Name { get; } -> string!`
+- `UnitAttribute(string! name) -> void`
 
 **`Levee.ValueObjectAttribute`**: A value object written on the wire as a primitive by a converter of its own (a typed id as a string, a zip code, a date of birth): what every schema shows for it, since no schema can read the converter. A contract type written by its own converter declares one (LEVEE104).
 
@@ -1157,6 +1277,10 @@ there to write it with.
 - `Unscoped { get; init; } -> bool`: In no one's scope: no tenant's rows, only what every scope shares (`OperationAttribute.Unscoped`).
 - `WorkScope(string? Key, bool ReadOnly) -> void`
 
+**`~Levee.InboundPage`1`**
+
+**`~Levee.InboundPolled`1`**
+
 **`~override Levee.Enqueued`**
 
 - `ToString() -> string`
@@ -1167,7 +1291,15 @@ there to write it with.
 
 - `ToString() -> string`
 
+**`~static Levee.InboundPage`1`**
+
+**`~static Levee.InboundPolled`1`**
+
 ## Levee.EntityFrameworkCore
+
+**`Levee.EntityFrameworkCore.InputsBuilder<TRoot>`**: Further inputs of a root's: the columns of its child rows a derived value reads, in one of its collections.
+
+- `WithParts<TPart>(System.Linq.Expressions.Expression<System.Func<TRoot!, System.Collections.Generic.IEnumerable<TPart>!>!>! parts, System.Linq.Expressions.Expression<System.Func<TPart, object?>!>! members) -> Levee.EntityFrameworkCore.InputsBuilder<TRoot!>!`
 
 **`Levee.EntityFrameworkCore.LeveeAuditRecord`**: One audited operation: who, what, where, with its input as the audit keeps it (secrets redacted). Append-only.
 
@@ -1188,7 +1320,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeConventionsExtensions`**
 
-- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; and every `Sealed` is a `bytea` of ciphertext. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
+- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; every `Sealed` is a `bytea` of ciphertext; and a `TenantEndpoint` is `text`, its origin and its sealed path. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
 
 **`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
 
@@ -1205,14 +1337,21 @@ there to write it with.
 - `static AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!`
 - `static HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
 
+**`Levee.EntityFrameworkCore.LeveeInputsExtensions`**: The members of a root a value derived from it reads (its inputs), named in the model, and their fingerprint: what a write held to the root it read (`IReadVersionedOperation.ReadInputs`) is held to, rather than every write of the root.
+
+- `static HasInputs<TRoot>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<TRoot!>! root, string! name, System.Linq.Expressions.Expression<System.Func<TRoot!, object?>!>! members) -> Levee.EntityFrameworkCore.InputsBuilder<TRoot!>!`
+- `static InputsOfAsync<TRoot>(this Microsoft.EntityFrameworkCore.DbContext! db, TRoot! root, string! name, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!`
+
 **`Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions`**
 
 - `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
 - `static EnableFeed(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration EF writes for an entity's `LeveeFeedExtensions.HasFeed`, after the table or its column: see `LeveeSchema.Feed`.
+- `static EnablePlatformOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.PlatformOnly`.
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
 - `static EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ParentIsolation`: `table` a parent's own rows (an organization's members), read by every partition whose parent `column` names, written by the platform alone.
 - `static EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ScopeParents`: `table` names each partition's parent, a row per partition (a project, in `partitionColumn`, under its organization, in `parentColumn`). After the table's own `LeveeMigrationBuilderExtensions.EnableScopeParentIsolation`.
 - `static EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionIsolation`: `table` shared by every subscope of the partition its `column` names (a tenant's connections, read in its live and test modes alike).
+- `static HoldAggregates<TContext>(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
 - `static HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates a child table, after its isolation: see `LeveeSchema.ChildOf`.
 - `static MakeAppendOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
 - `static ShareAcrossScopes(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Shared`.
@@ -1245,16 +1384,18 @@ there to write it with.
 - `static DrainGrants(string! role, string! schema = "public") -> string!`: What a drain's role may reach, run by the owner after `LeveeSchema.Grants`: the audit and the aggregates it names, every scope's (a policy of their own, for this role alone), its place in it (`levee_event_cursor`) and what it rejected for good (`levee_event_rejected`), and nothing else. Like `LeveeSchema.Grants`, it resets the role to that list (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of the app's and reads none of its tables.
 - `static Feed(string! table, string! key, string! schema = "public") -> string!`: Holds `table`'s feed (`LeveeFeedExtensions.HasFeed`): every insert's `levee_txid` is its own transaction's, whatever the insert said, and an update of it or of `key` is refused, so no row is ever placed behind a cursor already handed out. Run by the owner after the column is added; safe to run again. `schema` is where Levee's functions are.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the app's runtime role may reach, run by the owner: exactly the tables row-level security holds, a policy of this installation's on each (`LeveeSchema.Isolation`, `LeveeSchema.Shared`), and nothing else. A table without one is unreachable, not refused later: whatever names it (an unmapped table, raw SQL, another schema) is denied by Postgres. It resets the role to that list (a grant of the role's from before, in any schema, is revoked) and names the role, so a table isolated afterwards, by a later migration, is granted as its policy is made. The audit it reads, and adds to only through `levee_audit_write`, at the transaction's time. Run before any grant of the app's own (Oxbow's, a table with a policy of its own), which it would revoke.
+- `static HoldAggregates(Microsoft.EntityFrameworkCore.Metadata.IModel! model, string! schema = "public") -> string!`: Holds every aggregate `model` maps (0.9.0): its root's table and each of its child tables get Levee's triggers, so a write past the unit of work (raw SQL, a set-based update) is held as the unit of work's own are. Safe to run again, and run by the owner in a migration after the tables: a table, or a column, the database doesn't have yet is left for the migration that makes it, which calls it again. The Host refuses to start while a mapped aggregate isn't held.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A parent's rows, read by its partitions: `LeveeSchema.ParentIsolation`.
 - `static ParentIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on a parent's own table (an organization's members, its vendor connections): every partition of the parent `column` names reads its rows, in every subscope (a project's live and test modes alike), and no other partition does; only a platform operation writes them, as a `LeveeSchema.Shared` table is written. Run on a table that was `LeveeSchema.Shared` it takes that policy's place in the same statement; any policy that isn't Levee's is refused, since Postgres admits a row any one policy admits. Where a parent is declared (`LeveeSchema.ScopeParents`), `column` is the type of its parent column. Forced, and checked as the app starts as any policy is.
 - `static PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table` by the scope's partition: an operation sees and writes only rows whose `column` is the partition of its scope's key (what's before its first `:`, the whole key when it has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation, every row. Forced, as `LeveeSchema.Isolation` is, and checked as the app starts as any policy is.
+- `static PlatformOnly(string! table, string! schema = "public") -> string!`: Row-level security on a table no tenant reaches (secrets, staff, a challenge sent before anyone exists): only a platform operation reads or writes it, and every other operation sees no row and writes none. Forced, granted and checked at start as `LeveeSchema.Isolation` and `LeveeSchema.Shared` are, where a policy of the app's own is neither granted nor vouched for.
 - `static ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!`: Names Oxbow's job table `jobs` as one whose processes' keys Levee's sweep releases, once each job's row is gone: run by the owner after Oxbow's tables (`dotnet levee db schema --jobs` does; `LeveeSchema.Upgrade` names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a process's keys stay until it is.
 - `static Roles(params string![]! roles) -> string!`: The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are revoked (`create` and `usage` on `public`, `temporary` on the database), so a login Levee's grants don't name can't use `public` through PUBLIC. Run before the grants, each deploy, safe to run again, by a role that makes roles: the owner, or a managed database's master. Each of PUBLIC's grants is revoked as the role that made it (the owner's as the owner), so where PUBLIC still holds one the role running this is that role, inherits it, or can `set role` to it (RDS's master granted the owner `with inherit false, set true`), and is refused naming the grant otherwise; where PUBLIC holds nothing there's nothing to revoke. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set from its secrets: Levee never holds one.
 - `static ScopeParents(string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> string!`: Names `table` as where each partition's parent is: its `partitionColumn` is a scope's partition (what's before the key's first `:`, a project), its `parentColumn` the parent above it (an organization). Levee keeps a mapping in step with the table, statement by statement, and a table under `LeveeSchema.ParentIsolation` is read by every partition of its parent's alone. Moving a partition to another parent is an update of its row. Refused unless the partition column is unique by itself, both columns are not null, and the table is held by `LeveeSchema.ParentIsolation` or `LeveeSchema.Shared`, which only the platform writes, so no partition chooses its own parent; and refused for a second table, since a schema has one hierarchy. Run by the owner after the table's policy; the rows already there are mapped as it runs.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
-- `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, and the once markers past their keeping that no job's end still waits on, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
@@ -1401,12 +1542,20 @@ there to write it with.
 - `static AddLeveeJobs(this Microsoft.Extensions.DependencyInjection.IOxbowBuilder! oxbow, bool sealSecrets = false) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: `IJobs`: an operation enqueued as a job, authorized as its caller, run later through the pipeline for them. With `sealSecrets`, an operation with `SecretAttribute` inputs may be enqueued too, its whole input encrypted at rest by Oxbow's args encryption (`AddArgsEncryption`, Oxbow.DataProtection), which the app registers with a key ring every node shares and a `UniqueKeySecret` (a unique job's key is a keyed hash of its sealed input; every process is sealed then, so a process started `Unique` is keyed by it), both checked as the Host starts. Without it, such an operation is refused.
 - `static AddLeveeOxbow(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>? jobs, System.Action<Oxbow.OxbowOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IOxbowBuilder!`: Oxbow, enlisted in Levee's unit of work: every insert through Levee's `IJobs` joins the current operation's transaction, as the app's role, so a job commits or rolls back with the data it belongs to, and an insert outside an operation is refused. The app's role only enqueues, and sees only what its own transaction enqueued; Oxbow works the queue as the jobs role, on `jobs`. `LeveeOxbowServiceCollectionExtensions.AddLeveeJobs` adds operations as jobs.
 
+## Levee.S3
+
+**`Levee.S3.S3EventDrain`**: Levee's drain for object storage: each batch one JSON Lines object at `{prefix}{source}/{EventBatch.Id}.jsonl` (`committed` or `observed`), its lines as `JsonLinesEventDrain` writes them. Keyed by the batch, so a retry overwrites the object with the same events or more rather than adding another; a PUT that fails throws, so the batch is delivered again. A store that speaks S3's API (R2, MinIO) is reached through the client's own `ServiceURL` and `ForcePathStyle`.
+
+- `DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
+- `S3EventDrain(Amazon.S3.IAmazonS3! s3, string! bucket, string! prefix = "events/") -> void`
+
 ## Levee.Http
 
 **`Levee.Http.Acts`**: What a vendor's action does there, so why sending it again does nothing twice. Only `Acts.Reads` is sent outside the handler of an operation declaring `Effects.External`: the others change the vendor's state, which is what that declaration says of an operation.
 
 - `ByKey = 2 -> Levee.Http.Acts`: Changes the vendor's state, held by the vendor to the idempotency key it carries (`ProviderRequest.WithIdempotencyKey`), taken from what the operation was asked, so every send of it, from every run, carries the same key and the vendor acts once. The key names one send the app means: a send id the operation that decided to send made and kept, since two sends about one thing are two acts. Sent only from an operation declaring `Effects.External`.
 - `Idempotently = 1 -> Levee.Http.Acts`: Changes the vendor's state to the same state however often it's sent (an upsert by the caller's id, a delete by id). Sent only from an operation declaring `Effects.External`.
+- `Once = 3 -> Levee.Http.Acts`: Changes the vendor's state, and the vendor holds it to no key (a message, a call to a legacy API): Levee holds it to one send per key instead, a marker committed before anything leaves. A run that finds the marker sends nothing until a read of the vendor's (the landed callback) says the earlier send landed, which it answers, or is absent, which sends it again; sent with `SendAsync(request.WithIdempotencyKey(sendId), landed, ct)`, the key on the marker alone. Sent only from an operation declaring `Effects.External`.
 - `Reads = 0 -> Levee.Http.Acts`: Changes nothing at the vendor (a lookup, a quote, a translation): sent again, it reads again.
 
 **`Levee.Http.ClientCredentials`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the client-credentials grant (RFC 6749 §4.4), made from the app's settings record (`settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)`), its secret marked `[property: Secret]` there: where the token endpoint is (https), and who the client is. It never prints its secret, or anything of the endpoint's address but its scheme, host and path.
@@ -1427,10 +1576,11 @@ there to write it with.
 
 - `static AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+- `static AddLeveeEndpointProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Http.ProviderOptions!>? options = null, bool localhost = false) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
-**`Levee.Http.ProviderActionAttribute`**: On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once, so what an action does is something a repeat does nothing twice to: there's no kind to hold to one send. The method that sends is the action it sends as: no call restates it.
+**`Levee.Http.ProviderActionAttribute`**: On a method of a typed provider client: one of the vendor's actions, and what it does at the vendor. Every action is sent again, by Levee's retries, a job's, a process's next run, or a run after a crash, since each of them runs at least once, so what an action does is something a repeat does nothing twice to, or, where the vendor holds it to nothing, is held to one send by a marker of Levee's (`Acts.Once`). The method that sends is the action it sends as: no call restates it.
 
 - `Acts { get; } -> Levee.Http.Acts`
 - `Billed { get; set; } -> bool`: The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is recorded before it leaves, in a transaction of its own, and its outcome after (`IBilledSends`); Levee's retries send it again only after an attempt that failed before the wire (a provider's handler), since each one handed to the wire may have been a charge.
@@ -1449,7 +1599,9 @@ there to write it with.
 
 **`Levee.Http.ProviderClient<TClient>`**: What a typed provider client sends through: its vendor's base address and authentication, configured once where it's registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one of `TClient`'s actions, the method marked `ProviderActionAttribute` it's called in, which says what it does at the vendor. Made only by its registration, so no other HttpClient reaches the vendor.
 
+- `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
+- `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
@@ -1468,6 +1620,7 @@ there to write it with.
 - `static Path<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
 - `static Query<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
+- `static Signed<TCredential>(System.Collections.Generic.IReadOnlyList<Levee.Sealed<TCredential!>?>! slots, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret) -> Levee.Http.ProviderCredential!`
 
 **`Levee.Http.ProviderCredentialExchange`**: The app's own exchange for a call's credential (a token for one of its connections, which live in its database, so no registration's): had before the send, and had again, once, when the action's read answers `ProviderReply.CredentialRefused`, the request then sent once more and recorded as a retry of the refused send. `refused` is the credential the vendor refused, which the exchange never hands back; null for the call's first. A failure it answers is the call's, nothing sent.
 
@@ -1476,6 +1629,7 @@ there to write it with.
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
 
 - `AttemptTimeout { get; set; } -> System.TimeSpan`: One attempt's time, to its answer's last byte.
+- `MaxAnswerBytes { get; set; } -> long`: The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `LeveeErrors.ProviderUnexpectedResponse`, never read whole, never tried again.
 - `ProviderOptions() -> void`
 - `Retries { get; set; } -> int`: How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`ProviderActionAttribute.Billed`) only after an attempt that failed before the wire.
 - `RetryDelay { get; set; } -> System.TimeSpan`: The wait before the first retry, doubled for each one after it, with jitter.
@@ -1491,17 +1645,23 @@ there to write it with.
 
 **`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
-- `static Delete(string! path) -> Levee.Http.ProviderRequest!`
-- `static Get(string! path) -> Levee.Http.ProviderRequest!`
+- `static Delete(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
+- `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
+- `static Patch<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
-- `static Post(string! path) -> Levee.Http.ProviderRequest!`
+- `static Post(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post(string! path) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
+- `static Put<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
 - `WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!`: The same request authenticated by what `exchange` has, the app's own exchange for the call's credential (a token per connection, its connections in its own database): had before the send, and when the action's read answers `ProviderReply.CredentialRefused`, had again and the request sent once more, the second recorded as a retry of the first. Each credential it has is held as `ProviderRequest.WithCredential` holds one.
 - `WithHeader(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with a header of the vendor's (a version, a request's id), never logged.
-- `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, where its `Acts.ByKey` action names: its header, or its query parameter, which this adds; or its body's member, which the body carries itself and this is held to. What makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
+- `WithIdempotencyKey(string! key) -> Levee.Http.ProviderRequest!`: The same request carrying `key`, the vendor's idempotency key, where its `Acts.ByKey` action names: its header, or its query parameter, which this adds; or its body's member, which the body carries itself and this is held to; for an `Acts.Once` action, its marker's, sent nowhere. What makes every send of it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
 - `WithQuery(string! name, string! value) -> Levee.Http.ProviderRequest!`: The same request with `name`=`value` on its query, escaped.
 
 **`Levee.Http.TokenEndpointAuthentication`**: How a client authenticates at a token endpoint (RFC 6749 §2.3.1).
@@ -1597,10 +1757,29 @@ there to write it with.
 
 - `static AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!`: Records the billed vendor sends of what `services` composes in memory, in place of the database's record, and returns the recorder to assert: for a test of an adapter alone, whose billed sends are otherwise refused outside any operation's handler.
 
+**`Levee.Testing.EndpointResolver`**: What a tenant's endpoint's host resolves to, as a test says, in place of DNS: each connection asks it, as each does in production, so a test can show an endpoint refused for the address it resolves to now (a private one, the cloud's metadata), whatever it resolved to when it was saved. A host it hasn't been told is thrown, never looked up.
+
+- `Lookups(string! host) -> int`: How many times `host` was resolved: once per connection made to it.
+- `Resolves(string! host, params string![]! addresses) -> Levee.Testing.EndpointResolver!`: `host`'s next lookup answers `addresses`; told again, the lookup after that answers the next, and the last answer told repeats: `Resolves(host, "203.0.113.7").Resolves(host, "10.0.0.7")` is a host that rebinds to a private address after its first connection.
+
+**`Levee.Testing.EndpointResolverServiceCollectionExtensions`**
+
+- `static AddLeveeEndpointResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.EndpointResolver!`: Resolves tenants' endpoints' hosts as the test says (`EndpointResolver.Resolves`), for production's own transport and for a faked wire (`AddLeveeVendorWire`), which vets each send's destination as production's connection would.
+
 **`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
 
 - `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope.
 - `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent.
+
+**`Levee.Testing.InboundPollEnd`**: How a poll a test drove ended.
+
+- `Failed = 4 -> Levee.Testing.InboundPollEnd`: A failure that may pass: nothing kept, polled again from the same cursor.
+- `Gone = 1 -> Levee.Testing.InboundPollEnd`: No root, or one the source's `where` leaves out: nothing to poll.
+- `Held = 2 -> Levee.Testing.InboundPollEnd`: Another poll holds the connection, or it's backing off after a refusal.
+- `Kept = 0 -> Levee.Testing.InboundPollEnd`: Its page kept and its cursor advanced; what it kept is processed on the Host's worker.
+- `Lapsed = 3 -> Levee.Testing.InboundPollEnd`: Its lease ran out while it read: nothing kept.
+- `Lost = 6 -> Levee.Testing.InboundPollEnd`: Its lease, cursor or root changed while it read: nothing kept.
+- `Refused = 5 -> Levee.Testing.InboundPollEnd`: Refused, or the poll threw: backed off.
 
 **`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada tenant=acme` prints one.
 
@@ -1637,11 +1816,30 @@ there to write it with.
 
 **`Levee.Testing.LeveeStandardWebhook`**: A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's `MapLeveeWebhook` route: verified by `InboundSignatures.StandardWebhooks` as production's is, kept and processed as production's is.
 
-- `static Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `key` (the secret's bytes) under `eventId` (a new one when null), as sent at `at` (now when null).
+- `static Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `secret` as the vendor issued it (`whsec_`, then base64), the text the connection is given and `VendorSend.SignedWith` takes, under `eventId` (a new one when null), as sent at `at` (now when null).
+- `static Delivery(string! path, string! secret, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `secret` as the vendor issued it (`whsec_`, then base64), the text the connection is given and `VendorSend.SignedWith` takes, under `eventId` (a new one when null), as sent at `at` (now when null).
 
 **`Levee.Testing.LeveeWebSession`**: A web's signed-in session, for a test of a web whose sign-in is `AddLeveeSignIn`: the cookie the web would have set once its identity provider signed the caller in, made by the web's own cookie scheme (its name, its key ring, its chunks), holding an access token of the test's as the session's. Sent as the request's `Cookie` header, the web's pages run as that caller, and every platform call carries it as the bearer, with no provider.
 
 - `static CookieAsync(System.IServiceProvider! web, string! accessToken, params (string! Claim, string! Value)[]! claims) -> System.Threading.Tasks.Task<string!>!`: A `Cookie` header value signing a test's requests in to the web whose services are `web` (`WebApplicationFactory.Services`), as the identity provider would have: `claims` the identity token's (`("sub", "ada")`, `("levee_caller", "person")`, at least `sub`), `accessToken` the session's, good for an hour. It holds no refresh token, so it's the session's until the web's `Recheck` (five minutes by default), as long as a test runs.
+
+**`Levee.Testing.OnceMark`**: A once marker as the recorder holds it: its effect, its key, and its state (`pending`, `landed` or `unsent`).
+
+- `Connection { get; init; } -> string?`
+- `Effect { get; init; } -> string!`
+- `Id { get; init; } -> System.Guid`
+- `Key { get; init; } -> string!`
+- `OnceMark(System.Guid Id, string! Effect, string! Key, string! State, string? Connection, string? Origin) -> void`
+- `Origin { get; init; } -> string?`
+- `State { get; init; } -> string!`
+
+**`Levee.Testing.OnceRecorder`**: The once markers a test made, kept in memory where the app keeps them in its database: what a test of an adapter alone, inside `AdapterOperation.Enter`, sends an `Acts.Once` action against, and asserts. Claimed, handed over, reconciled and ended as the database's are, by the clock of its own.
+
+- `Marks { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.OnceMark!>!`: Every marker, oldest first, as it stands.
+
+**`Levee.Testing.OnceRecorderServiceCollectionExtensions`**
+
+- `static AddLeveeOnceRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.OnceRecorder!`: Keeps the once markers of what `services` composes in memory, in place of the database's, and returns the recorder to assert: for a test of an adapter alone, whose `Acts.Once` actions are sent inside `AdapterOperation.Enter`.
 
 **`Levee.Testing.Outcomes`**: What a test asserts an operation answered, as the build reads it: a code asserted here on the result of the dispatcher's send counts for that operation's declared code (LEVEE127), where one compared by hand counts for nothing.
 
@@ -1668,6 +1866,7 @@ there to write it with.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
+- `SignedWith(string! secret) -> bool`: Whether it was signed as Standard Webhooks sign one under `secret` (`whsec_` and base64): one of its `webhook-signature`'s signatures is that secret's over its `webhook-id`, `webhook-timestamp` and the body as it was sent. Compared, never printed.
 
 **`Levee.Testing.VendorWire`**: One provider's wire, faked: its primary handler, beneath everything production runs above it (the typed client, Levee's timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping). Each send it's handed takes the next answer the test queued, in order, and is kept to assert. A send with no answer left is thrown, never answered: an answer that repeated unasked would stand in for a send nobody meant (a retry the test didn't count, a billed action sent twice), and the test would pass on an answer queued for another. One that's to repeat says so, `VendorWire.EveryTime`.
 
@@ -1675,6 +1874,8 @@ there to write it with.
 - `Answers<TRecord>(System.Net.HttpStatusCode status, TRecord! record) -> Levee.Testing.VendorWire!`
 - `AnswersJson(System.Net.HttpStatusCode status, string! json, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!`: The next send is answered `status` with `json` as it's written: the vendor's answer as its documentation shows it, for an adapter whose records the test can't name, or one its records wouldn't read.
 - `EveryTime() -> Levee.Testing.VendorWire!`: The answer queued last answers every send after it too, however many attempts the provider's retries make: a vendor down for the whole call (`Answers(HttpStatusCode.ServiceUnavailable).EveryTime()`) without the test counting them. It's the last answer the wire gives, so nothing is queued after it.
+- `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
+- `PollsInBackground() -> Levee.Testing.VendorWire!`: This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its own whose tests share the poll's answers (`EveryTime()` on its page). Told during composition, where the schedule is made.
 - `Sent { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!`: Every send it was handed, oldest first: each attempt of each call, as it reached the wire.
 - `TimesOut() -> Levee.Testing.VendorWire!`: The next send is never answered: it waits until the attempt's timeout (`Calls:AttemptTimeout`, set short in the test's configuration) or its caller gives up.
 - `Unreachable() -> Levee.Testing.VendorWire!`: The next send never reaches the vendor's answer: the connection fails, as a transport's does.
@@ -1850,6 +2051,7 @@ there to write it with.
 **`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries.
 
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, one refresh shared by the requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
+- `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.
 - `const GuestPath = "/_levee/guest" -> string!`: Where a page links to start a guest (`?returnUrl=` a path of this web's): the provider makes one, with no page.
 - `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's view from it with no call to the platform, which still decides what the caller may do.
 - `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to `returnUrl` (a path of this web's, else its root). `GET /_levee/guest?returnUrl=` starts a guest (`LeveeSignIn.SignInAsGuest`).

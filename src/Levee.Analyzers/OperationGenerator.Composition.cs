@@ -210,10 +210,12 @@ public sealed partial class OperationGenerator
             + (op.ParentLevel && !op.Streams ? ", level: global::Levee.ScopeLevel.Parent" : "")
             // A reference type's nullability is the contract's, lost to the type at run time: carried, so every side reads it.
             + (op.Result is { IsReferenceType: true, NullableAnnotation: not NullableAnnotation.NotAnnotated } ? ", resultNullable: true" : "");
-        return op.Streams
+        // Where it takes null below its own place, which no type holds at run time: only where it has a place below.
+        var nulls = ContractShape.Nulls(op.Result) is { Length: > 1 } below ? $".HoldingResult({Literal(below)})" : "";
+        return (op.Streams
             ? $"global::Levee.OperationDescriptor.CreateSubscription<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, {flags})"
             : $"global::Levee.OperationDescriptor.{(joins ? "CreateJoining" : "Create")}<{types}>({Literal(op.Name)}, {Literal(op.Summary)}, {Literal(op.Access)}, "
-                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})";
+                + $"(global::Levee.Effects){op.Effects}, (global::Levee.Idempotency){op.Idempotency}, {flags})") + nulls;
     }
 
     /// <summary>

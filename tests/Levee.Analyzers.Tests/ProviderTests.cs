@@ -701,6 +701,36 @@ public sealed class ProviderTests
         public Task<Result<Unit>> ChargeAsync(Quote quote, in string orderId, CancellationToken ct) =>
             other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(orderId), ct);
         """, "Other.ChargeAsync sends an idempotency key made of its parameter orderId, which it takes by in")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey("charge"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of \"charge\", which reads no parameter marked as a send id")]
+    [InlineData("""
+        [ProviderAction("charge", Acts.ByKey)]
+        public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, [SendId] string sendId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{orderId}"), ct);
+        """, "Other.ChargeAsync sends an idempotency key made of $\"order-{orderId}\", which reads no parameter marked as a send id")]
+    [InlineData("""
+        [ProviderAction("post", Acts.Once)]
+        public Task<Result<Unit>> PostAsync(Quote quote, [SendId] string sendId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("letters", quote).WithIdempotencyKey(sendId), ct);
+        """, "Other.PostAsync acts once (Acts.Once), and sends without the read that says whether an earlier send of its key landed")]
+    [InlineData("""
+        [ProviderAction("post", Acts.Once)]
+        public Task<Result<Unit>> PostAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("letters", quote), c => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct);
+        """, "Other.PostAsync MISSING")]
+    [InlineData("""
+        [ProviderAction("post", Acts.Once)]
+        public Task<Result<Unit>> PostAsync(Quote quote, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("letters", quote).WithIdempotencyKey(Guid.NewGuid().ToString()), c => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct);
+        """, "Other.PostAsync sends an idempotency key made of Guid.NewGuid().ToString(), which isn't what the action was handed")]
+    [InlineData("""
+        [ProviderAction("post", Acts.Once)]
+        public Task<Result<Unit>> PostAsync(Quote quote, string sendId, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Post("letters", quote).WithIdempotencyKey(sendId), c => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct);
+        """, "Other.PostAsync sends an idempotency key made of sendId, which reads no parameter marked as a send id")]
     public async Task A_keyed_action_sends_its_key_written_in_the_send_of_what_it_was_handed_and_no_other_action_sends_one(string action, string named)
     {
         var output = await Compile("Adapter", $$"""
@@ -754,28 +784,42 @@ public sealed class ProviderTests
                 private const string Prefix = "order-";
 
                 [ProviderAction("charge", Acts.ByKey)]
-                public Task<Result<Unit>> ChargeAsync(Quote quote, string orderId, CancellationToken ct) =>
+                public Task<Result<Unit>> ChargeAsync(Quote quote, [SendId] string orderId, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey($"order-{orderId}"), ct);
 
                 [ProviderAction("refund", Acts.ByKey, KeyHeader = "X-Refund-Key")]
-                public Task<Result<Unit>> RefundAsync(Order order, CancellationToken ct) =>
+                public Task<Result<Unit>> RefundAsync([SendId] Order order, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Post($"refunds/{Uri.EscapeDataString(order.Id)}").WithIdempotencyKey(Prefix + order.Id + "-" + order.Attempt), ct);
 
                 [ProviderAction("settle", Acts.ByKey)]
-                public Task<Result<Unit>> SettleAsync(Quote quote, string orderId, CancellationToken ct)
+                public Task<Result<Unit>> SettleAsync(Quote quote, [SendId] string orderId, CancellationToken ct)
                 {
                     quote = quote with { };
                     return other.SendAsync<Unit>(ProviderRequest.Post("settlements", quote).WithIdempotencyKey(orderId), ct);
                 }
 
                 [ProviderAction("void", Acts.ByKey)]
-                public Task<Result<Unit>> VoidAsync(Ticket ticket, bool partial, char tier, uint? split, CancellationToken ct) =>
+                public Task<Result<Unit>> VoidAsync([SendId] Ticket ticket, bool partial, char tier, uint? split, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Post("voids").WithIdempotencyKey($"{ticket.Id}-{ticket.Note}-{ticket.Batch,8}-{partial}-{tier}-{split}"), ct);
 
                 [ProviderAction("capture", Acts.ByKey)]
-                public Task<Result<Unit>> CaptureAsync(Guid orderId, Account account, CancellationToken ct) =>
+                public Task<Result<Unit>> CaptureAsync([SendId] Guid orderId, Account account, CancellationToken ct) =>
                     other.SendAsync(ProviderRequest.Post("captures").WithIdempotencyKey($"capture-{orderId}-{$"{account.Number}/{account.Branch}" + "-" + 7u}").WithHeader("X-Version", "2"),
                         reply => reply.Status == HttpStatusCode.NoContent ? reply.Read<Unit>() : reply.Unexpected(), ct);
+
+                // A vendor that holds it to no key: Levee's marker does, and its read says whether an earlier send landed.
+                [ProviderAction("post", Acts.Once)]
+                public Task<Result<Quote>> PostAsync(Quote quote, [SendId] string sendId, CancellationToken ct) =>
+                    other.SendAsync<Quote>(ProviderRequest.Post("letters", quote).WithIdempotencyKey(sendId), c => FindAsync(sendId, c), ct);
+
+                [ProviderAction("post.read", Acts.Once)]
+                public Task<Result<Quote>> PostReadAsync(Quote quote, [SendId] string sendId, CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Post("letters", quote).WithIdempotencyKey(sendId), reply => reply.Read<Quote>(), c => FindAsync(sendId, c), ct);
+
+                [ProviderAction("find", Acts.Reads)]
+                public Task<Result<Landing<Quote>>> FindAsync([SendId] string sendId, CancellationToken ct) =>
+                    other.SendAsync(ProviderRequest.Get($"letters/{Uri.EscapeDataString(sendId)}"), reply => reply.Status == HttpStatusCode.OK
+                        ? reply.Read<Quote>().Map(q => Landing.Of(q)) : Landing<Quote>.Absent, ct);
             }
             """, kernel);
 
@@ -823,7 +867,7 @@ public sealed class ProviderTests
             public sealed class Other(ProviderClient<Other> other)
             {
                 [ProviderAction("charge", Acts.ByKey, {{places}})]
-                public Task<Result<Unit>> ChargeAsync(Quote quote, string sendId, CancellationToken ct) =>
+                public Task<Result<Unit>> ChargeAsync(Quote quote, [SendId] string sendId, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Post("charges", quote).WithIdempotencyKey(sendId), ct);
             }
             """);

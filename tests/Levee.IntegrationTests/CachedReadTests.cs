@@ -232,7 +232,7 @@ public sealed class CachedReadTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
-    public async Task A_billed_sends_record_and_its_outcome_each_count_as_they_commit()
+    public async Task A_billed_sends_record_and_its_outcome_count_in_no_generation()
     {
         var (acme, _) = NewTenant();
         var id = Guid.CreateVersion7();
@@ -258,7 +258,8 @@ public sealed class CachedReadTests(PostgresFixture postgres) : IClassFixture<Po
         var begun = await GenerationAsync(acme);
         await SendAsync("select levee_billed_send_end($1, 'answered', 200, null, true, 1) where $2 is not null");
 
-        Assert.Equal((1L, 2L), (begun, await GenerationAsync(acme)));
+        Assert.Equal((0L, 0L), (begun, await GenerationAsync(acme)));
+        Assert.Equal("answered", await postgres.TextAsync("select outcome from levee_billed_send where id = $1", id));
     }
 
     [Fact]

@@ -14,6 +14,12 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// </summary>
     public Func<IServiceProvider, Uri?>? Address { get; set; }
 
+    /// <summary>Sends to tenants' endpoints (<c>AddLeveeEndpointProvider</c>), each send's own, rather than one vendor's address.</summary>
+    public bool Endpoint { get; init; }
+
+    /// <summary>A tenant's endpoint may resolve to loopback: Development's alone.</summary>
+    public bool Localhost { get; init; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -93,6 +99,26 @@ internal static class ProviderChecks
         "{0}.{1} acts {2} and names where a key goes, {3}: a key is what an Acts.ByKey action is held by. "
         + "Fix: declare it Acts.ByKey and send its key, or take {4} off.");
 
+    public static readonly StartupCheck OnceKeyPlaced = new("Vendor calls",
+        "{0}.{1} acts Once and names where a key goes, {2}: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. "
+        + "Fix: take {3} off; if the vendor reads a key there, declare it [ProviderAction(\"<your-action>\", Acts.ByKey)] instead.");
+
+    public static readonly RunTimeCheck OnceUnprobed = new("Vendor calls",
+        "{0} {1} acts once (Acts.Once), and was sent without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind. "
+        + "Fix: send it with its read, SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).");
+
+    public static readonly RunTimeCheck ProbedNotOnce = new("Vendor calls",
+        "{0} {1} acts {2}, and was sent with a read of whether it landed, which only an Acts.Once action is sent with. "
+        + "Fix: send it SendAsync(<yourRequest>, ct); if the vendor holds it to no key, declare it [ProviderAction(\"{1}\", Acts.Once)].");
+
+    public static readonly RunTimeCheck OnceHandedTwice = new("Vendor calls",
+        "{0} {1} acts once, and a handler of the provider's sent one attempt of it to the vendor twice: the vendor acts on each, and the marker holds one. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once).");
+
+    public static readonly RunTimeCheck OnceUnrecordable = new("Vendor calls",
+        "{0} {1} acts once, and was sent from {2}'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. "
+        + "Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).");
+
     public static readonly StartupCheck KeyPlacedTwice = new("Vendor calls",
         "{0}.{1} names its key in more than one place, {2}: a key goes where the vendor reads it, once. "
         + "Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], "
@@ -114,6 +140,24 @@ internal static class ProviderChecks
         "{0}.{1} sends its key and its send id in one header, {2}: a key is the same on every send of one act, and a send id is each send's own. "
         + "Fix: name the header the vendor reads a request's id from, apart from its key's.");
 
+    public static readonly StartupCheck BilledToEndpoint = new("Vendor calls",
+        "{0}.{1} is billed, and {0} sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint "
+        + "isn't a vendor the platform pays. Fix: take Billed off {0}.{1}; a vendor that bills is a provider of its own, "
+        + "AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).");
+
+    public static readonly StartupCheck EndpointTokened = new("Vendor calls",
+        "{0} sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and "
+        + "hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off {0}; a send to a tenant's "
+        + "endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).");
+
+    public static readonly RunTimeCheck ReservedForSigning = new("Vendor calls",
+        "{0} {1} is signed, and sends its {2} in {3}, a header its signature takes. Fix: name another header the vendor reads it from, "
+        + "or, for a signed action's idempotency key, KeyHeader = \"webhook-id\", which carries both.");
+
+    public static readonly RunTimeCheck SignedIdChanged = new("Vendor calls",
+        "{0} {1}'s webhook-id was changed by a handler of the provider's before it was sent: the tenant deduplicates on it, so each attempt would "
+        + "be another delivery. Fix: leave webhook-id as Levee sets it; a handler of the provider's never touches a signed send's headers.");
+
     public static readonly RunTimeCheck SendIdHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
         + "Fix: take the WithHeader off; Levee sends the id.");
@@ -121,6 +165,11 @@ internal static class ProviderChecks
     public static readonly RunTimeCheck BilledAtParentLevel = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}, which runs at its caller's parent's level: a send is recorded under a partition's scope, and this has none, so it's refused before anything is sent. "
         + "Fix: send it from the partition's write the route hands the work to, which records it under that partition.");
+
+    public static readonly RunTimeCheck TenantsSentAcrossScopes = new("Vendor calls",
+        "{0} {1} carries {2} and was sent under {3}, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential "
+        + "answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration "
+        + "authenticates it; or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "
@@ -229,6 +278,19 @@ internal static class ProviderChecks
         "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "
         + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.");
 
+    public static readonly RunTimeCheck SignedByAnUnmarkedMember = new("Vendor calls",
+        "A send was signed by {0}.{1}, which isn't marked a secret, so it would print. Fix: mark it on the record, "
+        + "[Credential] public sealed partial record {0}([property: Secret] string {1});");
+
+    public static readonly RunTimeCheck SignedUnkeyedWrite = new("Vendor calls",
+        "{0} {1} is signed and acts {2}: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on "
+        + "every send of one act. Fix: declare it [ProviderAction(\"{1}\", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the "
+        + "operation that decided to send made.");
+
+    public static readonly RunTimeCheck SignedHeaderByHand = new("Vendor calls",
+        "{0} {1} is signed, and was sent with {2} set by WithHeader: Levee sets each of a signed send's webhook-id, webhook-timestamp and "
+        + "webhook-signature. Fix: take the WithHeader off; a write's webhook-id is its key, WithIdempotencyKey(<yourSendId>).");
+
     public static readonly RunTimeCheck ActsOutsideExternal = new("Vendor calls",
         "{0} {1} changes the vendor's state (Acts.{2}), and {3}: what an operation does outside the platform is declared in the catalog. "
         + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; "
@@ -243,6 +305,9 @@ internal static class ProviderActions<TClient>
     /// <summary>Every action declared once, checked as the client is registered rather than at its first send.</summary>
     public static void Check() => _ = ByMethod.Value;
 
+    /// <summary>The names of the actions done once.</summary>
+    public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];
+
     /// <summary>The names of the actions the vendor bills for.</summary>
     public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
@@ -251,7 +316,7 @@ internal static class ProviderActions<TClient>
             ? action
             : throw new InvalidOperationException(
                 $"{(method.Length == 0 ? "A method" : method)} sends through ProviderClient<{typeof(TClient).Name}> but isn't one of {typeof(TClient).Name}'s actions: "
-                + "mark it [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, so what it does at the vendor is declared, once, where it's sent.");
+                + "mark it [ProviderAction(\"name\", Acts.Reads)], Acts.Idempotently, Acts.ByKey or Acts.Once, so what it does at the vendor is declared, once, where it's sent.");
 
     private static Dictionary<string, ProviderAction> Declared()
     {
@@ -286,6 +351,10 @@ internal static class ProviderActions<TClient>
             [(KeyPlace.Header, nameof(declared.KeyHeader), declared.KeyHeader), (KeyPlace.Query, nameof(declared.KeyQuery), declared.KeyQuery),
                 (KeyPlace.Member, nameof(declared.KeyMember), declared.KeyMember)];
         var places = named.Where(p => p.Name is not null).ToList();
+        if (declared.Acts == Acts.Once && places is [var marked, ..])
+        {
+            throw new InvalidOperationException(ProviderChecks.OnceKeyPlaced.Format(typeof(TClient).Name, method, $"{marked.Property} = \"{marked.Name}\"", marked.Property));
+        }
         if (declared.Acts != Acts.ByKey && places is [var unkeyed, ..])
         {
             throw new InvalidOperationException(ProviderChecks.KeyHeaderUnkeyed.Format(typeof(TClient).Name, method, declared.Acts, $"{unkeyed.Property} = \"{unkeyed.Name}\"",
@@ -325,5 +394,41 @@ internal static class ProviderActions<TClient>
             }
         }
         return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
+    }
+}
+
+/// <summary>Standard Webhooks' headers, which a signed send's signature takes: none the action sets itself.</summary>
+internal static class Signing
+{
+    public const string Id = "webhook-id";
+
+    public const string Timestamp = "webhook-timestamp";
+
+    public const string Signature = "webhook-signature";
+
+    public static bool Reserved(string header) => IsId(header) || header.Equals(Timestamp, StringComparison.OrdinalIgnoreCase)
+        || header.Equals(Signature, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsId(string header) => header.Equals(Id, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <c>webhook-signature</c>'s value: <c>v1,</c> and the base64 HMAC-SHA256 of <c>id.timestamp.body</c> under each key (its
+    /// bytes in base64), space apart, as <see cref="InboundSignatures.StandardWebhooks"/> verifies any one of.
+    /// </summary>
+    public static string Sign(string id, string timestamp, byte[] body, IEnumerable<string> keys)
+    {
+        var signing = System.Text.Encoding.UTF8.GetBytes($"{id}.{timestamp}.");
+        return string.Join(' ', keys.Select(key =>
+        {
+            var secret = Convert.FromBase64String(key);
+            try
+            {
+                return $"v1,{Convert.ToBase64String(InboundSignatures.HmacSha256(secret, signing, body))}";
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
+            }
+        }));
     }
 }

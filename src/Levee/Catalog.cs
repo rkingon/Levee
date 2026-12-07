@@ -30,6 +30,12 @@ internal static class SendChecks
         "{0} may be run again and {1}, which it sends, may not ({2}): a repeat of {0} would send "
         + "{1} again, and what it did committed on its own. Fix: declare {0} no safer to repeat than {1}, or make "
         + "{1} as safe to repeat as {0}.");
+
+    public static readonly RunTimeCheck StreamUnderSharedFill = new(Area,
+        "{0} was {1} under {2}, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's "
+        + "own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
+        + "the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take "
+        + "AcrossScopes off {2}.");
 }
 
 /// <summary>
@@ -151,6 +157,27 @@ public abstract class OperationDescriptor
     /// <summary>Whether its result (a subscription's item) may be null, as its contract declares it: a type alone loses that for a reference.</summary>
     public bool ResultNullable { get; }
 
+    /// <summary>
+    /// Where its result takes null at every depth, as its contract declares it (<see cref="HoldingResult"/>); without the
+    /// generator's word, what the type alone says.
+    /// </summary>
+    internal ContractNulls ResultNulls => _resultNulls ??= ContractNulls.Of(ResultType, ResultNullable);
+
+    private ContractNulls? _resultNulls;
+
+    /// <summary>
+    /// Where its result takes null below its own place, as the generator read it from the contract
+    /// (<c>!&lt;?&gt;</c>: a list whose items take null), which no type holds at run time. Generated, never written by hand
+    /// (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor HoldingResult(string nulls)
+    {
+        ArgumentNullException.ThrowIfNull(nulls);
+        _resultNulls = ContractNulls.Parse(nulls) with { TakesNull = ResultNullable };
+        return this;
+    }
+
     /// <summary>Runs in a read-only transaction: a write fails at the database.</summary>
     public bool ReadOnly => Declared.ReadOnly(Effects);
 
@@ -194,6 +221,9 @@ public abstract class OperationDescriptor
 
     /// <summary>The handler <see cref="HandlerOf"/> resolves, by its type: what a kept result's build is told by.</summary>
     internal virtual Type HandlerType(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
+
+    /// <summary>What it's counted against (<see cref="QuotaAttribute"/>), or null where it isn't.</summary>
+    internal QuotaAttribute? Quota => Get<QuotaAttribute>();
 
     /// <summary>How its result is kept (<see cref="CachedAttribute"/>), or null where it isn't.</summary>
     internal CachedAttribute? Cached => Get<CachedAttribute>();
@@ -277,6 +307,7 @@ public sealed class OperationCatalog
         RefuseReadSecrets(list);
         RefuseUnheldExternal(list);
         RefuseUncacheable(list);
+        RefuseUnfitQuotas(list);
         RefuseParentLevelEffects(list);
         RefuseUnfitJoins(list);
         RefuseUndiscardable(list);
@@ -327,11 +358,22 @@ public sealed class OperationCatalog
     private static void RefuseUncacheable(IEnumerable<OperationDescriptor> operations)
     {
         var refused = operations.Where(o => o.Cached is not null)
-            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds, LeveeJson.FindSecret(o.InputType, LeveeJson.Options))))
+            .Select(o => (o.Name, Why: Uncacheable.Of(o.Streams, !o.ReadOnly, o.Platform, o.Cached!.Seconds, LeveeJson.FindSecret(o.InputType, LeveeJson.Options),
+                o.Cached.AcrossScopes, o.Unscoped, o.Cached.Shared)))
             .Where(o => o.Why is not null).ToList();
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ReadCacheChecks.Uncacheable.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
+        }
+    }
+
+    /// <summary>A quota that can't be counted as declared, or one quota declared two ways.</summary>
+    private static void RefuseUnfitQuotas(IReadOnlyList<OperationDescriptor> operations)
+    {
+        var refused = operations.Select(Quotas.Unfit).OfType<string>().Concat(Quotas.Disagreeing(operations)).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
         }
     }
 

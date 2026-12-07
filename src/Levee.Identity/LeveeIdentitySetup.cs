@@ -13,7 +13,7 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: await LeveeIdentitySetup.MigrateAsync(owner, ct); LeveeIdentitySetup.Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); await LeveeIdentitySetup.WebClientAsync(owner, id, secret, redirect, signedOut, ct) for each web, ScopedClientAsync(owner, id, secret, scopeKey, ct) for a tenant's server, PlatformClientAsync for the platform's own.",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync(owner, id, secret, redirect, signedOut, ct) per web, ScopedClientAsync(owner, id, secret, scopeKey, ct) per tenant's server, PlatformClientAsync for the platform's.",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup

@@ -44,7 +44,11 @@ public enum JobEnd
 }
 
 /// <summary>A job's row, by its table and id: what its end is recorded under, and what a billed send of its run names.</summary>
-internal sealed record JobLink(string Table, long Id);
+internal sealed record JobLink(string Table, long Id)
+{
+    /// <summary>The attempt a run's link is held to, where the run marks what it sent: null for a link read back from its end.</summary>
+    public DateTimeOffset? Attempted { get; init; }
+}
 
 /// <summary>
 /// What a job's run adds to its operation's call: its deadline, the job its billed sends name, what runs first in its unit
@@ -156,8 +160,8 @@ internal static class JobDiscards
         .Select(i => i.GenericTypeArguments[0])
         .OrderBy(d => d.FullName, StringComparer.Ordinal)]);
 
-    /// <summary><paramref name="operation"/>'s discard for <paramref name="discarded"/>, as its own method makes it.</summary>
-    public static IOperation Make(IOperation operation, Type discard, JobDiscarded discarded)
+    /// <summary><paramref name="operation"/>'s discard for <paramref name="discarded"/>, as its own method makes it: a job's operation, or a process's input.</summary>
+    public static IOperation Make(object operation, Type discard, JobDiscarded discarded)
     {
         var method = typeof(IDiscardedAs<>).MakeGenericType(discard).GetMethod(nameof(IDiscardedAs<IOperation<Unit>>.Discarded))!;
         try
@@ -215,6 +219,37 @@ internal static class JobDiscards
         }
     }
 
+    /// <summary>
+    /// LEVEE123 again for each process's input that declares a discard: an internal write of the catalog's, in any scope kind
+    /// (a process runs where it was started, which its run holds the discard to), that may run again and declares none of its own.
+    /// </summary>
+    public static IEnumerable<string> ProcessRefusals(OperationCatalog catalog, IEnumerable<Type> inputs)
+    {
+        foreach (var input in inputs)
+        {
+            var discards = Of(input);
+            if (discards.Count == 0)
+            {
+                continue;
+            }
+            if (discards.Count > 1)
+            {
+                yield return JobEndChecks.SeveralDiscards.Format(input.Name, string.Join(", ", discards.Select(d => d.Name)));
+                continue;
+            }
+            if (catalog.Find(discards[0]) is not { } discard)
+            {
+                yield return JobEndChecks.DiscardUncatalogued.Format(input.Name, discards[0].Name);
+                continue;
+            }
+            var kind = ScopeKind(discard);
+            if (DiscardFit.Unfit(input.Name, kind, (discard.Internal, (int)discard.Effects, discard.Idempotency == Idempotency.None, kind), Of(discard.InputType).Count > 0) is { } why)
+            {
+                yield return JobEndChecks.DiscardUnfit.Format(input.Name, discard.Name, why);
+            }
+        }
+    }
+
     private static string ScopeKind(OperationDescriptor descriptor) => DiscardFit.ScopeKind(descriptor.Platform, descriptor.CallerScoped, descriptor.Unscoped);
 
     /// <summary>The discard's input, as the wire writes it: what's recorded once and sent on every delivery.</summary>
@@ -266,15 +301,32 @@ internal static class JobEndChecks
 /// A Host that runs Levee's jobs: the operations of its catalog that declare a discard, whose ends the store must record
 /// before the Host starts.
 /// </summary>
-internal sealed class JobEndsUsed(OperationCatalog catalog)
+internal sealed class JobEndsUsed(OperationCatalog catalog, IEnumerable<Type>? processInputs = null)
 {
+    private readonly IReadOnlyList<Type> _inputs = [.. (processInputs ?? []).Where(i => JobDiscards.Of(i).Count > 0)];
+
     public IReadOnlyList<string> Discarding { get; } = [.. catalog.All.Where(o => JobDiscards.Of(o.InputType).Count > 0).Select(o => o.Name)];
 
-    /// <summary>The discards those operations declare, by name: what a pending end may still be delivered as.</summary>
-    public IReadOnlySet<string> Discards { get; } = catalog.All.SelectMany(o => JobDiscards.Of(o.InputType)).Select(d => catalog.Find(d)?.Name)
+    /// <summary>The processes whose inputs declare a discard, by their input's name.</summary>
+    public IReadOnlyList<string> Processes => [.. _inputs.Select(i => i.Name)];
+
+    /// <summary>The discards those operations and processes declare, by name: what a pending end may still be delivered as.</summary>
+    public IReadOnlySet<string> Discards => catalog.All.Select(o => o.InputType).Concat(_inputs).SelectMany(JobDiscards.Of).Select(d => catalog.Find(d)?.Name)
         .OfType<string>().ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>The operations in <paramref name="discarding"/> as a start check names them, before what they declare.</summary>
-    public static string Named(IReadOnlyList<string> discarding) =>
-        discarding.Count == 1 ? $"{discarding[0]}, a job's operation, declares" : $"{string.Join(", ", discarding)}, jobs' operations, declare";
+    /// <summary>The operations in <paramref name="discarding"/>, and the processes' inputs in <paramref name="processes"/>, as a start check names them, before what they declare.</summary>
+    public static string Named(IReadOnlyList<string> discarding, IReadOnlyList<string>? processes = null)
+    {
+        processes ??= [];
+        var named = new List<string>();
+        if (discarding.Count > 0)
+        {
+            named.Add(discarding.Count == 1 ? $"{discarding[0]}, a job's operation," : $"{string.Join(", ", discarding)}, jobs' operations,");
+        }
+        if (processes.Count > 0)
+        {
+            named.Add(processes.Count == 1 ? $"{processes[0]}, a process's input," : $"{string.Join(", ", processes)}, processes' inputs,");
+        }
+        return $"{string.Join(" and ", named)} {(discarding.Count + processes.Count == 1 ? "declares" : "declare")}";
+    }
 }

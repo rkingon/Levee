@@ -313,12 +313,12 @@ registration. Reference Levee plainly.
 ## LEVEE010: Ports are declared in Application
 
 A port is what the application needs from outside, so it lives with the application: named for the need
-(`IHomePrices`), not for the vendor or the transport (`IZillowClient`, `IS3Reader`).
+(`IShippingRates`), not for the vendor or the transport (`IAcmeClient`, `IS3Reader`).
 
 ```csharp
 // Application
-[Port(SelectedBy = "Providers:HomePrices")]
-public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct); }
+[Port(SelectedBy = "Providers:ShippingRates")]
+public interface IShippingRates { Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct); }
 ```
 
 A repository is a port too: `IRepository<T>` for an aggregate root, declared in Application.
@@ -330,7 +330,7 @@ An adapter is the only place a port meets the outside, and the only thing an Ada
 ```csharp
 // Adapters
 [Adapter("s3")]
-internal sealed class S3HomePrices(IAmazonS3 s3) : IHomePrices { ... }
+internal sealed class S3ShippingRates(IAmazonS3 s3) : IShippingRates { ... }
 ```
 
 Wrong: Application implements its own port (that's not a port; drop `[Port]`). Wrong: an adapter implements an
@@ -741,12 +741,9 @@ endpoints.MapSharedNote(http => ShareLinks.PrincipalAsync(http));
 LinkPrincipal link => request.Input is GetSharedNote shared && shared.Note == link.Note ? null : Error.Forbidden(...),
 ```
 
-The same holds a route of the Host's own, which no rule checks there, since a Host makes principals: a link's route in
-the Host reads the token, makes the `LinkPrincipal` there (or through the same delegate), and sends as it. A
-`SystemPrincipal` (or an `AnonymousPrincipal`) sending `GetSharedNote(token)` for the handler to compare authenticates in
-the operation, past the access policy, and reads a tenant's record as the system for anyone holding a string. Sign-in is
-the one route whose credential is the operation's input: establishing who the caller is is what it does, and every later
-request carries the principal it issued ([why this isn't a rule](decisions/link-route-in-the-host.md)).
+The same holds a route of the Host's own, where [LEVEE045](#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)
+refuses the wrong shape: a link's route in the Host reads the token, makes the `LinkPrincipal` there (or through the same
+delegate), and sends as it.
 
 A vendor's webhook is the same: its caller is its signature. The delegate reads the body with
 `Request.LeveeRawBodyAsync(maxBytes, ct)`, looks up the connection's secret, verifies the signature over those bytes and
@@ -820,15 +817,15 @@ internal sealed class StripePayments(HttpClient http) : IPayments
 internal sealed class StripeApi(ProviderClient<StripeApi> stripe)
 {
     [ProviderAction("charges.create", Acts.ByKey)]
-    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+    public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, [SendId] string sendId, CancellationToken ct) =>
         stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 }
 
-// Right: the adapter maps the vendor's records into the app's own
+// Right: the adapter maps the vendor's records into the app's own, and passes on the send id its port marks
 internal sealed class StripePayments(StripeApi stripe) : IPayments
 {
-    public async Task<Result<Receipt>> ChargeAsync(Charge charge, CancellationToken ct) =>
-        (await stripe.ChargeAsync(new StripeChargeRequest(charge.Cents, charge.Currency), charge.OrderId, ct)).Map(c => new Receipt(c.Id));
+    public async Task<Result<Receipt>> ChargeAsync(Charge charge, string sendId, CancellationToken ct) =>
+        (await stripe.ChargeAsync(new StripeChargeRequest(charge.Cents, charge.Currency), sendId, ct)).Map(c => new Receipt(c.Id));
 }
 
 // Its registration: the base address and authentication, once
@@ -846,9 +843,11 @@ An overload that's the same action calls the one marked.
 
 Every action is sent again (Levee's retries, a job's, a process's next run, a run after a crash), so each declares what
 it does at the vendor, as a kind sending it again does nothing twice to: `Acts.Reads`, changing nothing there;
-`Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); or `Acts.ByKey`,
-held by the vendor to the idempotency key it carries. A keyed action sends a request that carries its key, and no other
-action sends one, which it has no place for. A key is held by how it's written, not by following its values, since a
+`Acts.Idempotently`, landing the same state however often it's sent (an upsert by id, a delete by id); `Acts.ByKey`,
+held by the vendor to the idempotency key it carries; or `Acts.Once`, held to its key by a marker of Levee's where the
+vendor holds it to none ([an action the vendor holds to no key](providers.md#an-action-the-vendor-holds-to-no-key)). A
+keyed action (`ByKey` or `Once`) sends a request that carries its key, and no other action sends one, which it has no
+place for. A key is held by how it's written, not by following its values, since a
 rule that follows them through a method always misses one more way (a compound assignment, a helper, an alias): the
 request is built in the send, with `.WithIdempotencyKey(...)` on it, and the key is written in the key language, every
 part of it judged the same way:
@@ -881,13 +880,17 @@ So these are refused, each where it's written:
   ticket; same.Id = ...`), wherever in the key it's read (`$"order-{ticket.Id + "-v1"}"`);
 - a key with a part the culture writes (`$"order-{amount}"` of a `decimal`, `orderId + "-" + attempt` of an `int`) or a
   hole with a format;
-- a key sent by an action that isn't `Acts.ByKey`;
+- a key that reads no parameter of the action's marked `[SendId]`, the mark that holds its callers to pass on the send
+  id they were handed ([LEVEE130](#levee130-a-send-id-is-made-where-the-send-is-decided));
+- a key sent by an action that isn't `Acts.ByKey` or `Acts.Once`;
+- an `Acts.Once` action sent without the read that says whether an earlier send of its key landed
+  (`SendAsync(request, landed, ct)`): a run after a lost answer would send it again blind;
 - a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its
   reference documents for the endpoint, and takes what's elsewhere as the request's own
   ([where the key goes](providers.md#where-the-key-goes)).
 
-What the caller passes the action's parameters is the caller's to take from what the operation was asked (a send id
-its input carries); the client holds the rest before a send, and its last handler holds every attempt to the key it was
+What the caller passes as the send id is held where it's passed (LEVEE130): what the operation was asked, carried as
+handed through the port; the client holds the rest before a send, and its last handler holds every attempt to the key it was
 taken with. A key names each distinct send the app means: give each intended send its own stable key, made of what
 durably names it (the subscription and its billing period, the id of the event that calls for it) and kept in the job's
 input or on the aggregate; the entity's id alone only for an action meant once per entity, ever. A subscription's charge
@@ -897,7 +900,7 @@ keyed by the subscription alone is charged once, whatever the billing periods af
 ```csharp
 // Wrong: a key made where it's sent, a new one each run
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct)
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, [SendId] string sendId, CancellationToken ct)
 {
     var key = sendId;
     key += Guid.NewGuid();
@@ -906,19 +909,19 @@ public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, strin
 
 // Right: the request built in the send, its key the send id the action was handed
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, string sendId, CancellationToken ct) =>
+public Task<Result<StripeCharge>> ChargeAsync(StripeChargeRequest request, [SendId] string sendId, CancellationToken ct) =>
     stripe.SendAsync<StripeCharge>(ProviderRequest.Post("v1/charges", request).WithIdempotencyKey(sendId), ct);
 ```
 
 ```csharp
 // Wrong: the key in two places; the vendor reads one, and the other is a header it ignores
 [ProviderAction("transfers.create", Acts.ByKey, KeyHeader = "Idempotency-Key", KeyMember = "request_id")]
-public Task<Result<AcmeTransfer>> TransferAsync(AcmeTransferRequest request, string sendId, CancellationToken ct) =>
+public Task<Result<AcmeTransfer>> TransferAsync(AcmeTransferRequest request, [SendId] string sendId, CancellationToken ct) =>
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", request).WithIdempotencyKey(sendId), ct);
 
 // Right: the one place its reference documents for the endpoint, the body carrying the key it's handed
 [ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
-public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, [SendId] string sendId, CancellationToken ct) =>
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
@@ -1373,10 +1376,10 @@ Wrong: an adapter that keeps a vendor's answer by a string.
 
 <!-- snippet: levee038-wrong -->
 ```csharp
-internal sealed class AcmeHomePrices(AcmeApi acme, IMemoryCache cache)
+internal sealed class AcmeShippingRates(AcmeApi acme, IMemoryCache cache)
 {
-    public Task<decimal> PriceAsync(string postcode, CancellationToken ct) =>
-        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.PriceAsync(postcode, ct))!;
+    public Task<decimal> RateAsync(string postcode, CancellationToken ct) =>
+        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.RateAsync(postcode, ct))!;
 }
 ```
 <!-- end-snippet -->
@@ -1703,6 +1706,37 @@ internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subjec
 ```
 <!-- end-snippet -->
 
+## LEVEE045: A link's token is turned into a principal where the app authenticates, never checked by a handler
+
+A Host makes principals, so a route of its own can send an operation as a `SystemPrincipal` or an `AnonymousPrincipal` it
+makes there, with a link's token (a share link's, a receipt's opened from an email) in the input for the handler to
+compare. The operation then authenticates, which the access policy never sees, and reads a tenant's record as the system
+for anyone holding a string. Sign-in is the one operation whose credential is its input, since establishing who the
+caller is is what it does, and it says so on its contract: `SignsIn = true`. So in a Host, a send of an operation whose
+input carries a `[Secret]`, at any depth, as a principal made where it's sent (a `new` or `with` of a principal, inline, a
+local of the same body, or a static or read-only field or property of the Host's initialized with one) is refused unless
+the operation is marked `SignsIn`. A principal the app's authentication made (`LeveeSignIn.Principal(http.User)`, a
+delegate's, a parameter) isn't judged.
+
+```csharp
+// Wrong: the Host makes the caller the system, and the operation checks the token
+app.MapGet("/shared/{token}", (string token, Dispatcher dispatcher, CancellationToken ct) =>
+    dispatcher.SendAsync(new GetSharedNote(token), new SystemPrincipal("links"), ct));
+
+// Right: the token is the caller, made where the app authenticates, scoped to its one note; the operation names the note
+app.MapGet("/shared/{token}", async (string token, ShareLinks links, Dispatcher dispatcher, CancellationToken ct) =>
+    await links.PrincipalAsync(token, ct) is LinkPrincipal link
+        ? Results.Ok(await dispatcher.SendAsync(new GetSharedNote(link.Note), link, ct))
+        : Results.NotFound());
+
+// Right: the operation that establishes who its caller is, declared so
+[Operation("sessions.redeem", "sign-in", Internal = true, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, SignsIn = true)]
+public sealed record RedeemSignIn([property: Secret] string Code) : IOperation<SessionView>;
+```
+
+What makes the `LinkPrincipal`, and the access policy that grants it its one note, is [LEVEE021](#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)'s
+shape. Levee.Identity's own sends (a code's delivery, a guest's promotion) are the provider's, not a Host's code.
+
 ## LEVEE101: Every operation has a handler
 
 ```csharp
@@ -1800,7 +1834,9 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 ```
 
   A member's `[Description]` (System.ComponentModel's) is its description in every schema: the catalog's and each MCP
-  tool's. The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
+  tool's. A number's `[Unit]` (`[property: Unit("USD")]`: what it's counted in, the vocabulary the app's) is its unit in
+  the catalog, which `dotnet levee diff` holds as it holds its type; one that names nothing, or is on what isn't a number
+  (an integer, a decimal, a floating point), is refused, here and for a declared event (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
   numbers as numbers, so a value's JSON is its value object's own (on the type, where the build sees it) and a .NET
   type's is System.Text.Json's. A contract can't loosen it either: `[JsonNumberHandling]`,
   `[JsonUnmappedMemberHandling(Skip)]`, `[JsonExtensionData]` and `[JsonIgnore]` are refused, in the build and on the wire: a
@@ -1860,7 +1896,7 @@ Scope is whose rows an operation may see; Postgres holds it with row-level secur
 widen access, so each operation declares exactly one of five.
 
 ```csharp
-// Scoped: the tenant (household, account) whose rows it touches
+// Scoped: the tenant (team, account) whose rows it touches
 public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -2371,8 +2407,8 @@ Right: partial, its adapter named.
 <!-- snippet: provider-settings -->
 ```csharp
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 ```
 <!-- end-snippet -->
@@ -2398,6 +2434,9 @@ of those alone, kept from 1 second to a day (86400):
   that hash, found again by trying each value; hashed as its marker instead, one secret's result would answer another's.
   A read found by a secret is answered each time it's asked. One whose value's own type declares a secret behind an
   interface isn't kept either.
+- **Across scopes, only what no tenant owns:** `AcrossScopes = true` keeps one result for every caller in every scope,
+  whatever commits, so it's on a read that's `Unscoped` and `Shared` alone; a scope's read, or one each caller is
+  answered their own, would hand one tenant's or one caller's answer to all ([Caching](caching.md#kept-for-every-tenant)).
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge.
 
@@ -2494,7 +2533,10 @@ the shape that makes that true:
 - **The same scope kind** as its job (`IScopedOperation`, `CallerScoped`, `Unscoped`, `Platform`): the dispatcher compares
   the scope it runs in with the job's, and refuses one elsewhere.
 
-The catalog refuses the same as it's made, for an assembly the build didn't judge.
+A process declares its discard on its input, which its job stores, and is held to the same, its scope kind aside: a
+process runs in the scope it was started in, whatever that was, and its discard is held to that scope as it's sent.
+
+The catalog refuses the same as it's made, and a Host as it starts for a process's input, for an assembly the build didn't judge.
 
 Wrong: a discard any client could send.
 
@@ -2827,6 +2869,82 @@ Right: the founding write in the tenant it founds.
 public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTenant>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE130: A send id is made where the send is decided
+
+A send id names one send the app means at a vendor, so it's made once, by the operation that decides to send, of what
+durably names the send (an entity and its period, the event that calls for it), and carried as it was made: in the job's
+input, through the port and the adapter, into the keyed action's key
+([what a key names](providers.md#what-a-key-names)). Made anywhere on that way, it may be another each run of the send
+(a job's retry, a run after a crash), and one of the entity's id alone, made in the handler that sends, takes the next
+send the app means for the first: whether a note's followers hear of it once or on every edit is the decision of the
+operation that queued the mail, which the handler can't see.
+
+So every method it's carried by marks its parameter `[SendId]`: the port method's, the keyed action's (LEVEE023 refuses
+a key that reads none), and a helper's between. What's passed to a marked parameter is one of:
+
+- **A send id the method was handed:** a plain reference to a parameter of its own marked `[SendId]`.
+- **In an adapter's method implementing a port's** (an Adapter or Infrastructure project, implicitly or explicitly): its
+  parameter the port's method marks. The port's mark is the one its callers are held by, so a method implementing an
+  interface's whose parameter isn't marked there passes on nothing handed, whatever it marks itself.
+- **In an operation's handler** (Application): a member of its operation, at any depth (`operation.SendId`,
+  `operation.Order.SendId`), which the operation that decided to send made.
+
+Each is passed on as handed: taken by value, never written in the method (an assignment, `++`, a deconstruction,
+passing it or a member of it by `ref` or `out`, a `ref` taken to it), as LEVEE023 holds a key's parameters. Anything
+made there is refused: an interpolation, a `+`, a call (`Trim()`, `Guid.NewGuid()`, `context.NewId()`), a local, a
+constant. The rule reads the mark, never follows values, so it holds across projects: the port is Application's, the
+typed client the adapter's, and each compilation reads the other's marks. A port's parameter with no mark holds nothing
+in Application, and its adapter can't pass it on to a marked action's. A call through a delegate is held by the
+delegate's parameters, so a method or lambda that marks one isn't made a delegate that doesn't (a `Func` of
+`payments.ChargeAsync`): call it where the send id is in hand, or declare a delegate whose parameter is marked.
+
+Wrong: the send id made in the handler that sends.
+
+<!-- snippet: key-made-where-sent -->
+```csharp
+// Wrong: the send id made where it's sent, of the note alone. Whether followers hear once per note or once per edit is
+// the decision of the operation that queued this, which this handler can't see: an edit's mail would be the first's.
+public Task<Result<Unit>> HandleAsync(NotifyFollowers operation, OperationContext context, CancellationToken ct) =>
+    mail.SendAsync(operation.NoteId, operation.Tenant, $"note-posted:{operation.NoteId}", ct);
+```
+<!-- end-snippet -->
+
+Right: the port marks it, the job's handler passes what its input carries, and the adapter passes on what the port marks.
+
+<!-- snippet: send-id-port -->
+```csharp
+// What names one charge, made by the operation that decides it: every method it's carried by marks it.
+[Port(SelectedBy = "Providers:Payments")]
+public interface IPayments
+{
+    Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, [SendId] string sendId, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: send-id-handler -->
+```csharp
+// The job's handler passes the send id its input carries, made where the renewal was decided.
+internal sealed class ChargeSubscriptionHandler(IPayments payments) : IOperationHandler<ChargeSubscription, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ChargeSubscription operation, OperationContext context, CancellationToken ct) =>
+        payments.ChargeAsync(operation.Subscription, operation.Amount, operation.SendId, ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: send-id-adapter -->
+```csharp
+// The adapter passes on the send id its port's method marks, as handed, to the action that keys on it.
+[Adapter("acme")]
+internal sealed class AcmePayments(AcmePayApi acme) : IPayments
+{
+    public async Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct) =>
+        (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
 ```
 <!-- end-snippet -->

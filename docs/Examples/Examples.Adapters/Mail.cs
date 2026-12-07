@@ -13,7 +13,7 @@ namespace Examples.Adapters;
 internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 {
     [ProviderAction("messages.send", Acts.ByKey)]
-    public Task<Result<Unit>> SendAsync(AcmeMessage message, string sendId, CancellationToken ct) =>
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
 }
 

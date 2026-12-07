@@ -45,7 +45,7 @@ public sealed class VocabularyTests
 
         Assert.Empty(output.Errors);
         var contract = Contract(output, "App.FindPerson");
-        Assert.Contains("""{"name":"lastName","type":"string","description":"Surname as on record."},{"name":"known","type":"list<App.Person?>"}""", contract, StringComparison.Ordinal);
+        Assert.Contains("""{"name":"lastName","type":"string","description":"Surname as on record."},{"name":"known","type":"list<App.Person>"}""", contract, StringComparison.Ordinal);
         Assert.Contains("""[{"name":"lastName","type":"string","description":"Surname as on record."},{"name":"dob","type":"DateOnly","description":"Date of birth, YYYY-MM-DD."},{"name":"nickname","type":"string"}]""",
             contract, StringComparison.Ordinal);
     }

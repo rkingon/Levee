@@ -33,6 +33,11 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// </summary>
     public VendorWire Mail { get; private set; } = null!;
 
+    /// <summary>Tenants' endpoints' wire, faked, and what their hosts resolve to, as each send's connection would vet it.</summary>
+    public VendorWire Webhooks { get; private set; } = null!;
+
+    public EndpointResolver Endpoints { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -74,8 +79,10 @@ public sealed class PipelineFixture : IAsyncLifetime
             host.ConfigureTestServices(services =>
             {
                 Mail = services.AddLeveeVendorWire("acme_mail");
-                // The worker's queues besides the Host's own, so a forecast's recompute a test starts runs here too.
-                services.Configure<OxbowOptions>(o => o.WorkForecasts());
+                Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Endpoints = services.AddLeveeEndpointResolver();
+                // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
+                services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
@@ -272,7 +279,7 @@ An adapter that calls a vendor is tested as the app composes it, with the vendor
 keeping what it was sent, and everything above it (the typed client, its retries, its reading of the answer, the
 adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches an
 adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
-pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
+pointed at one by its setting, as a deployment would (`UseSetting("Providers:ShippingRates", "fixed")`).
 
 A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`) is sent only from an External
 operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside
@@ -363,6 +370,21 @@ private static async Task Until(Func<Task<bool>> done)
 ```
 <!-- end-snippet -->
 
+## Polls and a faked wire
+
+A source polled on a schedule ([Polled](inbound.md#polled)) would read its vendor in the background, in a Host every test of
+a collection shares, and take the next answer on the wire it reads through: one another test queued for its own send. So a
+Host with any vendor's wire faked (`AddLeveeVendorWire`) schedules no poll and runs none already queued. A test polls a
+connection when it means to, through the wire: it queues the poll's page as the vendor's answer, then
+`await pipeline.Acme.PollAsync("<source>", connection, ct)`, which takes the connection's lease, reads the vendor as the
+connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Held` while another poll holds it or
+it backs off after a refusal, `Refused`, `Gone`). What it kept is processed on the Host's worker, so the test then waits for
+what that commits, as a job's test does.
+
+A suite that wants the schedule itself (a poll every second, its page answered `EveryTime()`) tells the wire during
+composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
+server](#several-fixtures-one-server)), so its polls take no other fixture's answers.
+
 ## What holds it
 
 - **The build:** `Levee.Testing` in any project but a Test or TestSupport one fails the build (LEVEE002), so what ships
@@ -395,5 +417,3 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
-- [Scaffolding an adapter whose actions act at the vendor](decisions/scaffolding-adapters-whose-actions-act.md): open, for 0.9.0;
-  until then the action is declared by hand, its test entering `AdapterOperation.Enter()` (above).

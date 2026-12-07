@@ -30,14 +30,15 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator) when request.Scope.Platform => null,
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
-            ("acme-events", ConnectionInScope { Source: "acme-events" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
+            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
-            // The forecast backfill's runs, as the platform that started it: its pages, then each household's read and publish
-            // in that household's tenant, and nothing else a member may do.
-            ("system", JobPrincipal { System: true }) when request.Input is QueueStaleForecasts => null,
-            ("member", JobPrincipal { System: true }) when request.Input is ReadHousehold or PublishForecast => null,
+            // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
+            // campaign's tenant, and nothing else a member may do.
+            ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
+            ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });

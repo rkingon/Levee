@@ -10,8 +10,10 @@ namespace Levee;
 /// <param name="Runtime">The role Levee's grants name as the app's (<c>levee_runtime()</c>), where they've run.</param>
 /// <param name="Worker">The role Oxbow's grants name as the jobs role, where they've run.</param>
 /// <param name="Enqueues">Whether <paramref name="Runtime"/> holds Oxbow's grants now: Levee's reset of the role takes them back.</param>
+/// <param name="Drains">The roles that read every scope's audit as a drain does, and may move a drain's cursor: what the drains' grants gave.</param>
+/// <param name="DrainReaders">The roles a drain's policy still lets read every scope's audit, whatever else of the drains' grants they've lost.</param>
 internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied, string? Runtime = null, string? Worker = null,
-    bool Enqueues = false)
+    bool Enqueues = false, IReadOnlySet<string>? Drains = null, IReadOnlySet<string>? DrainReaders = null)
 {
     public static OwnerState Empty { get; } = new(false, 0, false, new HashSet<string>(StringComparer.Ordinal));
 }
@@ -92,6 +94,31 @@ internal static partial class OwnerSetup
             await reader.ReadAsync(ct).ConfigureAwait(false);
             (runtime, enqueues) = (reader.GetString(0), reader.GetBoolean(1));
         }
+        var drains = new HashSet<string>(StringComparer.Ordinal);
+        var readers = new HashSet<string>(StringComparer.Ordinal);
+        if (levee)
+        {
+            var audit = $"{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.AuditTable}";
+            var cursor = $"{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.EventCursorTable}";
+            await using var read = new NpgsqlCommand($"""
+                select distinct r.rolname,
+                  to_regclass('{cursor}') is not null and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'select')
+                    and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'insert') and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'update')
+                from pg_catalog.pg_policy p join pg_catalog.pg_roles r on r.oid = any(p.polroles)
+                -- Its name as Postgres keeps it: cut to 63 bytes, for a role named near the limit.
+                where p.polrelid = to_regclass('{audit}') and p.polname = left('levee_drain_' || r.rolname, 63)
+                  and pg_catalog.has_table_privilege(r.oid, '{audit}', 'select')
+                """, connection);
+            await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                readers.Add(reader.GetString(0));
+                if (reader.GetBoolean(1))
+                {
+                    drains.Add(reader.GetString(0));
+                }
+            }
+        }
         var version = 0;
         if (jobs)
         {
@@ -108,7 +135,7 @@ internal static partial class OwnerSetup
                 applied.Add(reader.GetString(0));
             }
         }
-        return new(levee, version, guard, applied, runtime, worker, enqueues);
+        return new(levee, version, guard, applied, runtime, worker, enqueues, drains, readers);
     }
 
     public static async Task ExecuteAsync(string connectionString, string sql, CancellationToken ct)

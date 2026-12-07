@@ -78,6 +78,7 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 | `Levee` | The core: a catalog of declared operations, one pipeline, the contract wire, and the generator and analyzers that hold them. |
 | `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited; a [Cached] read's result kept until a write in its partition commits. |
 | `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
+| `Levee.S3` | A product-event drain into S3, or a store that speaks its API: each batch one JSON Lines object keyed by the batch, so a retry overwrites it. |
 | `Levee.AspNetCore` | Levee's catalog over HTTP: every operation at POST /ops/{name}, no logic of its own; and an app's public API, its routes answered by the dispatcher and documented as OpenAPI from the same contract. |
 | `Levee.Identity` | Sign-in composed into the Host the same way every time: ASP.NET Core Identity's users and OpenIddict's server, their tables a context and a role of their own, and the token's claims made the app's principal by generated code. |
 | `Levee.Client` | A typed client for a Levee platform's /ops: send an operation, get its Result, over HTTP, typed by a Contracts project's catalog. |
@@ -97,6 +98,7 @@ An agent reads them from the tool, as markdown, at the version the app pins: `do
 - [Quickstart](docs/quickstart.md) and [the shape of an app](docs/shape.md)
 - [The rules](docs/rules.md), each with why, the shape it refuses and the one to write
 - [Decisions](docs/decisions/): what apps asked for, what Levee did, and why, including what it declined
+- [The changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md), its earlier releases in [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog)
 - [Working on Levee](https://github.com/rkingon/Levee/blob/main/AGENTS.md), [writing its docs](https://github.com/rkingon/Levee/blob/main/docs/contributing.md), [releasing](https://github.com/rkingon/Levee/blob/main/RELEASING.md)
 
 ```sh

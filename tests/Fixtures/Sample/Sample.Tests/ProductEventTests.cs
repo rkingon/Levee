@@ -24,7 +24,7 @@ public sealed class EventsDatabase : IAsyncLifetime
         {
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Shared = true,
-            Sql = SampleDbContext.Sql,
+            Sql = SampleSchema.Sql,
             Jobs = true,
             DrainRole = "drain",
         });

@@ -1,0 +1,14 @@
+@page
+@model GuestReturnModel
+@{
+    ViewData["Title"] = "Coming back";
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+<form method="post" id="levee-guest-return">
+    <input type="hidden" name="Key" />
+    <noscript><p>Opening this link needs JavaScript in this browser.</p></noscript>
+</form>
+<script src="@Url.Content("~" + SignInPages.GuestReturn + ".js")" defer></script>

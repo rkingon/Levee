@@ -151,6 +151,10 @@ internal sealed partial class Aggregates
                     saving.Add(new PartWrite(child, part, root, child.State));
                 }
                 changed = [.. roots.Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted || held.Contains(e.Entity))];
+                if (unit.Minted is not null)
+                {
+                    Created(unit, entries);
+                }
             }
             finally
             {
@@ -161,6 +165,7 @@ internal sealed partial class Aggregates
                 HoldWrites(unit, changed);
             }
             var locking = changed.Where(r => r.State != EntityState.Added && language.PartsOf(r.Metadata).Any()).ToList();
+            await SavingAsync(db, locking, async, ct);
             unit.Holding = await LockAsync(db, unit, locking, held, children, saving, async, ct);
             unit.Writing = changed.Select(r => new Seen(r, Identity.Of(r), r.State, (uint)Token(r).OriginalValue!, held.Contains(r.Entity)))
                 .ToDictionary(w => w.Entry.Entity, ReferenceEqualityComparer.Instance);
@@ -172,6 +177,37 @@ internal sealed partial class Aggregates
             unit.Failure ??= ExceptionDispatchInfo.Capture(e);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Tells a child table's trigger which roots this save writes itself, locked and touched once (<see cref="TouchAsync"/>),
+    /// so a child's write under one doesn't write it again (where EF's own write of the root would then find its version moved).
+    /// Cleared as the save ends (<see cref="SavedMarkAsync"/>); a save that fails fails the unit, and its transaction with it.
+    /// </summary>
+    private static async Task SavingAsync(DbContext db, List<EntityEntry> roots, bool async, CancellationToken ct)
+    {
+        if (roots.Count == 0)
+        {
+            return;
+        }
+        var held = roots.Select(r => (Relation: AuditedAggregate.RelationOf(r.Metadata), Key: Text(Stored(r.Metadata.FindPrimaryKey()!.Properties[0],
+            r.Property(r.Metadata.FindPrimaryKey()!.Properties[0].Name).CurrentValue)))).ToList();
+        await using var command = Command(db,
+            "select set_config('levee.saving', ',' || string_agg(to_regclass(r)::oid::text || '/' || k, ',') || ',', true) from unnest(@relations, @keys) u(r, k)", []);
+        command.Parameters.Add(new Npgsql.NpgsqlParameter("relations", held.Select(h => h.Relation).ToArray()));
+        command.Parameters.Add(new Npgsql.NpgsqlParameter("keys", held.Select(h => h.Key).ToArray()));
+        _ = async ? await command.ExecuteScalarAsync(ct) : command.ExecuteScalar();
+    }
+
+    /// <summary>The roots the save wrote itself are written: a child's write under one from here moves its version again.</summary>
+    private static async Task SavedMarkAsync(DbContext db, List<Locked> holding, CancellationToken ct)
+    {
+        if (holding.Count == 0)
+        {
+            return;
+        }
+        await using var command = Command(db, "select set_config('levee.saving', '', true)", []);
+        await command.ExecuteScalarAsync(ct);
     }
 
     /// <summary>A root's type and key, its key compared as EF compares it.</summary>

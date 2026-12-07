@@ -11,8 +11,9 @@ using Sample.Adapters;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// An invitation's delivery is the app's own operation, enqueued as a job with the invitation, as its inviter: sent only if the
-/// invitation commits, and never written when the queue refuses it.
+/// An invitation's delivery is the app's own operation, enqueued as a job with the invitation, as the platform, its inviter
+/// named in its input: sent only if the invitation commits, whatever becomes of its inviter, and never written when the queue
+/// refuses it.
 /// </summary>
 public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -38,17 +39,17 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
             ValueTask.FromResult<Principal>(job.Member ? new Person(job.Subject) : job);
     }
 
-    /// <summary>Every person, but one who may not have an invitation sent.</summary>
+    /// <summary>Every person; the platform's sender its delivery alone, unless it's withheld.</summary>
     [Refuses("access.denied")]
-    private sealed class DeliveryAccess : IAccessPolicy
+    private sealed class DeliveryAccess(bool sender) : IAccessPolicy
     {
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-            ValueTask.FromResult(request.Principal is Person { Subject: not "mute" } || (request.Principal is Person && request.Operation.Access != "member.deliver")
-                ? null
-                : Error.Forbidden("access.denied", "No."));
+            ValueTask.FromResult(request.Operation.Access == "member.deliver"
+                ? sender && request.Principal is { Subject: InvitationSender.Subject, Kind: SubjectKind.System } ? null : Error.Forbidden("access.denied", "No.")
+                : request.Principal is Person ? null : Error.Forbidden("access.denied", "No."));
     }
 
-    private static IHost Build(Database db, bool jobs = true)
+    private static IHost Build(Database db, bool jobs = true, bool sender = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -56,14 +57,14 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
             .Role("owner", "member.read", "member.write", "member.admin")
             .Role("reader", "member.read")
-            .Invitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role))));
+            .Invitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         if (jobs)
         {
             builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o => o.Queues["default"] = new QueueOptions { MaxWorkers = 2 }).AddLeveeJobs();
         }
-        builder.Services.AddSingleton<IAccessPolicy, DeliveryAccess>();
+        builder.Services.AddSingleton<IAccessPolicy>(new DeliveryAccess(sender));
         builder.Services.AddScoped<IJobPrincipals, Restores>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
         return builder.Build();
@@ -78,7 +79,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task An_invitation_is_delivered_by_the_apps_operation_as_its_inviter_once_it_commits()
+    public async Task An_invitation_is_delivered_by_the_apps_operation_as_the_platform_once_it_commits()
     {
         var (db, acme) = await DatabaseAsync();
         using var host = Build(db);
@@ -100,8 +101,8 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         Assert.Equal(invited.Value.Id, refreshed.Value.Id);
         Assert.All(SendInvitationHandler.Sent.Where(s => s.Sent.To == address), s =>
         {
-            Assert.Equal(new SendInvitation(invited.Value.Id, address, acme, "reader"), s.Sent);
-            Assert.Equal("ada", s.By);
+            Assert.Equal(new SendInvitation(invited.Value.Id, address, acme, "reader", "ada"), s.Sent);
+            Assert.Equal((InvitationSender.Subject, SubjectKind.System), (s.By, s.Kind));
         });
         // The audit keeps neither the invitation's address nor its delivery's.
         Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_audit where input::text like '%{address}%' or coalesce(result::text, '') like '%{address}%'"));
@@ -109,15 +110,40 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_delivery_the_queue_refuses_leaves_no_invitation()
+    public async Task An_invitations_email_goes_whatever_becomes_of_its_inviter()
     {
         var (db, acme) = await DatabaseAsync();
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
-        Assert.True((await dispatcher.SendAsync(new GrantMember(acme, "mute", "owner"), new Person("ada"), Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new GrantMember(acme, "bo", "owner"), new Person("ada"), Ct)).IsSuccess);
         var address = $"{Guid.NewGuid():N}@example.test";
 
-        var refused = await dispatcher.SendAsync(new InviteByAddress(acme, address, "reader"), new Person("mute"), Ct);
+        // Invited, then its inviter gone from the workspace, all before the queue's workers start.
+        var invited = await dispatcher.SendAsync(new InviteByAddress(acme, address, "reader"), new Person("bo"), Ct);
+        Assert.True((await dispatcher.SendAsync(new RevokeMember(acme, "bo"), new Person("ada"), Ct)).Value);
+        await host.StartAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var sent = Assert.Single(SendInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal(("bo", InvitationSender.Subject, SubjectKind.System), (sent.Sent.InvitedBy, sent.By, sent.Kind));
+    }
+
+    [Fact]
+    public async Task A_delivery_the_queue_refuses_leaves_no_invitation()
+    {
+        var (db, acme) = await DatabaseAsync();
+        using var host = Build(db, sender: false);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Guid.NewGuid():N}@example.test";
+
+        var refused = await dispatcher.SendAsync(new InviteByAddress(acme, address, "reader"), new Person("ada"), Ct);
 
         Assert.Equal("access.denied", refused.Error?.Code);
         Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_invitation where partition = '{acme}'"));

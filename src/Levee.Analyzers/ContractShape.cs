@@ -22,7 +22,7 @@ internal sealed class ContractShape
     {
         var shape = new ContractShape();
         var input = shape.Core(operation, register: true);
-        var answer = shape.Ref(result, held: true, register: true);
+        var answer = shape.Ref(result, register: true);
         var json = new StringBuilder().Append("{\"input\":").Append(Json(input)).Append(",\"result\":").Append(Json(answer))
             .Append(",\"replayable\":").Append(replayable ? "true" : "false").Append(",\"types\":{");
         json.Append(string.Join(",", shape._types.Select(t => $"{Json(t.Key)}:{t.Value}")));
@@ -39,18 +39,85 @@ internal sealed class ContractShape
     }
 
     /// <summary>
-    /// A type as the catalog names it, <c>?</c> where the wire takes null: a value type that's <c>Nullable</c>, and a reference
-    /// unless the wire holds it to its annotation, which it does only for a member or the result itself (<paramref name="held"/>),
-    /// not for a list's items, a map's values, or a generic record's members.
+    /// What a process's job keeps as JSON: its input's type, each step's name (null where it's computed) and result, and the
+    /// shape of every named type they reach. Each is read back by its type alone, whose own arguments are lost at run time,
+    /// so they're published taking null (<see cref="Erased"/>), as the wire holds them.
     /// </summary>
-    private string Ref(ITypeSymbol type, bool held, bool register)
+    public static string OfProcess(ITypeSymbol input, IEnumerable<(string? Name, ITypeSymbol Result)> steps, Compilation compilation)
+    {
+        var shape = new ContractShape();
+        var kept = shape.Core(Erased(input, compilation), register: true);
+        var json = new StringBuilder().Append("{\"input\":").Append(Json(kept)).Append(",\"steps\":[");
+        json.Append(string.Join(",", steps
+            .Select(s => (s.Name, Result: shape.Ref(Erased(s.Result, compilation), register: true)))
+            .Distinct()
+            .OrderBy(s => s.Name ?? "", StringComparer.Ordinal).ThenBy(s => s.Result, StringComparer.Ordinal)
+            .Select(s => $"{{\"name\":{(s.Name is null ? "null" : Json(s.Name))},\"result\":{Json(s.Result)}}}")));
+        json.Append("],\"types\":{").Append(string.Join(",", shape._types.Select(t => $"{Json(t.Key)}:{t.Value}")));
+        return json.Append("}}").ToString();
+    }
+
+    /// <summary>A type read back by its runtime type alone: every reference among its arguments, at any depth, takes null.</summary>
+    internal static ITypeSymbol Erased(ITypeSymbol type, Compilation compilation)
+    {
+        ITypeSymbol Opened(ITypeSymbol argument) =>
+            Erased(argument, compilation) is var erased && erased.IsReferenceType ? erased.WithNullableAnnotation(NullableAnnotation.Annotated) : erased;
+        return type switch
+        {
+            INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => type,
+            IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte } => type,
+            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Opened(array.ElementType),
+                    elementNullableAnnotation: array.ElementType.IsReferenceType ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)
+                .WithNullableAnnotation(type.NullableAnnotation),
+            // A parameter held to not-null (class, notnull) takes none whatever its argument, at every place it's used.
+            INamedTypeSymbol { IsGenericType: true } named => named.ConstructedFrom.Construct(
+                [.. named.TypeArguments.Select((t, i) => Refuses(named.TypeParameters[i]) ? Erased(t, compilation) : Opened(t))],
+                [.. named.TypeArguments.Select((t, i) => t.IsReferenceType && !Refuses(named.TypeParameters[i]) ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)])
+                .WithNullableAnnotation(type.NullableAnnotation),
+            _ => type,
+        };
+    }
+
+    /// <summary>
+    /// A type as the catalog names it, <c>?</c> where the wire takes null: a value type that's <c>Nullable</c>, and a reference
+    /// unless it's annotated not null, at every depth (a list's items, a map's values, a generic record's arguments), as the
+    /// contract wire holds it.
+    /// </summary>
+    private string Ref(ITypeSymbol type, bool register)
     {
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
         {
             return Core(nullable.TypeArguments[0], register) + "?";
         }
         var core = Core(type, register);
-        return type.IsReferenceType && (!held || type.NullableAnnotation != NullableAnnotation.NotAnnotated) ? core + "?" : core;
+        return type.IsReferenceType && type.NullableAnnotation != NullableAnnotation.NotAnnotated ? core + "?" : core;
+    }
+
+    /// <summary>
+    /// Where a type takes null at every depth, as the descriptor carries it (<c>ContractNulls</c>): <c>!</c> or <c>?</c> for
+    /// the place, then its arguments in angle brackets, an array's item, else its generic arguments, an outer type's first.
+    /// </summary>
+    internal static string Nulls(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            return "?" + Below(nullable.TypeArguments[0]);
+        }
+        return (type.IsReferenceType && type.NullableAnnotation != NullableAnnotation.NotAnnotated ? "?" : "!") + Below(type);
+
+        static string Below(ITypeSymbol type)
+        {
+            var arguments = type switch
+            {
+                IArrayTypeSymbol array => [array.ElementType],
+                INamedTypeSymbol named => AllArguments(named),
+                _ => [],
+            };
+            return arguments.Count == 0 ? "" : $"<{string.Join(",", arguments.Select(Nulls))}>";
+        }
+
+        static List<ITypeSymbol> AllArguments(INamedTypeSymbol named) =>
+            [.. named.ContainingType is { } outer ? AllArguments(outer) : [], .. named.TypeArguments];
     }
 
     private string Core(ITypeSymbol type, bool register)
@@ -61,7 +128,7 @@ internal sealed class ContractShape
         }
         if (type is IArrayTypeSymbol array)
         {
-            return $"list<{Ref(array.ElementType, held: false, register)}>";
+            return $"list<{Ref(array.ElementType, register)}>";
         }
         var named = (INamedTypeSymbol)type;
         if (OperationGenerator.MetadataName(named) is { } name && ContractLanguage.ScalarNames.TryGetValue(name, out var scalar))
@@ -71,9 +138,9 @@ internal sealed class ContractShape
         if (OperationGenerator.MetadataName(named.OriginalDefinition) is { } collection && ContractLanguage.Collections.Contains(collection))
         {
             return named.TypeArguments.Length == 1
-                ? $"list<{Ref(named.TypeArguments[0], held: false, register)}>"
+                ? $"list<{Ref(named.TypeArguments[0], register)}>"
                 // A key is never null: it's a property name.
-                : $"map<{Core(named.TypeArguments[0], register)}, {Ref(named.TypeArguments[1], held: false, register)}>";
+                : $"map<{Core(named.TypeArguments[0], register)}, {Ref(named.TypeArguments[1], register)}>";
         }
         var label = Label(named);
         if (register && !_types.ContainsKey(label))
@@ -97,7 +164,7 @@ internal sealed class ContractShape
         name.Append(type.Name);
         if (type.TypeArguments.Length > 0)
         {
-            name.Append('<').Append(string.Join(", ", type.TypeArguments.Select(a => Ref(a, held: false, register: false)))).Append('>');
+            name.Append('<').Append(string.Join(", ", type.TypeArguments.Select(a => Ref(a, register: false)))).Append('>');
         }
         return name.ToString();
     }
@@ -129,7 +196,8 @@ internal sealed class ContractShape
             var wire = WireName(type, p);
             var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault()) ?? VocabularyOf(type.ContainingAssembly)?.Describe(wire);
             var description = said is null ? "" : $",\"description\":{Json(said)}";
-            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}}}";
+            var unit = UnitOf(type, p) is { } counted ? $",\"unit\":{Json(counted)}" : "";
+            return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}{unit}}}";
         });
         var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var history = retired.Count == 0 ? "" : $",\"retired\":[{string.Join(",", retired.Select(Json))}]";
@@ -152,6 +220,10 @@ internal sealed class ContractShape
         symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")?.ConstructorArguments
             .FirstOrDefault().Value is string { Length: > 0 } text ? text : null;
 
+    /// <summary>What a member is counted in, its property's <c>[Unit]</c>; null with none.</summary>
+    internal static string? UnitOf(INamedTypeSymbol record, IParameterSymbol member) =>
+        record.GetMembers(member.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property ? Argument(property, "Levee.UnitAttribute") : null;
+
     /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>
     internal static IReadOnlyList<string?> Retired(INamedTypeSymbol record) =>
         [.. record.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Levee.RetiredAttribute")
@@ -166,13 +238,12 @@ internal sealed class ContractShape
 
     /// <summary>A member's type, <c>?</c> where the wire takes null (<see cref="TakesNull"/>).</summary>
     private string Member(IParameterSymbol member) =>
-        member.Type.IsReferenceType ? Core(member.Type, register: true) + (TakesNull(member) ? "?" : "") : Ref(member.Type, held: true, register: true);
+        member.Type.IsReferenceType ? Core(member.Type, register: true) + (TakesNull(member) ? "?" : "") : Ref(member.Type, register: true);
 
     /// <summary>
-    /// Whether the wire takes null for a record's member, as <c>RespectNullableAnnotations</c> reads it: a <c>Nullable</c>
-    /// value, a reference unless annotated not null, and a member its record declares as a type parameter by the parameter,
-    /// not its argument (which isn't in the type at run time), so unless the parameter is constrained <c>class</c> or
-    /// <c>notnull</c> and the member isn't <c>T?</c>.
+    /// Whether the wire takes null for a record's member: a <c>Nullable</c> value, a reference unless annotated not null, and
+    /// a member its record declares as a type parameter as <c>T?</c>, or by its argument (<c>Box&lt;string&gt;</c>'s takes none)
+    /// unless the parameter is constrained <c>class</c> or <c>notnull</c>, which takes none whatever the argument.
     /// </summary>
     internal static bool TakesNull(IParameterSymbol member)
     {
@@ -188,9 +259,14 @@ internal sealed class ContractShape
         {
             return member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
         }
-        return !(parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
-            || parameter.HasNotNullConstraint) || member.OriginalDefinition.NullableAnnotation == NullableAnnotation.Annotated;
+        return member.OriginalDefinition.Type.NullableAnnotation == NullableAnnotation.Annotated
+            || !Refuses(parameter) && member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
     }
+
+    /// <summary>Whether a type parameter is held to not-null by its constraint (<c>class</c>, <c>notnull</c>), whatever its argument.</summary>
+    private static bool Refuses(ITypeParameterSymbol parameter) =>
+        parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
+        || parameter.HasNotNullConstraint;
 
     /// <summary>A record's member as the wire names it: its <c>[JsonPropertyName]</c>, or its name camel cased.</summary>
     internal static string WireName(INamedTypeSymbol record, IParameterSymbol member)

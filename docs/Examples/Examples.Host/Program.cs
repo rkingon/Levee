@@ -34,7 +34,8 @@ builder.Services.AddLeveeOpenApi("public");
 // what they made once they verify.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .Passkeys()
-        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
     .AddLeveeApiKeys();
 // end-snippet

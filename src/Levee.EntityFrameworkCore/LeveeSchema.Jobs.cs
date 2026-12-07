@@ -5,6 +5,9 @@ public static partial class LeveeSchema
     /// <summary>Each job's end, for a job whose operation declares a discard: its success, or its discard pending, delivered or refused.</summary>
     internal const string JobEndTable = "levee_job_end";
 
+    /// <summary>Each job whose run handed an unbilled send that changes a vendor to the wire (0.9.0), so its end may say it reached it.</summary>
+    internal const string JobReachedTable = "levee_job_reached";
+
     /// <summary>
     /// The end of each job whose operation declares a discard (0.0.1-alpha.6.6), by the job's table and id alone: decided once,
     /// under the job's attempt's lock, then delivered. The runtime role reaches it only through its functions, which hold what
@@ -49,6 +52,14 @@ public static partial class LeveeSchema
             alter table {{schema}}.{{BilledSendTable}} add column if not exists job_table regclass;
             alter table {{schema}}.{{BilledSendTable}} add column if not exists job_id bigint;
             create index if not exists {{BilledSendTable}}_job on {{schema}}.{{BilledSendTable}} (job_table, job_id) where job_id is not null;
+            create table if not exists {{schema}}.{{JobReachedTable}} (
+              job_table regclass not null,
+              job_id bigint not null,
+              at timestamptz not null default clock_timestamp(),
+              primary key (job_table, job_id)
+            );
+            alter table {{schema}}.{{JobReachedTable}} enable row level security;
+            revoke all on table {{schema}}.{{JobReachedTable}} from public;
 
             -- A job table the owner named (as the process keys' sweep reads), in public, where Levee holds Oxbow's, and the
             -- attempt guard Oxbow's install has for it: its name is the table's, its prefix before 'job'. Refused where
@@ -129,12 +140,25 @@ public static partial class LeveeSchema
                   raise exception 'Job % isn''t one of this caller''s Oxbow ended: its end is its run''s', p_job using errcode = 'LVJ01';
                 end if;
               end $$;
-            -- Whether a billed send of the job's may have reached its vendor: one with no outcome, or handed to the wire, its
-            -- credential not refused.
+            -- Whether a billed send of the job's may have reached its vendor (one with no outcome, or handed to the wire, its
+            -- credential not refused), or an effect it did once may have acted (landed, or pending once handed over).
             create or replace function {{schema}}.levee_job_end_reached_of(p_jobs regclass, p_job bigint) returns boolean
               language sql stable security definer set search_path = {{schema}}, pg_temp
-              as $$ select coalesce(bool_or(b.outcome is null or (b.may_have_reached and b.failure is distinct from 'provider.credential_refused')), false)
-                    from {{schema}}.{{BilledSendTable}} b where b.job_table = p_jobs and b.job_id = p_job $$;
+              as $$ select coalesce((select bool_or(b.outcome is null or (b.may_have_reached and b.failure is distinct from 'provider.credential_refused'))
+                    from {{schema}}.{{BilledSendTable}} b where b.job_table = p_jobs and b.job_id = p_job), false)
+                    or exists (select 1 from {{schema}}.{{OnceTable}} o where o.job_table = p_jobs and o.job_id = p_job
+                      and (o.state = 'landed' or (o.state = 'pending' and o.handed_at is not null)))
+                    or exists (select 1 from {{schema}}.{{JobReachedTable}} r where r.job_table = p_jobs and r.job_id = p_job) $$;
+            -- An unbilled send that changes a vendor (keyed, idempotent) handed to the wire by the job's attempt, committed before it
+            -- leaves, beside the run's own transaction: in Levee's bookkeeping, held to the attempt and its caller (0.9.0).
+            create or replace function {{schema}}.levee_job_end_reach(p_jobs regclass, p_job bigint, p_attempted timestamptz) returns void
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
+                perform {{schema}}.levee_job_end_hold(p_jobs, p_job, p_attempted);
+                insert into {{schema}}.{{JobReachedTable}} (job_table, job_id) values (p_jobs, p_job) on conflict do nothing;
+              end $$;
             create or replace function {{schema}}.levee_job_end_reached(p_jobs regclass, p_job bigint, p_attempted timestamptz) returns boolean
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -257,6 +281,11 @@ public static partial class LeveeSchema
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
                 execute format('delete from {{schema}}.{{JobEndTable}} e where e.job_table = $1 and e.state <> ''pending_discard'' '
                   || 'and not exists (select 1 from %s j where j.id = e.job_id)', p_jobs) using p_jobs;
+                -- A mark is read as long as the job may run or end: kept until its row is gone and no end of it waits to be sent.
+                execute format('delete from {{schema}}.{{JobReachedTable}} r where r.job_table = $1 '
+                  || 'and not exists (select 1 from %s j where j.id = r.job_id) '
+                  || 'and not exists (select 1 from {{schema}}.{{JobEndTable}} e where e.job_table = r.job_table and e.job_id = r.job_id and e.state = ''pending_discard'')',
+                  p_jobs) using p_jobs;
               end $$;
             -- A billed send made in a job's run, naming the job; alpha.6.5's writer beside it, for an instance that names none.
             create or replace function {{schema}}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
@@ -276,6 +305,7 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_job_end_held(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_reached_of(regclass, bigint) from public;
             revoke all on function {{schema}}.levee_job_end_reached(regclass, bigint, timestamptz) from public;
+            revoke all on function {{schema}}.levee_job_end_reach(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_decide(regclass, bigint, timestamptz, text, text, text, integer, boolean, text, text, boolean, text, text) from public;
             revoke all on function {{schema}}.levee_job_end_find(regclass, bigint) from public;
             revoke all on function {{schema}}.levee_job_end_take(regclass, bigint) from public;
@@ -287,13 +317,16 @@ public static partial class LeveeSchema
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", JobEndFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", JobEndFunctions(schema).Concat(JobReachFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
 
     /// <summary>What <c>levee.job_end</c> holds in a transaction of Levee's own bookkeeping of ends.</summary>
     internal const string OwnJobEnds = "levee";
+
+    /// <summary>What the runtime role is granted of a job's mark that its run reached a vendor (0.9.0), apart, as an earlier installation has none.</summary>
+    internal static string[] JobReachFunctions(string schema) => [$"{schema}.levee_job_end_reach(regclass, bigint, timestamptz)"];
 
     /// <summary>What the runtime role is granted of a job's end and a job's billed send: every one of their functions it calls.</summary>
     internal static string[] JobEndFunctions(string schema) =>

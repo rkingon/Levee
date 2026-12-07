@@ -18,10 +18,24 @@ public static class InboundComposition
 
     // begin-snippet: inbound-scope-registration
     // Acme's events for a tenant's account, read from its connection: bound in the tenant's scope, its keys a secret Acme
-    // issues as Standard Webhooks do (whsec_), apart from the account's key.
+    // issues as Standard Webhooks do (whsec_), apart from the account's key. Polled too, for what the webhook drops.
     public static IServiceCollection AddAcmeEventsInbox(this IServiceCollection services) =>
-        services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o => o.ConnectFrom<TenantConnection, AcmeWebhookKey>(
-            [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: c => c.Enabled));
+        services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-events", o =>
+        {
+            o.ConnectFrom<TenantConnection, AcmeWebhookKey>([c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+                where: c => c.Enabled);
+            o.PolledBy<AcmeEventsPoll>(TimeSpan.FromMinutes(15));
+        });
+    // end-snippet
+
+    // begin-snippet: inbound-poll-only-registration
+    // Acme's statements, from each tenant's connection Acme still serves: no webhook, so no key; polled hourly.
+    public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeStatementsInbound, AcmeEvent>("acme-statements", o =>
+        {
+            o.PollFrom<TenantConnection>(where: c => c.Enabled);
+            o.PolledBy<AcmeStatementsInbound>(TimeSpan.FromHours(1));
+        });
     // end-snippet
 
     // begin-snippet: inbound-cms-registration

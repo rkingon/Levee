@@ -23,8 +23,8 @@ public sealed record ProductEvent
     public required string Source { get; init; }
 
     /// <summary>
-    /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>, or
-    /// <c>events.dropped</c>.
+    /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>,
+    /// <c>provider.attempt</c> (a vendor's send, <see cref="Provider"/>), or <c>events.dropped</c>.
     /// </summary>
     public required string Kind { get; init; }
 
@@ -102,6 +102,12 @@ public sealed record ProductEvent
     /// what was sent wasn't well-formed.
     /// </summary>
     public ProductEventUi? Ui { get; init; }
+
+    /// <summary>
+    /// For a <c>provider.attempt</c>: a vendor's send, observed as each attempt ends, under the operation whose handler made
+    /// it; or one a kept read saved. Null for every other kind.
+    /// </summary>
+    public ProductEventProvider? Provider { get; init; }
 
     /// <summary>The operation's input type, found by its catalog name: what <see cref="Is{T}"/> compares an operation's event by.</summary>
     internal Type? Declared { get; init; }
@@ -299,14 +305,49 @@ public sealed record ProductEventHttp(string Route, string Method, int Status);
 /// <param name="Web">The web that sent it, by its application name (<c>IHostEnvironment.ApplicationName</c>, its assembly's unless it's set: <c>Acme.Admin</c>), so an app's webs are told apart.</param>
 public sealed record ProductEventUi(string Route, string? TriggerId, string? TriggerName, string? Web);
 
+/// <summary>
+/// A vendor's send, as a <c>provider.attempt</c> event records it: one attempt of it, or a send a kept read answered without
+/// making (<c>saved</c>).
+/// </summary>
+/// <param name="Name">The provider, as <c>[Provider]</c> names it.</param>
+/// <param name="Action">The action, as <c>[ProviderAction]</c> names it.</param>
+/// <param name="Outcome">The class of the status the attempt was answered with (<c>2xx</c>, <c>4xx</c>, <c>5xx</c>), Levee's code for how it
+/// failed unanswered (<c>provider.unavailable</c>), or <c>saved</c>.</param>
+public sealed record ProductEventProvider(string Name, string Action, string Outcome)
+{
+    /// <summary>The call's id, every attempt's: a billed send's own id, as its record and the vendor's logs name it. Null for one saved.</summary>
+    public string? Call { get; init; }
+
+    /// <summary>Which attempt of its call it was, from 1; null for one saved.</summary>
+    public int? Attempt { get; init; }
+
+    /// <summary>The status it was answered with, when it was.</summary>
+    public int? Status { get; init; }
+
+    /// <summary>The connection its credential names; null for the provider's own.</summary>
+    public string? Connection { get; init; }
+
+    /// <summary>A tenant's endpoint's origin (its scheme, host and port), never its path; null for a provider's own address.</summary>
+    public string? Origin { get; init; }
+
+    /// <summary>For one saved, the billed send whose answer the kept read holds: that send's <see cref="Call"/>.</summary>
+    public string? SavedFrom { get; init; }
+}
+
+/// <summary>
+/// The call whose handler sends to a vendor, as the dispatcher observed it: what a send's event says of who made it, held
+/// where the handler runs.
+/// </summary>
+internal sealed record ProviderCaller(Principal Principal, WorkScope Scope, string Operation, Entry Entry, CredentialKind? Credential);
+
 /// <summary>The route template and method an operation was sent by over HTTP: what its audit record and its event keep of the request.</summary>
 internal sealed record HttpArrival(string Route, string Method)
 {
     /// <summary>The page and element the request says it came from (<see cref="UiFacts.Header"/>), well-formed or null.</summary>
     public ProductEventUi? Ui { get; init; }
 
-    /// <summary>The status Levee's endpoints answer it with: what a problem's kind is, or 200.</summary>
-    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Kind));
+    /// <summary>The status Levee's endpoints answer it with: the problem's, or 200.</summary>
+    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Code, error.Kind));
 }
 
 /// <summary>
@@ -442,7 +483,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is an event; committed writes from the audit (complete, replayable), the rest in-process (best effort), all redacted. Staff are left out by SubjectKind.Operator in the drain's filter, never an app flag; a warehouse's drain never keeps declared events alone. [ProductEvent] on an operation renames or omits it; an internal read (Internal = true: a credential check, a per-request lookup) is none unless marked [ProductEvent].",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is an event; committed writes from the audit (complete, replayable), the rest in-process (best effort), all redacted. Staff are left out by that filter, never an app flag; a warehouse's drain never keeps declared events alone. [ProductEvent] on an operation renames or omits it; an internal read is none unless marked.",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
@@ -460,7 +501,7 @@ public interface IEventDrain
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A fact the operation itself doesn't say (a trial converted, a quota crossed)",
-    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit; a rollback sends nothing. Only for what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), nor a first (First Invoice Sent), which the warehouse reads as a subject's earliest event of that kind; no table of milestones. Never a name and a bag of properties.",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit; a rollback sends nothing. Only for what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), nor a first (First Invoice Sent), which the warehouse reads as a subject's earliest event of that kind, with no table of milestones; never a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
     Doc = "LEVEE119")]
 public sealed class ProductEventAttribute : Attribute
@@ -615,6 +656,10 @@ internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, strin
     }
 
     public static string NewId() => Guid.CreateVersion7().ToString();
+
+    /// <summary>The app's, where a drain takes observed events; null where none does, so nothing is built for them.</summary>
+    public static ObservedEvents? In(IServiceProvider services) =>
+        services.GetService(typeof(ObservedEvents)) is ObservedEvents { Drains.Count: > 0 } events ? events : null;
 }
 
 /// <summary>
@@ -683,19 +728,26 @@ public sealed class JsonLinesEventDrain(string directory) : IEventDrain
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    /// <summary>The batch as its file holds it, UTF-8, so every drain of Levee's writes the same lines.</summary>
+    internal static byte[] Lines(EventBatch batch)
+    {
+        using var lines = new MemoryStream();
+        foreach (var each in batch.Events)
+        {
+            JsonSerializer.Serialize(lines, each, Options);
+            lines.WriteByte((byte)'\n');
+        }
+        return lines.ToArray();
+    }
+
     public async Task DeliverAsync(EventBatch batch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(batch);
-        var lines = new System.Text.StringBuilder();
-        foreach (var each in batch.Events)
-        {
-            lines.Append(JsonSerializer.Serialize(each, Options)).Append('\n');
-        }
         Directory.CreateDirectory(directory);
         // Written aside and moved over: a reader never sees half a batch, and a retry replaces the whole of it.
         var path = Path.Combine(directory, batch.Id + ".jsonl");
         var writing = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        await File.WriteAllTextAsync(writing, lines.ToString(), ct);
+        await File.WriteAllBytesAsync(writing, Lines(batch), ct);
         File.Move(writing, path, overwrite: true);
     }
 }
@@ -704,6 +756,8 @@ public sealed class JsonLinesEventDrain(string directory) : IEventDrain
 internal static class ObservedFacts
 {
     public const string DroppedKind = "events.dropped";
+
+    public const string ProviderKind = "provider.attempt";
 
     public static IEnumerable<ProductEvent> Of(Observation observed, TimeSpan elapsed, string? appVersion)
     {
@@ -751,6 +805,35 @@ internal static class ObservedFacts
             }
         }
     }
+
+    /// <summary>
+    /// A vendor's send under <paramref name="caller"/>, null outside any handler: an attempt that failed unanswered
+    /// (<paramref name="error"/>), one answered <paramref name="status"/>, or one saved (neither).
+    /// </summary>
+    public static ProductEvent Provider(ProviderCaller? caller, ProductEventProvider provider, DateTimeOffset at, int? status, Error? error, double? durationMs,
+        string? traceId, string? appVersion) => new()
+        {
+            EventId = ObservedEvents.NewId(),
+            Source = EventFacts.Observed,
+            Kind = ProviderKind,
+            Event = $"{provider.Name} {provider.Action}",
+            At = at,
+            Operation = caller?.Operation,
+            Scope = caller?.Scope.Key,
+            Subject = caller?.Principal.Subject,
+            SubjectKind = caller is null ? null : EventFacts.Name(Dispatcher.KindOf(caller.Principal)),
+            Credential = EventFacts.Name(caller?.Credential),
+            Entry = EventFacts.Name(caller?.Entry ?? Entry.App),
+            // What Levee answers itself (a rate limit, the vendor's own failure) failed; any other answer but a 2xx is the vendor refusing.
+            Outcome = error is not null ? EventFacts.Outcome(error)
+                : status switch { 429 or 408 or >= 500 => "failed", null or (>= 200 and < 300) => "ok", _ => "refused" },
+            ErrorKind = error is null ? null : OneKind.Name(error.Kind),
+            ErrorCode = error?.Code,
+            DurationMs = durationMs,
+            TraceId = traceId,
+            AppVersion = appVersion,
+            Provider = provider,
+        };
 
     /// <summary>A stream's end, however it ended: its reader done with it (<c>ok</c>), its handler failing mid-way, or cancelled.</summary>
     public static ProductEvent? Closed(SubscriptionContext context, StreamFacts facts, DateTimeOffset at, TimeSpan open, Error? error, string? appVersion) =>

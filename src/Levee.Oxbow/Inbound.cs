@@ -13,6 +13,14 @@ internal sealed record InboundJob([property: JsonPropertyName("receipt")] Guid R
 [JobKind("levee_inbound_settle")]
 internal sealed record SettleInbound : IJobArgs;
 
+/// <summary>Every source's <c>every</c>, its connections found and a poll of each that's due enqueued, as the platform.</summary>
+[JobKind("levee_inbound_poll")]
+internal sealed record PollInbound([property: JsonPropertyName("source")] string Source) : IJobArgs;
+
+/// <summary>One connection's poll, made by <c>levee_inbound_poll_due</c> alone, never while another is still to run.</summary>
+[JobKind("levee_inbound_poll_connection")]
+internal sealed record PollInboundConnection([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("connection")] Guid Connection) : IJobArgs;
+
 /// <summary>Levee's jobs as a source's queue: their job table, and Oxbow's args protector, over the key ring every node shares.</summary>
 internal sealed class OxbowInboundQueue(JobTable table, IServiceProvider services) : IInboundQueue
 {
@@ -85,7 +93,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         // Read again, as it's processed: one gone, reassigned or moved since it was accepted isn't processed as whoever holds it now.
         // Its keys aren't opened: it was verified as it was accepted.
-        var connection = await source.ConnectAsync(services.ServiceProvider, dispatcher, receipt.Connection, accepting: false, ct);
+        var connection = await source.ConnectAsync(services.ServiceProvider, dispatcher, receipt.Connection, accepting: false, keyed: receipt.Keyed, ct);
         if (connection is null || !receipt.Binds(connection.Caller, connection.Binding))
         {
             await Settle("refused", LeveeErrors.InboundBindingChanged);
@@ -102,13 +110,19 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             (step, result, token) => OwnAsync((inbox, t) => inbox.DecideAsync(receipt.Id, step, result, t), token));
         var body = Convert.FromBase64String(seal.Open(receipt.Payload!));
         var delivery = new InboundDelivery(receipt.Id, receipt.Source, receipt.Connection, receipt.EventKey, receipt.Attempts, receipt.ReceivedAt);
-        var delivering = source.Deliver(services.ServiceProvider, body, delivery, send, ct);
-        if (delivering is null)
+        Result<Unit> delivered;
+        // Held across the hook's awaits: a Composition service it calls that sends as its own is refused, as a handler's send is.
+        using (AmbientOperation.Deliver(caller, $"{source.Type.Name}.DeliverAsync"))
         {
-            await Settle("rejected", LeveeErrors.InboundUnreadable, $"The delivery didn't read as {source.Record.Name}.");
-            return;
+            var (delivering, unreadable) = source.Deliver(services.ServiceProvider, body, delivery, send, ct);
+            if (delivering is null)
+            {
+                await Settle("rejected", LeveeErrors.InboundUnreadable, $"The delivery didn't read as {source.Record.Name}: {unreadable}.");
+                InboundLogs.Unreadable(log, source.Name, receipt.EventKey, source.Record.Name, unreadable!);
+                return;
+            }
+            delivered = await delivering;
         }
-        var delivered = await delivering;
         if (delivered.IsSuccess)
         {
             await Settle("processed", null);
@@ -197,4 +211,37 @@ internal sealed class SettleInboundWorker(Dispatcher dispatcher, IEnumerable<Inb
     internal static readonly TimeSpan Every = TimeSpan.FromMinutes(1);
 
     public Task WorkAsync(Job<SettleInbound> job, CancellationToken cancellationToken) => InboundJobWorker.SettleAsync(dispatcher, sources, table, log, cancellationToken);
+}
+
+/// <summary>
+/// A polled source's fan-out: its connections found as the platform, and a poll of each that's due enqueued by the inbox, unless
+/// one is still to run. Its cursors no root names any longer are swept as it finds them.
+/// </summary>
+internal sealed class PollInboundWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundPollsHeld> held, IServiceProvider services) : IWorker<PollInbound>
+{
+    /// <summary>Still to run, a fan-out blocks an equal one; once it has, it doesn't.</summary>
+    internal static readonly IReadOnlyList<JobState> LiveStates =
+        [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
+
+    public async Task WorkAsync(Job<PollInbound> job, CancellationToken cancellationToken)
+    {
+        // A source removed since its periodic job ran last: nothing of it is polled here. Nor where a test drives its polls.
+        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        {
+            await services.GetRequiredService<InboundPoller>().DueAsync(source, cancellationToken);
+        }
+    }
+}
+
+/// <summary>One connection's poll: a lease taken, the vendor read in no transaction, and its page kept with its cursor, or nothing.</summary>
+internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundPollsHeld> held, IServiceProvider services)
+    : IWorker<PollInboundConnection>
+{
+    public async Task WorkAsync(Job<PollInboundConnection> job, CancellationToken cancellationToken)
+    {
+        if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
+        {
+            await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, cancellationToken);
+        }
+    }
 }

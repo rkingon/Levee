@@ -22,8 +22,8 @@ public sealed record CheckAcmeConnection(Guid Connection, string Tenant) : IOper
 }
 // end-snippet
 
-[Operation("acme.price", "member", Summary = "The median price in an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
-public sealed record FindAccountPrice(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
+[Operation("acme.rate", "member", Summary = "The shipping rate to an area, from the tenant's own Acme account.", Errors = ["acme.unknown_connection"])]
+public sealed record FindAccountRate(Guid Connection, string Tenant, string Zip3) : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -40,4 +40,16 @@ public sealed record FindTenantBalance(Guid Connection, string Tenant, string Ac
 [Operation("acme.event", "acme-events", Summary = "Keeps an event Acme sent for the tenant's account.", Internal = true, CallerScoped = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
+// end-snippet
+
+// begin-snippet: inbound-poll-contract
+// A page of one of Acme's feeds for the tenant's account, since a cursor: the read a connection's poll sends as the connection,
+// in its own scope, so a billed read is the tenant's.
+[Operation("acme.feed", "acme-events", Summary = "A page of one of Acme's feeds for the tenant's account.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeFeed(Guid Connection, string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
+
+public sealed record AcmeFeedPage(IReadOnlyList<AcmeFeedItem> Items, string? Next);
+
+public sealed record AcmeFeedItem(string Id, Guid Note, string Message);
 // end-snippet

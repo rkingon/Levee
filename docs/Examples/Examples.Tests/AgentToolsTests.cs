@@ -68,13 +68,24 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Isolation("restore_attempts", "Tenant")}
                 create table operators ("Id" uuid primary key, "Subject" text not null unique, "AddedAt" timestamptz not null);
                 {LeveeSchema.Shared("operators")}
-                create table households ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "MonthlySavings" numeric not null,
-                  "Savings" numeric not null, "InputsVersion" integer not null);
-                {LeveeSchema.Isolation("households", "Tenant")}
+                create table campaigns ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Rate" numeric not null,
+                  "Allowance" numeric not null);
+                {LeveeSchema.Isolation("campaigns", "Tenant")}
+                create table tenant_webhooks ("Id" uuid primary key, "Tenant" text not null, "Endpoint" text not null, "SecretA" bytea, "SecretB" bytea,
+                  "NewestSecretIsB" boolean not null);
+                {LeveeSchema.Isolation("tenant_webhooks", "Tenant")}
+                {LeveeSchema.HoldAggregates(AppModel())}
                 """,
         });
 
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
+
+    /// <summary>The app's model, as its migration's <c>HoldAggregates</c> reads it.</summary>
+    private static Microsoft.EntityFrameworkCore.Metadata.IModel AppModel()
+    {
+        using var db = (AppDbContext)Activator.CreateInstance(typeof(AppDbContext), new DbContextOptionsBuilder<AppDbContext>().UseNpgsql().Options)!;
+        return db.Model;
+    }
 
     [Fact]
     public async Task A_read_is_answered_as_the_sessions_agent()
@@ -82,7 +93,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Agent:Name"] = "ops-agent",
-            ["Providers:HomePrices"] = "fixed",
+            ["Providers:ShippingRates"] = "fixed",
             ["Providers:Payments"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",

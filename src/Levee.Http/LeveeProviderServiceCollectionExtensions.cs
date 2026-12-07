@@ -24,13 +24,47 @@ public static class LeveeProviderServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         var configured = new ProviderOptions();
         options?.Invoke(configured);
-        var provider = ProviderRegistration.Of<TClient>(configured);
+        return Register<TClient>(services, ProviderRegistration.Of<TClient>(configured), configure);
+    }
+
+    /// <summary>
+    /// <typeparamref name="TClient"/>, a typed provider client whose every send goes to a tenant's endpoint, the
+    /// <see cref="TenantEndpoint"/> on the connection its operation loaded (<c>ProviderRequest.Post(connection.Endpoint,
+    /// body)</c>), never to an address of its registration's. Each connection is made to an address its host resolves to as
+    /// it's made, none private (loopback, private, link-local, CGNAT, the cloud's metadata, multicast, reserved, IPv6 forms of
+    /// IPv4); no redirect is followed, no proxy connects for it, and nothing of the platform's goes with it (no handler of the
+    /// app's, no cookie, no client certificate): a send is authenticated by a credential sealed on the endpoint's own row, or
+    /// signed by one (<see cref="ProviderCredential.Signed{TCredential}"/>). <paramref name="localhost"/> lets an endpoint
+    /// resolve to loopback, in Development alone: the Host doesn't start with it anywhere else. Its actions aren't billed: a
+    /// tenant's endpoint isn't a vendor the platform pays.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeEndpointProvider<TClient>(this IServiceCollection services, Action<ProviderOptions>? options = null, bool localhost = false)
+        where TClient : class
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var configured = new ProviderOptions();
+        options?.Invoke(configured);
+        var provider = ProviderRegistration.Of<TClient>(configured) with { Endpoint = true, Localhost = localhost };
+        if (ProviderActions<TClient>.Billed() is [var billed, ..])
+        {
+            throw new InvalidOperationException(ProviderChecks.BilledToEndpoint.Format(typeof(TClient).Name, billed));
+        }
+        services.TryAddSingleton<IEndpointResolver, DnsEndpointResolver>();
+        services.TryAddSingleton<EndpointGuard>();
+        StartChecks.Add(services, EndpointsAtStart.Instance);
+        return Register<TClient>(services, provider, _ => { })
+            .ConfigurePrimaryHttpMessageHandler(s => EndpointTransport.Make(s, provider));
+    }
+
+    private static IHttpClientBuilder Register<TClient>(IServiceCollection services, ProviderRegistration provider, Action<HttpClient> configure)
+        where TClient : class
+    {
         if (services.Any(d => d.ImplementationInstance is ProviderRegistration { Client: var client } && client == typeof(TClient)))
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} is registered as a typed provider client twice: register it once, in its adapter's registration.");
         }
         NamedOnce(services, provider.Name, typeof(TClient).Name);
-        provider.Address = _ =>
+        provider.Address = provider.Endpoint ? null : _ =>
         {
             using var made = new HttpClient();
             configure(made);
@@ -40,6 +74,10 @@ public static class LeveeProviderServiceCollectionExtensions
         if (ProviderActions<TClient>.Billed() is { Count: > 0 } billed)
         {
             services.AddSingleton(new BilledActions(provider.Name, billed));
+        }
+        if (ProviderActions<TClient>.Once() is { Count: > 0 } once)
+        {
+            services.AddSingleton(new OnceActions(provider.Name, once));
         }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
@@ -52,7 +90,8 @@ public static class LeveeProviderServiceCollectionExtensions
             var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
-                s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>());
+                s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
+                ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -169,6 +208,10 @@ public static class LeveeProviderServiceCollectionExtensions
 
     private static void Unconnected(IServiceCollection services, ProviderRegistration provider)
     {
+        if (provider.Endpoint)
+        {
+            throw new InvalidOperationException(ProviderChecks.EndpointTokened.Format(provider.Client.Name));
+        }
         if (services.Any(d => d.ImplementationInstance is ConnectionClientsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));

@@ -66,9 +66,9 @@ internal static class Cli
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
             "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView) or a generic of types (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
-        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]",
+        new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads|idempotently|bykey|once [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],
-            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.",
+            "A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. An action that acts is tested inside AdapterOperation.Enter(), bykey and once keyed on the send id the port marks [SendId]. Previews the diff until --write; never overwrites.",
             async (a, call) =>
             {
                 await GenerateAdapter.WriteAsync(a, call.Directory, call.Output, call.Cancelled);
@@ -105,6 +105,7 @@ internal static class Cli
         new(["dotnet levee db isolate <table> <column> [--type TYPE] [--partition | --parent] [--schema S]"], "A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), or with --parent a parent's rows, read by every partition under it and written by the platform alone.", DbRun),
         new(["dotnet levee db parents <table> <partition-column> <parent-column> [--schema S]"], "Names the table where each partition's parent is (a project's organization), after its own --parent or share policy: Levee keeps a mapping in step with it, and moving a partition is an update of its row.", DbRun),
         new(["dotnet levee db share <table> [--schema S]"], "A table every scope reads and only platform operations write.", DbRun),
+        new(["dotnet levee db platform <table> [--schema S]"], "A table only platform operations read and write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]"], "What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).", DbRun),
         new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, and their cursors.", DbRun),

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Levee;
 
 public interface IOperationHandler<in TOperation, TResult>
@@ -92,7 +94,23 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         bytes[9] = (byte)(sequence >> 16);
         bytes[10] = (byte)(sequence >> 8);
         bytes[11] = (byte)sequence;
-        return new Guid(bytes, bigEndian: true);
+        var id = new Guid(bytes, bigEndian: true);
+        lock (_ids)
+        {
+            _minted.Add(id);
+        }
+        return id;
+    }
+
+    private readonly HashSet<Guid> _minted = [];
+
+    /// <summary>Whether <paramref name="id"/> is one <see cref="NewId"/> made for this call: a create keyed by it isn't the caller's to repeat.</summary>
+    internal bool Minted(Guid id)
+    {
+        lock (_ids)
+        {
+            return _minted.Contains(id);
+        }
     }
 
     /// <summary>
@@ -110,6 +128,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    /// <summary>The key it was claimed under, which what its handler sends that commits on its own is kept by; null where none was.</summary>
+    internal KeyedSend? Keyed { get; set; }
+
     /// <summary>
     /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
     /// however many sends up, keeps its result.
@@ -119,6 +140,57 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         for (var context = this; context is not null; context = context.SentBy)
         {
             context.ReadsBeyondItsPartition = true;
+        }
+    }
+
+    /// <summary>Whether its handler fills a read kept across scopes (<see cref="CachedAttribute.AcrossScopes"/>), whose answer is everyone's.</summary>
+    internal bool FillsAcrossScopes { get; init; }
+
+    /// <summary>
+    /// The read kept across scopes it runs under, however many sends up, or null: nothing under it reads or keeps a cached
+    /// read's result, and nothing under it is sent with a tenant's credential.
+    /// </summary>
+    internal OperationContext? AcrossScopesFill
+    {
+        get
+        {
+            for (var context = this; context is not null; context = context.SentBy)
+            {
+                if (context.FillsAcrossScopes)
+                {
+                    return context;
+                }
+            }
+            return null;
+        }
+    }
+
+    private readonly List<SavedSend> _billed = [];
+
+    /// <summary>
+    /// A billed send it made, once its record committed: kept with its result and every read's it's part of, however many
+    /// sends up, so a call they answer from what was kept is told what it saved.
+    /// </summary>
+    internal void Billed(SavedSend send)
+    {
+        for (var context = this; context is not null; context = context.SentBy)
+        {
+            lock (context._billed)
+            {
+                context._billed.Add(send);
+            }
+        }
+    }
+
+    /// <summary>The billed sends it and what it sent made, in order.</summary>
+    internal IReadOnlyList<SavedSend> BilledSends
+    {
+        get
+        {
+            lock (_billed)
+            {
+                return [.. _billed];
+            }
         }
     }
 
@@ -142,6 +214,11 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         if (!EventFacts.Declared(type))
         {
             throw new InvalidOperationException(EventChecks.TrackedNoEvent.Format(Descriptor.Name, type.Name));
+        }
+        // Held as an input is, at every depth: what the catalog says of its members is what every drain is sent.
+        if (ContractNulls.Find(JsonSerializer.SerializeToElement(productEvent, type, LeveeJson.Options), type, ContractWire.Root) is { } at)
+        {
+            throw new InvalidOperationException($"{Descriptor.Name} tracked {type.Name} with null at {at}, which its declaration doesn't take there.");
         }
         var tracked = new TrackedEvent(type, EventFacts.EventOf(type), LeveeJson.Redact(productEvent, type, LeveeJson.Options));
         lock (_tracked)
@@ -270,6 +347,12 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
 
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
+
+    /// <summary>
+    /// The scope a record kept beside the operation (a billed send, a once marker) is under: its key, <c>""</c> for an unscoped
+    /// operation's, null for a platform's.
+    /// </summary>
+    internal string? LedgerKey => Platform ? null : Key ?? "";
 
     /// <summary>Where it is, by kind, as a span tags it and a request's hash tells a platform's from an unscoped one's.</summary>
     internal string Kind => Platform ? "platform" : Unscoped ? "unscoped" : Parent is not null ? "parent" : "scoped";
@@ -594,6 +677,25 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// since it was named, or loaded at one now, fails the unit as stale.
     /// </summary>
     void Expect();
+
+    /// <summary>
+    /// Names the one aggregate a versioned operation is held to, and its caller's version, to the store, after <see cref="Expect"/>:
+    /// what it writes past the unit of work (raw SQL, a set-based write) is held there as its saves are.
+    /// </summary>
+    Task HoldNamedAsync(CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
+    /// Holds a <see cref="Idempotency.Conflicts"/> write to what it declares: as it commits, a create keyed by an id
+    /// <paramref name="minted"/> says this call made, with no unique key among what it added to refuse a repeat, fails the unit.
+    /// </summary>
+    void HoldConflicts(string operation, Func<Guid, bool> minted) { }
+
+    /// <summary>
+    /// Counts one call against <paramref name="quota"/>: in this transaction for a write, so its rollback gives the call back; on
+    /// a connection of its own for a read, committed before the handler. Null when it's within the limit, otherwise how long
+    /// until its window ends.
+    /// </summary>
+    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
 
     /// <summary>
     /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it

@@ -85,11 +85,11 @@ The contract, its handler and a catalog test, in the app's Contracts, Applicatio
 ## generate adapter
 
 ```sh
-dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads [--billed] [--write]
+dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads|idempotently|bykey|once [--billed] [--write]
                               [--project ADAPTERS] [--tests TESTS] [--no-build]
 ```
 
-A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. Previews the diff until --write; never overwrites.
+A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. An action that acts is tested inside AdapterOperation.Enter(), bykey and once keyed on the send id the port marks [SendId]. Previews the diff until --write; never overwrites.
 
 ## catalog
 
@@ -194,6 +194,14 @@ dotnet levee db share <table> [--schema S]
 ```
 
 A table every scope reads and only platform operations write.
+
+## db platform
+
+```sh
+dotnet levee db platform <table> [--schema S]
+```
+
+A table only platform operations read and write.
 
 ## db child
 

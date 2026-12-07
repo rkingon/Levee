@@ -9,6 +9,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ## Aggregates
 
+### Aggregate unheld
+
+```text wrap
+An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.HoldAggregates<…>() in the owner's migration that creates or changes those tables, after them, or in a new one; an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.
+```
+
 ### Child complex
 
 ```text wrap
@@ -87,6 +93,12 @@ since) is checked by its first operation, which fails with the same message.
 …'s key … is marked secret or personal, but the audit names every row it writes by its key, in the clear, append-only. Fix: a key is an identity, not personal data: key … by an id of its own (Guid Id, from context.NewId()) and keep the personal value in a column of its own, marked there.
 ```
 
+### Named twice
+
+```text wrap
+… names its inputs … twice. Fix: one HasInputs("…", ...) on …, its child rows' with WithParts; another value's inputs under a name of its own.
+```
+
 ### Navigates to child
 
 ```text wrap
@@ -115,6 +127,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ```text wrap
 … is an aggregate root without a version, so two operations changing it at once would both commit and one change would be lost. Fix: in the context, override ConfigureConventions(ModelConfigurationBuilder configurationBuilder) and call configurationBuilder.AddLeveeConventions(), which maps every root's version to xmin (declare uint Version { get; private set; } on the root to read it); a token of the app's own, or a version mapped to another column, isn't one.
+```
+
+### Not a part
+
+```text wrap
+…'s inputs … name its …, which isn't a collection of …'s child rows. Fix: WithParts(x => x.<YourChildRows>, c => new { c.<YourMember> }) over a collection the aggregate holds as child rows.
 ```
 
 ### Not loaded
@@ -181,6 +199,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ```text wrap
 … holds … rows in two collections, … and …, so which a row is in, and what removing it from one does, is two keys' to say. Fix: one collection per child type; what tells them apart is a value on … (a role, a kind), and the root shows each as a filter of the one collection.
+```
+
+### Unmapped
+
+```text wrap
+…'s inputs … name ….…, which isn't a scalar column its table maps. Fix: name a mapped property of …'s own row (not its version, a navigation, an array or a value inside a complex type); a value the derived value reads from elsewhere is in its fingerprint of its own.
 ```
 
 ### Version moved
@@ -296,6 +320,12 @@ since) is checked by its first operation, which fails with the same message.
 ```
 
 ## Connections
+
+### Endpoint twice
+
+```text wrap
+… keeps two tenant's endpoints, … and …, and every sealed credential on a row is held to its one endpoint's origin. Fix: a connection of its own for each endpoint, its secret on the same row.
+```
 
 ### Key ring that doesnt seal
 
@@ -445,6 +475,18 @@ Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has 
 … a discard, and …: each job's end is recorded there before its discard is sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
+### Not installed
+
+```text wrap
+… done once, and …: each marker is kept there before its effect is done, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Overgranted
+
+```text wrap
+The runtime role may write … past its writers (insert, update, delete or truncate), so a marker could be forged, settled or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
 ### Several discards
 
 ```text wrap
@@ -467,6 +509,20 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 
 ```text wrap
 This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
+```
+
+## Operations
+
+### Disagree
+
+```text wrap
+The quota … is declared differently by the operations that share it (…), so whose limit a call is held to would depend on which one counted first. Fix: declare it alike on each, or give each limit a name of its own.
+```
+
+### Unfit
+
+```text wrap
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -686,7 +742,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to whoever invites.
+…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Delivery unknown
@@ -766,6 +822,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### Billed to endpoint
+
+```text wrap
+….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).
+```
+
 ### Clients of both kinds
 
 ```text wrap
@@ -776,6 +838,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
+```
+
+### Endpoint tokened
+
+```text wrap
+… sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off …; a send to a tenant's endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).
 ```
 
 ### Key header propagated
@@ -796,6 +864,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
 ```
 
+### Localhost outside development
+
+```text wrap
+… sends to tenants' endpoints on localhost (localhost: true), and the environment is …: a tenant's endpoint reaches no address of the platform's own outside Development. Fix: register it AddLeveeEndpointProvider<…>(localhost: builder.Environment.IsDevelopment()); a test answers the endpoint's host with services.AddLeveeEndpointResolver() (Levee.Testing).
+```
+
 ### Named twice
 
 ```text wrap
@@ -806,6 +880,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … billed, and …: each billed send is recorded there before it's sent, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Once key placed
+
+```text wrap
+….… acts Once and names where a key goes, …: an Acts.Once action's key is held by Levee's marker, and the vendor reads none. Fix: take … off; if the vendor reads a key there, declare it [ProviderAction("<your-action>", Acts.ByKey)] instead.
 ```
 
 ### Overgranted

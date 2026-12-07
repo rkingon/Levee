@@ -52,8 +52,59 @@ public static partial class LeveeSchema
                 end if;
                 return v_partition;
               end $$;
+            -- Whether anything was ever written in partition p_partition that a founding must not take over: an audited write
+            -- in it (one from before generations were counted included), a billed send or a once marker committed beside a write
+            -- that rolled back, or a row of it in any table this installation's levee_scope() isolates (a platform's write,
+            -- whose audit names no scope, a backfill's, raw SQL's). Read as the platform for the probe alone: the settings are
+            -- put back on the way out, and an error rolls them back with the statement. Answers yes or no, nothing of what it found.
+            create index if not exists {{AuditTable}}_partition on {{schema}}.{{AuditTable}} (split_part(scope, '{{WorkScope.PartitionSeparator}}', 1));
+            create or replace function {{schema}}.levee_partition_written(p_partition text) returns boolean
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_membered text := coalesce(current_setting('levee.membered', true), '');
+              declare v_platform text := coalesce(current_setting('levee.platform', true), '');
+              declare v_after text := replace(replace(replace(p_partition, '\', '\\'), '%', '\%'), '_', '\_') || '{{WorkScope.PartitionSeparator}}%';
+              declare v_written boolean;
+              declare v_table record;
+              begin
+                perform set_config('levee.membered', 'off', true);
+                perform set_config('levee.platform', 'on', true);
+                v_written := exists (select 1 from {{schema}}.{{AuditTable}} a
+                    where split_part(a.scope, '{{WorkScope.PartitionSeparator}}', 1) = p_partition)
+                  or exists (select 1 from {{schema}}.{{BilledSendTable}} b where b.scope = p_partition or b.scope like v_after)
+                  or exists (select 1 from {{schema}}.{{OnceTable}} o where o.scope = p_partition or o.scope like v_after);
+                for v_table in
+                  select distinct p.polrelid::regclass as relation, a.attname as name, a.atttypid::regtype as type,
+                    pg_catalog.pg_get_expr(p.polqual, p.polrelid) like '%split_part(%' as partition_level, t.typcategory = 'S' as spelled
+                  from pg_catalog.pg_policy p
+                  join pg_catalog.pg_depend f on f.classid = 'pg_catalog.pg_policy'::regclass and f.objid = p.oid
+                    and f.refclassid = 'pg_catalog.pg_proc'::regclass and f.refobjid = '{{schema}}.levee_scope()'::regprocedure
+                  join pg_catalog.pg_depend c on c.classid = 'pg_catalog.pg_policy'::regclass and c.objid = p.oid
+                    and c.refclassid = 'pg_catalog.pg_class'::regclass and c.refobjid = p.polrelid and c.refobjsubid > 0
+                  join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = c.refobjsubid
+                  join pg_catalog.pg_type t on t.oid = a.atttypid
+                  where p.polname = 'levee_scope' and p.polrelid <> '{{schema}}.{{AuditTable}}'::regclass
+                loop
+                  exit when v_written;
+                  -- A key that isn't a value of the column's type names none of its rows.
+                  continue when not pg_catalog.pg_input_is_valid(p_partition, v_table.type::text);
+                  -- A column of the whole scope that spells its keys holds the partition's modes too (acme:live).
+                  if not v_table.partition_level and v_table.spelled then
+                    execute format('select exists (select 1 from %s where %I = $1 or %I like $2)', v_table.relation, v_table.name, v_table.name)
+                      into v_written using p_partition, v_after;
+                  else
+                    execute format('select exists (select 1 from %s where %I = $1::%s)', v_table.relation, v_table.name, v_table.type)
+                      into v_written using p_partition;
+                  end if;
+                end loop;
+                perform set_config('levee.platform', v_platform, true);
+                perform set_config('levee.membered', v_membered, true);
+                return v_written;
+              end $$;
+            revoke all on function {{schema}}.levee_partition_written(text) from public;
             -- The caller the transaction's partition's first member, as p_top: after the partition's turn, refused where it has a
-            -- member or any write was audited in it. Answers the caller's own role when they became a member while it waited.
+            -- member or anything was ever written in it. Answers the caller's own role when they became a member while it waited.
             create or replace function {{schema}}.levee_membership_found(p_top text) returns table (o_role text, o_joined boolean)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -69,7 +120,8 @@ public static partial class LeveeSchema
                 select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
                 if v_role is null then
                   if exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition)
-                    or exists (select 1 from {{schema}}.{{ReadGenerationTable}} g where g.partition = v_partition) then
+                    or exists (select 1 from {{schema}}.{{ReadGenerationTable}} g where g.partition = v_partition)
+                    or {{schema}}.levee_partition_written(v_partition) then
                     raise exception 'The partition % is taken', v_partition using errcode = '{{TakenState}}';
                   end if;
                   insert into {{schema}}.{{MembershipTable}} (partition, subject, role) values (v_partition, v_subject, p_top);

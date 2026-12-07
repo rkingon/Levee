@@ -44,6 +44,7 @@
   -->
   <ItemGroup>
     <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Levee.S3/Levee.S3.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Levee.AspNetCore/Levee.AspNetCore.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Levee.Identity/Levee.Identity.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Levee.Client/Levee.Client.csproj" ReferenceOutputAssembly="false" />
@@ -51,7 +52,7 @@
     <ProjectReference Include="../Levee.Mcp/Levee.Mcp.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Levee.Testing/Levee.Testing.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Levee.Web/Levee.Web.csproj" ReferenceOutputAssembly="false" />
-    <LeveeBriefed Include="../Levee/Levee.csproj;../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj;../Levee.Oxbow/Levee.Oxbow.csproj;../Levee.AspNetCore/Levee.AspNetCore.csproj;../Levee.Identity/Levee.Identity.csproj;../Levee.Client/Levee.Client.csproj;../Levee.Http/Levee.Http.csproj;../Levee.Mcp/Levee.Mcp.csproj;../Levee.Testing/Levee.Testing.csproj;../Levee.Web/Levee.Web.csproj" />
+    <LeveeBriefed Include="../Levee/Levee.csproj;../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj;../Levee.Oxbow/Levee.Oxbow.csproj;../Levee.S3/Levee.S3.csproj;../Levee.AspNetCore/Levee.AspNetCore.csproj;../Levee.Identity/Levee.Identity.csproj;../Levee.Client/Levee.Client.csproj;../Levee.Http/Levee.Http.csproj;../Levee.Mcp/Levee.Mcp.csproj;../Levee.Testing/Levee.Testing.csproj;../Levee.Web/Levee.Web.csproj" />
   </ItemGroup>
   <!-- Each package's assembly where its own build put it, whatever the output layout (an artifacts path, a configuration). -->
   <Target Name="_LeveeBriefedAssemblies" BeforeTargets="AssignTargetPaths">

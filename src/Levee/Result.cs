@@ -279,9 +279,8 @@ public static class LeveeErrors
     public const string ProviderCredentialRefused = "provider.credential_refused";
 
     /// <summary>
-    /// The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the
-    /// ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and
-    /// repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+    /// The connection's sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or
+    /// lacks or can't carry a member the send puts on the wire: nothing was sent, and nothing helps until the tenant enters it again.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ProviderCredentialUnreadable = "provider.credential_unreadable";
@@ -294,11 +293,34 @@ public static class LeveeErrors
     public const string ProviderCredentialUnavailable = "provider.credential_unavailable";
 
     /// <summary>
+    /// A URL taken as a tenant's endpoint (<c>TenantEndpoint.Of(url)</c>) isn't one the platform sends to: not https, user
+    /// info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string ProviderEndpointRefused = "provider.endpoint_refused";
+
+    /// <summary>
+    /// A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private,
+    /// link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points
+    /// elsewhere.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ProviderDestinationRefused = "provider.destination_refused";
+
+    /// <summary>
     /// A job's deadline (<c>JobOptions.Deadline</c>) passed: the job isn't run, and nothing more of it that changes a vendor is
     /// handed to one. Repeating it can't help.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict)]
     public const string JobDeadlinePassed = "job.deadline_passed";
+
+    /// <summary>Another run holds the effect's key: try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string EffectInFlight = "effect.in_flight";
+
+    /// <summary>May have acted, unseen: a discard or an operator settles it.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string EffectMayHaveActed = "effect.may_have_acted";
 
     /// <summary>
     /// A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and
@@ -353,12 +375,20 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unauthenticated, Client = true)]
     public const string DeviceExpired = "device.expired";
 
+    /// <summary>
+    /// The operation's <see cref="QuotaAttribute"/> is spent for this window: try again after the error's <see cref="Error.RetryAfter"/>,
+    /// when the window ends. Answered 429 over HTTP: the caller's own rate, not the platform down.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable, Status = 429)]
+    public const string QuotaExceeded = "quota.exceeded";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        QuotaExceeded,
     };
 }
 
@@ -379,6 +409,9 @@ internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
     /// <see cref="LeveeErrors.All"/> as a web's own do.
     /// </summary>
     public bool Client { get; init; }
+
+    /// <summary>The HTTP status it's answered with where its kind's isn't the one a client reads it by (a 429); 0 for its kind's.</summary>
+    public int Status { get; init; }
 }
 
 public readonly record struct Unit
@@ -445,11 +478,14 @@ public readonly struct Result<T>
 /// </summary>
 internal sealed class RepeatedBugException(string message) : InvalidOperationException(message)
 {
+    /// <summary>On an exception's <see cref="Exception.Data"/>: a store's refusal that's such a bug (a write past the one aggregate an operation is held to).</summary>
+    public const string Marker = "levee.repeats";
+
     public static bool In(Exception? exception)
     {
         for (var e = exception; e is not null; e = e.InnerException)
         {
-            if (e is RepeatedBugException)
+            if (e is RepeatedBugException || e.Data.Contains(Marker))
             {
                 return true;
             }

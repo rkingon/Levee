@@ -9,6 +9,10 @@ internal static class ProcessChecks
         "Step {0}'s result {1} is a secret, and a step's result is stored. Fix: return a reference to it, or seal them: "
         + "AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.");
 
+    public static readonly RunTimeCheck StepHeldNull = new(Area,
+        "Step {0} answered null at {1}, which its result's type doesn't take there: what's recorded is what every later run reads, "
+        + "and the catalog publishes it as taking none. Fix: answer a value there, or declare it nullable.");
+
     public static readonly RunTimeCheck StepNull = new(Area,
         "Step {0} answered null, which a step never does: its result is what every later run reads. Fix: answer a value (Unit.Value for a "
         + "step that only acts).");

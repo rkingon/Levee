@@ -21,9 +21,13 @@ internal static class ContractWire
             var operation = input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
                 ? JsonSerializer.Deserialize("{}", descriptor.InputType, LeveeJson.Options)
                 : input.Deserialize(descriptor.InputType, LeveeJson.Options);
-            return operation is IOperation op
-                ? Result<IOperation>.Success(op)
-                : Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name}: no input.");
+            if (operation is not IOperation op)
+            {
+                return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name}: no input.");
+            }
+            return input.ValueKind == JsonValueKind.Object && HeldNull(input, descriptor.InputType, Root) is { } held
+                ? Error.InvalidInput(held, descriptor.Name)
+                : Result<IOperation>.Success(op);
         }
         catch (Exception e)
         {
@@ -52,12 +56,22 @@ internal static class ContractWire
         return read.IsSuccess ? (written, read.Value) : read.Error;
     }
 
-    /// <summary>A result, or a stream's item, as the wire carries it.</summary>
+    /// <summary>A result, or a stream's item, as the wire carries it: one holding a null its contract doesn't take is a bug of the handler that answered it.</summary>
     public static JsonElement WriteResult(OperationDescriptor descriptor, object? value)
     {
         Check(descriptor, value);
-        return JsonSerializer.SerializeToElement(value, descriptor.ResultType, LeveeJson.Options);
+        var written = JsonSerializer.SerializeToElement(value, descriptor.ResultType, LeveeJson.Options);
+        return ContractNulls.Find(written, descriptor.ResultType, descriptor.ResultNulls) is { } at
+            ? throw new InvalidOperationException($"{descriptor.Name} answered null at {at}, which its contract's {descriptor.ResultType.Name} doesn't take there.")
+            : written;
     }
+
+    /// <summary>The place an input, a body or a declared event is: a record, never null itself.</summary>
+    internal static readonly ContractNulls Root = new(TakesNull: false, []);
+
+    /// <summary>A null <paramref name="json"/> holds where <paramref name="type"/> takes none, as the refusal a caller reads; null when there's none.</summary>
+    internal static JsonException? HeldNull(JsonElement json, Type type, ContractNulls nulls) =>
+        ContractNulls.Find(json, type, nulls) is { } at ? new JsonException($"{at} is null, which the contract doesn't take there.", at, null, null) : null;
 
     /// <summary>One its contract says isn't null and is, is a bug of the handler that answered it.</summary>
     public static void Check(OperationDescriptor descriptor, object? value)
@@ -85,6 +99,10 @@ internal static class ContractWire
         {
             return unread($"{descriptor.Name}'s answer isn't its contract's {descriptor.ResultType.Name}: {e.Message}");
         }
+        if (ContractNulls.Find(wire, descriptor.ResultType, descriptor.ResultNulls) is { } at)
+        {
+            return unread($"{descriptor.Name} was answered with null at {at}, which its contract's {descriptor.ResultType.Name} doesn't take there.");
+        }
         return value is null && !descriptor.ResultNullable
             ? unread($"{descriptor.Name} was answered with null, which its contract's {descriptor.ResultType.Name} isn't.")
             : Result<object?>.Success(value);
@@ -92,13 +110,14 @@ internal static class ContractWire
 
     /// <summary>
     /// The failure a problem says, as long as it agrees with itself and with the status it came with: a status, kind and
-    /// transience that disagree aren't the platform's own problem, and are <paramref name="unread"/>'s answer.
+    /// transience that disagree aren't the platform's own problem, and are <paramref name="unread"/>'s answer. A code answered
+    /// with a status of its own (quota.exceeded's 429) reads at its kind's too, as a platform from before answered it.
     /// </summary>
     public static Error ReadProblem(ProblemView problem, int status, TimeSpan? retryAfter, Func<string, Error> unread)
     {
         ArgumentNullException.ThrowIfNull(problem);
         ArgumentNullException.ThrowIfNull(unread);
-        var agrees = Enum.IsDefined(problem.Kind) && problem.Status == status && problem.Status == ProblemView.StatusOf(problem.Kind)
+        var agrees = Enum.IsDefined(problem.Kind) && problem.Status == status && (problem.Status == ProblemView.StatusOf(problem.Code, problem.Kind) || problem.Status == ProblemView.StatusOf(problem.Kind))
             && (problem.Kind is ErrorKind.Internal || problem.Transient == (problem.Kind is ErrorKind.Unavailable));
         return agrees
             ? Error.FromProblem(problem, retryAfter)

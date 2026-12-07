@@ -333,6 +333,167 @@ public sealed class JobEndTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
+    /// <summary>
+    /// An unbilled keyed send the run handed over and never heard back from may have reached the meter, and the end says so; a
+    /// run that only read it reached nothing that matters to its end.
+    /// </summary>
+    [Theory]
+    [InlineData(EndWork.PinsThenRefuses, true)]
+    [InlineData(EndWork.EchoesThenRefuses, false)]
+    public async Task A_discard_says_whether_an_unbilled_send_its_run_handed_over_may_have_reached_its_vendor(EndWork work, bool reached)
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        for (var i = 0; i < 5; i++)
+        {
+            _wire.Then(_ => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "The answer was lost.")));
+        }
+
+        var job = await EnqueueAsync(host, ada, id, work, maxAttempts: 1);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", reached)], Ends.Of(id));
+        Assert.NotEmpty(_wire.Sent);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A mark that can't be kept sends nothing: the send answers the store unavailable, and the end says nothing reached the meter.</summary>
+    [Fact]
+    public async Task An_unbilled_keyed_send_whose_mark_cant_be_kept_is_never_handed_over()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        const string Reach = "function public.levee_job_end_reach(regclass, bigint, timestamptz)";
+        Ends.InHandler[id] = _ => postgres.ExecuteAsync($"revoke execute on {Reach} from app");
+        try
+        {
+            var job = await EnqueueAsync(host, ada, id, EndWork.PinsThenRefuses, maxAttempts: 1);
+
+            Assert.Equal("completed", await EndedAsync(job));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync($"grant execute on {Reach} to app");
+        }
+        Assert.Equal(LeveeErrors.StoreUnavailable, Ends.Pinned[id]);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal([(JobEnd.Refused, "probe.refused", false)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>The mark is Levee's bookkeeping, held to the running attempt and the caller it runs as: nothing else marks a job.</summary>
+    [Fact]
+    public async Task Only_the_running_attempt_as_its_caller_marks_its_job_as_having_reached_a_vendor()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var said = new List<string>();
+        Ends.InHandler[id] = async job =>
+        {
+            var attempted = DateTimeOffset.Parse(await postgres.TextAsync(
+                "select to_char(attempted_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') from oxbow_job where id = $1", job), System.Globalization.CultureInfo.InvariantCulture);
+            async Task<string> Mark(bool own, string subject, DateTimeOffset at)
+            {
+                await using var app = new NpgsqlConnection(postgres.App);
+                await app.OpenAsync(Ct);
+                await using var tx = await app.BeginTransactionAsync(Ct);
+                await using var mark = new NpgsqlCommand($"""
+                    select levee_job_end_reach('public.oxbow_job'::regclass, $4, $5)
+                    from (select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.subject', $2, true),
+                      set_config('levee.system', 'off', true), set_config('levee.caller_scope', '', true), set_config('levee.job_end', $3, true)) as caller
+                    """, app, tx)
+                {
+                    Parameters = { new() { Value = tenant }, new() { Value = subject }, new() { Value = own ? "levee" : "" }, new() { Value = job }, new() { Value = at } },
+                };
+                try
+                {
+                    await mark.ExecuteNonQueryAsync(Ct);
+                    await tx.CommitAsync(Ct);
+                    return "marked";
+                }
+                catch (PostgresException e)
+                {
+                    return e.SqlState;
+                }
+            }
+            said.Add(await Mark(own: false, ada.Subject, attempted));
+            said.Add(await Mark(own: true, $"mallory@{tenant}", attempted));
+            said.Add(await Mark(own: true, ada.Subject, attempted.AddSeconds(-1)));
+            said.Add(await Mark(own: true, ada.Subject, attempted));
+        };
+
+        var queued = await EnqueueAsync(host, ada, id, EndWork.Refused, maxAttempts: 1);
+
+        Assert.Equal("completed", await EndedAsync(queued));
+        Assert.Equal(["42501", "LVJ01", "LVJ01", "marked"], said);
+        Assert.Equal([(JobEnd.Refused, "probe.refused", true)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// D3: whether an effect the job did once may have acted, as its marker says: pending once handed over, or landed before an
+    /// unrelated failure, it may; unsent, or claimed and never handed over, it didn't.
+    /// </summary>
+    [Theory]
+    [InlineData("'pending', now()", true)]
+    [InlineData("'landed', now()", true)]
+    [InlineData("'unsent', now()", false)]
+    [InlineData("'pending', null", false)]
+    public async Task A_discard_says_whether_an_effect_the_job_did_once_may_have_acted(string marker, bool reached)
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        Ends.InHandler[id] = job => postgres.ExecuteAsync($"""
+            insert into levee_once (id, scope, effect, key, state, handed_at, at, job_table, job_id)
+            values (gen_random_uuid(), '{tenant}', 'probe.remind', '{id}', {marker}, now(), 'public.oxbow_job', {job})
+            """);
+
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", reached)], Ends.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// D5: a landed marker past its keeping, swept before its job's discard is decided, is kept until the job's end is
+    /// recorded, so the discard says the effect may have acted; swept after, it goes.
+    /// </summary>
+    [Fact]
+    public async Task A_marker_past_its_keeping_outlives_the_sweep_until_its_jobs_end_is_recorded()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        const string Sweep = "do $$ begin perform set_config('levee.platform', 'on', true); perform levee_idempotency_sweep_processes('public.oxbow_job'::regclass); end $$";
+        Ends.InHandler[id] = async job =>
+        {
+            await postgres.ExecuteAsync($"""
+                insert into levee_once (id, scope, effect, key, state, handed_at, at, ended_at, expires_at, job_table, job_id)
+                values (gen_random_uuid(), '{tenant}', 'probe.remind', '{id}', 'landed', now() - interval '31 days', now() - interval '31 days',
+                  now() - interval '31 days', now() - interval '1 day', 'public.oxbow_job', {job})
+                """);
+            await postgres.ExecuteAsync(Sweep);
+        };
+
+        var job = await EnqueueAsync(host, ada, id, EndWork.Refused);
+
+        Assert.Equal("completed", await EndedAsync(job));
+        Assert.Equal([(JobEnd.Refused, "probe.refused", true)], Ends.Of(id));
+        await postgres.ExecuteAsync(Sweep);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_once where key = $1", id.ToString()));
+        await host.StopAsync(Ct);
+    }
+
     /// <summary>The meter answered, then the operation refused and rolled back: the send's record stays, linked to the job, and may have reached.</summary>
     [Fact]
     public async Task A_billed_send_answered_before_its_operation_rolled_back_may_have_reached()

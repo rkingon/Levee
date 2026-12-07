@@ -60,4 +60,47 @@ public sealed class DiscardTests
         Assert.Contains(refused, m => m.StartsWith("messages.send's discard MarkMessageFailed", StringComparison.Ordinal) && m.Contains(why, StringComparison.Ordinal)
             && m.Contains("Fix: declare MarkMessageFailed [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] implementing IScopedOperation", StringComparison.Ordinal));
     }
+
+    private static string Digest(string discard) => $$"""
+        using System;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        namespace App;
+        public sealed record DigestDue(string Tenant) : IDiscardedAs<RecordDigestFailed>
+        {
+            public RecordDigestFailed Discarded(JobDiscarded discarded) => new(Tenant, discarded.ErrorCode);
+        }
+        [Operation("digests.record_failed", "member"{{discard}})]
+        public sealed record RecordDigestFailed(string Tenant, string Code) : IOperation<Unit>, IScopedOperation
+        {
+            string IScopedOperation.ScopeKey => Tenant;
+        }
+        internal sealed class RecordDigestFailedHandler : IOperationHandler<RecordDigestFailed, Unit>
+        {
+            public Task<Result<Unit>> HandleAsync(RecordDigestFailed operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+        }
+        internal sealed class SendDigest : IProcess<DigestDue>
+        {
+            public Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
+        }
+        """;
+
+    /// <summary>A process declares its discard on its input, which its job stores: an internal write that may run again, in whichever scope kind it records in, since a process runs where it was started.</summary>
+    [Theory]
+    [InlineData(Right, null)]
+    [InlineData(", Effects = Effects.Write, Idempotency = Idempotency.Idempotent", "isn't Internal")]
+    [InlineData(", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.None", "declares Idempotency.None")]
+    public async Task A_processs_input_declares_its_discard_held_as_a_jobs(string discard, string? why)
+    {
+        var application = await Probe.CompileAsync("Application", Digest(discard), "App.Application", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+
+        var refused = application.Errors.Where(d => d.Id == "LEVEE123").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        if (why is null)
+        {
+            Assert.Empty(refused);
+            return;
+        }
+        Assert.Contains(refused, m => m.StartsWith("DigestDue's discard RecordDigestFailed", StringComparison.Ordinal) && m.Contains(why, StringComparison.Ordinal));
+    }
 }

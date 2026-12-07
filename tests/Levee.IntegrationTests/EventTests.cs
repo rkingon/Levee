@@ -49,7 +49,10 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains)
+    private IHost Build(params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains) => Build(works: true, drains);
+
+    /// <param name="works">Whether the Host works the queues; one that only serves requests has no jobs role (<c>AddLeveeOxbow(jobs: null)</c>).</param>
+    private IHost Build(bool works, params (string Name, EventsFrom From, IEventDrain Drain, Action<LeveeEventOptions>? More)[] drains)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -57,7 +60,7 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<SampleDbContext>();
-        var oxbow = builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
+        var oxbow = builder.Services.AddLeveeOxbow(works ? postgres.JobsSource : null).AddLeveeJobs();
         foreach (var (name, from, drain, more) in drains)
         {
             oxbow.AddLeveeEvents(name, from, _ => drain, o =>
@@ -381,6 +384,42 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         Assert.Equal("refused", failed.Outcome);
         Assert.Single(drain.Events, e => e.Kind == "custom" && e.Scope == tenant);
         Assert.Single(drain.Events, e => e.Kind == "operation" && e.Source == "committed" && e.Scope == tenant);
+    }
+
+    [Fact]
+    public async Task A_host_that_works_no_queue_drains_what_it_observes_and_leaves_what_committed_to_the_one_that_does()
+    {
+        var (reads, writes) = (new RecordingDrain(), new RecordingDrain());
+        var (readsName, writesName) = (Name(), Name());
+        using var requests = Build(works: false, (readsName, EventsFrom.Now, reads, null), (writesName, EventsFrom.Now, writes, null));
+        using var worker = Build((readsName, EventsFrom.Now, reads, null), (writesName, EventsFrom.Now, writes, null));
+        // Its start checks pass: it schedules no drain's job, which would need the jobs role it doesn't hold.
+        await requests.StartAsync(Ct);
+        try
+        {
+            var periodic = requests.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<global::Oxbow.OxbowOptions>>().Value.PeriodicJobs;
+            Assert.DoesNotContain(periodic, p => p.Name?.StartsWith("levee-events:", StringComparison.Ordinal) == true);
+            await RunAsync(worker, readsName);
+            await RunAsync(worker, writesName);
+            var dispatcher = requests.Services.GetRequiredService<Dispatcher>();
+            var (tenant, ada) = NewTenant();
+
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "kept"), ada, Ct);
+            await dispatcher.SendAsync(new ListNotes(tenant), ada, Ct);
+            await ObserveAsync(requests, readsName);
+            await ObserveAsync(requests, writesName);
+            await RunAsync(worker, writesName);
+
+            foreach (var drain in new[] { reads, writes })
+            {
+                Assert.Single(drain.Events, e => e.Operation == "notes.list" && e.Scope == tenant && e.Source == "observed");
+            }
+            Assert.Single(writes.Events, e => e.Kind == "operation" && e.Operation == "notes.create" && e.Scope == tenant && e.Source == "committed");
+        }
+        finally
+        {
+            await requests.StopAsync(Ct);
+        }
     }
 
     [Fact]

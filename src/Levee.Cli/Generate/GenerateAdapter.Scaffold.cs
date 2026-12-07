@@ -6,7 +6,7 @@ namespace Levee.Cli;
 internal static partial class GenerateAdapter
 {
     /// <summary>The files of one vendor's adapter of one port, written as the provider docs' own integration is.</summary>
-    private sealed class Scaffold(string name, Port port, string adaptersNamespace, string? testsNamespace, bool billed, bool xunitImported)
+    private sealed class Scaffold(string name, Port port, string adaptersNamespace, string? testsNamespace, Acting acts, bool billed, bool xunitImported)
     {
         private static readonly string[] AdapterUsings = ["Levee", "Levee.Http", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection"];
 
@@ -31,6 +31,11 @@ internal static partial class GenerateAdapter
 
         private string Answer(PortMethod method) => $"{name}{Verb(method)}Response";
 
+        private bool Keyed => acts is Acting.ByKey or Acting.Once;
+
+        /// <summary>The send id as a key is text: a Guid's as interpolation writes it, which the culture can't change.</summary>
+        private static string Text(PortParameter id, string name) => id.Clr == "System.String" ? name : $"$\"{{{name}}}\"";
+
         private string Unmapped(PortMethod method) => Literal($"{name}'s answer isn't mapped into {method.Result.Replace("global::", "", StringComparison.Ordinal)} yet.");
 
         /// <summary>Every type the files name of Levee's, .NET's and the test's, each written in full where the port's namespaces shadow it.</summary>
@@ -44,7 +49,7 @@ internal static partial class GenerateAdapter
             "System.Net.Http.HttpMethod", "System.Net.HttpStatusCode", "System.Collections.Generic.Dictionary", "Microsoft.Extensions.DependencyInjection.IServiceCollection",
             "Microsoft.Extensions.DependencyInjection.ServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceProvider",
             "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder", "Levee.Testing.VendorWire",
-            "Levee.Testing.BilledSendRecorder",
+            "Levee.Testing.BilledSendRecorder", "Levee.SendIdAttribute", "Levee.Landing", "Levee.Testing.OnceRecorder", "Levee.Testing.AdapterOperation", "System.Guid",
         ];
 
         /// <summary>A type of <see cref="Named"/> as the files write it: by its simple name (an attribute's without its suffix), unless it's shadowed.</summary>
@@ -57,6 +62,7 @@ internal static partial class GenerateAdapter
         public string Adapter()
         {
             var usings = AdapterUsings
+                .Concat(acts == Acting.Once ? ["System.Net"] : [])
                 .Concat(port.Namespaces.Where(n => n != adaptersNamespace))
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
             var text = new StringBuilder();
@@ -75,12 +81,7 @@ internal static partial class GenerateAdapter
                 {
                 """);
             text.Append('\n');
-            text.Append(string.Join("\n", port.Methods.Select(m => $$"""
-                    [{{Q("Levee.Http.ProviderActionAttribute")}}({{Literal(Action(m))}}, {{Q("Levee.Http.Acts")}}.Reads{{(billed ? ", Billed = true" : "")}})]
-                    public {{task}}<{{result}}<{{Answer(m)}}>> {{m.Name}}({{ct}} ct) =>
-                        {{Field}}.SendAsync<{{Answer(m)}}>({{Q("Levee.Http.ProviderRequest")}}.Get({{Literal(Action(m))}}), ct);
-
-                """)));
+            text.Append(string.Join("\n", port.Methods.Select(ClientAction)));
             text.Append("}\n\n");
             foreach (var m in port.Methods)
             {
@@ -96,9 +97,10 @@ internal static partial class GenerateAdapter
             text.Append(string.Join("\n", port.Methods.Select(m =>
             {
                 var cancellation = m.Parameters.FirstOrDefault(p => p.Cancellation)?.Name ?? $"{ct}.None";
+                var handed = Keyed ? $"{m.SendId!.Name}, {cancellation}" : cancellation;
                 return $$"""
-                        public async {{m.Returns}} {{m.Name}}({{string.Join(", ", m.Parameters.Select(p => $"{p.Type} {p.Name}"))}}) =>
-                            (await {{Field}}.{{m.Name}}({{cancellation}})).Bind<{{m.Result}}>(answer =>
+                        public async {{m.Returns}} {{m.Name}}({{string.Join(", ", m.Parameters.Select(p => $"{(p.SendId ? $"[{Q("Levee.SendIdAttribute")}] " : "")}{p.Type} {p.Name}"))}}) =>
+                            (await {{Field}}.{{m.Name}}({{handed}})).Bind<{{m.Result}}>(answer =>
                                 {{Q("Levee.Error")}}.Unavailable({{Q("Levee.LeveeErrors")}}.NotImplemented, {{Unmapped(m)}}));
 
                     """;
@@ -143,10 +145,55 @@ internal static partial class GenerateAdapter
             return Files.Lf(text.ToString());
         }
 
+        /// <summary>
+        /// The typed client's action for <paramref name="m"/>: a read gets, an action that acts posts, a keyed or once one keyed
+        /// on the send id the port hands it, and a once one with the read of whether an earlier send landed.
+        /// </summary>
+        private string ClientAction(PortMethod m)
+        {
+            var (task, ct, result, request) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("Levee.Result"), Q("Levee.Http.ProviderRequest"));
+            var (attribute, billing) = ($"[{Q("Levee.Http.ProviderActionAttribute")}(", $"{(billed ? ", Billed = true" : "")})]");
+            if (!Keyed)
+            {
+                return $$"""
+                        {{attribute}}{{Literal(Action(m))}}, {{Q("Levee.Http.Acts")}}.{{acts}}{{billing}}
+                        public {{task}}<{{result}}<{{Answer(m)}}>> {{m.Name}}({{ct}} ct) =>
+                            {{Field}}.SendAsync<{{Answer(m)}}>({{request}}.{{(acts == Acting.Reads ? "Get" : "Post")}}({{Literal(Action(m))}}), ct);
+
+                    """;
+            }
+            var id = m.SendId!;
+            var (sendId, landed) = ($"[{Q("Levee.SendIdAttribute")}] {id.Type} {id.Name}", $"{Verb(m)}LandedAsync");
+            var send = $"{request}.Post({Literal(Action(m))}).WithIdempotencyKey({Text(id, id.Name)})";
+            var action = $$"""
+                    {{attribute}}{{Literal(Action(m))}}, {{Q("Levee.Http.Acts")}}.{{acts}}{{billing}}
+                    public {{task}}<{{result}}<{{Answer(m)}}>> {{m.Name}}({{sendId}}, {{ct}} ct) =>
+                        {{Field}}.SendAsync<{{Answer(m)}}>({{send}}, {{(acts == Acting.Once ? $"c => {landed}({id.Name}, c), " : "")}}ct);
+
+                """;
+            if (acts != Acting.Once)
+            {
+                return action;
+            }
+            var (landing, status) = ($"{Q("Levee.Landing")}<{Answer(m)}>", Q("System.Net.HttpStatusCode"));
+            var path = id.Clr == "System.String" ? $"{{{Q("System.Uri")}.EscapeDataString({id.Name})}}" : $"{{{id.Name}}}";
+            return action + "\n" + $$"""
+                    {{attribute}}{{Literal(Action(m) + "_landed")}}, {{Q("Levee.Http.Acts")}}.Reads{{billing}}
+                    public {{task}}<{{result}}<{{landing}}>> {{landed}}({{sendId}}, {{ct}} ct) =>
+                        {{Field}}.SendAsync<{{landing}}>({{request}}.Get($"{{Action(m)}}/{{path}}"), reply => reply.Status switch
+                        {
+                            {{status}}.OK => reply.Read<{{Answer(m)}}>().Map(answer => {{Q("Levee.Landing")}}.Of(answer)),
+                            {{status}}.NotFound => {{landing}}.Absent,
+                            _ => {{landing}}.Unknown,
+                        }, ct);
+
+                """;
+        }
+
         public string Test()
         {
             var usings = TestUsings
-                .Concat(port.Many || billed ? ["Levee"] : [])
+                .Concat(port.Many || billed || acts == Acting.Once ? ["Levee"] : [])
                 .Concat(xunitImported ? [] : ["Xunit"])
                 .Concat(port.Namespaces)
                 .Append(adaptersNamespace)
@@ -157,8 +204,7 @@ internal static partial class GenerateAdapter
                 ? $"GetRequiredService<{Q("Levee.IAdapters")}<{port.Name}>>().Get({Literal(AdapterName)})"
                 : $"GetRequiredService<{port.Name}>()";
             var selection = port.SelectedBy is { } setting ? $"\n            [{Literal(setting)}] = {Literal(AdapterName)}," : "";
-            var (task, ct, status, provider) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("System.Net.HttpStatusCode"),
-                Q("Microsoft.Extensions.DependencyInjection.ServiceProvider"));
+            var (task, ct, provider) = (Q("System.Threading.Tasks.Task"), Q("System.Threading.CancellationToken"), Q("Microsoft.Extensions.DependencyInjection.ServiceProvider"));
             var text = new StringBuilder();
             foreach (var u in usings)
             {
@@ -178,19 +224,19 @@ internal static partial class GenerateAdapter
 
                     // Each send takes the next answer queued here, in order, and is kept to assert; a send with none left is thrown.
                     private readonly {{Q("Levee.Testing.VendorWire")}} _wire;
-                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, since the adapter is tested outside any operation.\n    private readonly {Q("Levee.Testing.BilledSendRecorder")} _billed;\n" : "")}}
+                {{(billed ? $"\n    // What Levee recorded of each billed send: in memory, where the app's database keeps it.\n    private readonly {Q("Levee.Testing.BilledSendRecorder")} _billed;\n" : "")}}{{(acts == Acting.Once ? $"\n    // Each once marker, in memory, where the app's database keeps it.\n    private readonly {Q("Levee.Testing.OnceRecorder")} _once;\n" : "")}}
                     public {{name}}Tests()
                     {
                         var configuration = new {{Q("Microsoft.Extensions.Configuration.ConfigurationBuilder")}}().AddInMemoryCollection(new {{Q("System.Collections.Generic.Dictionary")}}<string, string?>
                         {{{selection}}
                             ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
                             ["{{name}}:Key"] = "key-1",
-                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",
+                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // Short, as a send again waits it out from the first's hand-off.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:00.2\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:00.2\"," : "")}}
                         }).Build();
                         var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging();
                         // On its own line, so the wire's receiver is a ServiceCollection before the build has generated AddLeveeOperations.
                         services.AddLeveeOperations(configuration);
-                        _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
+                        _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}{{(acts == Acting.Once ? "\n        _once = services.AddLeveeOnceRecorder();" : "")}}
                         _services = services.BuildServiceProvider();
                     }
 
@@ -208,31 +254,74 @@ internal static partial class GenerateAdapter
 
                 """);
             text.Append('\n');
-            text.Append(string.Join("\n", port.Methods.Select(m =>
-            {
-                var arguments = string.Join(", ", m.Parameters.Select(p => p.Cancellation ? "Ct" : "default!"));
-                return $$"""
-                        [Fact]
-                        public async {{task}} {{Verb(m)}}_answers_what_{{name}}_answered()
-                        {
-                            // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
-                            // red until both are written and the adapter maps the one to the other.
-                            _wire.AnswersJson({{status}}.OK, "{}");
-                            {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});
-
-                            var answered = await AskAsync(port => port.{{m.Name}}({{arguments}}){{(m.ValueTask ? ".AsTask()" : "")}});
-
-                            Assert.True(answered.IsSuccess, answered.Error?.Message);
-                            Assert.Equal(expected, answered.Value);
-                            var sent = Assert.Single(_wire.Sent);
-                            Assert.Equal(({{Q("System.Net.Http.HttpMethod")}}.Get, {{Literal(Action(m))}}), (sent.Method, sent.Path));
-                            Assert.True(sent.Carries("Authorization", "Bearer key-1"));{{(billed ? "\n            Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")}}
-                        }
-
-                    """;
-            })));
+            text.Append(string.Join("\n", port.Methods.Select(Facts)));
             text.Append("}\n");
             return Files.Lf(text.ToString());
+        }
+
+        /// <summary>
+        /// A read sent as a test sends it; an action that acts inside <c>AdapterOperation.Enter()</c>, as an External operation's
+        /// handler sends it, under a send id where it keys; a once one's resend after no answer, too, which takes its landed
+        /// read's 404 for none.
+        /// </summary>
+        private string Facts(PortMethod m)
+        {
+            var (task, status, method) = (Q("System.Threading.Tasks.Task"), Q("System.Net.HttpStatusCode"), Q("System.Net.Http.HttpMethod"));
+            var id = Keyed ? m.SendId : null;
+            var arguments = string.Join(", ", m.Parameters.Select(p => p.Cancellation ? "Ct" : p == id ? "sendId" : "default!"));
+            var ask = $"await AskAsync(port => port.{m.Name}({arguments}){(m.ValueTask ? ".AsTask()" : "")})";
+            var sendId = id is null ? "" : $"\n        var sendId = {(id.Clr == "System.String" ? "\"send-1\"" : $"{Q("System.Guid")}.CreateVersion7()")};";
+            var enter = acts == Acting.Reads ? ""
+                : $"\n        // Sent from an External operation's handler, as production sends it.\n        using var handler = {Q("Levee.Testing.AdapterOperation")}.Enter();";
+            var asserted = (acts == Acting.ByKey ? $"\n        Assert.Equal({Text(id!, "sendId")}, sent.Key);" : "")
+                + (billed ? "\n        Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")
+                + (acts == Acting.Once ? $"\n        var mark = Assert.Single(_once.Marks);\n        Assert.Equal(({Text(id!, "sendId")}, \"landed\"), (mark.Key, mark.State));" : "");
+            var acted = $$"""
+                    [Fact]
+                    public async {{task}} {{Verb(m)}}_answers_what_{{name}}_answered()
+                    {
+                        // The answer as {{name}}'s documentation shows it, for the arguments below, and what it means in the app's own type:
+                        // red until both are written and the adapter maps the one to the other.
+                        _wire.AnswersJson({{status}}.OK, "{}");
+                        {{m.Result}} expected = Unwritten<{{m.Result}}>({{Literal($"the {m.Result.Replace("global::", "", StringComparison.Ordinal)} {name}'s answer above means")}});{{sendId}}{{enter}}
+
+                        var answered = {{ask}};
+
+                        Assert.True(answered.IsSuccess, answered.Error?.Message);
+                        Assert.Equal(expected, answered.Value);
+                        var sent = Assert.Single(_wire.Sent);
+                        Assert.Equal(({{method}}.{{(acts == Acting.Reads ? "Get" : "Post")}}, {{Literal(Action(m))}}), (sent.Method, sent.Path));
+                        Assert.True(sent.Carries("Authorization", "Bearer key-1"));{{asserted}}
+                    }
+
+                """;
+            if (acts != Acting.Once)
+            {
+                return acted;
+            }
+            var path = $"$\"{Action(m)}/{{sendId}}\"";
+            return acted + "\n" + $$"""
+                    [Fact]
+                    public async {{task}} {{Verb(m)}}_unanswered_is_sent_again_only_once_its_read_finds_none()
+                    {
+                        // An unanswered send may have landed, so the next reads first: a 404 there is none, as the landed read takes it. The
+                        // first may still reach {{name}} until the call's whole timeout has passed since it was handed over: only then is it sent again.
+                        _wire.Answers({{status}}.ServiceUnavailable).Answers({{status}}.NotFound).Answers({{status}}.NotFound).AnswersJson({{status}}.OK, "{}");{{sendId}}{{enter}}
+
+                        var unanswered = {{ask}};
+                        var early = {{ask}};
+                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromMilliseconds(300), Ct);
+                        var resent = {{ask}};
+
+                        Assert.False(unanswered.IsSuccess);
+                        Assert.Equal({{Q("Levee.LeveeErrors")}}.EffectInFlight, early.Error?.Code);
+                        Assert.True(resent.IsSuccess, resent.Error?.Message);
+                        Assert.Equal([({{method}}.Post, {{Literal(Action(m))}}), ({{method}}.Get, {{path}}), ({{method}}.Get, {{path}}), ({{method}}.Post, {{Literal(Action(m))}})],
+                            _wire.Sent.Select(s => (s.Method, s.Path)));
+                        Assert.Equal("landed", Assert.Single(_once.Marks).State);
+                    }
+
+                """;
         }
 
         public IEnumerable<string> Left(string file, bool tested)
@@ -244,8 +333,25 @@ internal static partial class GenerateAdapter
                 yield return $"{AdapterClass}.{m.Name}: what {port.Name}'s arguments send {name}, and its answer mapped into {m.Result}; "
                     + $"an answer {m.Result} can't hold is {name} breaking its contract (Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)).";
             }
+            switch (acts)
+            {
+                case Acting.Idempotently:
+                    yield return $"That each of {Api}'s actions lands {name} in the same state however often it's sent; one that doesn't is Acts.ByKey or Acts.Once.";
+                    break;
+                case Acting.ByKey:
+                    yield return $"Where {name} reads each action's key, if not the Idempotency-Key header (KeyHeader, KeyQuery or KeyMember).";
+                    break;
+                case Acting.Once:
+                    foreach (var m in port.Methods)
+                    {
+                        yield return $"{Api}.{Verb(m)}LandedAsync: how {name} finds a send by its send id; a 404 is none (Landing<T>.Absent, sent again) only where "
+                            + $"{name} documents that read as complete, and Landing<T>.Unknown otherwise.";
+                    }
+                    break;
+            }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
-            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the key in the environment "
+            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the address "
+                + $"{name}'s documentation gives{(port.SelectedBy is null ? $", for the placeholder written in the Host's appsettings.json (https://{AdapterName.Replace('_', '-')}.example/, which resolves nowhere)" : "")}; the key in the environment "
                 + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
                 + $"{name}:Calls tunes its timeouts and retries.";
             if (!billed)

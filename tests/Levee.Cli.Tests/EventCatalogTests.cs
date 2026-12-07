@@ -50,6 +50,30 @@ public sealed class EventCatalogTests
         Assert.Empty(CatalogDiff.Of(text, CatalogFile.Name, catalog));
     }
 
+    private static string Paid(string unit) => Contracts($"[ProductEvent(\"Invoice Paid\")] public sealed record InvoicePaid({unit}decimal Amount);");
+
+    /// <summary>A warehouse reads a number by what it's counted in: a unit said is new, one changed or gone means the same number as something else.</summary>
+    [Fact]
+    public void A_members_unit_is_published_and_held_by_diff_as_its_type_is()
+    {
+        var catalog = Generated.Published(Paid("[property: Unit(\"USD\")] "));
+        Assert.Equal([new("amount", TypeRef.Parse("decimal"), Unit: "USD")], ((RecordShape)Assert.Single(catalog.Events).Types["App.InvoicePaid"]).Members);
+        var text = CatalogFile.Serialize(catalog);
+        Assert.Contains("\"unit\": \"USD\"", text, StringComparison.Ordinal);
+        Assert.Equal(text, CatalogFile.Serialize(CatalogFile.Parse(text, CatalogFile.Name)));
+
+        var added = Assert.Single(Changes(Paid(""), Paid("[property: Unit(\"USD\")] ")));
+        var changed = Assert.Single(Changes(Paid("[property: Unit(\"USD\")] "), Paid("[property: Unit(\"EUR\")] ")));
+        var gone = Assert.Single(Changes(Paid("[property: Unit(\"USD\")] "), Paid("")));
+
+        Assert.Equal(("properties.amount is counted in USD now.", false), (added.Message, added.Breaking));
+        Assert.True(changed.Breaking);
+        Assert.StartsWith("properties.amount is counted in EUR, was USD: a reader downstream built on catalog.json reads it in USD", changed.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: keep it counted in USD, [property: Unit(\"USD\")]; a value in another unit is a member of its own.", changed.Message, StringComparison.Ordinal);
+        Assert.True(gone.Breaking);
+        Assert.StartsWith("properties.amount is no longer said to be counted in USD", gone.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_app_with_no_event_renamed_left_out_or_declared_publishes_the_catalog_it_always_has()
     {

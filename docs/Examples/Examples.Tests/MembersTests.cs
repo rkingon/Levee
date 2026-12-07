@@ -146,11 +146,12 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var ada = new Person($"ada-{Guid.NewGuid():N}");
         await FirstOwnerAsync(tenant, ada.Subject);
 
-        // Delivered by the job enqueued with it, as its inviter.
+        // Delivered by the job enqueued with it, as the platform's sender.
         var invited = await InvitedAsync(tenant, $"eve-{Guid.NewGuid():N}@example.test", MemberRole.Member, ada);
         pipeline.Mail.Answers(HttpStatusCode.Accepted);
         var expires = invited.Value.ExpiresAt.AddDays(1);
-        var resent = await Dispatcher.SendAsync(new SendInvitationEmail(invited.Value.Id, "eve@example.test", tenant, "member", expires), ada, Ct);
+        var resent = await Dispatcher.SendAsync(new SendInvitationEmail(invited.Value.Id, "eve@example.test", tenant, "member", expires, ada.Subject,
+            $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}"), new SystemPrincipal(InvitationSender.Subject), Ct);
 
         Assert.True(resent.IsSuccess, resent.Error?.Message);
         // Addressed to whom it invites: the vendor is handed the address the invitation names.

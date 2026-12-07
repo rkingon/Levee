@@ -2,10 +2,9 @@ using Levee;
 
 namespace Examples.Composition;
 
-/// <summary>
-/// A member's job, or a process a member started, runs as that member in the tenant it was enqueued in, so the access policy
-/// holds each run as it held the member; the platform's own runs as itself.
-/// </summary>
+// begin-snippet: job-principals
+// A member's job, or a process a member started, runs as that member as they are now, held to their membership; the
+// platform's own runs as itself.
 internal sealed class JobMembers : IJobPrincipals
 {
     public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) =>
@@ -16,3 +15,4 @@ internal sealed class JobMembers : IJobPrincipals
             _ => job,
         });
 }
+// end-snippet

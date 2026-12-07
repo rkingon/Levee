@@ -31,7 +31,7 @@ internal sealed class FakePlatform(Func<HttpRequestMessage, HttpResponseMessage>
     public static string Problem(Error error) => System.Text.Json.JsonSerializer.Serialize(ProblemView.From(error, "trace-1"), LeveeJson.Options);
 
     public static HttpResponseMessage Refused(Error error) =>
-        new((HttpStatusCode)ProblemView.StatusOf(error.Kind)) { Content = new StringContent(Problem(error), Encoding.UTF8, "application/problem+json") };
+        new((HttpStatusCode)ProblemView.From(error, "trace-1").Status) { Content = new StringContent(Problem(error), Encoding.UTF8, "application/problem+json") };
 
     public LeveeClient Client(OperationCatalog catalog) =>
         new(new HttpClient(this) { BaseAddress = new Uri("http://platform") }, catalog, new LeveeClientOptions { Retries = 0 });

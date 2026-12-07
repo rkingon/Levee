@@ -89,9 +89,9 @@ public sealed partial class IdentityHostTests
         // The owner's role here doesn't grant "member.admin", so no key it issues does.
         Assert.Equal(LeveeErrors.AccessBeyondIssuer, (await IssueAsync(app, ada, "acme:live", "member.admin")).Error?.Code);
         Assert.Equal(LeveeErrors.AccessUnknown, (await IssueAsync(app, ada, "acme:live", "no-such-access")).Error?.Code);
-        // A wire's array carrying a null its type says it can't.
+        // A wire's array carrying a null its type says it can't is refused as it's read.
         var blank = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { null, "integration" } }, issuer.Key);
-        Assert.Equal(LeveeErrors.AccessUnknown, Code(blank.Body));
+        Assert.Equal(LeveeErrors.InvalidInput, Code(blank.Body));
         // A key that may issue keys issues only what it holds itself.
         var beyond = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { "anywhere" } }, issuer.Key);
         var within = await SendAsync(http, "identity.keys_issue", new { id = Guid.CreateVersion7(), scope = "acme:live", access = new[] { "integration" } }, issuer.Key);

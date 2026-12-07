@@ -37,12 +37,23 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         var connection = Guid.CreateVersion7();
 
         var checkedOut = await Dispatcher.SendAsync(new CheckAcmeConnection(connection, ada.Tenant), ada, Ct);
-        var price = await Dispatcher.SendAsync(new FindAccountPrice(connection, ada.Tenant, "100"), ada, Ct);
+        var price = await Dispatcher.SendAsync(new FindAccountRate(connection, ada.Tenant, "100"), ada, Ct);
         var balance = await Dispatcher.SendAsync(new FindTenantBalance(connection, ada.Tenant, "ledger-1"), ada, Ct);
 
         Outcomes.Failed(checkedOut, ErrorKind.NotFound, "acme.unknown_connection");
         Outcomes.Failed(price, ErrorKind.NotFound, "acme.unknown_connection");
         Outcomes.Failed(balance, ErrorKind.NotFound, "acme.unknown_connection");
+    }
+
+    [Fact]
+    public async Task A_feed_of_an_account_that_isnt_connected_is_unknown_to_its_poll()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-statements", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+
+        var page = await Dispatcher.SendAsync(new ReadAcmeFeed(connection.Connection, "statements", null), connection, Ct);
+
+        Outcomes.Failed(page, ErrorKind.NotFound, "acme.unknown_connection");
     }
 
     [Fact]

@@ -43,6 +43,7 @@ public sealed class ReadHoldScopeTests(PostgresFixture postgres) : IClassFixture
             {LeveeSchema.ParentIsolation("held_charters", "organization_id")}
             create table held_marks (id uuid primary key, tenant text not null);
             {LeveeSchema.Isolation("held_marks", "tenant")}
+            {PostgresFixture.Held<HeldRootsDb>()}
             {LeveeSchema.Grants("app")}
             insert into projects values ('{Rocket}', '{Acme}');
             """);

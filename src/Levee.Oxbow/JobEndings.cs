@@ -14,7 +14,7 @@ namespace Levee.Oxbow;
 /// pending (a run that died after deciding, a job cancelled or pruned since) is delivered by <see cref="SettleAsync"/>.
 /// </summary>
 internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher dispatcher, JobTable table, LeveeJobsOptions options, JobEndsUsed used,
-    TimeProvider time, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow, IServiceProvider services, ILogger<JobEndings> log)
+    TimeProvider time, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow, IServiceProvider services, ProcessInputs inputs, ILogger<JobEndings> log)
 {
     /// <summary>The attempts Oxbow keeps past the app's, for runs that crash before deciding.</summary>
     internal const int Margin = 3;
@@ -81,7 +81,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun
                 {
                     Deadline = job.Deadline,
-                    Link = link,
+                    Link = link with { Attempted = attempt.AttemptedAt },
                     Open = (sent, t) => sent.GetRequiredService<IJobEnds>().HoldAsync(link, attempt.AttemptedAt, t),
                     Committing = (sent, t) => sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t),
                 }, ct);
@@ -98,18 +98,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 ended = new JobDiscarded(error.Code == LeveeErrors.JobDeadlinePassed ? JobEnd.DeadlinePassed : error.Transient ? JobEnd.AttemptsSpent : JobEnd.Refused,
                     error.Code, error.Kind, attempt.Number, MayHaveReached: false);
             }
-            var decided = await DecideAsync(link, attempt.AttemptedAt, ended, job, descriptor, discard, principal, caller, target, ct);
-            if (decided is null)
-            {
-                attempt.Outcome(JobEndRow.Refused);
-                return null;
-            }
-            if (decided.State == JobEndRow.Pending)
-            {
-                return await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, ct);
-            }
-            attempt.Outcome(decided.State);
-            return null;
+            return await EndAsync(run, link, attempt, ended, () => Read(descriptor, job.Input), discard, principal, caller, target, enqueuedBy, ct);
         }
         catch (AttemptSuperseded)
         {
@@ -118,18 +107,146 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         }
     }
 
+    /// <summary>The end decided, then delivered while this run still holds it: what Oxbow is told, null for done.</summary>
+    private async Task<Exception?> EndAsync(IServiceProvider run, JobLink link, JobAttempt attempt, JobDiscarded ended, Func<Result<object>> input, Type discard,
+        Principal principal, JobEndCaller caller, WorkScope target, ActivityContext enqueuedBy, CancellationToken ct)
+    {
+        var decided = await DecideAsync(link, attempt.AttemptedAt, ended, input, discard, principal, caller, target, ct);
+        if (decided is null)
+        {
+            attempt.Outcome(JobEndRow.Refused);
+            return null;
+        }
+        if (decided.State == JobEndRow.Pending)
+        {
+            return await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, ct);
+        }
+        attempt.Outcome(decided.State);
+        return null;
+    }
+
+    private static Result<object> Read(OperationDescriptor descriptor, JsonElement input)
+    {
+        var read = ContractWire.ReadInput(descriptor, input, _ => { });
+        return read.IsSuccess ? Result<object>.Success(read.Value) : read.Error!;
+    }
+
+    /// <summary>A process's input as its run reads it; refused when it no longer reads (its type changed under it).</summary>
+    private static Result<object> Read(Type type, JsonElement input)
+    {
+        try
+        {
+            return input.Deserialize(type, LeveeJson.Options) is { } read
+                ? Result<object>.Success(read)
+                : Error.Validation(LeveeErrors.InvalidInput, $"{type.Name}'s stored input is empty.");
+        }
+        catch (Exception e)
+        {
+            return ContractWire.Refused(type.Name, e, refused: null);
+        }
+    }
+
+    /// <summary>
+    /// A run of a process whose input declares <paramref name="discard"/>: its end recorded once, as a job's is. The run that
+    /// returns records its success, under its attempt's lock, as its caller in its scope; the last attempt that fails (a
+    /// snooze is no attempt, a superseded one is its rescuer's), or one that's refused, records the end and sends the discard.
+    /// </summary>
+    /// <param name="process">Runs the process as the caller handed it, and says what Oxbow is told of the run: null when it returned.</param>
+    public async Task<Exception?> ProcessAsync(IServiceProvider run, Type type, JsonElement input, JobEndCaller caller, JobEnding ending, Type discard,
+        JobAttempt attempt, ActivityContext startedBy, Func<Principal, Task<Exception?>> process, CancellationToken ct)
+    {
+        var link = new JobLink(table.Name, attempt.Id);
+        var found = await AsLeveeAsync((ends, t) => ends.FindAsync(link, t), ct);
+        if (found is { State: JobEndRow.Pending })
+        {
+            return await DeliverAsync(run, found, principal: null, startedBy, attempt.Outcome, snoozes: true, ct);
+        }
+        if (found is not null)
+        {
+            attempt.Outcome(found.State);
+            return null;
+        }
+        var target = ending.Scope;
+        var restored = await RestoreAsync(run, caller, ct);
+        if (restored.Waits)
+        {
+            return new JobSnoozeException(Wait);
+        }
+        try
+        {
+            if (restored.Principal is not { } principal)
+            {
+                await RefuseAsync(link, attempt.AttemptedAt, LeveeErrors.Unauthenticated, new JobDiscarded(JobEnd.Refused, LeveeErrors.Unauthenticated,
+                    ErrorKind.Unauthenticated, attempt.Number - 1, MayHaveReached: false), caller, target, ct);
+                attempt.Outcome(JobEndRow.Refused);
+                return null;
+            }
+            JobDiscarded ended;
+            if (attempt.Number > ending.Attempts)
+            {
+                ended = new JobDiscarded(JobEnd.AttemptsSpent, LastCode(attempt.Errors), ErrorKind.Internal, attempt.Number - 1, MayHaveReached: false);
+            }
+            else
+            {
+                var failed = await process(principal);
+                if (failed is null)
+                {
+                    var recorded = await dispatcher.InUnitOrRefusedAsync(target, principal, "a process's end",
+                        async (sent, t) =>
+                        {
+                            await sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t);
+                            return true;
+                        }, ct);
+                    if (recorded.IsSuccess)
+                    {
+                        attempt.Outcome(JobEndRow.Succeeded);
+                        return null;
+                    }
+                    // For now: a snooze, which spends no attempt, so the next run resumes past its recorded steps and records it then,
+                    // its last attempt included.
+                    if (recorded.Error!.Transient)
+                    {
+                        return new JobSnoozeException(recorded.Error.RetryAfter ?? Wait);
+                    }
+                    // For good (its caller can't open its scope now): the end is decided refused, as its discard would be.
+                    ended = new JobDiscarded(JobEnd.Refused, recorded.Error.Code, recorded.Error.Kind, attempt.Number, MayHaveReached: false);
+                    return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, ct);
+                }
+                if (failed is JobSnoozeException or JobAttemptSupersededException || (failed is not JobCancelException && attempt.Number < ending.Attempts))
+                {
+                    return failed;
+                }
+                ended = failed is JobCancelException
+                    ? new JobDiscarded(JobEnd.Refused, LeveeErrors.Cancelled, ErrorKind.Conflict, attempt.Number, MayHaveReached: false)
+                    : new JobDiscarded(JobEnd.AttemptsSpent, CodeOf(failed), ErrorKind.Internal, attempt.Number, MayHaveReached: false);
+            }
+            return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, ct);
+        }
+        catch (AttemptSuperseded)
+        {
+            return new JobAttemptSupersededException(attempt.Id);
+        }
+    }
+
+    /// <summary>A process's failure by its code, as a run that fails on an error throws it (<c>"{code}: {message}"</c>); <c>internal</c> for anything else.</summary>
+    private static string CodeOf(Exception failed) =>
+        failed.Message.Split(':', 2)[0] is var code && Code().IsMatch(code) && failed.Message.Contains(':', StringComparison.Ordinal) ? code : LeveeErrors.Internal;
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    private static partial System.Text.RegularExpressions.Regex Code();
+
     /// <summary>
     /// The end recorded, once, in the job's scope as its caller, under the attempt's lock (none for an end Oxbow decided): its
     /// discard made from the input and the end's facts as recorded, so every delivery sends the same. Null when the input
     /// can't be read back, which is refused instead.
     /// </summary>
-    private async Task<JobEndRow?> DecideAsync(JobLink link, DateTimeOffset? attempted, JobDiscarded ended, OperationEnvelope job, OperationDescriptor descriptor,
+    private async Task<JobEndRow?> DecideAsync(JobLink link, DateTimeOffset? attempted, JobDiscarded ended, Func<Result<object>> input,
         Type discard, Principal principal, JobEndCaller caller, WorkScope target, CancellationToken ct)
     {
-        var read = ContractWire.ReadInput(descriptor, job.Input, _ => { });
+        var read = input();
         if (!read.IsSuccess)
         {
-            await RefuseAsync(link, attempted, read.Error.Code, ended, caller, target, ct);
+            await RefuseAsync(link, attempted, read.Error!.Code, ended, caller, target, ct);
             return null;
         }
         var discards = dispatcher.Catalog.Find(discard)!;
@@ -280,18 +397,11 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     /// </summary>
     public async Task AbandonedAsync(JobDiscardContext ended, CancellationToken ct)
     {
-        if (used.Discarding.Count == 0 || ended.Reason == JobDiscardReason.WorkerCancelled
-            || ended.Job.Kind is not ("levee_operation" or "levee_operation_sealed"))
+        if ((used.Discarding.Count == 0 && used.Processes.Count == 0) || ended.Reason == JobDiscardReason.WorkerCancelled)
         {
             return;
         }
-        var args = ended.Job.Kind == "levee_operation_sealed" ? Protector.UnprotectArgs(ended.Job) : ended.Job.Args;
-        var json = oxbow.Value.JsonSerializerOptions;
-        var job = (ended.Job.Kind == "levee_operation_sealed"
-            ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Read()
-            : JsonSerializer.Deserialize<OperationJob>(args, json)?.Read())!;
-        if (job.Ending is not { } ending || Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is not null
-            || dispatcher.Catalog.Find(job.Operation) is not { } descriptor || JobDiscards.StillDeclared(dispatcher.Catalog, descriptor, ending.Discard) is not { } discard)
+        if (Abandoned(ended) is not { } job)
         {
             return;
         }
@@ -307,23 +417,63 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             return;
         }
-        LogAbandoned(log, ended.Job.Id, job.Operation, ended.Reason.ToString());
-        var caller = job.Caller;
-        var restored = await RestoreAsync(run.ServiceProvider, caller, ct);
+        LogAbandoned(log, ended.Job.Id, job.Name, ended.Reason.ToString());
+        var restored = await RestoreAsync(run.ServiceProvider, job.Caller, ct);
         var facts = new JobDiscarded(JobEnd.Abandoned, LeveeErrors.Cancelled, ErrorKind.Unavailable, ended.Job.Attempt, MayHaveReached: false);
         if (restored.Principal is not { } principal)
         {
             if (!restored.Waits)
             {
-                await RefuseAsync(link, attempted: null, LeveeErrors.Unauthenticated, facts, caller, ending.Scope, ct);
+                await RefuseAsync(link, attempted: null, LeveeErrors.Unauthenticated, facts, job.Caller, job.Ending.Scope, ct);
             }
             return;
         }
-        var decided = await DecideAsync(link, attempted: null, facts, job, descriptor, discard, principal, caller, ending.Scope, ct);
+        var decided = await DecideAsync(link, attempted: null, facts, job.Input, job.Discard, principal, job.Caller, job.Ending.Scope, ct);
         if (decided is { State: JobEndRow.Pending })
         {
             await DeliverAsync(run.ServiceProvider, decided, principal, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, ct);
         }
+    }
+
+    /// <summary>A job Oxbow ended, as its end is decided: an operation's or a process's whose discard is still the one it was enqueued with.</summary>
+    private sealed record Ended(string Name, JobEndCaller Caller, JobEnding Ending, Type Discard, Func<Result<object>> Input, string? TraceParent);
+
+    private Ended? Abandoned(JobDiscardContext ended)
+    {
+        var kind = ended.Job.Kind;
+        if (kind is not ("levee_operation" or "levee_operation_sealed" or "levee_process" or "levee_process_sealed"))
+        {
+            return null;
+        }
+        var args = kind.EndsWith("_sealed", StringComparison.Ordinal) ? Protector.UnprotectArgs(ended.Job) : ended.Job.Args;
+        var json = oxbow.Value.JsonSerializerOptions;
+        if (kind.StartsWith("levee_operation", StringComparison.Ordinal))
+        {
+            var job = (kind == "levee_operation_sealed"
+                ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Read()
+                : JsonSerializer.Deserialize<OperationJob>(args, json)?.Read())!;
+            return job.Ending is { } ending && Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is null
+                && dispatcher.Catalog.Find(job.Operation) is { } descriptor && JobDiscards.StillDeclared(dispatcher.Catalog, descriptor, ending.Discard) is { } discard
+                ? new Ended(job.Operation, job.Caller, ending, discard, () => Read(descriptor, job.Input), job.TraceParent)
+                : null;
+        }
+        var process = kind == "levee_process_sealed"
+            ? JsonSerializer.Deserialize<SealedProcessJob>(args, json) is { } sealedJob ? Envelope.Of(sealedJob) : null
+            : JsonSerializer.Deserialize<ProcessJob>(args, json) is { } plain ? Envelope.Of(plain) : null;
+        return process is { Ending: { } kept } && Run.Forged(ended.Job.Id, ended.Job.Metadata, process.Caller.Subject, process.Caller.System, process.Caller.Scope, process.Unscoped) is null
+            && inputs.Find(process.Name) is { } type && JobDiscards.Of(type) is [var declared] && dispatcher.Catalog.Find(declared)?.Name == kept.Discard
+            ? new Ended(type.Name, process.Caller, kept, declared, () => Read(type, process.Input), process.TraceParent)
+            : null;
+    }
+
+    /// <summary>What a process's job stores, sealed or not, as its end reads it.</summary>
+    internal sealed record Envelope(string Name, JsonElement Input, JobEndCaller Caller, bool Unscoped, JobEnding? Ending, string? TraceParent)
+    {
+        public static Envelope Of(ProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
+            job.Access, job.Guest == true), job.Unscoped, job.Ending, job.TraceParent);
+
+        public static Envelope Of(SealedProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
+            job.Access, job.Guest == true), job.Unscoped, job.Ending, job.TraceParent);
     }
 
     // Resolved only where a job seals: one registered but unmade (no key ring) would otherwise fail every job's run.
@@ -397,8 +547,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job}'s discard {Discard} failed for now ({Code}): it's sent again later")]
     private static partial void LogWaits(ILogger logger, long job, string discard, string code);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} ({Operation}) was ended by Oxbow ({Reason}) with no run of Levee's deciding: its discard is sent best-effort")]
-    private static partial void LogAbandoned(ILogger logger, long job, string operation, string reason);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Job {Job} ({Work}) was ended by Oxbow ({Reason}) with no run of Levee's deciding: its discard is sent best-effort")]
+    private static partial void LogAbandoned(ILogger logger, long job, string work, string reason);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Job {Job}'s pending discard {Discard} couldn't be settled; it's tried again at the next settling")]
     private static partial void LogUnsettled(ILogger logger, Exception exception, long job, string discard);
@@ -417,4 +567,11 @@ internal sealed class SettleJobEndsWorker(JobEndings endings) : IWorker<SettleJo
 internal sealed class JobEndHook(JobEndings endings) : IJobDiscardHandler
 {
     public Task HandleAsync(JobDiscardContext context, CancellationToken cancellationToken) => endings.AbandonedAsync(context, cancellationToken);
+}
+
+/// <summary>Each process's input that declares a discard, as a Host starts: LEVEE123 again, for an assembly the build didn't judge.</summary>
+internal sealed class ProcessDiscardsAtStart : IStartCheck
+{
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>([.. JobDiscards.ProcessRefusals(services.GetRequiredService<OperationCatalog>(), services.GetRequiredService<ProcessInputs>().Inputs)]);
 }

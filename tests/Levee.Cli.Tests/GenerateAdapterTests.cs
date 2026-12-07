@@ -20,16 +20,16 @@ public sealed class GenerateAdapterTests : IDisposable
 
         public sealed record Zip3(string Value);
 
-        public sealed record HomePrice(decimal Median);
+        public sealed record ShippingRate(decimal Cost);
 
-        [Port(SelectedBy = "Providers:HomePrices")]
-        public interface IHomePrices
+        [Port(SelectedBy = "Providers:ShippingRates")]
+        public interface IShippingRates
         {
-            Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct);
+            Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct);
         }
         """;
 
-    private static readonly string[] Generate = ["generate", "adapter", "AcmePrices", "--port", "IHomePrices", "--transport", "http", "--acts", "reads", "--no-build"];
+    private static readonly string[] Generate = ["generate", "adapter", "AcmeRates", "--port", "IShippingRates", "--transport", "http", "--acts", "reads", "--no-build"];
 
     private async Task<(int Code, string Output, string Error)> Run(params string[] args)
     {
@@ -151,8 +151,8 @@ public sealed class GenerateAdapterTests : IDisposable
         .Select(f => $"{f}:{File.ReadAllText(f)}")
         .Order(StringComparer.Ordinal)];
 
-    private static string[] For(string port, string vendor = "AcmePrices") =>
-        [.. Generate.Select(a => a == "IHomePrices" ? port : a == "AcmePrices" ? vendor : a)];
+    private static string[] For(string port, string vendor = "AcmeRates") =>
+        [.. Generate.Select(a => a == "IShippingRates" ? port : a == "AcmeRates" ? vendor : a)];
 
     [Fact]
     public async Task The_preview_shows_the_diff_of_every_file_and_writes_nothing()
@@ -166,46 +166,46 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Equal(before, Files());
         foreach (var shown in new[]
         {
-            "--- /dev/null\n+++ b/src/App.Adapters/AcmePrices.cs\n@@ -0,0 +1,",
-            "+[Provider(\"acme_prices\")]\n+internal sealed class AcmePricesApi(ProviderClient<AcmePricesApi> acmePrices)",
-            "+    [ProviderAction(\"find\", Acts.Reads)]\n+    public Task<Result<AcmePricesFindResponse>> FindAsync(CancellationToken ct) =>",
-            "+[Adapter(\"acme_prices\")]\n+internal sealed class AcmePricesHomePrices(AcmePricesApi acmePrices) : IHomePrices",
-            "+    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>",
-            "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmePrices's answer isn't mapped into HomePrice yet.\"));",
+            "--- /dev/null\n+++ b/src/App.Adapters/AcmeRates.cs\n@@ -0,0 +1,",
+            "+[Provider(\"acme_rates\")]\n+internal sealed class AcmeRatesApi(ProviderClient<AcmeRatesApi> acmeRates)",
+            "+    [ProviderAction(\"find\", Acts.Reads)]\n+    public Task<Result<AcmeRatesFindResponse>> FindAsync(CancellationToken ct) =>",
+            "+[Adapter(\"acme_rates\")]\n+internal sealed class AcmeRatesShippingRates(AcmeRatesApi acmeRates) : IShippingRates",
+            "+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>",
+            "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmeRates's answer isn't mapped into ShippingRate yet.\"));",
             // Its address and key are a settings record, checked as the Host starts, and asked for only where the port chose it.
-            "+[Settings(\"AcmePrices\", Adapter = typeof(AcmePricesHomePrices))]\n+internal sealed partial record AcmePricesSettings(Uri Url, [property: Secret] string Key);",
+            "+[Settings(\"AcmeRates\", Adapter = typeof(AcmeRatesShippingRates))]\n+internal sealed partial record AcmeRatesSettings(Uri Url, [property: Secret] string Key);",
             // Registered by the project's own generated registration, wherever the app composes: nothing calls it by hand.
-            "+internal static class AcmePricesSetup\n",
-            "+    [AdapterSetup]\n+    internal static void AddAcmePrices(IServiceCollection services, IConfiguration? configuration)",
-            "+        services.AddLeveeProvider<AcmePricesApi, AcmePricesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmePrices:Calls\").Bind(options))",
-            "+internal sealed class AcmePricesKey(AcmePricesSettings settings) : DelegatingHandler",
+            "+internal static class AcmeRatesSetup\n",
+            "+    [AdapterSetup]\n+    internal static void AddAcmeRates(IServiceCollection services, IConfiguration? configuration)",
+            "+        services.AddLeveeProvider<AcmeRatesApi, AcmeRatesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmeRates:Calls\").Bind(options))",
+            "+internal sealed class AcmeRatesKey(AcmeRatesSettings settings) : DelegatingHandler",
             // The Test project imports nothing for every file, so the test imports xUnit itself.
             "+using Xunit;\n",
-            "+++ b/tests/App.Tests/AcmePricesTests.cs",
-            "+            [\"Providers:HomePrices\"] = \"acme_prices\",",
+            "+++ b/tests/App.Tests/AcmeRatesTests.cs",
+            "+            [\"Providers:ShippingRates\"] = \"acme_rates\",",
             // Composed on a line of its own, so the build reads the wire as made from a ServiceCollection (LEVEE127).
             "+        var services = new ServiceCollection().AddLogging();\n",
             "+        services.AddLeveeOperations(configuration);\n",
             // The vendor's wire is faked for its provider alone, by Levee.Testing, which the Test project is given.
-            "+        _wire = services.AddLeveeVendorWire(\"acme_prices\");\n",
+            "+        _wire = services.AddLeveeVendorWire(\"acme_rates\");\n",
             "+        var sent = Assert.Single(_wire.Sent);\n+        Assert.Equal((HttpMethod.Get, \"find\"), (sent.Method, sent.Path));\n+        Assert.True(sent.Carries(\"Authorization\", \"Bearer key-1\"));",
             "+    <PackageReference Include=\"Levee.Testing\" />",
             // The value the vendor's answer means is the test's to hold, and it's red until it's written.
-            "+        HomePrice expected = Unwritten<HomePrice>(\"the HomePrice AcmePrices's answer above means\");",
+            "+        ShippingRate expected = Unwritten<ShippingRate>(\"the ShippingRate AcmeRates's answer above means\");",
             "+        Assert.Equal(expected, answered.Value);",
             // An edit is shown in context, as a unified diff.
             "--- a/src/App.Adapters/App.Adapters.csproj\n+++ b/src/App.Adapters/App.Adapters.csproj\n@@ -6,5 +6,6 @@\n   <ItemGroup>\n     <ProjectReference Include=\"../App.Application/App.Application.csproj\" />\n     <PackageReference Include=\"Levee.EntityFrameworkCore\" />\n+    <PackageReference Include=\"Levee.Http\" />\n   </ItemGroup>\n </Project>",
             // In order among Levee's packages, each a run adds.
             "     <PackageVersion Include=\"Levee.EntityFrameworkCore\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Http\" Version=\"9.9.9\" />\n+    <PackageVersion Include=\"Levee.Testing\" Version=\"9.9.9\" />",
             "+    <ProjectReference Include=\"../../src/App.Adapters/App.Adapters.csproj\" />",
-            "+  \"Providers\": {\n+    \"HomePrices\": \"acme_prices\"\n+  }",
+            "+  \"Providers\": {\n+    \"ShippingRates\": \"acme_rates\"\n+  }",
             "Nothing was written: run it again with --write to write it.",
         })
         {
             Assert.Contains(shown, output, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("Program.cs", output, StringComparison.Ordinal);
-        Assert.DoesNotContain(".AddAcmePrices(", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(".AddAcmeRates(", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -216,27 +216,27 @@ public sealed class GenerateAdapterTests : IDisposable
         var (code, output, _) = await Run([.. Generate, "--write"]);
 
         Assert.Equal(0, code);
-        Assert.Contains("  create  src/App.Adapters/AcmePrices.cs", output, StringComparison.Ordinal);
+        Assert.Contains("  create  src/App.Adapters/AcmeRates.cs", output, StringComparison.Ordinal);
         Assert.Contains("  update  src/App.Host/appsettings.json", output, StringComparison.Ordinal);
         Assert.DoesNotContain("+++", output, StringComparison.Ordinal);
-        Assert.Contains("\"HomePrices\": \"acme_prices\"", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
+        Assert.Contains("\"ShippingRates\": \"acme_rates\"", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
 
-        Write("src/App.Adapters/AcmePrices.cs", Read("src/App.Adapters/AcmePrices.cs") + "// mapped\n");
+        Write("src/App.Adapters/AcmeRates.cs", Read("src/App.Adapters/AcmeRates.cs") + "// mapped\n");
         Build();
         var wired = Files();
         var (again, rerun, _) = await Run([.. Generate, "--write"]);
 
         Assert.Equal(0, again);
         Assert.Equal(wired, Files());
-        Assert.Contains("  keep    src/App.Adapters/AcmePrices.cs (it isn't what this writes: an edit is never overwritten)", rerun, StringComparison.Ordinal);
+        Assert.Contains("  keep    src/App.Adapters/AcmeRates.cs (it isn't what this writes: an edit is never overwritten)", rerun, StringComparison.Ordinal);
         Assert.DoesNotContain("  create  ", rerun, StringComparison.Ordinal);
         Assert.DoesNotContain("  update  ", rerun, StringComparison.Ordinal);
 
         // What was deleted is written again; what's there is still kept.
-        File.Delete(Path.Combine(_dir, "tests", "App.Tests", "AcmePricesTests.cs"));
+        File.Delete(Path.Combine(_dir, "tests", "App.Tests", "AcmeRatesTests.cs"));
         var (_, restored, _) = await Run([.. Generate, "--write"]);
-        Assert.Contains("  create  tests/App.Tests/AcmePricesTests.cs", restored, StringComparison.Ordinal);
-        Assert.EndsWith("// mapped\n", Read("src/App.Adapters/AcmePrices.cs"), StringComparison.Ordinal);
+        Assert.Contains("  create  tests/App.Tests/AcmeRatesTests.cs", restored, StringComparison.Ordinal);
+        Assert.EndsWith("// mapped\n", Read("src/App.Adapters/AcmeRates.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -247,8 +247,8 @@ public sealed class GenerateAdapterTests : IDisposable
         var (code, output, _) = await Run([.. Generate, "--billed", "--write"]);
 
         Assert.Equal(0, code);
-        Assert.Contains("Acts.Reads, Billed = true)]", Read("src/App.Adapters/AcmePrices.cs"), StringComparison.Ordinal);
-        var test = Read("tests/App.Tests/AcmePricesTests.cs");
+        Assert.Contains("Acts.Reads, Billed = true)]", Read("src/App.Adapters/AcmeRates.cs"), StringComparison.Ordinal);
+        var test = Read("tests/App.Tests/AcmeRatesTests.cs");
         Assert.Contains("using Levee.Testing;", test, StringComparison.Ordinal);
         Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);", test, StringComparison.Ordinal);
@@ -257,11 +257,64 @@ public sealed class GenerateAdapterTests : IDisposable
     }
 
     [Fact]
+    public async Task A_billed_keyed_action_is_keyed_on_the_ports_send_id_and_its_test_asserts_the_key_and_the_record()
+    {
+        App(Prices + """
+
+            [Port(SelectedBy = "Providers:Charges")]
+            public interface ICharges { Task<Result<ShippingRate>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct); }
+            """);
+
+        var (code, output, _) = await Run([.. For("ICharges", "AcmePay").Select(a => a == "reads" ? "bykey" : a), "--billed", "--write"]);
+
+        Assert.Equal(0, code);
+        var adapter = Read("src/App.Adapters/AcmePay.cs");
+        Assert.Contains("""
+                [ProviderAction("charge", Acts.ByKey, Billed = true)]
+                public Task<Result<AcmePayChargeResponse>> ChargeAsync([SendId] string sendId, CancellationToken ct) =>
+                    acmePay.SendAsync<AcmePayChargeResponse>(ProviderRequest.Post("charge").WithIdempotencyKey(sendId), ct);
+            """, adapter, StringComparison.Ordinal);
+        Assert.Contains("(await acmePay.ChargeAsync(sendId, ct))", adapter, StringComparison.Ordinal);
+        // Marked where it's passed on too, as every method that carries the send id is.
+        Assert.Contains("public async Task<Result<ShippingRate>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct) =>", adapter, StringComparison.Ordinal);
+        var test = Read("tests/App.Tests/AcmePayTests.cs");
+        Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
+        Assert.Contains("using var handler = AdapterOperation.Enter();", test, StringComparison.Ordinal);
+        Assert.Contains("port.ChargeAsync(default!, sendId, Ct)", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(sendId, sent.Key);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);", test, StringComparison.Ordinal);
+        Assert.Contains("Where AcmePay reads each action's key", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IUnkeyed", "IUnkeyed.SendAsync marks no parameter [SendId], and an Acts.Once action's key is the send id its port's method is handed, "
+        + "made by the operation that decides to send (LEVEE130). Fix: mark it on the port, Task<Result<ShippingRate>> SendAsync(Zip3 area, [SendId] string sendId, CancellationToken ct), ")]
+    [InlineData("ICounted", "ICounted.SendAsync carries its send id as int, and a key is text: a string or a Guid. Fix: carry it as one ([SendId] string sendId)")]
+    public async Task A_once_action_without_a_send_id_its_port_marks_as_text_is_refused_and_nothing_written(string port, string refusal)
+    {
+        App(Prices + """
+
+            [Port(SelectedBy = "Providers:Unkeyed")]
+            public interface IUnkeyed { Task<Result<ShippingRate>> SendAsync(Zip3 area, CancellationToken ct); }
+
+            [Port(SelectedBy = "Providers:Counted")]
+            public interface ICounted { Task<Result<ShippingRate>> SendAsync([SendId] int sendId, CancellationToken ct); }
+            """);
+        var before = Files();
+
+        var (code, _, error) = await Run([.. For(port).Select(a => a == "reads" ? "once" : a), "--write"]);
+
+        Assert.Equal(1, code);
+        Assert.Contains(refusal, error, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+    }
+
+    [Fact]
     public async Task A_vendor_named_as_a_field_of_the_test_is_its_vendor_and_no_second_field()
     {
         App();
 
-        var (code, output, _) = await Run([.. For("IHomePrices", "Services"), "--write"]);
+        var (code, output, _) = await Run([.. For("IShippingRates", "Services"), "--write"]);
 
         Assert.True(code == 0, output);
         var test = Read("tests/App.Tests/ServicesTests.cs");
@@ -308,7 +361,7 @@ public sealed class GenerateAdapterTests : IDisposable
         var (code, _, error) = await Run([.. For("IRates"), "--write"]);
 
         Assert.Equal(1, code);
-        Assert.Contains("src/App.Adapters/AcmePrices.cs is there, and its project's build has no AcmePricesRates serving App.Application.IRates", error, StringComparison.Ordinal);
+        Assert.Contains("src/App.Adapters/AcmeRates.cs is there, and its project's build has no AcmeRatesRates serving App.Application.IRates", error, StringComparison.Ordinal);
         Assert.Equal(before, Files());
     }
 
@@ -322,26 +375,26 @@ public sealed class GenerateAdapterTests : IDisposable
             {
                 public sealed record Zip3(string Value);
 
-                public sealed record HomePrice(decimal Median);
+                public sealed record ShippingRate(decimal Cost);
 
-                [Port(SelectedBy = "Providers:HomePrices")]
-                public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct); }
+                [Port(SelectedBy = "Providers:ShippingRates")]
+                public interface IShippingRates { Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct); }
             }
 
             namespace Other
             {
                 [Port(SelectedBy = "Providers:Others")]
-                public interface IHomePrices { Task<Result<int>> FindAsync(CancellationToken ct); }
+                public interface IShippingRates { Task<Result<int>> FindAsync(CancellationToken ct); }
             }
             """);
-        Assert.Equal(0, (await Run([.. For("App.Application.IHomePrices"), "--write"])).Code);
+        Assert.Equal(0, (await Run([.. For("App.Application.IShippingRates"), "--write"])).Code);
         Build();
         var before = Files();
 
-        var (code, _, error) = await Run([.. For("Other.IHomePrices"), "--write"]);
+        var (code, _, error) = await Run([.. For("Other.IShippingRates"), "--write"]);
 
         Assert.Equal(1, code);
-        Assert.Contains("its project's build has no AcmePricesHomePrices serving Other.IHomePrices", error, StringComparison.Ordinal);
+        Assert.Contains("its project's build has no AcmeRatesShippingRates serving Other.IShippingRates", error, StringComparison.Ordinal);
         Assert.Equal(before, Files());
     }
 
@@ -360,7 +413,7 @@ public sealed class GenerateAdapterTests : IDisposable
 
         var (named, output, _) = await Run([.. Generate, "--project", "App.Vendors"]);
         Assert.Equal(0, named);
-        Assert.Contains("+++ b/src/App.Vendors/AcmePrices.cs", output, StringComparison.Ordinal);
+        Assert.Contains("+++ b/src/App.Vendors/AcmeRates.cs", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -375,7 +428,7 @@ public sealed class GenerateAdapterTests : IDisposable
         var (shared, _, error) = await Run([.. Generate, "--project", "Vendors.csproj"]);
 
         Assert.Equal(0, exact);
-        Assert.Contains("+++ b/Vendors/AcmePrices.cs", output, StringComparison.Ordinal);
+        Assert.Contains("+++ b/Vendors/AcmeRates.cs", output, StringComparison.Ordinal);
         Assert.Equal(1, shared);
         Assert.Contains("2 Adapter projects are named Vendors.csproj: Duplicate/Vendors/Vendors.csproj, Vendors/Vendors.csproj. Fix: name one by its path", error, StringComparison.Ordinal);
     }
@@ -388,28 +441,28 @@ public sealed class GenerateAdapterTests : IDisposable
 
             namespace App.Application
             {
-                [Port(SelectedBy = "Providers:HomePrices")]
-                public interface IHomePrices { Task<Result<decimal>> FindAsync(CancellationToken ct); }
+                [Port(SelectedBy = "Providers:ShippingRates")]
+                public interface IShippingRates { Task<Result<decimal>> FindAsync(CancellationToken ct); }
             }
 
             namespace App.Application.Rentals
             {
                 [Port(SelectedBy = "Providers:Rents")]
-                public interface IHomePrices { Task<Result<int>> RentAsync(CancellationToken ct); }
+                public interface IShippingRates { Task<Result<int>> RentAsync(CancellationToken ct); }
             }
             """);
 
         var (code, _, error) = await Run(Generate);
 
         Assert.Equal(1, code);
-        Assert.Contains("2 ports are named IHomePrices: App.Application.IHomePrices, App.Application.Rentals.IHomePrices. Fix: name one by its full name", error, StringComparison.Ordinal);
-        var (full, output, _) = await Run(For("App.Application.Rentals.IHomePrices"));
+        Assert.Contains("2 ports are named IShippingRates: App.Application.IShippingRates, App.Application.Rentals.IShippingRates. Fix: name one by its full name", error, StringComparison.Ordinal);
+        var (full, output, _) = await Run(For("App.Application.Rentals.IShippingRates"));
         Assert.Equal(0, full);
         Assert.Contains("+    public async Task<Result<int>> RentAsync(CancellationToken ct) =>", output, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("--acts", "by-key", "--acts is reads")]
+    [InlineData("--acts", "by-key", "--acts is reads, idempotently, bykey or once, not by-key")]
     [InlineData("--transport", "grpc", "--transport is http")]
     [InlineData("--port", "IMissing", "No Application project declares a port named IMissing")]
     [InlineData("--port", "IPlain", "App.Application.IPlain isn't a port")]
@@ -486,26 +539,28 @@ public sealed class GenerateAdapterTests : IDisposable
         var (_, single, _) = await Run(For("ISingle"));
         var (_, set, _) = await Run(For("IFeeds"));
 
-        Assert.Contains("+internal sealed class AcmePricesSingle(AcmePricesApi acmePrices) : ISingle", single, StringComparison.Ordinal);
+        Assert.Contains("+internal sealed class AcmeRatesSingle(AcmeRatesApi acmeRates) : ISingle", single, StringComparison.Ordinal);
         Assert.DoesNotContain("[Adapter(", single, StringComparison.Ordinal);
-        Assert.DoesNotContain("appsettings.json", single, StringComparison.Ordinal);
-        Assert.Contains("+[Adapter(\"acme_prices\")]\n+internal sealed class AcmePricesFeeds", set, StringComparison.Ordinal);
+        // No setting selects it, so it serves wherever it's composed: the Host is given its address, a placeholder, to start.
+        Assert.Contains("+  \"AcmeRates\": {\n+    \"Url\": \"https://acme-rates.example/\"\n+  }", single, StringComparison.Ordinal);
+        Assert.Contains("the placeholder written in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", single, StringComparison.Ordinal);
+        Assert.Contains("+[Adapter(\"acme_rates\")]\n+internal sealed class AcmeRatesFeeds", set, StringComparison.Ordinal);
         Assert.Contains("+    public async ValueTask<Result<int>> CountAsync(CancellationToken ct) =>", set, StringComparison.Ordinal);
-        Assert.Contains("+        return await ask(scope.ServiceProvider.GetRequiredService<IAdapters<IFeeds>>().Get(\"acme_prices\"));", set, StringComparison.Ordinal);
+        Assert.Contains("+        return await ask(scope.ServiceProvider.GetRequiredService<IAdapters<IFeeds>>().Get(\"acme_rates\"));", set, StringComparison.Ordinal);
         Assert.Contains("+        var answered = await AskAsync(port => port.CountAsync(Ct).AsTask());", set, StringComparison.Ordinal);
     }
 
     [Theory]
     // Nothing of the setting there: it's added, under the section as the file names it.
-    [InlineData("{\n  \"providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n", "{\n  \"providers\": {\n    \"Rates\": \"fixed\",\n    \"HomePrices\": \"acme_prices\"\n  }\n}\n", null)]
+    [InlineData("{\n  \"providers\": {\n    \"Rates\": \"fixed\"\n  }\n}\n", "{\n  \"providers\": {\n    \"Rates\": \"fixed\",\n    \"ShippingRates\": \"acme_rates\"\n  }\n}\n", null)]
     // Anything of it there is the deployment's, left as it is.
-    [InlineData("{\n  \"Providers\": {\n    \"HomePrices\": {\n      \"Endpoint\": \"https://s3\"\n    }\n  }\n}\n", null, "Providers:HomePrices, Providers:HomePrices:Endpoint is there already, so it's left as it is.")]
+    [InlineData("{\n  \"Providers\": {\n    \"ShippingRates\": {\n      \"Endpoint\": \"https://s3\"\n    }\n  }\n}\n", null, "Providers:ShippingRates, Providers:ShippingRates:Endpoint is there already, so it's left as it is.")]
     [InlineData("{\n  \"Providers\": \"s3\"\n}\n", null, "Providers is there already, so it's left as it is.")]
     // A key written flat is the same key: nesting another beside it is a duplicate configuration refuses to load.
-    [InlineData("{\n  \"Providers:HomePrices\": \"existing\"\n}\n", null, "Providers:HomePrices chooses 'existing' in src/App.Host/appsettings.json")]
-    [InlineData("{\n  \"Providers\": {\n    \"HomePrices:Endpoint\": \"https://s3\"\n  }\n}\n", null, "Providers:HomePrices:Endpoint is there already")]
-    [InlineData("{\n  \"Providers:Rates\": \"fixed\"\n}\n", "{\n  \"Providers:Rates\": \"fixed\",\n  \"Providers\": {\n    \"HomePrices\": \"acme_prices\"\n  }\n}\n", null)]
-    [InlineData("{\n  \"providers\": {\n    \"homeprices\": \"s3\"\n  }\n}\n", null, "Providers:HomePrices chooses 's3' in src/App.Host/appsettings.json: set it to acme_prices where acme_prices is to serve.")]
+    [InlineData("{\n  \"Providers:ShippingRates\": \"existing\"\n}\n", null, "Providers:ShippingRates chooses 'existing' in src/App.Host/appsettings.json")]
+    [InlineData("{\n  \"Providers\": {\n    \"ShippingRates:Endpoint\": \"https://s3\"\n  }\n}\n", null, "Providers:ShippingRates:Endpoint is there already")]
+    [InlineData("{\n  \"Providers:Rates\": \"fixed\"\n}\n", "{\n  \"Providers:Rates\": \"fixed\",\n  \"Providers\": {\n    \"ShippingRates\": \"acme_rates\"\n  }\n}\n", null)]
+    [InlineData("{\n  \"providers\": {\n    \"shippingrates\": \"s3\"\n  }\n}\n", null, "Providers:ShippingRates chooses 's3' in src/App.Host/appsettings.json: set it to acme_rates where acme_rates is to serve.")]
     [InlineData("{\n  \"Providers\": {},\n  \"providers\": {}\n}\n", null, "it names Providers more than one way, so it's left as it is.")]
     [InlineData("{\n    \"Logging\": {}\n}\n", null, "(src/App.Host/appsettings.json is written in a way this doesn't rewrite).")]
     [InlineData("{\n  // the deployment's\n  \"Logging\": {}\n}\n", null, "(src/App.Host/appsettings.json is written in a way this doesn't rewrite).")]
@@ -527,11 +582,11 @@ public sealed class GenerateAdapterTests : IDisposable
     [Fact]
     public async Task A_port_with_a_default_is_left_to_it()
     {
-        App(Prices.Replace("SelectedBy = \"Providers:HomePrices\"", "SelectedBy = \"Providers:HomePrices\", Default = \"none\"", StringComparison.Ordinal));
+        App(Prices.Replace("SelectedBy = \"Providers:ShippingRates\"", "SelectedBy = \"Providers:ShippingRates\", Default = \"none\"", StringComparison.Ordinal));
 
         var (_, output, _) = await Run(Generate);
 
-        Assert.Contains("  - Providers:HomePrices is unset, so none serves: set it to acme_prices where acme_prices is to.", output, StringComparison.Ordinal);
+        Assert.Contains("  - Providers:ShippingRates is unset, so none serves: set it to acme_rates where acme_rates is to.", output, StringComparison.Ordinal);
         Assert.DoesNotContain("appsettings.json", output.Split("Left for you")[0], StringComparison.Ordinal);
     }
 
@@ -613,12 +668,12 @@ public sealed class GenerateAdapterTests : IDisposable
     [Fact]
     public async Task A_port_is_named_by_its_arity_so_a_generic_one_of_its_name_is_another()
     {
-        App(Prices + "\n[Port(SelectedBy = \"Providers:Feed\")]\npublic interface IHomePrices<T> { Task<Result<T>> NextAsync(CancellationToken ct); }\n");
+        App(Prices + "\n[Port(SelectedBy = \"Providers:Feed\")]\npublic interface IShippingRates<T> { Task<Result<T>> NextAsync(CancellationToken ct); }\n");
 
-        var (code, output, error) = await Run(For("App.Application.IHomePrices"));
+        var (code, output, error) = await Run(For("App.Application.IShippingRates"));
 
         Assert.Equal((0, ""), (code, error));
-        Assert.Contains("+    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>", output, StringComparison.Ordinal);
+        Assert.Contains("+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -648,9 +703,9 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Equal((0, ""), (code, error));
         Assert.Contains("+    public async Task<Result<IReadOnlyList<(string Part, decimal? Price)>>> QuoteAsync(string[] parts, string? note, int? limit, global::App.Application.Error @event, CancellationToken ct) =>",
             output, StringComparison.Ordinal);
-        Assert.Contains("+        (await acmePrices.QuoteAsync(ct)).Bind<IReadOnlyList<(string Part, decimal? Price)>>(answer =>", output, StringComparison.Ordinal);
+        Assert.Contains("+        (await acmeRates.QuoteAsync(ct)).Bind<IReadOnlyList<(string Part, decimal? Price)>>(answer =>", output, StringComparison.Ordinal);
         // No token to hand on: the call can't be cancelled from here.
-        Assert.Contains("+    public async ValueTask<Result<Dictionary<string, global::App.Application.Error?>?>> CheckAsync(Uri at) =>\n+        (await acmePrices.CheckAsync(CancellationToken.None))",
+        Assert.Contains("+    public async ValueTask<Result<Dictionary<string, global::App.Application.Error?>?>> CheckAsync(Uri at) =>\n+        (await acmeRates.CheckAsync(CancellationToken.None))",
             output, StringComparison.Ordinal);
         Assert.Contains("+    public async Task<Result<Dictionary<string, int>.KeyCollection>> KeysAsync(CancellationToken ct) =>", output, StringComparison.Ordinal);
         Assert.Contains("+        var answered = await AskAsync(port => port.QuoteAsync(default!, default!, default!, default!, Ct));", output, StringComparison.Ordinal);

@@ -203,6 +203,13 @@ public sealed partial class IdentityHostTests
         Assert.Equal("/Identity/Account/Logout", At(asked).AbsolutePath);
     }
 
-    private static async Task SweepAsync(WebApplication app) =>
-        await app.Services.GetServices<IHostedService>().OfType<IdentitySweep>().Single().SweepAsync(Ct);
+    /// <summary>A sweep of the test's own: the Host's, as it starts, may hold the lock a while.</summary>
+    private static async Task SweepAsync(WebApplication app)
+    {
+        var sweep = app.Services.GetServices<IHostedService>().OfType<IdentitySweep>().Single();
+        while (!await sweep.SweepAsync(Ct))
+        {
+            await Task.Delay(50, Ct);
+        }
+    }
 }

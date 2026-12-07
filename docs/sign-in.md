@@ -25,7 +25,8 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // what they made once they verify.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .Passkeys()
-        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
     .AddLeveeApiKeys();
 ```
@@ -85,10 +86,11 @@ and, for guests, the one write that moves what a guest made to the member it bec
 <!-- snippet: sign-in-operations -->
 ```csharp
 // A sign-in code's delivery: the app's own, sent by Levee as the system: the address personal, the code a secret the
-// audit never keeps.
+// audit never keeps, the send id made where sign-in composes.
 [Operation("sign_in.send_email_code", "sign-in", Summary = "Emails a one-time sign-in code.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
+public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires, [property: Personal] string SendId)
+    : IOperation<Unit>;
 
 // A guest's work kept: sent once, in the guest's own partition, as it becomes a member.
 [Operation("sign_in.keep_guest_work", "sign-in", Summary = "Moves what a guest made to the member it became.", Internal = true,
@@ -104,10 +106,10 @@ public sealed record KeepGuestWork(string Partition, string Member) : IOperation
 ```csharp
 internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler<SendSignInEmail, Unit>
 {
-    // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
+    // Sent inline: a person is waiting at the page.
     public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
-            $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+            operation.SendId, ct);
 }
 
 internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperationHandler<KeepGuestWork, Unit>
@@ -212,8 +214,9 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
 - **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
-  linked to, or makes one of its own: an address a provider names is never matched to an account, since only a code
-  confirms one.
+  linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
+  sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
+  account, since only a code confirms one (below).
 - **`Guests(...)`:** below.
 
 An undeclared method has no page, no handler and nothing written: the store is the same in every app, and what isn't
@@ -235,6 +238,17 @@ a second factor's code only for the password it follows. The operation that send
 `[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
+
+## An external login added to an account
+
+A person who signed up by a code and then tries a provider gets no second account: the page their provider sends them back
+to asks whether they're new or have an account. Having one, they sign into it (a passkey, a code to its confirmed address,
+a password, a login it has), and the next page asks "Add <the provider> (<their name there>) to this account?". The login
+waits in a short-lived cookie of that browser, bound to the account and the sign-in that proved it, so it's added only by
+that confirmation: on a shared browser whoever signs in next is asked, and their no, any other sign-in, or signing out ends
+it. Signed in within the last ten minutes, a person adds a login on the Logins page, the provider's answer bound to their
+account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
+declared, a scheme still added). A guest manages neither: its credentials come from verifying.
 
 ## Guests
 
@@ -258,6 +272,15 @@ on its sweep, the operation's answer replayed rather than sent again. Its operat
 the address is what the Host sees, so behind a proxy it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30
 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
 
+A guest isn't held to one browser. A web links its guest to `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's
+page makes a link back to it, on request. Opened on another device, or here after the cookie is cleared, the link signs
+that browser in as the same guest and returns it to the web, which takes that guest (`/_levee/guest?resume=1`) and never
+starts another. Its key rides after the `#`, which no server, proxy, log or referrer sees: the page's script posts it and
+takes it out of the address and the history. A new link ends the last, and the link ends with the guest. Using it is using
+the guest, so it lasts another `GuestLifetime`. A browser a person is signed into is refused the link. Anyone holding it
+is that guest, just as anyone holding its cookie is, so the page tells the guest to keep it to themselves. A credential one
+browser's attempt attached to the guest (a password set before its code) ends when the guest becomes a person by another.
+
 ## An invitation's first sign-in
 
 An owner invites an address to their tenant ([Security](security.md#an-invitation-by-address)), and the person who
@@ -280,8 +303,8 @@ addresses that provider confirmed.
 ## The pages
 
 The sign-in pages are Levee's own Razor Pages under `/Identity/Account`, each routed only where a declared method needs
-it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logout, Lockout and
-AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
+it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logins, Guest and
+GuestReturn (a guest's link, its script `GuestReturn.js` a file of its own), Logout, Lockout and AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
 `Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
 `Head` section; a page of the provider's own (a device's verification, a consent) takes it too.
 
@@ -292,9 +315,12 @@ handler (`Via` and `Address`) and its passkey to Login's `Passkey` handler, as t
 
 ## The provider's sweep
 
-Every ten minutes, on one replica at a time, as the identity role: codes past their hour, guests unused past their
-lifetime, promotions decided and not finished, tokens still held by guests that are gone, and OpenIddict's own expired
-tokens and authorizations.
+Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
+whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
+none, and is kept), guests unused past their lifetime, promotions decided and not finished, tokens still held by guests that
+are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
+(EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
+fails logs as any does.
 
 ## Clients
 
@@ -588,12 +614,13 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   than its own, is no one's (401); a credential presented that doesn't hold (a key unknown, revoked or expired, a token
   that doesn't verify, a guest's no longer one) is 401 on every route; a guest and its jobs reach no partition but its own
   (`scope.guest`); a password set where none is declared throws ([run-time checks](reference/run-time-checks.md#security)).
-- **The store:** a code kept as a keyed HMAC, spent once; a confirmed address held by one account; a promotion decided once,
-  before its operation is sent.
+- **The store:** a code, and a guest's link, kept as a keyed HMAC; a code spent once; a confirmed address held by one
+  account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
+  and its account made in one transaction; a last way in removed under a lock per account.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
-  build. No rule can tell an operation that verifies a credential from one that reads a row
-  ([the decision, a rule for 0.9.0](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
-  at the provider.
+  build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
+  as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
+  so this page and the brief are what point an agent at the provider.
 
 ## Your choice
 

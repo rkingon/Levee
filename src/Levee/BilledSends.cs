@@ -5,8 +5,8 @@ namespace Levee;
 /// committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash
 /// mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 /// </summary>
-[Brief("A record of each billed vendor call, to reconcile against the vendor's invoice",
-    Shape = "Nothing to record: Levee.Http records every [ProviderAction(..., Billed = true)] send before it leaves, in its own transaction under the operation's scope, and its outcome after; IBilledSends.ListAsync(from, to, ct) in a handler reads them. No ledger, internal operation or Composition dispatcher of the app's for it.",
+[Brief("A vendor call that's billed per request, and a record of each to reconcile against the vendor's invoice",
+    Shape = "Nothing to record: Levee.Http records every [ProviderAction(..., Billed = true)] send and its outcome; IBilledSends.ListAsync(from, to, ct) in a handler reads them. No ledger, internal operation or Composition dispatcher of the app's for it.",
     Index = "`IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself",
     Doc = "docs/providers.md#A send the vendor bills for")]
 public interface IBilledSends
@@ -85,6 +85,16 @@ internal interface IBilledSendLedger
 
     /// <summary>The send's outcome, after it ended. Never throws: an outcome lost leaves the send <see cref="BilledOutcome.Unknown"/>, which is logged.</summary>
     Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call);
+}
+
+/// <summary>
+/// A job's run marked as having handed an unbilled send that changes a vendor (<c>Acts.ByKey</c>, <c>Acts.Idempotently</c>) to
+/// the wire, so its end says it may have reached it: committed beside the run's unit, before the send leaves.
+/// </summary>
+internal interface IJobReach
+{
+    /// <summary>Committed, or thrown: <see cref="AttemptSuperseded"/> for an attempt no longer running, anything else when it couldn't be.</summary>
+    Task ReachAsync(OperationContext call, JobLink job, CancellationToken ct);
 }
 
 /// <summary>

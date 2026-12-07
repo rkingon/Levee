@@ -13,6 +13,7 @@
     <PackageVersion Include="Oxbow.EntityFrameworkCore" Version="1.0.0" />
     <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.0" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
     <!-- Its schema converter (Microsoft.OpenApi 2.13) reads a JSON Schema as an OpenAPI one: what a Levee route's are made from. -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
 

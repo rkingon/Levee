@@ -38,8 +38,8 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
     // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
     // send's record names its connection.
     [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
+    public Task<Result<AcmeRate>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
     // end-snippet
 
     // begin-snippet: provider-path-credential
@@ -55,6 +55,12 @@ internal sealed class AcmeLookupsApi(ProviderClient<AcmeLookupsApi> acme)
             _ => reply.Unexpected(),
         }, ct);
     // end-snippet
+
+    [ProviderAction("feeds.page", Acts.Reads)]
+    public Task<Result<Examples.Contracts.AcmeFeedPage>> FeedAsync(string feed, string? after, ProviderCredential credential, CancellationToken ct) =>
+        acme.SendAsync<Examples.Contracts.AcmeFeedPage>(ProviderRequest.Get(after is null
+            ? $"feeds/{Uri.EscapeDataString(feed)}"
+            : $"feeds/{Uri.EscapeDataString(feed)}?after={Uri.EscapeDataString(after)}").WithCredential(credential), ct);
 }
 
 internal sealed record AcmeArea(string City, string State);
@@ -63,7 +69,7 @@ internal sealed record AcmeArea(string City, string State);
 // Acme reads a connection's account and its key from two headers: one credential, one connection on the record.
 internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
 {
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
+    public Task<Result<AcmeRate>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
         acme.LookupAsync(zip3, ProviderCredential.Headers(connection.Id, ("X-Acme-Account", connection.Account), ("X-Acme-Key", connection.Key)), ct);
 }
 // end-snippet

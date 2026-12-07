@@ -18,6 +18,9 @@ internal static class SignInPages
     public const string Passkeys = "/Identity/Account/Passkeys";
     public const string Password = "/Identity/Account/Password";
     public const string External = "/Identity/Account/ExternalLogin";
+    public const string Logins = "/Identity/Account/Logins";
+    public const string Guest = "/Identity/Account/Guest";
+    public const string GuestReturn = "/Identity/Account/GuestReturn";
     public const string Logout = "/Identity/Account/Logout";
     public const string Lockout = "/Identity/Account/Lockout";
     public const string AccessDenied = "/Identity/Account/AccessDenied";
@@ -31,6 +34,9 @@ internal static class SignInPages
         ("/Account/Passkeys", m => m.PasskeysDeclared),
         ("/Account/Password", m => m.PasswordsDeclared),
         ("/Account/ExternalLogin", m => m.ExternalDeclared),
+        ("/Account/Logins", m => m.ExternalDeclared),
+        ("/Account/Guest", m => m.Guest is not null),
+        ("/Account/GuestReturn", m => m.Guest is not null),
         ("/Account/Logout", m => m.Any),
         ("/Account/Lockout", m => m.Any),
         ("/Account/AccessDenied", m => m.Any),
@@ -47,5 +53,6 @@ internal static class SignInPages
         }
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Password");
+        options.Conventions.AuthorizeAreaPage(Area, "/Account/Logins");
     }
 }

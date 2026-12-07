@@ -71,6 +71,10 @@ public static partial class LeveeSchema
                 execute 'grant execute on function {schema}.levee_idempotency_complete(text, text, text, text), '
                   || '{schema}.levee_idempotency_sweep_processes(regclass) to {role}';
               end if;
+              -- An installation from before 0.9.0 counts no quota until the owner upgrades it, and a quota's operation is refused.
+              if to_regprocedure('{schema}.levee_quota_take(text, text, text, integer, integer)') is not null then
+                execute 'grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer) to {role}';
+              end if;
               -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one. Its
               -- record is read by the role and written only through the writers: its policies are its own, not an app table's.
               if to_regclass('{schema}.{BilledSendTable}') is not null then
@@ -84,6 +88,12 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              -- An installation from before 0.9.0 keeps no once marker until the owner upgrades it. Read as the billed sends are,
+              -- and written only through its writers.
+              if to_regclass('{schema}.{OnceTable}') is not null then
+                execute 'grant select on {schema}.{OnceTable} to {role}';
+                execute 'grant execute on function {string.Join(", ", OnceFunctions(schema))} to {role}';
               end if;
               -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
@@ -103,9 +113,17 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_job_end_succeed(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobEndFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.9.0 marks no job whose run reached a vendor unbilled until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
+                execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.7 keeps no vendor's deliveries until the owner upgrades it.
               if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
+              end if;
+              -- An installation from before 0.9.0 polls no vendor until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_inbound_poll_claim(text, text, text, interval)') is not null then
+                execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then
@@ -137,11 +155,11 @@ public static partial class LeveeSchema
               -- audit) stay its own role's.
               for t in select distinct p.polrelid::regclass from pg_policy p
                        join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                       where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write')
+                       where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write', 'levee_platform_only')
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
                 execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
-                                              to_regclass('{schema}.{BilledSendTable}')) then 'grant select on %s to {role}'
+                                              to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}')) then 'grant select on %s to {role}'
                                     else 'grant select, insert, update, delete on %s to {role}' end, t);
                 perform {schema}.levee_runtime_sequences(t);
               end loop;
@@ -154,7 +172,7 @@ public static partial class LeveeSchema
               ), ours as (
                 select distinct p.polrelid as oid from pg_policy p
                 join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write')
+                where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write', 'levee_platform_only')
                   and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure)
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
@@ -166,9 +184,9 @@ public static partial class LeveeSchema
                   or exists (select 1 from held h
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
                       and h.privilege_type <> all (case
-                        -- Its audit and its billed sends: read, and added to through Levee's writers alone.
+                        -- Its audit, its billed sends and its once markers: read, and added to through Levee's writers alone.
                         when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
-                          to_regclass('{schema}.{BilledSendTable}')) then array['SELECT']
+                          to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
                         -- Their sequences: what an insert draws from.

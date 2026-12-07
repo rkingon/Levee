@@ -17,6 +17,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
 
     public bool Guest { get; private set; }
 
+    /// <summary>The provider of a login this browser chose to add to the account it signs into, if one waits.</summary>
+    public string? Linking { get; private set; }
+
     public string? Error { get; private set; }
 
     [BindProperty(SupportsGet = true)]
@@ -82,7 +85,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 await users.GetSecurityStampAsync(user)).Keep(HttpContext);
             return RedirectToPage("Code");
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ct));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ct, existing: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -104,7 +107,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         // Its signature count and state, kept as Identity's own sign-in keeps them.
         await users.AddOrUpdatePasskeyAsync(user, passkey);
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), ct));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), ct, existing: true));
     }
 
     private async Task<IActionResult> DoneAsync(SignedIn outcome)
@@ -112,10 +115,10 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Addresses.Local(ReturnUrl));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted:
+            case SignedIn.Unpromoted or SignedIn.Lost:
                 await ShowAsync("What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.");
                 return Page();
             default:
@@ -129,6 +132,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         Error = error;
         ReturnUrl = Addresses.Local(ReturnUrl);
         Guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is not null;
+        Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
         External = methods.ExternalDeclared ? [.. await signIn.GetExternalAuthenticationSchemesAsync()] : [];
     }
 }

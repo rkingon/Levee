@@ -167,13 +167,15 @@ Levee.InvitationDelivery
 Levee.InvitationDelivery.<Clone>$() -> Levee.InvitationDelivery!
 Levee.InvitationDelivery.Address.get -> string!
 Levee.InvitationDelivery.Address.init -> void
-Levee.InvitationDelivery.Deconstruct(out System.Guid Id, out string! Address, out string! Partition, out string! Role, out System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.Deconstruct(out System.Guid Id, out string! Address, out string! Partition, out string! Role, out System.DateTimeOffset Expires, out string! InvitedBy) -> void
 Levee.InvitationDelivery.Equals(Levee.InvitationDelivery? other) -> bool
 Levee.InvitationDelivery.Expires.get -> System.DateTimeOffset
 Levee.InvitationDelivery.Expires.init -> void
 Levee.InvitationDelivery.Id.get -> System.Guid
 Levee.InvitationDelivery.Id.init -> void
-Levee.InvitationDelivery.InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires) -> void
+Levee.InvitationDelivery.InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void
+Levee.InvitationDelivery.InvitedBy.get -> string!
+Levee.InvitationDelivery.InvitedBy.init -> void
 Levee.InvitationDelivery.Partition.get -> string!
 Levee.InvitationDelivery.Partition.init -> void
 Levee.InvitationDelivery.Role.get -> string!
@@ -191,6 +193,8 @@ Levee.Join.None = 0 -> Levee.Join
 Levee.MembershipRoles.Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
 Levee.OperationAttribute.Joins.get -> Levee.Join
 Levee.OperationAttribute.Joins.set -> void
+Levee.OperationAttribute.SignsIn.get -> bool
+Levee.OperationAttribute.SignsIn.set -> void
 Levee.OperationDescriptor.Joins.get -> Levee.Join
 Levee.PendingInvitation
 Levee.PendingInvitation.<Clone>$() -> Levee.PendingInvitation!
@@ -225,3 +229,141 @@ static Levee.InvitationDelivery.operator ==(Levee.InvitationDelivery? left, Leve
 static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.PendingInvitation.operator !=(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 static Levee.PendingInvitation.operator ==(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
+const Levee.LeveeErrors.ProviderDestinationRefused = "provider.destination_refused" -> string!
+const Levee.LeveeErrors.ProviderEndpointRefused = "provider.endpoint_refused" -> string!
+Levee.TenantEndpoint
+Levee.TenantEndpoint.Origin.get -> string!
+override Levee.TenantEndpoint.ToString() -> string!
+static Levee.TenantEndpoint.Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>
+Levee.SendIdAttribute
+Levee.SendIdAttribute.SendIdAttribute() -> void
+Levee.CachedAttribute.AcrossScopes.get -> bool
+Levee.CachedAttribute.AcrossScopes.set -> void
+Levee.ProductEvent.Provider.get -> Levee.ProductEventProvider?
+Levee.ProductEvent.Provider.init -> void
+Levee.ProductEventProvider
+Levee.ProductEventProvider.<Clone>$() -> Levee.ProductEventProvider!
+Levee.ProductEventProvider.Action.get -> string!
+Levee.ProductEventProvider.Action.init -> void
+Levee.ProductEventProvider.Attempt.get -> int?
+Levee.ProductEventProvider.Attempt.init -> void
+Levee.ProductEventProvider.Call.get -> string?
+Levee.ProductEventProvider.Call.init -> void
+Levee.ProductEventProvider.Connection.get -> string?
+Levee.ProductEventProvider.Connection.init -> void
+Levee.ProductEventProvider.Deconstruct(out string! Name, out string! Action, out string! Outcome) -> void
+Levee.ProductEventProvider.Equals(Levee.ProductEventProvider? other) -> bool
+Levee.ProductEventProvider.Name.get -> string!
+Levee.ProductEventProvider.Name.init -> void
+Levee.ProductEventProvider.Origin.get -> string?
+Levee.ProductEventProvider.Origin.init -> void
+Levee.ProductEventProvider.Outcome.get -> string!
+Levee.ProductEventProvider.Outcome.init -> void
+Levee.ProductEventProvider.ProductEventProvider(string! Name, string! Action, string! Outcome) -> void
+Levee.ProductEventProvider.SavedFrom.get -> string?
+Levee.ProductEventProvider.SavedFrom.init -> void
+Levee.ProductEventProvider.Status.get -> int?
+Levee.ProductEventProvider.Status.init -> void
+override Levee.ProductEventProvider.Equals(object? obj) -> bool
+override Levee.ProductEventProvider.GetHashCode() -> int
+override Levee.ProductEventProvider.ToString() -> string!
+static Levee.ProductEventProvider.operator !=(Levee.ProductEventProvider? left, Levee.ProductEventProvider? right) -> bool
+static Levee.ProductEventProvider.operator ==(Levee.ProductEventProvider? left, Levee.ProductEventProvider? right) -> bool
+Levee.IInboundHook<TRecord>
+Levee.IInboundHook<TRecord>.DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IInboundPoll<TRecord>
+Levee.IInboundPoll<TRecord>.PollAsync(Levee.InboundPoll! poll, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.InboundPage<TRecord!>!>>!
+Levee.InboundOptions.PollFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void
+Levee.InboundOptions.PolledBy<TPoll>(System.TimeSpan every) -> void
+Levee.InboundPage<TRecord>
+Levee.InboundPage<TRecord>.Cursor.get -> string?
+Levee.InboundPage<TRecord>.Cursor.init -> void
+Levee.InboundPage<TRecord>.Deconstruct(out System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>! Events, out string? Cursor) -> void
+Levee.InboundPage<TRecord>.Events.get -> System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>!
+Levee.InboundPage<TRecord>.InboundPage(System.Collections.Generic.IReadOnlyList<Levee.InboundPolled<TRecord!>!>! Events, string? Cursor) -> void
+Levee.InboundPoll
+Levee.InboundPoll.Connection.get -> System.Guid
+Levee.InboundPoll.Cursor.get -> string?
+Levee.InboundPoll.ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
+Levee.InboundPolled<TRecord>
+Levee.InboundPolled<TRecord>.Deconstruct(out string! EventId, out TRecord! Record) -> void
+Levee.InboundPolled<TRecord>.EventId.get -> string!
+Levee.InboundPolled<TRecord>.InboundPolled(string! EventId, TRecord! Record) -> void
+Levee.InboundPolled<TRecord>.Record.get -> TRecord!
+override Levee.InboundPage<TRecord>.Equals(object? obj) -> bool
+override Levee.InboundPage<TRecord>.GetHashCode() -> int
+override Levee.InboundPage<TRecord>.ToString() -> string!
+override Levee.InboundPolled<TRecord>.Equals(object? obj) -> bool
+override Levee.InboundPolled<TRecord>.GetHashCode() -> int
+override Levee.InboundPolled<TRecord>.ToString() -> string!
+~Levee.InboundPage<TRecord>.<Clone>$() -> Levee.InboundPage<TRecord>!
+~Levee.InboundPage<TRecord>.Equals(Levee.InboundPage<TRecord>? other) -> bool
+~Levee.InboundPolled<TRecord>.<Clone>$() -> Levee.InboundPolled<TRecord>!
+~Levee.InboundPolled<TRecord>.Equals(Levee.InboundPolled<TRecord>? other) -> bool
+~static Levee.InboundPage<TRecord>.operator !=(Levee.InboundPage<TRecord>? left, Levee.InboundPage<TRecord>? right) -> bool
+~static Levee.InboundPage<TRecord>.operator ==(Levee.InboundPage<TRecord>? left, Levee.InboundPage<TRecord>? right) -> bool
+~static Levee.InboundPolled<TRecord>.operator !=(Levee.InboundPolled<TRecord>? left, Levee.InboundPolled<TRecord>? right) -> bool
+~static Levee.InboundPolled<TRecord>.operator ==(Levee.InboundPolled<TRecord>? left, Levee.InboundPolled<TRecord>? right) -> bool
+*REMOVED*Levee.IInboundSource<TRecord>.DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.InvitationSender
+const Levee.InvitationSender.Subject = "levee.invitations" -> string!
+Levee.UnitAttribute
+Levee.UnitAttribute.Name.get -> string!
+Levee.UnitAttribute.UnitAttribute(string! name) -> void
+Levee.OperationDescriptor.HoldingResult(string! nulls) -> Levee.OperationDescriptor!
+Levee.LeveeProcessAttribute
+Levee.LeveeProcessAttribute.Contract.get -> string!
+Levee.LeveeProcessAttribute.Input.get -> System.Type!
+Levee.LeveeProcessAttribute.LeveeProcessAttribute(System.Type! input, string! contract) -> void
+Levee.QuotaAttribute
+Levee.QuotaAttribute.By.get -> Levee.QuotaBy
+Levee.QuotaAttribute.By.set -> void
+Levee.QuotaAttribute.Limit.get -> int
+Levee.QuotaAttribute.Limit.set -> void
+Levee.QuotaAttribute.Name.get -> string!
+Levee.QuotaAttribute.QuotaAttribute(string! name) -> void
+Levee.QuotaAttribute.WhenUncounted.get -> Levee.Uncounted
+Levee.QuotaAttribute.WhenUncounted.set -> void
+Levee.QuotaAttribute.WindowSeconds.get -> int
+Levee.QuotaAttribute.WindowSeconds.set -> void
+Levee.QuotaBy
+Levee.QuotaBy.Scope = 1 -> Levee.QuotaBy
+Levee.QuotaBy.Subject = 0 -> Levee.QuotaBy
+Levee.Uncounted
+Levee.Uncounted.Allow = 1 -> Levee.Uncounted
+Levee.Uncounted.Refuse = 0 -> Levee.Uncounted
+const Levee.LeveeErrors.QuotaExceeded = "quota.exceeded" -> string!
+Levee.IReadVersionedOperation<TId>.ReadInputs.get -> string?
+Levee.IExternalEffects
+Levee.IExternalEffects.OnceAsync(string! effect, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!>! act, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<Levee.Unit>!>>!>? landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IExternalEffects.PendingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingEffect!>!>!
+Levee.IExternalEffects.SettleAsync(System.Guid marker, bool landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.Landing
+Levee.Landing<T>
+Levee.PendingEffect
+Levee.PendingEffect.<Clone>$() -> Levee.PendingEffect!
+Levee.PendingEffect.Deconstruct(out System.Guid Marker, out string? Scope, out string! Effect, out string! Key, out System.DateTimeOffset Since) -> void
+Levee.PendingEffect.Effect.get -> string!
+Levee.PendingEffect.Effect.init -> void
+Levee.PendingEffect.Equals(Levee.PendingEffect? other) -> bool
+Levee.PendingEffect.Key.get -> string!
+Levee.PendingEffect.Key.init -> void
+Levee.PendingEffect.Marker.get -> System.Guid
+Levee.PendingEffect.Marker.init -> void
+Levee.PendingEffect.PendingEffect(System.Guid Marker, string? Scope, string! Effect, string! Key, System.DateTimeOffset Since) -> void
+Levee.PendingEffect.Scope.get -> string?
+Levee.PendingEffect.Scope.init -> void
+Levee.PendingEffect.Since.get -> System.DateTimeOffset
+Levee.PendingEffect.Since.init -> void
+const Levee.LeveeErrors.EffectInFlight = "effect.in_flight" -> string!
+const Levee.LeveeErrors.EffectMayHaveActed = "effect.may_have_acted" -> string!
+override Levee.PendingEffect.Equals(object? obj) -> bool
+override Levee.PendingEffect.GetHashCode() -> int
+override Levee.PendingEffect.ToString() -> string!
+static Levee.Landing.Of<T>(T value) -> Levee.Landing<T>!
+static Levee.Landing<T>.Absent.get -> Levee.Landing<T>!
+static Levee.Landing<T>.Unknown.get -> Levee.Landing<T>!
+static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
+static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
+Levee.InboundDeliveryView.Reopened.get -> int
+Levee.InboundDeliveryView.Reopened.init -> void

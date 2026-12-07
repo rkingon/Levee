@@ -23,7 +23,7 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(), the principal app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)) from [SignedIn] records; the Tool runs LeveeIdentitySetup as owner (migrations, grants, the web's client). Or an external provider: JwtBearer and the app's delegate.",
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
     Index = "`AddLeveeIdentity` and `MapLeveeIdentity` in the Host",
     Doc = "docs/sign-in.md")]
 public static class LeveeIdentityServiceCollectionExtensions
@@ -86,6 +86,8 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.Zero);
         services.AddScoped<SignInCodeStore>();
         services.AddScoped<GuestStore>();
+        services.AddScoped<Registrations>();
+        services.AddScoped<GuestReturns>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<Accounts>();
@@ -200,13 +202,18 @@ internal static class Stores
         .Configure<IdentityOptions>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).BuildServiceProvider();
 
     public static void Users(DbContextOptionsBuilder options, NpgsqlDataSource source) =>
-        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.UsersHistory, IdentitySchema.Name));
+        Quiet(options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.UsersHistory, IdentitySchema.Name)));
 
     public static void Server(DbContextOptionsBuilder options, NpgsqlDataSource source)
     {
-        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.ServerHistory, IdentitySchema.Name));
+        Quiet(options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.ServerHistory, IdentitySchema.Name)));
         options.UseOpenIddict();
     }
+
+    // Sign-in's own SQL (its sweep every ten minutes, each page's reads) is Levee's, not the app's to read at Information; a
+    // command that fails still logs.
+    private static DbContextOptionsBuilder Quiet(DbContextOptionsBuilder options) =>
+        options.ConfigureWarnings(w => w.Log((Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.CommandExecuted, LogLevel.Debug)));
 }
 
 /// <summary>

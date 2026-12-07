@@ -111,6 +111,13 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         {
             source.AppendLine($"[assembly: global::Levee.LeveeEvent(typeof({declared.ToDisplayString(Global)}), {Literal(ContractShape.OfEvent(declared))})]");
         }
+        PublishProcesses(source, processes, own, compilation);
+        // A process's discard, declared on its input as a job's is on its operation: what its run is.
+        foreach (var input in processes.Select(p => p.Input).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .Where(i => SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, compilation.Assembly)))
+        {
+            Discarded(input, input.Name, effects: 2, kind: null, input.Locations.FirstOrDefault() ?? Location.None, context);
+        }
         foreach (var type in own)
         {
             if (HeldUnseen(type, out var unpublished) is { } held)
@@ -502,7 +509,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
         if (type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
             && Uncacheable.Of(streams, (effects & ~1) != 0, platform, cached.NamedArguments.FirstOrDefault(a => a.Key == "Seconds").Value.Value as int? ?? 0,
-                SecretIn(type, Walked(), "")) is { } uncacheable)
+                SecretIn(type, Walked(), ""), cached.NamedArguments.FirstOrDefault(a => a.Key == "AcrossScopes").Value.Value is true, unscoped,
+                cached.NamedArguments.FirstOrDefault(a => a.Key == "Shared").Value.Value is true) is { } uncacheable)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.Uncacheable, cached.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location, name,
                 uncacheable.Why, uncacheable.Fix));
@@ -558,7 +566,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
     /// LEVEE123: a job's discard (<c>IDiscardedAs&lt;TDiscard&gt;</c>) is declared on a write, and is an internal write of the
     /// same scope kind that may run again and declares no discard of its own.
     /// </summary>
-    private static void Discarded(INamedTypeSymbol type, string name, int effects, string kind, Location location, SourceProductionContext? context)
+    /// <param name="kind">The job's scope kind, which its discard's must be; null for a process's input, which runs where it was started, so any.</param>
+    private static void Discarded(INamedTypeSymbol type, string name, int effects, string? kind, Location location, SourceProductionContext? context)
     {
         foreach (var declared in type.AllInterfaces.Where(i => Known.Is(i, "IDiscardedAs", 1)))
         {
@@ -574,12 +583,14 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
             var attribute = discard.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute);
             var named = attribute?.NamedArguments.Where(a => a.Value.Kind != TypedConstantKind.Array).ToDictionary(a => a.Key, a => a.Value.Value);
+            var own = named is null ? null : DiscardFit.ScopeKind(named.TryGetValue("Platform", out var p) && p is true, named.TryGetValue("CallerScoped", out var c) && c is true,
+                named.TryGetValue("Unscoped", out var u) && u is true);
+            kind ??= own ?? "IScopedOperation";
             var why = DiscardFit.Unfit(name, kind, named is null ? null
                 : (named.TryGetValue("Internal", out var it) && it is true,
                     named.TryGetValue("Effects", out var e) && e is int ei ? ei : 1,
                     named.TryGetValue("Idempotency", out var i) && i is 3,
-                    DiscardFit.ScopeKind(named.TryGetValue("Platform", out var p) && p is true, named.TryGetValue("CallerScoped", out var c) && c is true,
-                        named.TryGetValue("Unscoped", out var u) && u is true)),
+                    own!),
                 discard.AllInterfaces.Any(d => Known.Is(d, "IDiscardedAs", 1)));
             if (why is not null)
             {
@@ -646,7 +657,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         return friends ? $"global using global::{name};\n" : "";
     }
 
-    /// <summary>A port's name as its setting's key says it: IHomePrices is chosen by Providers:HomePrices.</summary>
+    /// <summary>A port's name as its setting's key says it: IShippingRates is chosen by Providers:ShippingRates.</summary>
     private static string Short(INamedTypeSymbol port) =>
         port.Name.Length > 1 && port.Name[0] == 'I' && char.IsUpper(port.Name[1]) ? port.Name.Substring(1) : port.Name;
 

@@ -50,22 +50,19 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("bills", (string)null);
                 });
 
-            modelBuilder.Entity("Examples.Domain.Household", b =>
+            modelBuilder.Entity("Examples.Domain.Campaign", b =>
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("InputsVersion")
-                        .HasColumnType("integer");
-
-                    b.Property<decimal>("MonthlySavings")
+                    b.Property<decimal>("Allowance")
                         .HasColumnType("numeric");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<decimal>("Savings")
+                    b.Property<decimal>("Rate")
                         .HasColumnType("numeric");
 
                     b.Property<string>("Tenant")
@@ -80,7 +77,7 @@ namespace Examples.Adapters.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("households", (string)null);
+                    b.ToTable("campaigns", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.Member", b =>
@@ -357,6 +354,39 @@ namespace Examples.Adapters.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("tenant_connections", (string)null);
+                });
+
+            modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("NewestSecretIsB")
+                        .HasColumnType("boolean");
+
+                    b.Property<byte[]>("SecretA")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("SecretB")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("tenant_webhooks", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.TextLine", b =>

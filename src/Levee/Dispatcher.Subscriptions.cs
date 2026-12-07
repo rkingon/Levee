@@ -252,6 +252,7 @@ public sealed partial class Dispatcher
         Error? denied;
         try
         {
+            HoldFromSharedFill(descriptor, observed.SentBy, "opened");
             HoldToSender(descriptor, observed);
             HoldToDelivery(descriptor, observed, principal);
             denied = !scoped.IsSuccess ? scoped.Error
@@ -321,10 +322,11 @@ public sealed partial class Dispatcher
         var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
         current.Context = context;
         current.Follow = end.Follow;
+        var caller = new ProviderCaller(context.Principal, context.Scope, context.Descriptor.Name, facts.Entry, facts.Credential);
         // The subscription is current wherever its handler's code runs (built, each pull, disposed) and only there: between
         // pulls it's the reader's code that runs.
         IAsyncEnumerator<object?> items;
-        using (AmbientOperation.Enter(context))
+        using (AmbientOperation.Enter(context, caller))
         {
             items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
         }
@@ -335,7 +337,9 @@ public sealed partial class Dispatcher
                 bool more;
                 try
                 {
-                    using (AmbientOperation.Enter(context))
+                    // Its reader's, before the stream's own is entered: one opened elsewhere and read inside a fill is refused too.
+                    HoldFromSharedFill(descriptor, AmbientOperation.Current as OperationContext, "read");
+                    using (AmbientOperation.Enter(context, caller))
                     {
                         more = await items.MoveNextAsync();
                     }
@@ -369,7 +373,7 @@ public sealed partial class Dispatcher
         }
         finally
         {
-            using (AmbientOperation.Enter(context))
+            using (AmbientOperation.Enter(context, caller))
             {
                 try
                 {
@@ -381,6 +385,18 @@ public sealed partial class Dispatcher
                 {
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A stream carries no fill's ancestry into what it runs (its sends, the reads it keeps), so none is opened or read under a
+    /// read kept across scopes.
+    /// </summary>
+    private static void HoldFromSharedFill(OperationDescriptor descriptor, OperationContext? reader, string how)
+    {
+        if (reader?.AcrossScopesFill is { } fill)
+        {
+            throw new InvalidOperationException(SendChecks.StreamUnderSharedFill.Format(descriptor.Name, how, fill.Descriptor.Name));
         }
     }
 

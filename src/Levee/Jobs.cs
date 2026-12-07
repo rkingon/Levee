@@ -30,6 +30,15 @@ public interface IJobs
 }
 
 /// <summary>
+/// A job Levee enqueues as itself, from the handler that's running: the platform's own work a write announces (an invitation's
+/// email), authorized and run as the platform principal it names rather than whoever sent the write.
+/// </summary>
+internal interface IPlatformJobs
+{
+    Task<Result<Enqueued>> EnqueueAsAsync(SystemPrincipal caller, IOperation operation, JobOptions? options, CancellationToken ct);
+}
+
+/// <summary>
 /// When and where a job runs. <c>Unique</c> skips the insert while an equal job is still to run: the same operation and input,
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>

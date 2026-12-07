@@ -58,16 +58,23 @@ internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections
 // begin-snippet: connection-send
 // The tenant's account goes where Acme reads it, opened as it's sent: what goes in each header is a member of the account, by name,
 // and the send is recorded as this connection.
-internal sealed class AcmeAccountPrices(AcmeLookupsApi lookups, AcmeTenantLedgerApi ledger) : IAccountPrices
+internal sealed class AcmeAccountRates(AcmeLookupsApi lookups, AcmeTenantLedgerApi ledger) : IAccountRates
 {
-    public async Task<Result<decimal>> MedianAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct) =>
+    public async Task<Result<decimal>> RateAsync(Zip3 area, Sealed<AcmeAccount> account, CancellationToken ct) =>
         (await lookups.LookupAsync(area.Value, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct))
-            .Map(price => price.MedianPrice);
+            .Map(rate => rate.Cost);
 
     public async Task<Result<decimal>> BalanceAsync(string ledgerAccount, Sealed<AcmeLedgerClient> client, CancellationToken ct) =>
         (await ledger.BalanceAsync(ledgerAccount, ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Available);
 }
 // end-snippet
+
+// A page of one of Acme's feeds, read with the tenant's account as its prices are.
+internal sealed class AcmeFeeds(AcmeLookupsApi lookups) : IAcmeFeeds
+{
+    public Task<Result<Examples.Contracts.AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct) =>
+        lookups.FeedAsync(feed, cursor, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
+}
 
 // begin-snippet: connection-basic
 // A vendor that takes HTTP Basic: the username and password are two of the account's members, encoded as it's sent and

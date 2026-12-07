@@ -38,7 +38,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                 {
                     Parameters =
                     {
-                        new() { Value = send.Id }, new() { Value = (object?)ScopeOf(call.Scope) ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                        new() { Value = send.Id }, new() { Value = (object?)call.Scope.LedgerKey ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                         new() { Value = call.Principal.Subject }, new() { Value = call.Descriptor.Name }, new() { Value = send.Provider }, new() { Value = send.Action },
                         new() { Value = (object?)send.Connection ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                         new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
@@ -105,14 +105,11 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
         (call as OperationContext)?.Unit?.BesideAsync(ct)
             ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", call?.Descriptor.Name ?? "(none)"));
 
-    /// <summary>The scope a send is kept under: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform's.</summary>
-    private static string? ScopeOf(WorkScope scope) => scope.Platform ? null : scope.Key ?? "";
-
     /// <summary>
     /// The send's scope for the transaction, once the connection is held to resolve where the operation's own does: the same
     /// server (address, port, start), database, role and search path, which the operation's isolation check passed.
     /// </summary>
-    private static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
+    internal static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct)
     {
         await using var set = new NpgsqlCommand("""
             select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,
@@ -175,7 +172,10 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
     {
         var schema = db.LeveeSchemaName();
         // The operation's, as its admissions and its handler both see it: set before either runs.
-        var scope = current.Context?.Scope ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        var context = current.Context ?? throw new InvalidOperationException(BilledSendChecks.ReadOutsideOperation.Format());
+        var scope = context.Scope;
+        // A send's record commits apart from any write, so no generation covers it, and nothing keeps what this answers.
+        context.ReadsBeyondEveryPartition();
         // Row-level security holds the read to its scope; the scope named again is what lets (scope, at) serve a tenant's
         // range rather than every scope's rows filtered. A platform's read is every scope's, served by (at, id).
         var scoped = scope.Platform ? "" : "and scope = {2}";
@@ -256,5 +256,47 @@ internal static class BilledSendChecks
             "excess" => BilledSendChecks.Overgranted.Format(named, $"{schema}.{LeveeSchema.BilledSendTable}"),
             _ => null,
         };
+    }
+}
+
+/// <summary>
+/// A job's mark that its run handed an unbilled send that changes a vendor over, committed beside the run's unit as a billed
+/// send's record is, before the send leaves: as Levee's bookkeeping of ends, held to the run's attempt and the caller it runs as.
+/// </summary>
+internal sealed class PostgresJobReach : IJobReach
+{
+    public async Task ReachAsync(OperationContext call, JobLink job, CancellationToken ct)
+    {
+        var (beside, schema, target) = await (call.Unit?.BesideAsync(ct)
+            ?? throw new InvalidOperationException($"{call.Descriptor.Name} sends from a job's run with no unit of work to mark its job beside."));
+        var connection = (NpgsqlConnection)beside;
+        await using (connection)
+        {
+            await connection.OpenAsync(ct);
+            await using var tx = await connection.BeginTransactionAsync(ct);
+            await PostgresBilledSendLedger.ScopeAsync(connection, tx, call.Scope, target, ct);
+            var caller = Enqueuer.Of(call.Principal);
+            await using var mark = new NpgsqlCommand($"""
+                select {schema}.levee_job_end_reach($5::regclass, $6, $7)
+                from (select set_config('levee.subject', $1, true), set_config('levee.system', $2, true), set_config('levee.caller_scope', $3, true),
+                  set_config('levee.job_end', $4, true)) as caller
+                """, connection, tx)
+            {
+                Parameters =
+                {
+                    new() { Value = caller.Subject }, new() { Value = caller.System ? "on" : "off" }, new() { Value = caller.Scope ?? "" },
+                    new() { Value = LeveeSchema.OwnJobEnds }, new() { Value = job.Table }, new() { Value = job.Id }, new() { Value = job.Attempted!.Value.ToUniversalTime() },
+                },
+            };
+            try
+            {
+                await mark.ExecuteNonQueryAsync(ct);
+            }
+            catch (PostgresException superseded) when (superseded.SqlState == "LVJ01")
+            {
+                throw new AttemptSuperseded(superseded);
+            }
+            await tx.CommitAsync(ct);
+        }
     }
 }

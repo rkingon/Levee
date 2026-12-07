@@ -1,0 +1,95 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+
+namespace Levee.Identity.Pages.Account;
+
+/// <summary>
+/// The signed-in person's external logins: one added only by a sign-in proved in the last ten minutes, its provider's answer
+/// bound to this account; one removed only while another way in still works. A guest manages none: its credentials are made
+/// by verifying.
+/// </summary>
+internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests) : PageModel
+{
+    public IReadOnlyList<UserLoginInfo> Logins { get; private set; } = [];
+
+    public IReadOnlyList<AuthenticationScheme> Providers { get; private set; } = [];
+
+    public string? Error { get; private set; }
+
+    [BindProperty]
+    public string? Provider { get; set; }
+
+    [BindProperty]
+    public string? Key { get; set; }
+
+    public Task<IActionResult> OnGetAsync() => ShowAsync(null);
+
+    public async Task<IActionResult> OnPostAddAsync()
+    {
+        if (await PersonAsync() is not { } user)
+        {
+            return Challenge();
+        }
+        if (!accounts.Fresh(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)))
+        {
+            return await ShowAsync("Sign in again first: a login is added only just after you've proved it's you.");
+        }
+        if (Provider is null || !(await signIn.GetExternalAuthenticationSchemesAsync()).Any(s => s.Name == Provider))
+        {
+            return await ShowAsync(null);
+        }
+        // Bound to this account: the provider's answer adds a login to it alone.
+        var back = Url.Page("Logins", "Callback");
+        return new ChallengeResult(Provider, signIn.ConfigureExternalAuthenticationProperties(Provider, back, user.Id));
+    }
+
+    public async Task<IActionResult> OnGetCallbackAsync()
+    {
+        if (await PersonAsync() is not { } user)
+        {
+            return Challenge();
+        }
+        var info = await signIn.GetExternalLoginInfoAsync(user.Id);
+        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        if (info is null || !accounts.Fresh(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)))
+        {
+            return await ShowAsync("That login wasn't added. Sign in again, then add it.");
+        }
+        if (!(await users.AddLoginAsync(user, info)).Succeeded)
+        {
+            return await ShowAsync($"That {info.ProviderDisplayName ?? info.LoginProvider} login is another account's, so it wasn't added.");
+        }
+        return RedirectToPage();
+    }
+
+    public async Task<IActionResult> OnPostRemoveAsync()
+    {
+        if (await PersonAsync() is not { } user)
+        {
+            return Challenge();
+        }
+        if (Provider is null || Key is null || !await accounts.RemoveAsync(user, new Accounts.Way.External(Provider, Key), HttpContext.RequestAborted))
+        {
+            return await ShowAsync("This is the only way you have to sign in, so it stays.");
+        }
+        return RedirectToPage();
+    }
+
+    /// <summary>The person signed in, never a guest.</summary>
+    private async Task<IdentityUser?> PersonAsync() =>
+        await users.GetUserAsync(User) is { } user && await guests.FindAsync(user.Id, HttpContext.RequestAborted) is not { Live: true } ? user : null;
+
+    private async Task<IActionResult> ShowAsync(string? error)
+    {
+        if (await PersonAsync() is not { } user)
+        {
+            return Challenge();
+        }
+        Error = error;
+        Logins = [.. await users.GetLoginsAsync(user)];
+        Providers = [.. (await signIn.GetExternalAuthenticationSchemesAsync()).Where(s => !Logins.Any(l => l.LoginProvider == s.Name))];
+        return Page();
+    }
+}

@@ -13,30 +13,30 @@ namespace Examples.Adapters;
 [Provider("acme", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
 {
-    [ProviderAction("prices.find", Acts.Reads)]
-    public Task<Result<AcmePrice>> PriceAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(zip3)}"), ct);
+    [ProviderAction("rates.find", Acts.Reads)]
+    public Task<Result<AcmeRate>> RateAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"rates/{Uri.EscapeDataString(zip3)}"), ct);
 }
 
-internal sealed record AcmePrice(string Zip3, decimal MedianPrice);
+internal sealed record AcmeRate(string Zip3, decimal Cost);
 // end-snippet
 
 // begin-snippet: provider-adapter
 // The anti-corruption layer: the app's value in, the vendor's record mapped into the app's own type.
 [Adapter("acme")]
-internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
+internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 {
-    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        (await acme.PriceAsync(area.Value, ct)).Bind<HomePrice>(price => price.MedianPrice > 0
-            ? new HomePrice(area, price.MedianPrice)
-            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a median price of zero."));
+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        (await acme.RateAsync(area.Value, ct)).Bind<ShippingRate>(rate => rate.Cost > 0
+            ? new ShippingRate(area, rate.Cost)
+            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a rate of zero."));
 }
 // end-snippet
 
 // begin-snippet: provider-settings
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 // end-snippet
 
@@ -89,8 +89,8 @@ internal sealed class AcmeQuotesApi(ProviderClient<AcmeQuotesApi> acme)
 {
     // begin-snippet: provider-billed
     [ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-    public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
+    public Task<Result<AcmeRate>> QuoteAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
     // end-snippet
 }
 
@@ -109,23 +109,23 @@ internal sealed record AcmeRefusal(string Code);
 internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
 {
     // begin-snippet: key-send
-    // The job's operation hands the send id to the adapter, which keys on it.
+    // The send id the job's operation hands the port, passed on by the adapter as handed: every method it's carried by marks it.
     [ProviderAction("charges.create", Acts.ByKey)]
-    public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
     // end-snippet
 
     // begin-snippet: provider-key-query
     // Acme's refunds read their key from the query: Levee puts it there.
     [ProviderAction("refunds.create", Acts.ByKey, KeyQuery = "idempotency_key")]
-    public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeRefund>> RefundAsync(string charge, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeRefund>(ProviderRequest.Post($"charges/{Uri.EscapeDataString(charge)}/refunds").WithIdempotencyKey(sendId), ct);
     // end-snippet
 
     // begin-snippet: provider-key-member
     // Acme's transfers read their key from the body's request_id: the body carries it, the key WithIdempotencyKey is handed.
     [ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
-    public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+    public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, [SendId] string sendId, CancellationToken ct) =>
         acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
     // end-snippet
 }
@@ -140,12 +140,15 @@ internal sealed record AcmeTransferRequest(string Account, decimal Amount, strin
 
 internal sealed record AcmeTransfer(string Id);
 
+// begin-snippet: send-id-adapter
+// The adapter passes on the send id its port's method marks, as handed, to the action that keys on it.
 [Adapter("acme")]
 internal sealed class AcmePayments(AcmePayApi acme) : IPayments
 {
     public async Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct) =>
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
+// end-snippet
 
 [Settings("AcmePay", Adapter = typeof(AcmePayments))]
 internal sealed partial record AcmePaySettings(Uri Url, [property: Secret] string Key);

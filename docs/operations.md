@@ -52,7 +52,8 @@ registration takes what the generator wrote:
 ```csharp
 services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
     .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
-        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires)))); // an invitation's email
+        .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
+            SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}")))); // one send per invitation and expiry
 services.AddLeveePostgres<AppDbContext>();                  // the unit of work
 services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
@@ -149,6 +150,59 @@ stay the app's.
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
 - An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
   `GET /ops` beside each operation's input and result schemas.
+
+## A quota
+
+How often something is done (invitations per day, lookups per hour) is declared on the operation, never counted by its
+handler: a count then an insert lets two calls past the last slot at once, and a count in an admission reserves for a call
+that may never run (LEVEE117).
+
+<!-- snippet: invitation-contract -->
+```csharp
+// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
+// at most 50 a day, counted with the invitation's own write.
+[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+[Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
+public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// The invitee's side, before they're in the tenant: theirs to list and decline in no one's scope, and to accept in the tenant's,
+// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending).
+[Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
+public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
+
+[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptInvitation(string Tenant) : IOperation<MyTenant>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("invitations.decline", "person", Summary = "Declines an invitation.", Unscoped = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
+```
+<!-- end-snippet -->
+
+- **What it counts by:** `QuotaBy.Subject`, each caller's own count wherever it calls, or `QuotaBy.Scope`, each tenant's
+  whoever calls. Operations naming one quota share its count, and declare it alike, or the Host doesn't start.
+- **A window** is fixed, `WindowSeconds` long (up to 31 days), on the epoch's multiples of it by the database's clock: a
+  caller may spend a window's limit at its end and the next's at the next's start.
+- **A write** is counted in its own transaction, after its admissions and after its idempotency key's answers, so a repeat
+  its key answers isn't counted and a write that rolls back gives its call back. The price: one count's writes wait on each
+  other to their commits, as two writes of one row do.
+- **A read** may not write its transaction, so it's counted apart, before its kept answer (a `[Cached]` answer is a call
+  too) or its handler, and stays counted. A count that can't be taken refuses it, unless it declares
+  `WhenUncounted = Uncounted.Allow`, which logs it and lets it through.
+- **Past the limit** the call is `quota.exceeded`, `Unavailable`, with `RetryAfter` the time until its window ends (the
+  `Retry-After` header): `LeveeClient` waits for it only within its retry window, and a job snoozes until it. Over HTTP
+  it's 429, not the 503 of its kind: it's the caller's own rate, and a client, a gateway or a balancer reads a 503 as the
+  platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
+- A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
+  which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
 
 ## How an operation ended
 
@@ -260,23 +314,34 @@ The record commits before the handler goes on, on a connection apart from the op
 connections while it runs; a test of the handler alone takes a fake of the interface.
 `docs/Examples/Examples.Tests/Notes/RestoreNotesTests.cs` holds the record to committing when the restore fails after it.
 
+A retry doesn't record it twice. A write sent with an idempotency key (a client's, or a process step's) that rolled back
+is run again by its retry, and each write its handler sent that committed on its own is kept under a key of the parent's,
+by its place among the parent's sends of that operation: the retry's first send of it is answered what the first attempt's
+first send committed, its second the second's, and a place no earlier attempt reached runs. The place is the identity, not
+what's sent, since the retry builds its input anew (`context.NewId()`, `context.Now`): a handler whose sends branch on
+something that moves between attempts is answered, in a place, what an earlier attempt's send there committed. A send with
+a key of its own keeps it, compared by what it's sent as a caller's is. A job's operation, run again by Oxbow, has no key,
+so what it sent runs again, as a repeat of what it declares allows.
+
 ## What holds it
 
 - **The build:** an operation is a public record with `[Operation]` (LEVEE104), declares its idempotency when it writes
   (LEVEE105) and exactly one scope (LEVEE106), has exactly one handler (LEVEE101–103), and fails only with the codes it
   declares (LEVEE110). Only the dispatcher saves and commits (LEVEE004), nothing locates services (LEVEE005), and only
   where the app composes is a principal made (LEVEE021). The [rules](rules.md) have each one's why and shape.
-- **Startup:** a port whose setting names no adapter of its stops the Host as it starts, naming each one that's wrong;
+- **Startup:** a quota that can't be counted as declared, or one declared two ways, stops the Host; a port whose setting names no adapter of its stops the Host as it starts, naming each one that's wrong;
   the [startup checks](reference/startup-checks.md) list what Levee refuses as it starts.
 - **The database:** an operation that declares no write runs in a `read only` transaction, a write outside its scope
-  fails row-level security, and its audit record commits with it ([Postgres & RLS](postgres.md#per-operation)).
+  fails row-level security, and its audit record commits with it ([Postgres & RLS](postgres.md#per-operation)); a
+  quota's count is one statement two calls can't both pass at its last slot, and only `levee_quota_take` reaches it.
 
 ## Your choice
 
 `IAccessPolicy` decides who may run what, once, before the unit of work opens, where the app composes; an `IAdmission`
 is a check that needs the transaction (a membership row, a lease): one that reads through a port lives in Application,
 registered by Composition, and one that reads nothing of the app's in Composition. Both declare what they refuse with
-(`[Refuses]`). Everything else about the pipeline is Levee's.
+(`[Refuses]`). A quota's limit, window and what it counts by, and whether a read whose count can't be taken runs, are
+the app's. Everything else about the pipeline is Levee's.
 
 ## Not here
 
@@ -285,3 +350,5 @@ registered by Composition, and one that reads nothing of the app's in Compositio
 - [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
   internal operation of its own ([above](#a-record-that-outlives-its-operations-rollback)); a billed send's is Levee's.
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.
+- [A quota counted by an input's member](decisions/a-quota-counted-by-an-input-member.md): not built; a unique row of the
+  app's (one sign-up per address), or an admission's refusal of what such rows say.

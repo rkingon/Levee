@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="Levee.Client" />
     <!-- A vendor call is linked to the operation it's made in (the one current), and logged redacted as the audit redacts. -->
     <InternalsVisibleTo Include="Levee.Http" />
+    <!-- An object store's drain writes a batch's lines as the reference drain does. -->
+    <InternalsVisibleTo Include="Levee.S3" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- Sign-in's startup checks too. -->

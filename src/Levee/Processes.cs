@@ -14,7 +14,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes. Each step sends an operation, committed alone under a key Levee makes of the process, step and write, so a rerun gets back what it committed rather than rerunning its handler, in any order (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler reruns if the run ends before it commits.",
+    Shape = "A process: an IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes. Each step's write commits alone under a key of the process, step and write, so a rerun gets back what it committed (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler reruns if the run ends before it commits.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
@@ -112,6 +112,14 @@ public sealed class ProcessContext
                 // doesn't name), or null, is refused here rather than recorded for good, and answered on every run.
                 var wire = JsonSerializer.SerializeToUtf8Bytes(result.Value, LeveeJson.Options);
                 _ = Read<T>(name, wire);
+                // Held below what its type says, as the catalog publishes it: T's own arguments are lost at run time, the rest isn't.
+                using (var written = JsonDocument.Parse(wire))
+                {
+                    if (ContractNulls.Find(written.RootElement, typeof(T), ContractNulls.Of(typeof(T), takesNull: false)) is { } at)
+                    {
+                        throw new InvalidOperationException(ProcessChecks.StepHeldNull.Format(name, at));
+                    }
+                }
                 // Kept as the wire's bytes, not as JSON: Oxbow keeps a step's result as jsonb, which refuses some of what the wire
                 // writes (a \u0000 in a string).
                 return Convert.ToBase64String(wire);
@@ -197,10 +205,10 @@ public sealed class ProcessContext
 /// <summary>
 /// What a page of a walk answers (<see cref="ProcessContext.EachPageAsync{TCursor, TPage}"/>): how many jobs it queued, the
 /// cursor past its last root, and whether it was the last page. The page operation's result, a record of the app's, implements
-/// it with its own members (<c>record HouseholdsQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
+/// it with its own members (<c>record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
 /// </summary>
 [Brief("Recompute or migrate every row, without flooding the queue",
-    Shape = "A process walking the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> record (Queued, Next, Done). The queue's MaxWorkers sets each node's rate, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, nor jobs enqueued from a loop outside a step.",
+    Shape = "A process walking the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> record (Queued, Next, Done), the queue's MaxWorkers capping each node's concurrency, Oxbow's QueueOptions.RateLimit the whole's rate. Never one operation reading every row, nor jobs enqueued from a loop outside a step.",
     Index = "`context.EachPageAsync(...)` in a process, each page an operation answering an `IPageQueued<TCursor>`",
     Doc = "docs/jobs.md#A backfill, a page at a time")]
 public interface IPageQueued<out TCursor>
@@ -228,10 +236,17 @@ internal sealed class ProcessRun
     /// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
     /// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
     /// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
-    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+    /// <param name="ends">Whether its end is recorded (its input declares a discard): its sends' billed records then name its job, which its end reads.</param>
+    /// <param name="attempted">The attempt running it, which what its sends mark of its job is held to.</param>
+    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal, bool ends = false,
+        DateTimeOffset? attempted = null)
         : this($"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}", enlist, seal)
     {
+        Link = ends ? new JobLink(jobs, job) { Attempted = attempted } : null;
     }
+
+    /// <summary>Its job, as a billed send names it, where its end is recorded; null where it isn't.</summary>
+    public JobLink? Link { get; }
 
     private ProcessRun(string keyPrefix, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
     {

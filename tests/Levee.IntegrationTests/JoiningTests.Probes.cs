@@ -27,6 +27,19 @@ internal sealed class FoundWorkspaceHandler(IMembershipNotes notes) : IOperation
     }
 }
 
+/// <summary>The platform's write across every workspace: its audit names no scope.</summary>
+[Operation("joining.seed_across", "member.seed", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SeedAcross(string Workspace, string Note) : IOperation<Unit>;
+
+internal sealed class SeedAcrossHandler(IMembershipNotes notes) : IOperationHandler<SeedAcross, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(SeedAcross operation, OperationContext context, CancellationToken ct)
+    {
+        await notes.AddAsync(context.NewId(), operation.Workspace, operation.Note, ct);
+        return Unit.Value;
+    }
+}
+
 /// <summary>A person founding a workspace whose note lands in another: the database holds the write to the one founded.</summary>
 [Operation("joining.found_elsewhere", "member.found", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
 public sealed record FoundWritingElsewhere(string Workspace, string Elsewhere) : IOperation<Unit>, IScopedOperation
@@ -132,15 +145,15 @@ internal sealed class AcceptInvitationHandler(IMembershipNotes notes) : IOperati
 
 /// <summary>An invitation's email, the app's own: what the vendor was handed, kept here.</summary>
 [Operation("joining.send_invitation", "member.deliver", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitation(Guid Invitation, [property: Personal] string To, string Workspace, string Role) : IOperation<Unit>;
+public sealed record SendInvitation(Guid Invitation, [property: Personal] string To, string Workspace, string Role, string InvitedBy) : IOperation<Unit>;
 
 internal sealed class SendInvitationHandler : IOperationHandler<SendInvitation, Unit>
 {
-    public static ConcurrentQueue<(SendInvitation Sent, string By)> Sent { get; } = new();
+    public static ConcurrentQueue<(SendInvitation Sent, string By, SubjectKind Kind)> Sent { get; } = new();
 
     public Task<Result<Unit>> HandleAsync(SendInvitation operation, OperationContext context, CancellationToken ct)
     {
-        Sent.Enqueue((operation, context.Principal.Subject));
+        Sent.Enqueue((operation, context.Principal.Subject, context.Principal.Kind));
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }

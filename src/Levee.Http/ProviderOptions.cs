@@ -19,6 +19,12 @@ public sealed class ProviderOptions
     /// <summary>The wait before the first retry, doubled for each one after it, with jitter.</summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is
+    /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>, never read whole, never tried again.
+    /// </summary>
+    public long MaxAnswerBytes { get; set; } = 4 * 1024 * 1024;
+
     internal ProviderOptions Checked(string provider)
     {
         // The bounds Polly's own strategies hold them to, said here, at registration, with the provider's name.
@@ -31,6 +37,10 @@ public sealed class ProviderOptions
         if (Retries < 0 || RetryDelay < TimeSpan.Zero || RetryDelay > TimeSpan.FromDays(1))
         {
             throw new InvalidOperationException($"{provider}'s retries are none or more, the first after a wait of up to a day: {Retries} after {RetryDelay}.");
+        }
+        if (MaxAnswerBytes is < 1024 or > 256L * 1024 * 1024)
+        {
+            throw new InvalidOperationException($"{provider}'s answers are read up to 1 KiB to 256 MiB: {MaxAnswerBytes} bytes.");
         }
         return this;
     }

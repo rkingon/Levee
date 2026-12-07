@@ -24,7 +24,50 @@ public sealed class VendorWire
     private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _last;
     private Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? _every;
 
+    private volatile bool _background;
+    private IServiceProvider? _host;
+
     internal VendorWire(string provider) => Provider = provider;
+
+    /// <summary>Whether this Host polls its sources on their schedule, as told during composition: held for the test to drive otherwise.</summary>
+    internal bool Background => _background;
+
+    /// <summary>The Host the wire is faked in, as it starts: what a driven poll runs in.</summary>
+    internal void Attach(IServiceProvider host) => _host = host;
+
+    /// <summary>
+    /// This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its
+    /// own whose tests share the poll's answers (<c>EveryTime()</c> on its page). Told during composition, where the schedule is made.
+    /// </summary>
+    public VendorWire PollsInBackground()
+    {
+        _background = true;
+        return this;
+    }
+
+    /// <summary>
+    /// One poll of <paramref name="connection"/> by <paramref name="source"/>, now: its lease, the vendor's read as the connection
+    /// (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a
+    /// webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
+    /// </summary>
+    public async Task<InboundPollEnd> PollAsync(string source, Guid connection, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        var host = _host ?? throw new InvalidOperationException(TestingChecks.WirePollUnstarted.Format(Provider, source));
+        var polled = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Poll is not null)
+            ?? throw new InvalidOperationException(TestingChecks.WirePollUnknown.Format(source,
+                string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Poll is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
+        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, ct) switch
+        {
+            PollEnd.Accepted => InboundPollEnd.Kept,
+            PollEnd.Gone => InboundPollEnd.Gone,
+            PollEnd.Held => InboundPollEnd.Held,
+            PollEnd.Lapsed => InboundPollEnd.Lapsed,
+            PollEnd.Failed => InboundPollEnd.Failed,
+            PollEnd.Refused => InboundPollEnd.Refused,
+            _ => InboundPollEnd.Lost,
+        };
+    }
 
     /// <summary>The provider it's the wire of, as its typed client's <c>[Provider("name")]</c> names it.</summary>
     internal string Provider { get; }
@@ -141,10 +184,27 @@ public sealed class VendorWire
         return response;
     }
 
+    /// <summary>What vets a tenant's endpoint's destination, as production's connection does: the test's resolver, or none told.</summary>
+    internal Func<EndpointGuard?>? Guard { get; set; }
+
     internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var call = ProviderCall.Of(request);
-        var sent = new VendorSend(call, request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct));
+        if (call.Request.Endpoint is { } endpoint)
+        {
+            var host = request.RequestUri!.IdnHost;
+            var guard = Guard?.Invoke() ?? throw new InvalidOperationException(TestingChecks.WireEndpointUnresolved.Format(Provider, host));
+            try
+            {
+                await guard.VetAsync(host, call.Provider.Localhost, ct);
+            }
+            catch (DestinationRefusedException refused)
+            {
+                throw new HttpRequestException(HttpRequestError.ConnectionError, $"{endpoint.Origin} was refused as it connected (a test's wire).", refused);
+            }
+        }
+        var bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(ct);
+        var sent = new VendorSend(call, request, System.Text.Encoding.UTF8.GetString(bytes), bytes);
         Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? answer;
         lock (_lock)
         {
@@ -179,11 +239,15 @@ public sealed class VendorSend
     private readonly Dictionary<string, string> _ownHeaders;
     private readonly Uri _sentTo;
 
-    internal VendorSend(ProviderCall call, HttpRequestMessage request, string body)
+    private readonly byte[] _bytes;
+
+    internal VendorSend(ProviderCall call, HttpRequestMessage request, string body, byte[] bytes)
     {
+        _bytes = bytes;
         _request = call.Request;
         _wire = call.Provider.Wire;
-        _sentTo = request.RequestUri!;
+        // A tenant's endpoint is shown by its origin alone: its path and query are a credential.
+        _sentTo = call.Request.Endpoint is null ? request.RequestUri! : call.Request.Shown;
         _wireHeaders = Headers(request);
         using var prepared = _request.Message();
         // Authorization is a credential whoever set it (a per-call credential, a client-credentials token, a token endpoint's
@@ -199,7 +263,8 @@ public sealed class VendorSend
         Body = call.Provider.Client == typeof(ClientCredentialsEndpoint) ? WithoutSecret(body) : body;
         var under = _request.Base.AbsolutePath;
         // A path credential's segment is shown as the action's path names it: the request reached here held to it whole.
-        var path = _request.Credential is { Place: CredentialPlace.Path }
+        var path = _request.Endpoint is not null ? $"/{OpenedEndpoint.Placeholder}"
+            : _request.Credential is { Place: CredentialPlace.Path }
             ? _request.Shown.AbsolutePath.Replace(Uri.EscapeDataString(ProviderCredential.InPath), ProviderCredential.InPath, StringComparison.Ordinal)
             : _sentTo.AbsolutePath;
         Path = path.StartsWith(under, StringComparison.Ordinal) ? path[under.Length..] : path;
@@ -290,6 +355,23 @@ public sealed class VendorSend
         };
     }
 
+    /// <summary>
+    /// Whether it was signed as Standard Webhooks sign one under <paramref name="secret"/> (<c>whsec_</c> and base64): one of
+    /// its <c>webhook-signature</c>'s signatures is that secret's over its <c>webhook-id</c>, <c>webhook-timestamp</c> and the
+    /// body as it was sent. Compared, never printed.
+    /// </summary>
+    public bool SignedWith(string secret)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(secret);
+        if (InboundRoot.Bytes(secret, InboundKeyText.StandardWebhooks) is not { Length: > 0 } key
+            || Sent("webhook-id") is not { } id || Sent("webhook-timestamp") is not { } timestamp || Sent("webhook-signature") is not { } signatures)
+        {
+            return false;
+        }
+        var expected = Convert.ToBase64String(InboundSignatures.HmacSha256(key, System.Text.Encoding.UTF8.GetBytes($"{id}.{timestamp}."), _bytes));
+        return signatures.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(s => s.StartsWith("v1,", StringComparison.Ordinal) && InboundSignatures.Equal(expected, s[3..]));
+    }
+
     /// <summary>The body read back as one of the vendor's records, as strictly as the provider's wire reads an answer.</summary>
     public T Read<T>()
         where T : class
@@ -334,9 +416,52 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
-        services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s => new WireAsPrimary(wire, s.GetServices<ProviderRegistration>()));
+        services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(s => new WireAttached(wire, s));
+        services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s =>
+        {
+            wire.Guard = () => s.GetService<IEndpointResolver>() is EndpointResolver ? s.GetService<EndpointGuard>() : null;
+            return new WireAsPrimary(wire, s.GetServices<ProviderRegistration>());
+        });
         return wire;
     }
+}
+
+/// <summary>How a poll a test drove ended.</summary>
+public enum InboundPollEnd
+{
+    /// <summary>Its page kept and its cursor advanced; what it kept is processed on the Host's worker.</summary>
+    Kept,
+
+    /// <summary>No root, or one the source's <c>where</c> leaves out: nothing to poll.</summary>
+    Gone,
+
+    /// <summary>Another poll holds the connection, or it's backing off after a refusal.</summary>
+    Held,
+
+    /// <summary>Its lease ran out while it read: nothing kept.</summary>
+    Lapsed,
+
+    /// <summary>A failure that may pass: nothing kept, polled again from the same cursor.</summary>
+    Failed,
+
+    /// <summary>Refused, or the poll threw: backed off.</summary>
+    Refused,
+
+    /// <summary>Its lease, cursor or root changed while it read: nothing kept.</summary>
+    Lost,
+}
+
+/// <summary>The wire told the Host it's faked in as the Host starts, so a test's poll runs there.</summary>
+internal sealed class WireAttached(VendorWire wire, IServiceProvider host) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        wire.Attach(host);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>
@@ -373,7 +498,7 @@ internal sealed class WireAsPrimary : IHttpMessageHandlerBuilderFilter
         }
     };
 
-    private sealed class Handler(VendorWire wire) : HttpMessageHandler
+    private sealed class Handler(VendorWire wire) : HttpMessageHandler, IFakedEndpointWire
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => wire.SendAsync(request, cancellationToken);
     }

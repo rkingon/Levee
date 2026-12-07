@@ -36,7 +36,7 @@ public sealed class JobEndUpgradeTests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.6.5");
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var app = new NpgsqlConnectionStringBuilder(owner) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(owner) { Username = "jobs", Password = "jobs" }.ConnectionString;
@@ -79,7 +79,8 @@ public sealed class JobEndUpgradeTests
         await AsOwner(PostgresFixture.Grants);
         var after = await StartAsync();
 
-        Assert.Contains("probe.send_message, a job's operation, declares a discard, and public's Levee schema has no levee_job_end or its functions", before, StringComparison.Ordinal);
+        Assert.Contains("probe.send_message, a job's operation, and GivingUp, a process's input, declare a discard, and public's Levee schema has no levee_job_end or its functions",
+            before, StringComparison.Ordinal);
         Assert.Contains("probe.send_message, a job's operation, declares a discard, and Oxbow's attempt guard holds a process's attempt alone", guardStale, StringComparison.Ordinal);
         Assert.Equal("", after);
 
@@ -121,8 +122,9 @@ public sealed class JobEndUpgradeTests
         await using var made = new NpgsqlCommand("""
             select count(*) filter (where p.proname like 'levee_job_end%')::text || '|' || count(*) filter (where p.proname = 'levee_billed_send_begin')::text
               || '|' || has_function_privilege('app', 'levee.levee_job_end_succeed(regclass, bigint, timestamptz)', 'execute')::text
+              || '|' || has_function_privilege('app', 'levee.levee_job_end_reach(regclass, bigint, timestamptz)', 'execute')::text
             from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'levee'
             """, connection);
-        Assert.Equal("15|4|true", await made.ExecuteScalarAsync(Ct));
+        Assert.Equal("16|4|true|true", await made.ExecuteScalarAsync(Ct));
     }
 }

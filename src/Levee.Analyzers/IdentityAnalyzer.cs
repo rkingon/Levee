@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -8,12 +9,13 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE043: nothing that runs as an operation's handler, or under it, holds ASP.NET Core Identity's or OpenIddict's own
 /// managers and stores. Sign-in is the Host's (<c>AddLeveeIdentity</c>): an operation sees only the principal made from the
-/// token, and who belongs where is the scope's membership.
+/// token, and who belongs where is the scope's membership. LEVEE045: a Host sends no operation carrying a secret as a
+/// principal it makes there, unless the operation is the sign-in that establishes who its caller is.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IdentityAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld, Descriptors.LinkCheckedByHandler);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -22,6 +24,11 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var role = Roles.Of(start.Options);
+            if (role == Role.Host && Roles.UsesLevee(start.Compilation))
+            {
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnSentAsMade(c)), OperationKind.Invocation);
+                return;
+            }
             // What composes (Composition, a Host, a Tool) registers sign-in and sets up its store; a web signs in over the
             // provider's protocol. Everything else runs where an operation does, or under it.
             if (role == Role.None || Roles.IsTest(role) || !Roles.UsesLevee(start.Compilation)
@@ -35,6 +42,194 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(c => Known.Unless(c, () => OnUsed(c)), OperationKind.Invocation, OperationKind.PropertyReference,
                 OperationKind.MethodReference);
         });
+    }
+
+    /// <summary>
+    /// A send whose input carries a secret, as a principal made where it's sent (inline, a local of the same body, or a field or
+    /// property of the Host's initialized with one): the handler would check the credential, which the access policy never sees.
+    /// </summary>
+    private static void OnSentAsMade(OperationAnalysisContext context)
+    {
+        var send = (IInvocationOperation)context.Operation;
+        if (send.TargetMethod is not { Name: "SendAsync", ContainingType: { Name: "Dispatcher", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } })
+        {
+            return;
+        }
+        var operation = send.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value is { } argument ? Unwrapped(argument).Type as INamedTypeSymbol : null;
+        var principal = send.Arguments.FirstOrDefault(a => a.Parameter?.Name == "principal")?.Value;
+        if (operation is null || principal is null || !Known.IsOperation(operation) || SignsIn(operation)
+            || Made(Unwrapped(principal), send) is not { } made
+            || OperationGenerator.SecretIn(operation, OperationGenerator.Walked(), "") is not { } secret)
+        {
+            return;
+        }
+        var where = context.ContainingSymbol is IMethodSymbol { ContainingType: { } owner } method && !method.Name.StartsWith("<", StringComparison.Ordinal)
+            ? $"{owner.Name}.{method.Name}" : context.ContainingSymbol.ContainingType?.Name ?? "The Host";
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.LinkCheckedByHandler, send.Syntax.GetLocation(), where, operation.Name, secret, made));
+    }
+
+    private static bool SignsIn(INamedTypeSymbol operation) =>
+        operation.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute) is { } declared
+        && declared.NamedArguments.Any(n => n.Key == "SignsIn" && n.Value.Value is true);
+
+    /// <summary>The principal's type, where the Host made it for this send: null for one its authentication made, or one it was handed.</summary>
+    private static string? Made(IOperation principal, IOperation send)
+    {
+        switch (principal)
+        {
+            case IObjectCreationOperation or IWithOperation:
+                return IsPrincipal(principal.Type) ? principal.Type!.Name : null;
+            case ILocalReferenceOperation local:
+                return MadeInto(local.Local, send);
+            case IFieldReferenceOperation { Field: { } field } when field.IsStatic || field.IsReadOnly:
+                return Initialized(field);
+            case IPropertyReferenceOperation { Property: { IsReadOnly: true } property }:
+                return Initialized(property);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The principal a local holds where it's sent, read from the body in order: its initializer and each assignment before the
+    /// send, outside any lambda or local function, a principal made counting, and only an overwrite on the send's own path
+    /// (not inside a branch or loop the send isn't in) undoing it.
+    /// </summary>
+    private static string? MadeInto(ILocalSymbol local, IOperation send)
+    {
+        var body = send;
+        while (body.Parent is { } parent && body is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+        {
+            body = parent;
+        }
+        var path = send.Syntax.AncestorsAndSelf().ToList();
+        string? made = null;
+        foreach (var (syntax, value) in Assignments(body, local).Where(a => a.Syntax.SpanStart < send.Syntax.SpanStart).OrderBy(a => a.Syntax.SpanStart))
+        {
+            if (Unwrapped(value) is IObjectCreationOperation or IWithOperation && IsPrincipal(Unwrapped(value).Type))
+            {
+                if (Reaches(syntax, path))
+                {
+                    made = Unwrapped(value).Type!.Name;
+                }
+            }
+            else if (syntax.Ancestors().FirstOrDefault(a => a is BlockSyntax or SwitchSectionSyntax || a is IfStatementSyntax or ElseClauseSyntax
+                or ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or ConditionalExpressionSyntax
+                or BinaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression }) is var holder
+                && (holder is null || holder is BlockSyntax && path.Contains(holder)))
+            {
+                made = null;
+            }
+        }
+        return made;
+    }
+
+    /// <summary>
+    /// Whether an assignment can be what the send sees, read from the syntax alone: not in another arm of a branch the send is
+    /// in, and not in a branch of its own that leaves (returns, throws, breaks) before the send.
+    /// </summary>
+    private static bool Reaches(SyntaxNode assignment, List<SyntaxNode> path)
+    {
+        var below = assignment.Ancestors().TakeWhile(a => !path.Contains(a)).ToList();
+        if (assignment.Ancestors().FirstOrDefault(path.Contains) is IfStatementSyntax or SwitchStatementSyntax or SwitchExpressionSyntax
+            or ConditionalExpressionSyntax)
+        {
+            return false;
+        }
+        var branched = below.Any(a => a is IfStatementSyntax or ElseClauseSyntax or SwitchSectionSyntax or ConditionalExpressionSyntax);
+        return !branched || below.LastOrDefault() is not { } arm
+            || !arm.DescendantNodesAndSelf().Any(n => n is ReturnStatementSyntax or ThrowStatementSyntax or ThrowExpressionSyntax or BreakStatementSyntax
+                or ContinueStatementSyntax or GotoStatementSyntax);
+    }
+
+    private static IEnumerable<(SyntaxNode Syntax, IOperation Value)> Assignments(IOperation body, ILocalSymbol local)
+    {
+        foreach (var child in body.ChildOperations)
+        {
+            if (child is IAnonymousFunctionOperation or ILocalFunctionOperation)
+            {
+                continue;
+            }
+            switch (child)
+            {
+                case IVariableDeclaratorOperation { Initializer.Value: { } initialized } declared when SymbolEqualityComparer.Default.Equals(declared.Symbol, local):
+                    yield return (child.Syntax, initialized);
+                    break;
+                case ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } assigned when SymbolEqualityComparer.Default.Equals(target.Local, local):
+                    yield return (child.Syntax, assigned.Value);
+                    break;
+            }
+            foreach (var nested in Assignments(child, local))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The principal's type a field's or property's own initializer makes (<c>= new SystemPrincipal(...)</c>, <c>= x with { }</c>),
+    /// read from its declaration: a principal type, set to one it makes.
+    /// </summary>
+    private static string? Initialized(ISymbol member)
+    {
+        var type = member switch
+        {
+            IFieldSymbol f => f.Type,
+            IPropertySymbol p => p.Type,
+            _ => null,
+        };
+        if (!IsPrincipal(type))
+        {
+            return null;
+        }
+        foreach (var reference in member.DeclaringSyntaxReferences)
+        {
+            var value = reference.GetSyntax() switch
+            {
+                VariableDeclaratorSyntax { Initializer.Value: { } v } => v,
+                PropertyDeclarationSyntax { Initializer.Value: { } v } => v,
+                _ => null,
+            };
+            while (value is ParenthesizedExpressionSyntax or CastExpressionSyntax)
+            {
+                value = value is ParenthesizedExpressionSyntax p ? p.Expression : ((CastExpressionSyntax)value).Expression;
+            }
+            switch (value)
+            {
+                case ObjectCreationExpressionSyntax made:
+                    return made.Type is QualifiedNameSyntax q ? q.Right.Identifier.Text : made.Type.ToString();
+                case ImplicitObjectCreationExpressionSyntax or WithExpressionSyntax:
+                    return type!.Name;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsPrincipal(ITypeSymbol? type)
+    {
+        for (var t = type as INamedTypeSymbol; t is not null; t = t.BaseType)
+        {
+            if (t.Name == "Principal" && t.ContainingNamespace is { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true })
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static IOperation Unwrapped(IOperation operation)
+    {
+        while (operation is IConversionOperation or IParenthesizedOperation or IAwaitOperation)
+        {
+            operation = operation switch
+            {
+                IConversionOperation c => c.Operand,
+                IParenthesizedOperation p => p.Operand,
+                IAwaitOperation a => a.Operation,
+                _ => operation,
+            };
+        }
+        return operation;
     }
 
     private static void OnHeld(SymbolAnalysisContext context)

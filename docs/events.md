@@ -19,43 +19,55 @@ are left out by what their principal declares (`SubjectKind.Operator`), never a 
 ```csharp
 internal static class Drains
 {
-    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment) =>
+    public static IOxbowBuilder AddDrains(this IOxbowBuilder oxbow, IConfiguration configuration, IHostEnvironment environment)
+    {
         // A deployment with no drain role drains nothing.
-        !configuration.GetSection("Postgres:Logins:drain").Exists() ? oxbow : oxbow
-            // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
-            // the company's own operators left out as their principal declares them.
-            .AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
-            {
-                o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
-                o.Filter.WithoutSubjects(SubjectKind.Operator);
-            })
-            // Only committed notes, from now: a receiver that acts on what it's sent is never sent history.
-            .AddLeveeEvents("workflows", EventsFrom.Now, sp => new ObjectStoreDrain(sp.GetRequiredService<IObjectStore>()), o =>
+        if (!configuration.GetSection("Postgres:Logins:drain").Exists())
+        {
+            return oxbow;
+        }
+        // Every operation and declared event, the audit's first record first: a warehouse's backfill, of what customers did,
+        // the company's own operators left out as their principal declares them.
+        oxbow.AddLeveeEvents("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain("events"), o =>
+        {
+            o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+            o.Filter.WithoutSubjects(SubjectKind.Operator);
+        });
+        // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
+        // set, so a developer's machine drains to JSON Lines alone.
+        if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
+        {
+            oxbow.AddLeveeEvents("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), o =>
             {
                 o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
+        }
+        return oxbow;
+    }
 }
 ```
 <!-- end-snippet -->
 
-A drain is one method, handed a batch whose id holds across retries: an object written per batch, keyed by it, is
-overwritten by a retry rather than written twice.
+A drain is one method (`IEventDrain`), handed a batch whose id holds across retries, so an app may write its own.
+Object storage is Levee's: `S3EventDrain` (`Levee.S3`) writes each batch as one JSON Lines object at
+`{prefix}{source}/{batch id}.jsonl`, `prefix` `events/` unless it's given one, its lines as `JsonLinesEventDrain` writes
+them (snake_cased, nulls left out). Keyed by the batch, a retry overwrites its object rather than writing it twice, and a
+PUT that fails throws, so the batch is delivered again. The drain is handed the SDK's `IAmazonS3`, which the app registers
+where it composes; a store that speaks S3's API (R2, MinIO) is reached through the client's own `ServiceURL` and
+`ForcePathStyle`:
 
-<!-- snippet: event-drain -->
+<!-- snippet: s3-client -->
 ```csharp
-internal sealed class ObjectStoreDrain(IObjectStore store) : IEventDrain
+// The S3 drain's client: AWS's own endpoint, or a store that speaks S3's API (R2, MinIO) at its ServiceURL, addressed by path.
+// Its credentials come from the SDK's own chain (the environment, a profile, the instance's role), never a setting of the app's.
+internal static class EventStorage
 {
-    // The reference drain's lines: snake_cased (event_id), nulls left out.
-    private static readonly JsonSerializerOptions Lines = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
-    // Keyed by the batch: a retry after a lost answer writes the same object again, with the same events or more.
-    public Task DeliverAsync(EventBatch batch, CancellationToken ct) =>
-        store.PutAsync($"events/{batch.Id}.jsonl", string.Join('\n', batch.Events.Select(e => JsonSerializer.Serialize(e, Lines))), ct);
+    public static IServiceCollection AddEventStorage(this IServiceCollection services, IConfiguration configuration) =>
+        configuration["Events:S3:Bucket"] is not { Length: > 0 } ? services
+            : services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(configuration["Events:S3:ServiceUrl"] is { Length: > 0 } url
+                ? new AmazonS3Config { ServiceURL = url, ForcePathStyle = true }
+                : new AmazonS3Config()));
 }
 ```
 <!-- end-snippet -->
@@ -120,7 +132,7 @@ public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperati
 | `source` | Where it's read | What it holds | Guarantee |
 |---|---|---|---|
 | `committed` | the audit (`levee_audit`), written in the write's own transaction | every write that committed, and the events its handler tracked | complete: none lost, none invented, replayable from any point |
-| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close | best effort: an overflow is counted while the process lives; a crash loses the buffer's tail and its count |
+| `observed` | a buffer in the process | reads, refusals, failures, cancels, a stream's opening and close, a vendor's sends | best effort: an overflow is counted while the process lives; a crash loses the buffer's tail and its count |
 
 The committed half is the analytics half: ten updates are ten records are ten events, intermediate states included, which
 a sync of the tables (reverse ETL) never sees. The observed half is telemetry-grade: an overflow is counted (an
@@ -154,12 +166,30 @@ call no web sent. `app_version` is the release that wrote the
 event, kept on the audit record as a fact of when it happened: the event's schema version, so a consumer reading an old
 event knows the contract it was written under after that contract has changed.
 
+### A vendor's sends
+
+Every attempt `Levee.Http` makes of a provider's action is an observed event of its own as it ends, `provider.attempt`,
+named `<provider> <action>`: a provider's, a tenant's endpoint's and a client-credentials token endpoint's alike. It's
+under the call whose handler sent it, as the dispatcher saw that call come in: its operation, scope, subject and kind,
+`entry` and `credential` (a job's run is `job`, a stream's is how it was opened). Its `provider` says which action of
+which provider, the connection its credential names, a tenant's endpoint's origin (never its path), which attempt of its
+call it was, the status it was answered and its `outcome`: the status's class (`2xx`, `4xx`, `5xx`), or Levee's code for
+how it failed unanswered (`provider.unavailable`). Its `call` is the call's id, a billed send's own, which its record
+(`IBilledSends`) and the vendor's logs carry too. A token's exchange is metered as the send whose wait started it. A
+kept read that answers a call ([Caching](caching.md#kept-for-every-tenant)) tells it one event per billed send its fill
+made, `outcome: saved`, `saved_from` that send's id. Nothing is written to the database for any of them, and where no
+drain takes observed events none is built.
+
 ## In the catalog
 
 Every operation is a product event under its catalog name, and a `[ProductEvent]` record in Contracts is an event of the
 app's own, tracked from a handler (LEVEE119). Downstream, a report is keyed by an event's name and reads its members, so the
 catalog publishes both, and `diff` holds them as it holds an operation's result: the platform writes them, and what reads
 them was built on the published catalog.
+
+A number a warehouse reads by its unit (dollars, months, a rate) says it on its member, `[property: Unit("USD")]`, and
+the catalog publishes it there (`"unit": "USD"`), on an event's members and an operation's alike: a description isn't
+data. The vocabulary is the app's; a unit names something and is on a number (an integer, a decimal, a floating point).
 
 An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under
@@ -190,6 +220,8 @@ left-out event on its own entry; one that declares an event is an object of the 
 | A declared event renamed (its record under a new name) | yes | As an operation's. |
 | A declared event removed | yes | As one left out. |
 | A declared event added | no | |
+| A member's unit said where none was | no | |
+| A member's unit changed, or no longer said | yes | A report reads the number by what it's counted in, so the same number now means something else. |
 | A declared event's members | as a result's | Written by the platform you're deploying and read by a reader built on the published catalog, tolerantly; and kept in the audit by the published platform, delivered after the deploy (a drain behind, or one reading from the beginning) to what reads it now. So what strands a result strands an event: a member added without a default, one removed (one with a default unless its name is retired), a value added to an enum, null taken now. |
 
 ## The cursor
@@ -226,6 +258,10 @@ job is gone once delivered, so nothing would replay.
 The observed side stays in the process (a read can't enqueue, and a refused write rolls back): a bounded buffer per drain,
 sent every `ObservedFlush` or as a batch fills, its drops told to that drain as an `events.dropped` event carrying the
 count. As the process stops, what's buffered is sent, batch by batch, for up to five seconds.
+
+A Host that serves requests and works no queue (`AddLeveeOxbow(jobs: null)`) registers the same drains: it schedules no
+drain's job, which would need the jobs role it doesn't hold, and sends what it observes on the drain's own role, so a
+worker of its own costs no coverage. The committed side is drained by whichever process works the queues.
 
 ### Several drains
 
@@ -329,4 +365,5 @@ and under what name (`[ProductEvent]`), and the events of the app's own. Who a c
 - [An event per HTTP request](decisions/http-requests-as-product-events.md): the route and status on the operation's event.
 - [Events from the page, and the `ui` field](decisions/ui-events-and-the-ui-field.md): the page and element on the
   operation's event, never a fact of its own; a page's event is tracked by the operation it sends.
-- [A drain that writes to S3](decisions/an-s3-drain.md): open, for 0.9.0; until then the app's one method, as above.
+- [A unit on a list's numeric items](decisions/a-unit-on-a-lists-items.md): held; the list's `[Description]` says it until
+  then.

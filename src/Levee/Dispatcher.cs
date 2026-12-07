@@ -104,9 +104,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
+        var caller = AmbientOperation.Caller;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
         observed.SentBy = sentBy;
+        observed.Caller = caller;
         return observed;
     }
 
@@ -410,8 +412,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException(JobEndChecks.DiscardSendsWrite.Format(discarding.Descriptor.Name, descriptor.Name));
             }
-            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it.
-            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
+            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it. One a
+            // keyed write's handler sends is that write's child, kept by its place below, whoever it's sent as.
+            var parent = observed.SentBy?.Keyed;
+            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && parent is null && run is not null && ProcessStep.Current is { } current
                 && ReferenceEquals(current.Run, run))
             {
                 step = current.KeyOf(descriptor.Name, scoped.Value, key, StepInput(descriptor, current, scoped.Value, operation, run.Seal));
@@ -421,8 +425,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
+            // A write a keyed write's handler sent, which commits on its own: kept under a key of the parent's, by its place among
+            // the parent's sends of it, so a retry of the parent after it rolled back is answered what this committed.
+            var child = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && key is null && parent is not null
+                ? parent.ChildOf(descriptor, principal, DeclaresSecret(descriptor))
+                : null;
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job, child)
                 : scoped.Error);
         }
         catch (Exception e) when (e is AttemptSuperseded or DiscardSettled)
@@ -471,11 +480,32 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
     }
 
+    /// <summary>
+    /// The call counted against its quota, or refused: past the limit, until the window ends; a read's count that can't be
+    /// taken (it's apart from the read's transaction) as the operation declares.
+    /// </summary>
+    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, Principal principal, IUnitOfWork unit, CancellationToken ct)
+    {
+        TimeSpan? wait;
+        try
+        {
+            wait = await unit.TakeQuotaAsync(quota, principal.Subject, ct);
+        }
+        catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
+        {
+            LogUncounted(log, e, descriptor.Name, quota.Name);
+            return null;
+        }
+        return wait is { } until
+            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
+            : null;
+    }
+
     private static bool IsKey(string key) => key.Length is > 0 and <= 255 && !key.Any(char.IsControl);
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
         JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
-        CancellationToken ct, JobRun? job = null)
+        CancellationToken ct, JobRun? job = null, ChildKey? child = null)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -519,13 +549,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 SentBy = sender,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
-                Job = job is not null ? job.Link : sender?.Job,
+                Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
+                FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
-            var keeping = await KeepingAsync(descriptor, operation, scope, principal, unit, services.ServiceProvider, ct);
+            var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
+            var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
                 if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
@@ -534,13 +566,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
+            // A read's call counts once its admissions let it through, a kept answer's too.
+            if (scope.ReadOnly && descriptor.Quota is { } readQuota && await QuotaAsync(descriptor, readQuota, principal, unit, ct) is { } spent)
+            {
+                return spent;
+            }
             // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
-            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, ct) is { } answered)
+            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, caller, ct) is { } answered)
             {
                 await unit.CommitAsync(ct);
                 return answered;
             }
-            var seal = step?.Step.Run.Seal;
+            var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
             if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
             {
@@ -550,6 +587,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
+                : child is not null ? child.Claim
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -575,10 +613,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
             }
+            // What its handler sends that commits on its own is kept under keys of this one's, so a retry finds each.
+            if (claimed is not null)
+            {
+                context.Keyed = new KeyedSend(claimed, scope, seal);
+            }
             // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
             if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
             {
                 return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
+            }
+            // A write's call counts in its own transaction, after every answer its key gives: a repeat isn't counted, and a rollback gives it back.
+            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, principal, unit, ct) is { } exceeded)
+            {
+                return exceeded;
             }
             // Held to the versions it names from here, a fresh request's alone: a key's repeat answers what it did, whose own write
             // may have moved one. What an admission read of a root is held as it was read; what loads after, as it loads.
@@ -586,10 +634,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 unit.Expect();
             }
+            if (operation is IVersionedOperation)
+            {
+                await unit.HoldNamedAsync(ct);
+            }
+            if (descriptor.Idempotency == Idempotency.Conflicts && !scope.ReadOnly)
+            {
+                unit.HoldConflicts(descriptor.Name, context.Minted);
+            }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
             Result<object?> result;
-            using (AmbientOperation.Enter(context))
+            using (AmbientOperation.Enter(context, caller))
             {
                 result = await handle(operation, context, ct);
             }
@@ -620,7 +676,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // kept is what the caller got, a sequence that enumerates once included.
             var typed = result.Value;
             string? unmarked = null;
-            string? keep = null;
+            JsonElement? keep = null;
             if (wire is null && claimed is null && keeping is null && !(descriptor.Audited || observed.Drained || KeepsResults))
             {
                 ContractWire.Check(descriptor, result.Value);
@@ -634,7 +690,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     unit.Keep(claimed, !claimed.Replayable ? null : seal is null ? written.GetRawText() : seal.Seal(written.GetRawText()));
                 }
                 typed = copy;
-                keep = keeping is null ? null : written.GetRawText();
+                keep = keeping is null ? null : written;
                 // Written once: what nothing in its shape marks is kept as the wire wrote it, not written again for the audit.
                 unmarked = LeveeJson.FindMarked(descriptor.ResultType, LeveeJson.Options) is null ? written.GetRawText() : null;
                 result = Result<object?>.Success(wire is not null ? written : copy);
@@ -665,9 +721,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             await unit.CommitAsync(ct);
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
-            if (keeping is { } keeper && keep is not null && !context.ReadsBeyondItsPartition)
+            if (keeping is { } keeper && keep is { } keptResult && !context.ReadsBeyondItsPartition)
             {
-                await KeepAsync(descriptor, keeper, keep);
+                await KeepAsync(descriptor, keeper, keptResult, context.BilledSends);
             }
             return result;
         }
@@ -766,6 +822,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} ran uncounted: its quota {Quota}'s count couldn't be taken, and it declares WhenUncounted = Allow")]
+    private static partial void LogUncounted(ILogger logger, Exception exception, string operation, string quota);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Denied {Operation}: {Reason}")]
     private static partial void LogDenied(ILogger logger, string operation, string reason);
 
@@ -802,6 +861,60 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 /// and the hash of the write's canonical input, which it's compared by.
 /// </summary>
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
+
+/// <summary>A send's key of its parent's, and the seal what it keeps is sealed with, as its parent's is.</summary>
+internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);
+
+/// <summary>
+/// A write claimed under a key (a caller's, a process step's, or its own parent's), as the writes its handler sends see it:
+/// each one commits on its own, so a retry of this one after it rolled back would send them again. Each is kept under a key
+/// of this one's instead, by what it is and its place among this one's sends of it (the second send of an operation is
+/// another child), never by its input, which a retry builds anew (an id, a time). Matched by place, not by intent: a retry
+/// whose sends branch differently is answered, in that place, what an earlier attempt's send committed.
+/// </summary>
+internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultSeal? seal)
+{
+    private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's
+    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran, the child and its place.
+    /// It holds a unit separator, which no caller's key may, so none can name it. Kept as long as the parent's is, sealed as
+    /// its are, and never refused for its input: the place is the identity.
+    /// </summary>
+    public ChildKey ChildOf(OperationDescriptor child, Principal principal, bool carriesSecret)
+    {
+        int place;
+        lock (_sent)
+        {
+            place = _sent[child.Name] = _sent.GetValueOrDefault(child.Name) + 1;
+        }
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var part in new[] { claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
+            child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(part);
+            // Each part's length first, so no two splits of the same bytes hash alike.
+            hash.AppendData(BitConverter.GetBytes(bytes.Length));
+            hash.AppendData(bytes);
+        }
+        var key = $"{Owner(claimed.Key)}child{ProcessRun.Separator}{Convert.ToHexStringLower(hash.GetHashAndReset())}";
+        return new ChildKey(new IdempotencyKey(principal.Subject, child.Name, key, System.Text.Encoding.UTF8.GetBytes(key), claimed.Lifetime,
+            Replayable: seal is not null || Declared.KeptByKey(child.Effects, child.Streams, replayable: !carriesSecret)), seal);
+    }
+
+    /// <summary>What a key begins with that a sweep releases it by: a process's (<c>process␟table␟job␟</c>) or a delivery's (<c>inbound␟receipt␟</c>); none for a caller's.</summary>
+    private static string Owner(string key)
+    {
+        var parts = key.Split(ProcessRun.Separator);
+        return parts switch
+        {
+            ["process", _, _, _, ..] => string.Join(ProcessRun.Separator, parts[..3]) + ProcessRun.Separator,
+            ["inbound", _, _, ..] => string.Join(ProcessRun.Separator, parts[..2]) + ProcessRun.Separator,
+            _ => "",
+        };
+    }
+}
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,

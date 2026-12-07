@@ -18,7 +18,7 @@ namespace Levee.AspNetCore;
 /// <c>[SignedIn(Caller.Client)]</c> record from it as from a registered client's token.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key issued to it)",
-    Shape = "builder.Services.AddLeveeIdentity(...).AddLeveeApiKeys() with Levee.Identity, or builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without it; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); keys issued by IApiKeys in a scope's write.",
+    Shape = "AddLeveeIdentity(...).AddLeveeApiKeys(), or AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without Levee.Identity; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`.AddLeveeApiKeys()` on the Host's authentication",
     Doc = "docs/sign-in.md#API keys")]
 public static class LeveeApiKeys

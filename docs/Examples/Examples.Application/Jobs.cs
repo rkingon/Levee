@@ -21,7 +21,7 @@ public sealed record Mail(string Tenant, string Subject, string Body, string? To
 public interface IMailer
 {
     /// <param name="key">What the vendor answers once: a repeat with the same key sends nothing again.</param>
-    Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct);
+    Task<Result<Unit>> SendAsync(Mail mail, [SendId] string key, CancellationToken ct);
 }
 
 // begin-snippet: post-note

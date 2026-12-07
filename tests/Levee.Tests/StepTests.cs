@@ -36,6 +36,28 @@ public sealed class StepTests
         Assert.Equal(("said 1", "said 1", 1), (first.Value.Said, later.Value.Said, ran));
     }
 
+    public sealed record Names(IReadOnlyList<string> Said);
+
+    public sealed record Box<T>(T Item);
+
+    /// <summary>
+    /// A step's result is held below what its type says before it's recorded: a record's members at every depth by their
+    /// declaration; its own type's arguments are lost at run time, so they take null, as the catalog publishes them.
+    /// </summary>
+    [Fact]
+    public async Task A_steps_result_holding_null_where_its_type_takes_none_is_refused_before_its_recorded()
+    {
+        var recorded = new Recorded();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(recorded).StepAsync("say",
+            _ => Task.FromResult(Result<Names>.Success(new Names(["a", null!]))), CancellationToken.None));
+        var open = await Run(recorded).StepAsync("box", _ => Task.FromResult(Result<Box<string>>.Success(new Box<string>(null!))), CancellationToken.None);
+
+        Assert.StartsWith("Step say answered null at $.said[1]", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("say", recorded.Steps.Keys);
+        Assert.Null(open.Value.Item);
+    }
+
     [Fact]
     public async Task A_failed_step_records_nothing_and_runs_again()
     {

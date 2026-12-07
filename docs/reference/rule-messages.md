@@ -272,6 +272,10 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
+… acts once (Acts.Once), and sends without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind, and the send is thrown. Fix: ….SendAsync(<yourRequest>, ct => <yourLandedRead>(<yourSendId>, ct), ct)
+```
+
+```text wrap
 … puts an idempotency key on a request it doesn't send there: a keyed request is written in the send, so nothing between can drop it or send another (a ProviderRequest is never changed in place). Fix: write the request, its key on it, as the request SendAsync is passed: ….SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(…), ct)
 ```
 
@@ -284,7 +288,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… sends an idempotency key made of …, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for (string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those, and the caller passes in what the operation was asked
+… sends an idempotency key made of …, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those
 ```
 
 ```text wrap
@@ -297,6 +301,10 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 
 ```text wrap
 … sends an idempotency key made of …, which the culture writes: a signed number, a decimal, a float, a date, an enum (a value no member names is written as a signed number), or any hole with a format is written one way on one worker and another on the next (Swedish writes -5 with U+2212, French writes 12,5), and every send a new act at the vendor. Fix: make the key of text, a Guid, a bool, a char or an unsigned integer, with no format in a hole; take anything else as a string the caller made (string <yourKeyPart>)
+```
+
+```text wrap
+… sends an idempotency key made of …, which reads no parameter marked as a send id, so nothing holds its callers to carry one made where the send is decided. Fix: mark the parameter the key is made of, …, and the port's the adapter passes it from
 ```
 
 ## LEVEE025: A web renders on the server, statically
@@ -503,6 +511,12 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … is marked [SignedIn(Caller.…)], but …. Fix: …
 ```
 
+## LEVEE045: A link's token is turned into a principal where the app authenticates, never checked by a handler
+
+```text wrap
+… sends …, whose input carries a secret (…), as …, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. Fix: turn the token into the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens and granted that one thing by the access policy, and send as it, without the token: <yourDispatcher>.SendAsync(new …(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); or, where … is the sign-in that establishes who its caller is, declare it so: [Operation("<your.name>", "<your-access>", Internal = true, SignsIn = true)].
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap
@@ -540,7 +554,7 @@ Operation name '…' is declared by …. Fix: rename one; a name is the wire con
 ## LEVEE106: Every operation declares its scope
 
 ```text wrap
-… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or household, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) and it reads that parent's own rows; Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
+… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or team, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) and it reads that parent's own rows; Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
 ```
 
 ## LEVEE107: Every port is bound
@@ -743,4 +757,26 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 … joins its caller to a partition (Joins = Join.…) and …. Fix: …
+```
+
+## LEVEE130: A send id is made where the send is decided
+
+```text wrap
+… passes … as …'s send id …, and it isn't one … was handed: a send id made on its way to the action may be another each run of the send (a job's retry, a run after a crash), a new act at the vendor. Fix: take it as a parameter marked as one, [SendId] … …, and pass it on as handed, never written; an adapter passes on the one its port marks
+```
+
+```text wrap
+… passes … as …'s send id …, made in the handler that sends: each run of it (a job's retry, a run after a crash) may make another, and one of the entity's id alone takes the next send the app means for this one. Fix: carry it in …, made by the operation that decides to send, and pass ….<YourSendId>
+```
+
+```text wrap
+… passes on its send id …, which it …, so it may no longer be the one it was handed. Fix: take it as a parameter marked as one, [SendId] … …, and pass it on as handed, never written; an adapter passes on the one its port marks
+```
+
+```text wrap
+… passes on … as …'s send id …, and … implements …, which doesn't mark …: whoever calls through … may pass one made anywhere, another each run of the send, and a mark on … alone holds none of them. Fix: mark it on the port's method, [SendId] … … on …
+```
+
+```text wrap
+… makes … a …, whose parameter … isn't marked as a send id: a call through the delegate may pass one made anywhere, another each run of the send, and nothing holds it. Fix: call … where the send id is in hand; or declare a delegate that marks it, delegate … <YourSender>(…);
 ```

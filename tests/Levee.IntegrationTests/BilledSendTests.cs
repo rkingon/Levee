@@ -10,6 +10,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Sample.Adapters;
+using Sample.Contracts;
 using Sample.Domain;
 
 namespace Levee.IntegrationTests;
@@ -133,6 +134,54 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal([(401, LeveeErrors.ProviderCredentialRefused, (Guid?)null), (200, null, sends[0].Id)], sends.Select(s => (s.Status ?? 0, s.Failure, s.RetryOf)));
         Assert.All(sends, s => Assert.Equal("conn-exchanged", s.Connection));
         Assert.Equal($"{sends[0].Id}", await postgres.TextAsync("select retry_of::text from levee_billed_send where scope = $1 and retry_of is not null", tenant));
+    }
+
+    private static async Task<(T Value, string Cache)> KeptAsync<T>(Dispatcher dispatcher, IOperation<T> operation, Member member, Traced traced)
+    {
+        using var root = Traced.Root();
+        var sent = await dispatcher.SendAsync(operation, member, Ct);
+        var name = dispatcher.Catalog.Find(operation.GetType())!.Name;
+        return (sent.Value, Assert.Single(traced.InTrace(root.TraceId), s => s.DisplayName == name).GetTagItem("levee.read_cache") as string ?? "none");
+    }
+
+    /// <summary>
+    /// A send's record and its outcome commit apart from any write, and count in no generation: a tenant's kept read that bills
+    /// a vendor is answered again, and drops no other read the tenant keeps.
+    /// </summary>
+    [Fact]
+    public async Task A_tenants_kept_billed_read_is_answered_again_and_drops_no_other_kept_read()
+    {
+        using var traced = new Traced();
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var counted = await KeptAsync(dispatcher, new CountNotes(tenant), ada, traced);
+        var paid = await KeptAsync(dispatcher, new ReadMeterCached(tenant, "p-1"), ada, traced);
+        var again = await KeptAsync(dispatcher, new ReadMeterCached(tenant, "p-1"), ada, traced);
+        var recounted = await KeptAsync(dispatcher, new CountNotes(tenant), ada, traced);
+
+        Assert.Equal(((2.5m, "miss"), (2.5m, "hit")), (paid, again));
+        Assert.Equal(((0, "miss"), (0, "hit")), (counted, recounted));
+        Assert.Single(_wire.Sent);
+        Assert.Equal(0L, await postgres.CountAsync($"select coalesce(sum(writes), 0)::bigint from {LeveeSchema.ReadGenerationTable} where partition = $1", tenant));
+    }
+
+    [Fact]
+    public async Task A_kept_read_of_the_billed_sends_is_answered_and_never_kept()
+    {
+        using var traced = new Traced();
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var before = await KeptAsync(dispatcher, new ListBilledSendsKept(tenant), ada, traced);
+        await dispatcher.SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+        var after = await KeptAsync(dispatcher, new ListBilledSendsKept(tenant), ada, traced);
+
+        Assert.Equal([(0, "miss"), (1, "miss")], [(before.Value.Count, before.Cache), (after.Value.Count, after.Cache)]);
     }
 
     /// <summary>A lookup is a read in the catalog, whatever its vendor bills: the record is Levee's write, in a transaction of its own.</summary>
@@ -670,7 +719,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.5");
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(LeveeSchema.Upgrade());
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
@@ -734,7 +783,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
-        await AsOwner(SampleDbContext.Sql);
+        await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;

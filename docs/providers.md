@@ -15,10 +15,10 @@ The port, in Application, says what's needed and never that HTTP exists:
 <!-- snippet: port -->
 ```csharp
 // What's needed, not where it comes from: a setting names the adapter, never inferred.
-[Port(SelectedBy = "Providers:HomePrices")]
-public interface IHomePrices
+[Port(SelectedBy = "Providers:ShippingRates")]
+public interface IShippingRates
 {
-    Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct);
+    Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct);
 }
 ```
 <!-- end-snippet -->
@@ -32,12 +32,12 @@ The vendor's API, in the Adapter project, as the vendor writes it: a class marke
 [Provider("acme", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
 {
-    [ProviderAction("prices.find", Acts.Reads)]
-    public Task<Result<AcmePrice>> PriceAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(zip3)}"), ct);
+    [ProviderAction("rates.find", Acts.Reads)]
+    public Task<Result<AcmeRate>> RateAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"rates/{Uri.EscapeDataString(zip3)}"), ct);
 }
 
-internal sealed record AcmePrice(string Zip3, decimal MedianPrice);
+internal sealed record AcmeRate(string Zip3, decimal Cost);
 ```
 <!-- end-snippet -->
 
@@ -54,12 +54,12 @@ leaves the project:
 ```csharp
 // The anti-corruption layer: the app's value in, the vendor's record mapped into the app's own type.
 [Adapter("acme")]
-internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
+internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 {
-    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        (await acme.PriceAsync(area.Value, ct)).Bind<HomePrice>(price => price.MedianPrice > 0
-            ? new HomePrice(area, price.MedianPrice)
-            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a median price of zero."));
+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        (await acme.RateAsync(area.Value, ct)).Bind<ShippingRate>(rate => rate.Cost > 0
+            ? new ShippingRate(area, rate.Cost)
+            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a rate of zero."));
 }
 ```
 <!-- end-snippet -->
@@ -70,8 +70,8 @@ and asked for only where the port's setting chose the adapter ([Settings](shape.
 <!-- snippet: provider-settings -->
 ```csharp
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 ```
 <!-- end-snippet -->
@@ -138,7 +138,7 @@ adapters over it take the client in their constructors.
 
 ## Every action is sent again
 
-An action declares what it does at the vendor, as one of three kinds:
+An action declares what it does at the vendor, as one of four kinds:
 
 - **`Acts.Reads`** changes nothing there (a lookup, a quote, a translation): sent again, it reads again. It's sent from
   anywhere an operation's code runs.
@@ -148,8 +148,10 @@ An action declares what it does at the vendor, as one of three kinds:
   one act there (a charge, a message). It takes the key as a parameter and sends what `.WithIdempotencyKey(key)` returns, in
   the IETF's `Idempotency-Key` header, the one it names (`KeyHeader = "X-Request-Key"`), or
   [wherever else the vendor reads it](#where-the-key-goes).
+- **`Acts.Once`** changes the vendor's state, and the vendor holds it to no key (a letter, a call to a legacy API): Levee
+  holds it to one send per key instead, by a marker of its own ([An action the vendor holds to no key](#an-action-the-vendor-holds-to-no-key)).
 
-The last two change the vendor's state, so they're sent only from the handler of an operation declaring
+The last three change the vendor's state, so they're sent only from the handler of an operation declaring
 `Effects.External` (`Effects = Effects.Write | Effects.External`), and such an operation declares
 `Idempotency.Idempotent` (LEVEE105): a client, a job and a
 process's next run try it again after a failure. A process's step sends such an operation, never the port itself
@@ -159,9 +161,10 @@ sent.
 
 A keyed send is written one way, and the build holds it to that shape rather than following values (LEVEE023): the
 request built in the send, `.WithIdempotencyKey(...)` on it, the key a tree of `+` and interpolation over constants and
-values of the action's own parameters that nothing can change once made. Each part is text the culture can't change (a
-string, a `Guid`, a `bool`, a `char`, an unsigned integer); anything else (a signed id, an amount, a date) is taken as a
-string the caller made, since a key written one way on one worker and another on the next is a new act at the vendor.
+values of the action's own parameters that nothing can change once made, one of them its send id, marked `[SendId]`.
+Each part is text the culture can't change (a string, a `Guid`, a `bool`, a `char`, an unsigned integer); anything else
+(a signed id, an amount, a date) is taken as a string the caller made, since a key written one way on one worker and
+another on the next is a new act at the vendor.
 [LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client) has the whole language.
 
 <!-- snippet: levee023-wrong -->
@@ -191,7 +194,7 @@ composes.
 ```csharp
 // Acme's refunds read their key from the query: Levee puts it there.
 [ProviderAction("refunds.create", Acts.ByKey, KeyQuery = "idempotency_key")]
-public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, CancellationToken ct) =>
+public Task<Result<AcmeRefund>> RefundAsync(string charge, [SendId] string sendId, CancellationToken ct) =>
     acme.SendAsync<AcmeRefund>(ProviderRequest.Post($"charges/{Uri.EscapeDataString(charge)}/refunds").WithIdempotencyKey(sendId), ct);
 ```
 <!-- end-snippet -->
@@ -200,7 +203,7 @@ public Task<Result<AcmeRefund>> RefundAsync(string charge, string sendId, Cancel
 ```csharp
 // Acme's transfers read their key from the body's request_id: the body carries it, the key WithIdempotencyKey is handed.
 [ProviderAction("transfers.create", Acts.ByKey, KeyMember = "request_id")]
-public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, string sendId, CancellationToken ct) =>
+public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, [SendId] string sendId, CancellationToken ct) =>
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 <!-- end-snippet -->
@@ -247,18 +250,21 @@ var queued = await jobs.EnqueueAsync(new ChargeSubscription(subscription.Id, per
 
 <!-- snippet: key-send -->
 ```csharp
-// The job's operation hands the send id to the adapter, which keys on it.
+// The send id the job's operation hands the port, passed on by the adapter as handed: every method it's carried by marks it.
 [ProviderAction("charges.create", Acts.ByKey)]
-public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, string sendId, CancellationToken ct) =>
+public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, [SendId] string sendId, CancellationToken ct) =>
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(sendId), ct);
 ```
 <!-- end-snippet -->
 
-The send id is made once, by the operation that decides to send, and carried from there: in the job's input, through
-the port, into the key. The handler that calls the port passes what it was asked (`operation.SendId`) and builds no key
-of its own. One built there, of the entity's id alone, is a send nobody decided: whether a note's followers hear of it
-once or on every edit is the decision of the operation that queued the mail, which the handler can't see, and the build
-doesn't follow a value from a handler through a port into an adapter's key, so nothing refuses it:
+The send id is made once, by the operation that decides to send, and carried from there as it was made: in the job's
+input, through the port, into the key. Every method it's carried by marks its parameter `[SendId]` (the port's, the keyed
+action's, a helper's between) and passes on its own as handed; the adapter's method passes on the one its port's method
+marks, and the handler that calls the port passes what it was asked (`operation.SendId`), building no key of its own. One
+built there, of the entity's id alone, is a send nobody decided: whether a note's followers hear of it once or on every
+edit is the decision of the operation that queued the mail, which the handler can't see. The build holds each method to
+the mark where it passes one on
+([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)), so this is refused:
 
 <!-- snippet: key-made-where-sent -->
 ```csharp
@@ -275,6 +281,55 @@ again, it makes another. The entity's id alone is the key only for an action mea
 caller read (an `IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: two sends one edit
 decides share it, and Postgres's `xmin` wraps.
 
+### An action the vendor holds to no key
+
+A vendor that acts on every send it receives, and takes no key to answer a repeat with, is held to one send per key by a
+marker of Levee's, `Acts.Once`. Its key is taken as `Acts.ByKey`'s is, the send id the deciding operation made, and goes
+on the marker alone (and on a signed send's `webhook-id`); it's sent with a read of the vendor's that says whether an
+earlier send under the key landed:
+
+<!-- snippet: provider-once -->
+```csharp
+// Acme Post holds a letter to no key: Levee's marker does. A run that finds an earlier send may have landed reads the
+// letter back by its reference instead, which Acme documents as complete: none found is none sent.
+[ProviderAction("letters.send", Acts.Once)]
+public Task<Result<AcmeLetter>> SendAsync(AcmeLetterRequest letter, [SendId] string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeLetter>(ProviderRequest.Post("letters", letter).WithIdempotencyKey(sendId), c => FindAsync(sendId, c), ct);
+
+[ProviderAction("letters.find", Acts.Reads)]
+public Task<Result<Landing<AcmeLetter>>> FindAsync([SendId] string reference, CancellationToken ct) =>
+    acme.SendAsync<Landing<AcmeLetter>>(ProviderRequest.Get($"letters/by-reference/{Uri.EscapeDataString(reference)}"), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeLetter>().Map(letter => Landing.Of(letter)),
+        HttpStatusCode.NotFound => Landing<AcmeLetter>.Absent,
+        // Acme says the letter is still being made: whether it landed can't be told yet.
+        HttpStatusCode.Accepted => Landing<AcmeLetter>.Unknown,
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The marker commits before anything leaves, in a transaction of its own beside the operation's, as a billed send's
+record does, so the operation's rollback never takes it. One run holds it at a time, by a claim with a lease (twice the
+call's `TotalTimeout`): a second run that finds it held answers `effect.in_flight`, transient, and sends nothing. The
+claim is checked at the last handler before the wire, as each attempt is handed over: a run whose lease ran out and lost
+the marker to another hands nothing over. An attempt handed to the wire isn't sent again within the call, and a handler
+of the provider's that hands one over twice is refused there.
+
+How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's, the
+action's read or the caller's cancellation made of the answer after; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
+unsent, and the send after a refused credential is under the same claim; anything else (a 5xx, a timeout, an answer
+broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing. One that finds
+it pending, held by no run, runs the read: `Landing.Of(record)` lands it and answers the record, `Landing<T>.Absent`
+sends it again once the call's `TotalTimeout` has passed since the earlier attempt was handed over (until then it may still
+reach the vendor, and the run answers `effect.in_flight`), and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
+discard](jobs.md#a-job-that-ends-unfinished) or an operator to settle ([An effect done
+once](jobs.md#an-effect-done-once)). Answer `Absent` only from a read the vendor documents as complete: one that can lag
+behind its writes says `Unknown` until it can't. The read never sees a 5xx or a timeout: Levee answers those itself
+(`provider.unavailable`, transient, so the run tries again later), so its `Unknown` is an answer the vendor documents as
+not telling yet (a 202 while it works). The read runs held to reads: an action that acts, sent from it, is
+thrown. A marker made with one connection or tenant endpoint isn't read through another (`effect.may_have_acted`).
+
 ### A send the vendor bills for
 
 A vendor that charges for every send it receives isn't harmless to send again: the answer is the same, but each send is
@@ -284,8 +339,8 @@ a charge. Declare the action by what it does, and `Billed = true`, on any kind (
 <!-- snippet: provider-billed -->
 ```csharp
 [ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
+public Task<Result<AcmeRate>> QuoteAsync(string zip3, CancellationToken ct) =>
+    acme.SendAsync<AcmeRate>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
 ```
 <!-- end-snippet -->
 
@@ -334,6 +389,10 @@ internal sealed class BilledQuotesHandler(IBilledSends sends) : IOperationHandle
 ```
 <!-- end-snippet -->
 
+A read of them keeps nothing, however `[Cached]`. A billed read of the vendor's answer, `[Cached]`, is answered again,
+since a send's record counts in no generation; one of what no tenant owns may be kept for every tenant, each call it
+answers told the sends it saved ([Caching](caching.md#kept-for-every-tenant)).
+
 The cost is two commits per billed send, on a connection apart from the operation's, made from its connection string
 in a pool of its own, and the send waits for the first. That connection must reach what the operation's does (its
 server, database, role and search path), or the send is refused: name them in the connection string, not a physical
@@ -360,8 +419,8 @@ connection's id, never the credential:
 // Authenticated per call, by the connection the app chose: the credential goes to the wire alone, and the billed
 // send's record names its connection.
 [ProviderAction("prices.lookup", Acts.Reads, Billed = true)]
-public Task<Result<AcmePrice>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
-    acme.SendAsync<AcmePrice>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
+public Task<Result<AcmeRate>> LookupAsync(string zip3, ProviderCredential credential, CancellationToken ct) =>
+    acme.SendAsync<AcmeRate>(ProviderRequest.Get($"lookups/{Uri.EscapeDataString(zip3)}").WithCredential(credential), ct);
 ```
 <!-- end-snippet -->
 
@@ -438,7 +497,7 @@ one, `ProviderCredential.Headers(connectionId, (name, value), ...)`, sent by the
 // Acme reads a connection's account and its key from two headers: one credential, one connection on the record.
 internal sealed class AcmeAccountLookups(AcmeLookupsApi acme)
 {
-    public Task<Result<AcmePrice>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
+    public Task<Result<AcmeRate>> LookupAsync(string zip3, AcmeConnection connection, CancellationToken ct) =>
         acme.LookupAsync(zip3, ProviderCredential.Headers(connection.Id, ("X-Acme-Account", connection.Account), ("X-Acme-Key", connection.Key)), ct);
 }
 ```
@@ -485,7 +544,7 @@ member sent twice, a number as a string, an enum by number, or what isn't JSON i
 member the record doesn't name is skipped, since vendors add fields without notice; a field renamed is still a required
 one missing.
 
-A value the app's type refuses (a median price of zero) is the vendor breaking its contract, answered
+A value the app's type refuses (a rate of zero) is the vendor breaking its contract, answered
 `Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)` from the adapter, not the domain's validation error, which
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
 
@@ -498,7 +557,7 @@ transient, so a refusal is `Error.Validation`, `reply.CredentialRefused(...)` or
 |---|---|---|---|
 | A 429 | `provider.rate_limited`, with the vendor's `Retry-After` | Unavailable | yes |
 | A 408, a 5xx, a timeout, the vendor unreached, an answer cut off, a provider's handler failing before anything left | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
-| An answer the action doesn't read (a status, a body that isn't its record, a redirect) | `provider.unexpected_response` | Conflict | no |
+| An answer the action doesn't read (a status, a body that isn't its record, a redirect, a body past `MaxAnswerBytes`) | `provider.unexpected_response` | Conflict | no |
 | The vendor refusing the call's credential (`reply.CredentialRefused`, a client-credentials client or token refused) | `provider.credential_refused` | Forbidden | no |
 | A connection's sealed credential that doesn't open under its own row, or opens to what the send can't carry (a member missing, a control character in a header), nothing sent | `provider.credential_unreadable` | Forbidden | no |
 | The key ring unable to reach the key a connection's sealed credential is sealed under, nothing sent | `provider.credential_unavailable` | Unavailable | yes |
@@ -517,10 +576,14 @@ anything else thrown (a read's bug, an authentication handler's) is a bug, answe
 ## Timeouts and retries
 
 Levee's resilience handler is the provider's outermost: a total timeout over the whole call (30 seconds), retries (3,
-from 2 seconds, doubling, with jitter) and each attempt's own timeout (10 seconds), within which its answer is read
-whole, so a body that stalls is the attempt's failure. The total timeout is the call's one deadline: the client's own
-`HttpClient.Timeout` is off, whatever its registration sets. `ProviderOptions` sets them per deployment, checked as
-the client is registered.
+from 2 seconds, doubling, with jitter) and each attempt's own timeout (10 seconds), within which its answer is read,
+so a body that stalls is the attempt's failure. An answer is read only so far, `MaxAnswerBytes` (4 MiB): one whose
+`Content-Length` says more is never read, and one that runs past it is read no further, the send then
+`provider.unexpected_response`, never tried again, since sending it again gets the same answer. The cap holds for every
+provider, a tenant's endpoint's and a token endpoint's included, and for a body a handler of the app's answers itself; a
+billed send's record keeps the vendor's status, since the vendor answered. The total timeout is the call's one deadline:
+the client's own `HttpClient.Timeout` is off, whatever its registration sets. `ProviderOptions` sets them per
+deployment, checked as the client is registered.
 
 An attempt is retried for what may succeed if sent again now: a 5xx or 408 that names no wait, a transport's failure, an
 attempt's timeout. A keyed action carries its one key on every attempt; a billed one is retried only as
@@ -748,7 +811,7 @@ adapter's own around the action, and no second call to it.
 - a body its record wouldn't read, at Warning: the record's name and the exception's type.
 
 To see what a vendor was sent, read its own request log, by the call's id or the key. Each call is a client span of the
-`Levee` activity source under its operation's (`acme prices.find`), tagged `levee.provider`, `levee.provider.action`,
+`Levee` activity source under its operation's (`acme rates.find`), tagged `levee.provider`, `levee.provider.action`,
 `levee.provider.call`, `levee.operation`, `levee.provider.attempts` and, where the request names one, `levee.provider.connection`, a failure's `levee.error.kind` and
 `levee.error.code` as the dispatcher's are, with an event per attempt (`levee.provider.attempt`). A vendor's failure is
 no bug, so the span's status stays unset ([Telemetry](telemetry.md)). A send whose credential the vendor refused is
@@ -758,6 +821,10 @@ too, logged at Information, and the send after it is a span of its own, tagged `
 call id, as an exchange's resend is; a send whose token or credential couldn't be had is logged by its code, and never
 leaves. No token or client secret is in a log, a span, an exception or
 a record of Levee's.
+
+Where the app drains product events, each attempt is one too, `provider.attempt`, under the call whose handler sent it,
+by its call's id, with what it was answered or how it failed, and nothing written for it
+([Product events](events.md#a-vendors-sends)).
 
 The vendor is sent none of the trace: no `traceparent`, `tracestate` or baggage item, a caller's or the app's. .NET's
 own handler writes them into every request an `HttpClient` sends, with or without an exporter, OpenTelemetry's
@@ -789,7 +856,7 @@ public AcmePaymentsTests()
 {
     var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
-        ["Providers:HomePrices"] = "embedded",
+        ["Providers:ShippingRates"] = "embedded",
         ["Providers:Payments"] = "acme",
         ["AcmePay:Url"] = "https://pay.acme.test/",
         ["AcmePay:Key"] = "key-1",
@@ -840,7 +907,8 @@ authentication, [a credential chosen per call](#which-connection-it-was-made-wit
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
 prints, holds a credential. A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
-keeps in production (`generate adapter --billed` writes it so). `tests/Fixtures/Sample/Sample.Tests/TranslationTests.cs` is a
+keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
+is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`. `tests/Fixtures/Sample/Sample.Tests/TranslationTests.cs` is a
 test of an adapter.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
@@ -860,36 +928,41 @@ written `[secret]`, so no assertion's message holds either.
 `dotnet levee generate adapter` writes the shape above for a port and a vendor, from the port's own signatures:
 
 ```sh
-dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads           # the diff it would write
-dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads --write   # written
+dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads           # the diff it would write
+dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads --write   # written
 ```
 
 It builds the Application project and reads the port from it, then writes in the Adapter project the typed client (an
 action per port method, each answered by a vendor's record), the adapter, and its setup (the base address from
-`AcmePrices:Url`, a bearer key from `AcmePrices:Key`, options from `AcmePrices:Calls`); in the Test project, a test of
+`AcmeRates:Url`, a bearer key from `AcmeRates:Key`, options from `AcmeRates:Calls`); in the Test project, a test of
 the port as the app composes it over the vendor's wire, faked ([above](#testing-an-adapter)). It adds `Levee.Http`,
 `Levee.Testing` to the Test project, and the project references, and the
 port's setting to the Host's `appsettings.json` when nothing of it is there and the port has no default.
 
+`--acts` is what every action does at the vendor, [as `Acts` names it](#every-action-is-sent-again): `reads`,
+`idempotently`, `bykey` or `once`. An action that acts is posted, and its test sends it inside `AdapterOperation.Enter()`.
+`bykey` and `once` key each on the send id its port's method marks `[SendId]`, passed on as handed
+([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); a method that marks none is refused, the
+mark shown. `once` writes each action's landed read too, a 404 taken for none, and its test keeps the markers
+(`AddLeveeOnceRecorder()`) and sends again one left unanswered ([its decision](decisions/scaffolding-adapters-whose-actions-act.md)).
+
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten
-(`Unwritten<HomePrice>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
+(`Unwritten<ShippingRate>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
 mapped to the value it means. The command lists what's left, which needs the vendor's documentation: each action's
-request and answer, the mapping, how the vendor authenticates if not by a bearer key, whether it bills each call
-(`--billed`), and what each test holds.
+request and answer, the mapping, where a key goes, what a landed read finds, how the vendor authenticates if not by a
+bearer key, whether it bills each call (`--billed`), and what each test holds.
 
 It writes nothing until `--write` and never overwrites: a rerun writes only what's missing, and a file that changed after
 it was read is left alone. A destination it can't choose (two Adapter projects, two Test projects, a port two namespaces
-name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name). It
-scaffolds reads only (`--acts reads`): an action that changes the vendor's state is sent only from an External operation's
-handler, which a test of the adapter alone runs in none of, so one is declared by hand
-([Every action is sent again](#every-action-is-sent-again)).
+name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name).
 
 ## What holds it
 
 - **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
-  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, in one place
-  ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); an External operation declares
+  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place
+  ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); a send id is passed on as handed, from
+  the operation's input to the key ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); an External operation declares
   `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); an adapter's
   setup is called only by its project's registration
   ([LEVEE118](rules.md#levee118-an-adapters-setup-is-its-registrations-to-call)).
@@ -902,13 +975,15 @@ handler, which a test of the adapter alone runs in none of, so one is declared b
 - **The send:** an action that acts, sent from anything but an External operation's handler; a keyed one without its key,
   or another with one, its key set by hand or a body that doesn't carry it, a per-call credential a handler rewrote (any
   of its headers), one named twice or in the action's key or send id header, a path credential with no segment named for it or a segment
-  with no path credential, an exchange that answers no credential ([run-time checks](reference/run-time-checks.md#vendor-calls));
+  with no path credential, an exchange that answers no credential, an `Acts.Once` action sent without its read or another with one, an
+  action that acts sent from a marker's read ([run-time checks](reference/run-time-checks.md#vendor-calls));
   a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
-  the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token. Each
-  is thrown, or answered, before anything leaves.
-- **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; the
-  runtime role reads it, held to its scope ([Postgres](postgres.md#the-runtime-role)).
+  the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
+  tenant's credential under a read kept for every tenant. Each is thrown, or answered, before anything leaves.
+- **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; so is a
+  once marker, claimed, handed over and ended under its claim; the runtime role reads both, held to its scope
+  ([Postgres](postgres.md#the-runtime-role)).
 
 `src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
 its refusal is the rule's message rather than a startup check.
@@ -916,7 +991,7 @@ its refusal is the rule's message rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`), the base address, the authentication
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.
@@ -936,6 +1011,3 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   (a user's consent, a connection's grant kept and refreshed): the adapter's, its token sent per call.
 - [A vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md): the vendor's HTTP API,
   through `Levee.Http`.
-- Open, for 0.9.0: [a vendor with no key for an action that acts](decisions/vendor-without-a-header-idempotency-key.md),
-  [an interrupted run of an External operation](decisions/interrupted-run-of-an-external-operation.md),
-  [scaffolding an adapter whose actions act](decisions/scaffolding-adapters-whose-actions-act.md).

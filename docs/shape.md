@@ -42,10 +42,10 @@ wherever the app composes, a Host that composes itself included (LEVEE118).
 <!-- snippet: port -->
 ```csharp
 // What's needed, not where it comes from: a setting names the adapter, never inferred.
-[Port(SelectedBy = "Providers:HomePrices")]
-public interface IHomePrices
+[Port(SelectedBy = "Providers:ShippingRates")]
+public interface IShippingRates
 {
-    Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct);
+    Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct);
 }
 ```
 <!-- end-snippet -->
@@ -54,24 +54,24 @@ public interface IHomePrices
 ```csharp
 // Where it comes from: each adapter named, the setting choosing one.
 [Adapter("embedded")]
-internal sealed class EmbeddedHomePrices : IHomePrices
+internal sealed class EmbeddedShippingRates : IShippingRates
 {
-    public Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<HomePrice>>(new HomePrice(area, 350_000m));
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(new ShippingRate(area, 12.50m));
 }
 
 [Adapter("fixed")]
-internal sealed class FixedHomePrices : IHomePrices
+internal sealed class FixedShippingRates : IShippingRates
 {
-    public Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<HomePrice>>(Error.NotFound("prices.unknown", $"No prices for {area.Value}."));
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(Error.NotFound("rates.unknown", $"No rates for {area.Value}."));
 }
 ```
 <!-- end-snippet -->
 
-`Providers:HomePrices` names the adapter: set, never inferred. A Host checks every port's setting as it starts (with
+`Providers:ShippingRates` names it. A Host checks every port's setting as it starts (with
 `AddLeveePostgres`'s checks), and any process but a Tool before its first operation, naming each one that's wrong; a Tool
-checks only a port it resolves, as it resolves it, so one that reuses the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
+checks only a port it resolves, so one reusing the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
 so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
 attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
 channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`

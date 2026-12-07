@@ -6,10 +6,10 @@ namespace Examples.Application;
 // begin-snippet: sign-in-handlers
 internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler<SendSignInEmail, Unit>
 {
-    // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
+    // Sent inline: a person is waiting at the page.
     public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
-            $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+            operation.SendId, ct);
 }
 
 internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperationHandler<KeepGuestWork, Unit>

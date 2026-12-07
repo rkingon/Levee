@@ -232,6 +232,21 @@ firm, is what holds it, with no `HoldChildToRoot`. The start check takes it as i
 the child's policy reads is one of its key's to the root, so a child isolated on a column of its own that only shares
 the root's name (its own `id`) is refused.
 
+Then every aggregate the model maps is held by Levee's triggers, made from the context's model, in the migration that
+creates or changes its tables, after them, or in one after it, so a write past the unit of work is held as the unit of
+work's own are ([What holds it](#database-guarantees)); the Host doesn't start until it's run. It holds what exists as it
+runs, so a new app's first migration can add Levee's schema, create the tables and hold them, in that order;
+`UpgradeLeveeSchema()` before it is for an installation from before 0.9.0:
+
+<!-- snippet: hold-aggregates -->
+```csharp
+// From the context's model: each root's table and each child table get Levee's triggers. Called again in the migration
+// that adds an aggregate, a child table or renames one of their columns, since the Host doesn't start until it is.
+migrationBuilder.UpgradeLeveeSchema();
+migrationBuilder.HoldAggregates<AppDbContext>();
+```
+<!-- end-snippet -->
+
 The unique index is why members are rows. In a JSON column on the team's row there's no ordinary per-member unique
 index inside the list, so "one membership per email" would be held only by the code that writes the list. As rows, the database holds it, whatever code wrote the row.
 
@@ -352,14 +367,14 @@ it again.
 | A disconnected attach: a member read apart and `Attach`ed or `Update`d, given a state by hand, or the team attached again after `ChangeTracker.Clear()` | `internal`, not transient | A member's values are known to be the store's only as a query read them or the operation's own save wrote them | No: the same call answers the same |
 | A member changed or added apart from its team (the team not tracked), or moved to another team | `internal`, not transient | No version covers it; a move is a change of two aggregates: remove it from one and add a new one to the other, each through its root | No: the same call answers the same |
 | Raw SQL inserts or deletes a member and commits before the operation loads the team | Succeeds | It's just what the team loads | Nothing to retry |
-| Raw SQL inserts a member, committing after the operation loads the team and before its save checks the members | `internal`, not transient | Raw SQL moves no version, so under the lock it looks exactly like a partial load; this is the one `internal` a fresh call gets past, and raw writes are outside the guarantee | Yes: a fresh call reads it again and succeeds |
+| Raw SQL inserts a member, committing after the operation loads the team and before its save checks the members | `store.stale`, a 409, not transient | The member table's trigger writes the team's row, so its version moved | Yes: a fresh call reads it again and succeeds |
 | Raw SQL deletes a member, committing after the operation loads the team and before its save checks the members | `store.stale`, a 409, not transient | A member it tracks is gone | Yes: a fresh call reads it again and succeeds |
 | One save changes two teams, another the same two in the opposite order | `store.stale`, a 409, not transient | Within a save, roots are locked in one order, so there's no deadlock: the second waits, then finds the first's commit | Yes: a fresh call reads it again and succeeds |
 | Two operations flush the same two teams in opposite orders, one team per flush | `store.contention`, transient | Locks from an earlier flush stay held to the commit; Postgres finds the deadlock and refuses one | Yes: it's transient, so a fresh call succeeds, and `LeveeClient` (a write with an idempotency key, within its budget) or a job (within its attempts) makes it |
 
 ## A write held to a root it only read
 
-A write derived from an aggregate it doesn't change (a note of a team's roster, a recompute of a plan's projection) is
+A write derived from an aggregate it doesn't change (a note of a team's roster, a recompute of a campaign's projection) is
 right for the version it was derived from. Two can run at once, and the older, slower one can commit last, over the
 newer. Nothing held it: a versioned edit holds the root it writes, and this writes another table. An
 `IReadVersionedOperation<TId>` names the root it read and the version it read it at, as the root's view carries it
@@ -624,6 +639,18 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   holds them, whatever code wrote the row.
 - **History is append-only.** `levee_audit_part` takes rows only through `levee_audit_write`, under the operation's
   scope.
+- **Whatever writes it.** Each aggregate's tables carry Levee's triggers, made from the model by
+  `migrationBuilder.HoldAggregates<AppDbContext>()` in the migration that creates or changes them, and the Host doesn't start
+  while one is missing, off or other than the model says. A write of a child row however it's made (raw SQL included) writes
+  its root's row after the statement, so it moves the aggregate's version; one moving a row to another root, or one whose
+  root's write a trigger of the app's drops, is refused. In a versioned operation, a write of its root's row past the unit of
+  work is held to the version its caller saw (`store.stale`), and a write of any other aggregate's root, or a root inserted, is
+  refused (`internal`): one aggregate per versioned operation, whatever writes it. An unversioned operation may change several,
+  each held to its own version. Levee's own save, which locks and writes a root once, tells the trigger which roots it holds,
+  so a child's write under one isn't a second write of it. The settings that tell the triggers are local to the transaction,
+  a guard against a mistake, not a boundary: SQL of the app's could set them.
+- **One savepoint per save.** Each save runs in a savepoint of Levee's own, whatever EF's `AutoSavepointsEnabled`, so every
+  row it writes takes a new `xmin`, even one this transaction wrote before.
 
 ### Bypasses
 
@@ -633,14 +660,16 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   projection that sets a root's own columns from the root, or from what's counted over its children
   (`s.SetProperty(x => x.Team.Name, x => x.MemberCount > 0 ? "occupied" : "empty")`), is allowed
   (`A_set_based_write_of_a_child_table_is_refused_and_of_a_roots_table_moves_its_version`).
-- **`ExecuteUpdate` of a root's table** is allowed and moves that root's `xmin`, so a concurrent edit is stale, but it
-  isn't held to the version a caller saw, and the audit doesn't name it. **`ExecuteDelete` of a root's table** is allowed
-  too, and the store's cascade takes its children with it: none of them is in the history.
+- **`ExecuteUpdate` of a root's table** is allowed and moves that root's `xmin`, so a concurrent edit is stale; in a
+  versioned operation it's held to the version the caller saw, and refused on any other root. The audit doesn't name it.
+  **`ExecuteDelete` of a root's table** is allowed too, held the same way, and the store's cascade takes its children with
+  it: none of them is in the history.
 - **A save another interceptor suppressed** fails the operation: what it wrote instead isn't what was held and audited.
-- **Raw SQL** (`ExecuteSql`, `SqlQuery`) against a child table leaves the root's version alone, as LEVEE004 lets SQL of
-  the app's own run: a raw update moves only that member's own `xmin`. Committed before an operation loads the
-  aggregate, it's just loaded; committed after the load and before the save's membership check, it's found there, a raw delete `store.stale` and a raw insert `internal`
-  ([concurrency](#concurrency-case-by-case)). Write aggregates through their roots.
+- **Raw SQL** (`ExecuteSql`, `SqlQuery`) against a child table moves its root's version, through the child table's
+  trigger. Committed before an operation loads the aggregate, it's just loaded; committed after the load and before the
+  save, the save finds the root moved, `store.stale` ([concurrency](#concurrency-case-by-case)). In the operation that holds
+  the aggregate it moves the version too, so a later save of that root through the unit of work is stale: write an aggregate
+  through its root or past the unit of work, and past it last.
 
 ## Your choice
 
@@ -663,5 +692,3 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   the root.
 - [A child's changes read back](decisions/child-changes-read-back.md): `IAggregateHistory` for who and when; what
   changed on each child in `levee_audit_part`, read in SQL.
-- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): open, for 0.9.0; until then write aggregates
-  through their roots.

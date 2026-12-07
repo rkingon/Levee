@@ -52,9 +52,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
-        modelBuilder.MapHouseholds();
+        modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
+        modelBuilder.MapWebhooks();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
         modelBuilder.Entity<OperatorAccount>(e =>
@@ -108,6 +109,7 @@ dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audi
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
+dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
 dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
 dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
@@ -290,10 +292,12 @@ database up one way:
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
   `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
-  (`Postgres__Logins__app__Username` and `__Password`), never the owner. A Host with a `Postgres:Host` of its own (its
-  appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
-  nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
-  developer to set. Docker missing or not running fails the run with the fix.
+  (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
+  app whose solution registers a drain (`AddLeveeEvents`), each Host `drain`, made and granted the drains' reads
+  (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
+  with a `Postgres:Host` of its own (its appsettings, user secrets, launch profile or the environment) keeps its database,
+  and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
+  named for the developer to set. Docker missing or not running fails the run with the fix.
 - **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
   so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
   `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
@@ -426,7 +430,7 @@ beyond Levee's, after it.
 
 The grants are an allow-list:
 
-- **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation` or `Shared`),
+- **Exactly the tables row-level security holds**, each with a policy of this installation's (`Isolation`, `Shared` or `PlatformOnly`),
   in whatever schema they are. A table without one isn't granted: raw SQL that names it is denied by Postgres.
   `Grants` resets the role to that list and records the role, so a table a later migration isolates is granted as its
   policy is made. The reset revokes what was granted the role itself before, on any kind of object, in any schema:
@@ -577,14 +581,19 @@ Postgres's refusals come back as Levee's errors:
 
 A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
 changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
-doesn't name what it changed, and an update of a root's table isn't held to the version a caller saw. One of a child
-table is refused, since it would move no root's version ([bypasses](aggregates.md#bypasses)).
+doesn't name what it changed. Each aggregate's tables carry Levee's triggers (`migrationBuilder.HoldAggregates<AppDbContext>()`,
+from the context's model, refused at start where missing): in a versioned operation, a write of its root's row however it's
+made is held to the version its caller saw, and a write of any other aggregate is refused; a raw write of a child row moves
+its root's version. One of a child table set-based is refused as it's compiled ([bypasses](aggregates.md#bypasses)).
+
+The settings the unit of work names to those triggers (`levee.aggregate`, `levee.expected`, `levee.saving`), as the scope's
+are, are local to the transaction and a guard against a mistake, not a boundary: SQL of the app's own could set them.
 
 An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
 so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
 `uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
 never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
-history under the old name. Records from before an installation's upgrade to alpha.5 name no aggregate.
+history under the old name.
 
 ## Outside an operation
 
@@ -778,8 +787,8 @@ a join or `SelectMany` can repeat a row, a projection loses its key, and an orde
 
 The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
 subscope of one partition shares (`EnableScopePartitionIsolation`), which every partition of one parent reads
-(`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`) and which every scope reads
-(`ShareAcrossScopes`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
+(`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`), which every scope reads
+(`ShareAcrossScopes`) and which only platform operations reach (`EnablePlatformOnly`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
 (`VerifiedElsewhere`, with why), are the deployment's. Everything else (one transaction per operation, the role, the guard,
 the audit, verified TLS outside Development) is Levee's, on purpose: each is what holds isolation, and none has a second
 right shape.
@@ -790,9 +799,5 @@ right shape.
   already makes of it.
 - [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
   app's.
-- [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):
-  open, for 0.9.0; the unit of work holds it for a versioned operation.
-- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open, for 0.9.0; the change is
-  the aggregate's own method.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.

@@ -63,6 +63,21 @@ public sealed class ProcessStepTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", tenant));
     }
 
+    /// <summary>What the catalog publishes of a process's input is what it's held to as it's started: a list's items, here.</summary>
+    [Fact]
+    public async Task A_process_whose_input_holds_null_where_its_type_takes_none_isnt_started()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+
+        var started = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartListed(tenant, [null]), ada, Ct);
+        var taken = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartListed(tenant, ["a"]), ada, Ct);
+
+        Assert.Equal(ErrorKind.Internal, started.Error!.Kind);
+        Assert.True(taken.IsSuccess);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%' || $1 || '%'", tenant));
+    }
+
     [Fact]
     public async Task A_process_resumes_through_its_steps_and_does_none_twice()
     {
@@ -412,4 +427,26 @@ internal sealed class StartLooseHandler(IJobs jobs) : IOperationHandler<StartLoo
         await jobs.StartAsync(new LooseInput(operation.Tenant, new { Pin = "1234" }), null, ct);
         return Unit.Value;
     }
+}
+
+[Operation("probe.start_listed", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record StartListed(string Tenant, IReadOnlyList<string?> Names) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record ListedInput(string Tenant, IReadOnlyList<string> Names);
+
+internal sealed class StartListedHandler(IJobs jobs) : IOperationHandler<StartListed, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(StartListed operation, OperationContext context, CancellationToken ct)
+    {
+        await jobs.StartAsync(new ListedInput(operation.Tenant, operation.Names!), null, ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class ListedProcess : IProcess<ListedInput>
+{
+    public Task RunAsync(ListedInput input, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
 }

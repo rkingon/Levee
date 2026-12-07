@@ -104,9 +104,16 @@ public static partial class LeveeSchema
                   using 'process' || chr(31) || v_table || chr(31);
                 delete from {schema}.{IdempotencyTable} i
                   where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) and i.expires_at <= v_now;
-                -- Invitations long ended go with them, where the schema keeps any.
+                -- Quotas' windows long ended (0.9.0), where the schema keeps any and this function's owner may remove them.
+                if to_regclass('{schema}.levee_quota') is not null and has_table_privilege('{schema}.levee_quota', 'delete') then
+                  delete from {schema}.levee_quota q where q.expires_at <= v_now;
+                end if;
+                -- Invitations long ended go with them, where the schema keeps any, and once markers past their keeping.
                 if {schema}.levee_platform() and to_regprocedure('{schema}.levee_invitation_sweep()') is not null then
                   perform {schema}.levee_invitation_sweep();
+                end if;
+                if {schema}.levee_platform() and to_regprocedure('{schema}.levee_once_sweep(regclass)') is not null then
+                  perform {schema}.levee_once_sweep(p_jobs);
                 end if;
               end $$;
             revoke all on function {schema}.levee_idempotency_claim(text, text, text, bytea, boolean) from public;
@@ -155,9 +162,10 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
-    /// Removes the keys whose lifetime has passed, every scope's, run by the owner: for an app no process of which works a
-    /// queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its
-    /// lifetime is claimed afresh whether or not this has run; this only keeps the table small.
+    /// Removes the keys whose lifetime has passed, every scope's, and the once markers past their keeping that no job's end
+    /// still waits on, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's
+    /// jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has
+    /// run; this only keeps the table small.
     /// </summary>
     public static string SweepExpiredKeys(string schema = "public")
     {
@@ -167,6 +175,12 @@ public static partial class LeveeSchema
             begin
               perform set_config('levee.platform', 'on', true);
               delete from {schema}.{IdempotencyTable} where expires_at <= clock_timestamp();
+              if to_regclass('{schema}.levee_quota') is not null then
+                delete from {schema}.levee_quota where expires_at <= clock_timestamp();
+              end if;
+              if to_regprocedure('{schema}.levee_once_sweep(regclass)') is not null then
+                perform {schema}.levee_once_sweep(null);
+              end if;
             end $levee$;
             """;
     }

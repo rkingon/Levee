@@ -28,11 +28,22 @@ public sealed record ProblemView(string Title, int Status, string Detail, string
         _ => 500,
     };
 
+    /// <summary>The status <paramref name="code"/> is answered with: its own, for a code of Levee's that has one, else its kind's.</summary>
+    internal static int StatusOf(string code, ErrorKind kind) =>
+        Owned.TryGetValue(code, out var own) && own.Kind == kind ? own.Status : StatusOf(kind);
+
+    // Levee's codes answered with a status of their own (quota.exceeded's 429), read from where each is declared.
+    private static readonly Dictionary<string, (ErrorKind Kind, int Status)> Owned = typeof(LeveeErrors)
+        .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+        .Select(f => (Code: f.GetRawConstantValue() as string, Declared: f.GetCustomAttributes(typeof(LeveeCodeAttribute), inherit: false).OfType<LeveeCodeAttribute>().FirstOrDefault()))
+        .Where(c => c.Code is not null && c.Declared is { Status: > 0 })
+        .ToDictionary(c => c.Code!, c => (c.Declared!.Kind, c.Declared.Status), StringComparer.Ordinal);
+
     /// <summary>The problem for <paramref name="error"/>, its trace the error's own or else <paramref name="trace"/>.</summary>
     public static ProblemView From(Error error, string trace)
     {
         ArgumentNullException.ThrowIfNull(error);
-        var status = StatusOf(error.Kind);
+        var status = StatusOf(error.Code, error.Kind);
         var title = status switch
         {
             400 => "Bad Request",
@@ -40,6 +51,7 @@ public sealed record ProblemView(string Title, int Status, string Detail, string
             403 => "Forbidden",
             404 => "Not Found",
             409 => "Conflict",
+            429 => "Too Many Requests",
             503 => "Service Unavailable",
             _ => "Internal Server Error",
         };
