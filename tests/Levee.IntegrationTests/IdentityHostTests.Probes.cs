@@ -37,6 +37,7 @@ internal sealed class IdentityAccess : IAccessPolicy
         {
             ("signed-in", Person or Integration or Backoffice or Visitor) when request.Scope.Unscoped => null,
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null,
+            ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,
@@ -44,8 +45,13 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("anywhere", Integration or Backoffice) => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             (_, Person) => null,
+            // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
+            (_, Connector) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
+
+    // Every caller is listed everything it may be granted; a credential is narrowed by Levee to its own words.
+    public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
 }
 
 /// <summary>What anyone may ask, with no sign-in at all.</summary>
@@ -266,4 +272,75 @@ internal sealed class ListKeysCachedHandler(IApiKeys keys) : IOperationHandler<L
 {
     public Task<Result<string>> HandleAsync(ListKeysCached operation, OperationContext context, CancellationToken ct) =>
         Misuse.RefusalAsync(() => keys.ListAsync(ct));
+}
+
+/// <summary>What a partition is called, for the consent page: blank for one the app has no name for, refused for one it can't read.</summary>
+[Operation("identity.partition_name", "partition-names", Internal = true, Errors = ["partition.unreadable"])]
+public sealed record NamePartition(string Partition) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+
+internal sealed class NamePartitionHandler : IOperationHandler<NamePartition, string>
+{
+    /// <summary>Each partition a name was asked in, so a test sees none was asked where it shouldn't be.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentBag<string> Asked = [];
+
+    public Task<Result<string>> HandleAsync(NamePartition operation, OperationContext context, CancellationToken ct)
+    {
+        Asked.Add(context.Scope.Key!);
+        return Task.FromResult<Result<string>>(operation.Partition switch
+        {
+            "acme" => "Acme Corporation",
+            "broken" => Error.Conflict("partition.unreadable", "Its name can't be read."),
+            _ => "  ",
+        });
+    }
+}
+
+/// <summary>A third-party client acting for a member: the partition and the words the member consented to, and the client.</summary>
+[SignedIn(Caller.Delegate)]
+public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>A tenant's write, audited as whoever sent it.</summary>
+[Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record Touch(string Scope) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class TouchHandler : IOperationHandler<Touch, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(Touch operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+public sealed record ConsentSeen(Guid Id, string Client, string Scope, IReadOnlyList<string> Access);
+
+/// <summary>The person's own consents.</summary>
+[Operation("identity.consents_mine", "signed-in", Unscoped = true)]
+public sealed record MyConsents : IOperation<IReadOnlyList<ConsentSeen>>;
+
+internal sealed class MyConsentsHandler(IConsents consents) : IOperationHandler<MyConsents, IReadOnlyList<ConsentSeen>>
+{
+    public async Task<Result<IReadOnlyList<ConsentSeen>>> HandleAsync(MyConsents operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<ConsentSeen>>.Success([.. (await consents.MineAsync(ct)).Select(c => new ConsentSeen(c.Id, c.Client, c.Scope, c.Access))]);
+}
+
+[Operation("identity.consents_revoke", "signed-in", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeConsent(Guid Id) : IOperation<bool>;
+
+internal sealed class RevokeConsentHandler(IConsents consents) : IOperationHandler<RevokeConsent, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeConsent operation, OperationContext context, CancellationToken ct) =>
+        await consents.RevokeAsync(operation.Id, ct);
+}
+
+/// <summary>A read that tries to revoke: refused, since a read commits nothing.</summary>
+[Operation("identity.consents_revoke_in_read", "signed-in", Unscoped = true)]
+public sealed record RevokeConsentInRead(Guid Id) : IOperation<bool>;
+
+internal sealed class RevokeConsentInReadHandler(IConsents consents) : IOperationHandler<RevokeConsentInRead, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeConsentInRead operation, OperationContext context, CancellationToken ct) =>
+        await consents.RevokeAsync(operation.Id, ct);
 }

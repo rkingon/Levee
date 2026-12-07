@@ -13,7 +13,9 @@ public sealed partial class OperationGenerator
     private const string CallerClaim = "levee_caller";
     private const string ScopeClaim = "levee_scope";
     private const string AccessClaim = "levee_access";
+    private const string ClientClaim = "levee_client";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
+    private const string Delegated = "Levee.IDelegatePrincipal";
 
     /// <summary>
     /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
@@ -29,6 +31,8 @@ public sealed partial class OperationGenerator
             "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
         (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"],
             "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
+        (4, "Delegate", "delegate", ["Subject", "ScopeKey", "Client", "Access"], [Delegated],
+            "{1} sealed record {0}(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;"),
     ];
 
     /// <summary>
@@ -131,12 +135,19 @@ public sealed partial class OperationGenerator
         {
             var caller = Callers.First(c => c.Kind == kind);
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var made = string.Join(", ", caller.Parameters.Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", _ => "Access: access" }));
+            var made = string.Join(", ", caller.Parameters.Select(p => p switch
+            {
+                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", _ => "Access: access",
+            }));
             // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
             var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
                 : caller.Parameters.Contains("ScopeKey")
                 ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
+            if (caller.Parameters.Contains("Client"))
+            {
+                held += $" && Single(user, \"{ClientClaim}\") is {{ }} client";
+            }
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
             source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
@@ -183,14 +194,15 @@ public sealed partial class OperationGenerator
         {
             return $"it has no constructor taking {Taking(parameters)}";
         }
-        return parameters.Contains("Access") ? HeldAccess(type) : null;
+        return Held(type, parameters);
     }
 
     private static string Taking(string[] parameters) => parameters.Length switch
     {
         1 => "the subject alone, (string Subject)",
         2 => "the subject and the access words, (string Subject, IReadOnlySet<string> Access)",
-        _ => "the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access)",
+        3 => "the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access)",
+        _ => "the subject, the scope key, the client and the access words, (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access)",
     };
 
     private static bool IsAccessSet(ITypeSymbol type) =>
@@ -198,18 +210,31 @@ public sealed partial class OperationGenerator
         && set.ContainingNamespace.ToDisplayString() == "System.Collections.Generic";
 
     /// <summary>
-    /// Why the record's access might not be the one the credential carried: it's the positional parameter's own property, and
-    /// that property is what the dispatcher reads, or the record could hold its caller to anything.
+    /// Why a credential's value on the record (its access words; a delegate's scope key and client too) might not be the one
+    /// the token carried: each is the positional parameter's own property, and that property is what Levee reads through its
+    /// interface, or the record could hold its caller to anything.
     /// </summary>
-    private static string? HeldAccess(INamedTypeSymbol type)
+    private static string? Held(INamedTypeSymbol type, string[] parameters)
     {
-        var property = type.GetMembers("Access").OfType<IPropertySymbol>().FirstOrDefault();
-        var positional = property is { DeclaringSyntaxReferences.Length: 1 } && property.DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax { Parent.Parent: RecordDeclarationSyntax };
-        var contract = type.AllInterfaces.FirstOrDefault(i => i.ToDisplayString() == AccessLimited)?.GetMembers("Access").FirstOrDefault();
-        var implemented = contract is not null && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(contract), property);
-        return positional && implemented && property!.SetMethod is null or { IsInitOnly: true }
-            ? null
-            : "its Access isn't the positional parameter's own property, so it could hold the caller to other words than its credential carried";
+        foreach (var (name, contract, what) in new[]
+        {
+            ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
+        })
+        {
+            if (!parameters.Contains(name) || (name != "Access" && !parameters.Contains("Client")))
+            {
+                continue;
+            }
+            var property = type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+            var positional = property is { DeclaringSyntaxReferences.Length: 1 } && property.DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax { Parent.Parent: RecordDeclarationSyntax };
+            var member = type.AllInterfaces.FirstOrDefault(i => i.ToDisplayString() == contract)?.GetMembers(name).FirstOrDefault();
+            var implemented = member is not null && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(member), property);
+            if (!(positional && implemented && property!.SetMethod is null or { IsInitOnly: true }))
+            {
+                return $"its {name} isn't the positional parameter's own property, so it could hold the caller to {what} than its credential carried";
+            }
+        }
+        return null;
     }
 
     private static bool Derives(INamedTypeSymbol type, string name)

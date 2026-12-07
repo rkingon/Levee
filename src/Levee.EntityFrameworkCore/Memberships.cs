@@ -81,3 +81,12 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
             ? running
             : throw new InvalidOperationException(MembershipChecks.OutsideHandler.Format(what));
 }
+
+/// <summary>A person's own partitions, in their unscoped unit, through Levee's function: for Levee.Identity's consent page.</summary>
+internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberPartitions
+    where TContext : DbContext
+{
+    public async Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct) =>
+        await db.Database.SqlQuery<Membership>(FormattableStringFactory.Create(
+            $"select partition as \"Partition\", role as \"Role\" from {db.LeveeSchemaName()}.levee_membership_mine()")).ToListAsync(ct);
+}

@@ -119,5 +119,17 @@ public static class OwnerWork
     }
 }
 
+/// <summary>A native app's client, for an app that ships one.</summary>
+public static class NativeApp
+{
+    public static async Task RegisterAsync(NpgsqlDataSource owner, CancellationToken ct)
+    {
+        // begin-snippet: tool-native-client
+        // A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.
+        await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, ct);
+        // end-snippet
+    }
+}
+
 /// <summary>A web's client at the identity provider: its id and secret, where it's sent back signed in, and signed out.</summary>
 public sealed record WebClient(string ClientId, string Secret, Uri Redirect, Uri SignedOut);

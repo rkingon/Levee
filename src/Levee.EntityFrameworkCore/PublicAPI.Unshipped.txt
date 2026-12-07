@@ -1,12 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
-static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnablePlatformOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.PlatformOnly(string! table, string! schema = "public") -> string!
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.HoldAggregates<TContext>(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.HoldAggregates(Microsoft.EntityFrameworkCore.Metadata.IModel! model, string! schema = "public") -> string!
-Levee.EntityFrameworkCore.InputsBuilder<TRoot>
-Levee.EntityFrameworkCore.InputsBuilder<TRoot>.WithParts<TPart>(System.Linq.Expressions.Expression<System.Func<TRoot!, System.Collections.Generic.IEnumerable<TPart>!>!>! parts, System.Linq.Expressions.Expression<System.Func<TPart, object?>!>! members) -> Levee.EntityFrameworkCore.InputsBuilder<TRoot!>!
-Levee.EntityFrameworkCore.LeveeInputsExtensions
-static Levee.EntityFrameworkCore.LeveeInputsExtensions.HasInputs<TRoot>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<TRoot!>! root, string! name, System.Linq.Expressions.Expression<System.Func<TRoot!, object?>!>! members) -> Levee.EntityFrameworkCore.InputsBuilder<TRoot!>!
-static Levee.EntityFrameworkCore.LeveeInputsExtensions.InputsOfAsync<TRoot>(this Microsoft.EntityFrameworkCore.DbContext! db, TRoot! root, string! name, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!

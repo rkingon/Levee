@@ -1650,9 +1650,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, a client registered for a
-scope key, the platform's own, a guest) and nothing else, and the mapping from its claims to the app's principal is
-generated (`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]`,
-`[SignedIn(Caller.Platform)]` and `[SignedIn(Caller.Guest)]`. It's refused, and nothing mapped for it, where the mapping
+scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else, and the mapping from
+its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
+`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and
+`[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1663,7 +1664,9 @@ couldn't make the record or couldn't choose one:
   parameter's own property, never one the record declares or implements itself, so the dispatcher holds the caller to the
   words its credential carried and nothing a record could widen. A guest is an `IGuestPrincipal` made from `(string
   Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
-  no credential's, so it carries no access words.
+  no credential's, so it carries no access words. A delegate is an `IDelegatePrincipal` made from `(string Subject, string
+  ScopeKey, string Client, IReadOnlySet<string> Access)`, the member, the partition and the words they consented to, and
+  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too.
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1703,6 +1706,10 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+
+// A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
+[SignedIn(Caller.Delegate)]
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 ```
 <!-- end-snippet -->
 
