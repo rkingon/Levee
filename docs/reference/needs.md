@@ -15,8 +15,7 @@ Write each need in the shape it names, as Levee's own code writes it: its types,
 and how it's wired, never an equivalent of your own. The build refuses many wrong shapes, not all, so one that
 compiles isn't the shape for that. Every public type and member, with its signature and summary, is on the API
 page, [API](api.md). Where a page shows too little, read the code it's compiled from before inventing:
-`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses) and `tests/Fixtures/Sample`, at
-this version's tag of https://github.com/rkingon/Levee.
+`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at this version's tag of https://github.com/rkingon/Levee.
 
 ## Index
 
@@ -87,6 +86,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS](#the-apps-database-the-apps-role-the-jobs-role-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
 - [The app's own facts about an operation (which agent may call it, a feature it belongs to)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-a-feature-it-belongs-to) → an attribute of the app's own, marked `[OperationMetadata]`
+- [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write
 - [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
@@ -369,7 +369,7 @@ this version's tag of https://github.com/rkingon/Levee.
 - `IGuestPrincipal`: A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new &lt;YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition granting the member (IMemberships.GrantAsync); a web links to /_levee/guest?returnUrl=. ([Sign-in: Guests](../sign-in.md#guests))
 - `LeveeEndpointRouteBuilderExtensions`: No Levee.Identity: each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer; the Host validates it with AddJwtBearer (MapInboundClaims = false), and MapLeveeOperations' delegate makes the app's Principal from its claims, a person an IMemberPrincipal from sub alone. Never an app credential table, a hand-hashed token, an operation verifying a credential, or a cookie a web writes itself. ([Sign-in: An external provider](../sign-in.md#an-external-provider))
 - `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. ([Sign-in](../sign-in.md))
-- `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync(owner, id, secret, redirect, signedOut, ct) per web, ScopedClientAsync(owner, id, secret, scopeKey, ct) per tenant's server, PlatformClientAsync for the platform's. ([Sign-in: You write](../sign-in.md#you-write))
+- `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync(owner, id, secret, redirect, signedOut, ct) per web, ScopedClientAsync(owner, id, secret, scopeKey, ct) per tenant's server, PlatformClientAsync for the platform's, NativeClientAsync(owner, id, displayName, redirect, guests, ct) per native app, its guests attested by the Host's IGuestAttestation where it registers one. ([Sign-in: You write](../sign-in.md#you-write))
 - `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret) and app.MapLeveeSignIn() (POST /_levee/sign-out; GET /_levee/guest?returnUrl= starts a guest); User.LeveeCaller() is Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
 - `[SignedIn]`: The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Staff)] ((string Subject), Kind => SubjectKind.Operator, no membership: the policy grants it), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); a person's, staff's or guest's may take string SessionId too (the token's sid); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
 
@@ -388,6 +388,10 @@ this version's tag of https://github.com/rkingon/Levee.
 ### The app's own facts about an operation (which agent may call it, a feature it belongs to)
 
 - `[OperationMetadata]`: An app attribute marked [OperationMetadata], put on the operation: captured into the catalog (descriptor.Get&lt;T>()), where the access policy and every projection read it. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+
+### Third-party apps (an MCP connector) acting for a member, with their consent
+
+- `IConsents`: AddLeveeIdentity(..., o => o.ThirdPartyClients()) with LeveeIdentityOptions.Issuer set; app.MapMcp("/mcp").LeveeResource("&lt;YourName>", "&lt;your.access>"); a [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal. A person's unscoped read lists IConsents.MineAsync(), their write RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
 
 ### Who changed a record, and when
 

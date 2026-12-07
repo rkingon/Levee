@@ -721,6 +721,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     SubjectKind = KindOf(principal),
                     Entry = observed.Entry,
                     Credential = observed.Credential,
+                    Client = (principal as IDelegatePrincipal)?.Client,
                     Http = observed.Http,
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,

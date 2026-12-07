@@ -59,7 +59,7 @@ public sealed class GenerateWebTests : IDisposable
         // Signed in for development, with the Host authenticating what the web forwards.
         // The sign-in's fields are the app's, the claims its Host's Authentication.Principal reads: nothing of Levee's names them.
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\", \"ada\"), new(\"tenant\", \"Tenant\", \"acme\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("http.User.FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.Contains("user.FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         // Outside Development, the identity provider, the session's tokens kept.
         Assert.Contains("authentication.AddLeveeSignIn(builder.Configuration);", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
@@ -69,7 +69,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync(\"access_token\")", Read("src", "Acme.Billing.Web", "ForwardCredentials.cs"), StringComparison.Ordinal);
         Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(Authentication.Principal);", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(http => Authentication.Principal(http.User));", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("(\"member\", Member member) when", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));

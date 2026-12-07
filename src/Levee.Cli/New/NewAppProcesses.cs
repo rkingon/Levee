@@ -48,7 +48,7 @@ internal static partial class NewApp
         files[$"src/{name}.Host/Program.cs"] = $$"""
             {{Usings(name, usings)}}
             var builder = WebApplication.CreateBuilder(args);
-            {{registration}}{{(shape.Mcp ? "\n// The catalog as MCP tools at /mcp, for the platform's own agents: each call through the pipeline, as the principal Agent makes.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(Authentication.Agent);" : "")}}{{(shape.Http ? DevelopmentAuthentication : "")}}
+            {{registration}}{{(shape.Mcp ? "\n// The catalog as MCP tools at /mcp: each call through the pipeline, as the caller its request authenticated, made as /ops makes it.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));" : "")}}{{(shape.Http ? DevelopmentAuthentication : "")}}
             // Levee's spans and metric{{(shape.Jobs ? ", Oxbow's" : "")}} and ASP.NET Core's; exported over OTLP to OTEL_EXPORTER_OTLP_ENDPOINT (Aspire's
             // dashboard, the product's collector) when it's set. A request's span names its route, never a value in its path.
             var telemetry = builder.Services.AddOpenTelemetry()
@@ -60,7 +60,7 @@ internal static partial class NewApp
             }
 
             var app = builder.Build();
-            {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(Authentication.Principal);"] : Array.Empty<string>(),
+            {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(http => Authentication.Principal(http.User));"] : Array.Empty<string>(),
                 .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>()])}}
             app.Run();
 
@@ -69,17 +69,14 @@ internal static partial class NewApp
         var authentication = $$"""
             /// <summary>
             /// Who a {{(shape.Http ? "request" : "call")}} runs as, from what the Host's authentication verified{{(shape.Http ? ": in Development, a web's Development sign-in; the app's own (JwtBearer) everywhere else" : "")}}.
+            /// {{(shape.Http && shape.Mcp ? "/ops and MCP alike" : shape.Mcp ? "MCP's" : "/ops's")}}: on Levee.Identity, LeveeSignIn.Principal(user) takes its place.
             /// </summary>
             internal static class Authentication
             {
-            {{string.Join("\n\n", (string[])[
-                .. shape.Http ? [HttpPrincipal] : Array.Empty<string>(),
-                .. shape.Mcp ? ["    // An MCP call's, as its session authenticated it.\n    public static ValueTask<Principal?> Agent(RequestContext<CallToolRequestParams> request) => ValueTask.FromResult<Principal?>(new AnonymousPrincipal());"] : Array.Empty<string>()])}}
+            {{HttpPrincipal}}
             }
             """;
-        string[] authenticationUsings = ["Levee", .. shape.Http ? ["System.Security.Claims"] : Array.Empty<string>(),
-            .. shape.Mcp ? ["ModelContextProtocol.Protocol", "ModelContextProtocol.Server"] : Array.Empty<string>(),
-            .. shape.Http && shape.Composition ? [$"{name}.Composition"] : Array.Empty<string>()];
+        string[] authenticationUsings = ["Levee", "System.Security.Claims", .. shape.Composition ? [$"{name}.Composition"] : Array.Empty<string>()];
         files[$"src/{name}.Host/Properties/launchSettings.json"] = $$"""
             {
               "profiles": {
@@ -231,14 +228,14 @@ internal static partial class NewApp
             // A caller signed in is a member of their tenant, by the claims sub and tenant: the app's shape, which each web's
             // Development sign-in asks for by the same names. One who isn't is Levee's own anonymous caller, which the dispatcher
             // answers 401 for what needs one (its own scope, every tenant's). Null answers 401: signed in, but naming no tenant.
-            public static Principal? Principal(HttpContext http)
+            public static Principal? Principal(ClaimsPrincipal? user)
             {
-                if (http.User.Identity?.IsAuthenticated != true)
+                if (user?.Identity?.IsAuthenticated != true)
                 {
                     return new AnonymousPrincipal();
                 }
-                var subject = http.User.FindFirstValue("sub");
-                var tenant = http.User.FindFirstValue("tenant");
+                var subject = user.FindFirstValue("sub");
+                var tenant = user.FindFirstValue("tenant");
                 return string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(tenant) ? null : new Member(subject, tenant);
             }
         """;

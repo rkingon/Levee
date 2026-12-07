@@ -25,10 +25,16 @@ test('a tag is a release only once Publish succeeded on its commit', () => {
 	assert.deepEqual(releases(tags, runs), [{ tag: 'v0.0.1-alpha.5', version: '0.0.1-alpha.5' }]);
 });
 
-test('since KeyBump publishes, a tag with a GitHub release is a release, a draft is not', () => {
-	const tags = [tag('v0.9.0'), tag('v0.9.1', 'b'.repeat(40)), tag('v0.9.2', 'c'.repeat(40))];
-	const runs = [run('v0.9.0'), run('main', 'b'.repeat(40))];
-	const githubReleases = [{ tag_name: 'v0.9.1', draft: false }, { tag_name: 'v0.9.2', draft: true }];
+test('since KeyBump publishes, a GitHub release on the tag commit is a release; a draft, or one on another commit, is not', () => {
+	const [b, c, d] = ['b', 'c', 'd'].map((x) => x.repeat(40));
+	const tags = [tag('v0.9.0'), tag('v0.9.1', b), tag('v0.9.2', c), tag('v0.8.0', d)];
+	const runs = [run('v0.9.0'), run('main', b), run('v0.8.0', 'e'.repeat(40))];
+	const githubReleases = [
+		{ tag_name: 'v0.9.1', target_commitish: b, draft: false },
+		{ tag_name: 'v0.9.2', target_commitish: c, draft: true },
+		// The tag moved since both its run and its release: neither vouches for the commit it names now.
+		{ tag_name: 'v0.8.0', target_commitish: 'e'.repeat(40), draft: false },
+	];
 
 	assert.deepEqual(releases(tags, runs, githubReleases).map((r) => r.tag), ['v0.9.1', 'v0.9.0']);
 });
