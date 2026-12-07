@@ -118,7 +118,8 @@ public static partial class LeveeSchema
               primary key (source, namespace)
             );
             -- Each transaction a platform's delivery wrote in at the platform's level (0.10.0), kept as long as the delivery, so it's
-            -- never handed to a partition after. One processed before 0.10.0 left no such trace, so it's taken to have written so.
+            -- never handed to a partition after. One kept before 0.10.0 left no such trace (a replay resets its attempts, not its
+            -- committed steps), so every one is taken to have written so.
             do $levee$
             begin
               if to_regclass('{{schema}}.{{InboundPlatformWriteTable}}') is null then
@@ -129,7 +130,7 @@ public static partial class LeveeSchema
                 );
                 insert into {{schema}}.{{InboundPlatformWriteTable}} (receipt, tx)
                   select i.id, 0 from {{schema}}.{{InboundTable}} i
-                    where i.bound_scope is null and i.bound_parent is null and i.{{InboundPartitionColumn}} is null and i.attempts > 0;
+                    where i.bound_scope is null and i.bound_parent is null and i.{{InboundPartitionColumn}} is null;
               end if;
             end $levee$;
             -- No policy and no grant: the runtime role reaches them through the functions below alone; their owner reads them whole.

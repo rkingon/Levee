@@ -573,19 +573,19 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
-    public async Task A_platforms_delivery_attempted_before_its_writes_were_marked_is_handed_nowhere()
+    public async Task A_platforms_delivery_kept_before_its_writes_were_marked_is_handed_nowhere()
     {
-        var attemptedBefore = Guid.CreateVersion7();
-        var fresh = Guid.CreateVersion7();
-        await AcceptAsync(attemptedBefore, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
-        await AcceptAsync(fresh, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
-        await OwnerAsync("update levee_inbound set attempts = 1 where id = $1 returning ''", attemptedBefore);
+        // A replay resets a delivery's attempts, not what its steps committed: one that reads as never tried may have written.
+        var before = Guid.CreateVersion7();
+        await AcceptAsync(before, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
 
         await OwnerAsync($"drop table levee_inbound_platform_write; {LeveeSchema.Upgrade()} select ''");
-        var (job, attempted) = await RunningAsync(attemptedBefore);
-        var (freshJob, freshAt) = await RunningAsync(fresh);
+        var after = Guid.CreateVersion7();
+        await AcceptAsync(after, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, subject: "cms");
+        var (job, attempted) = await RunningAsync(before);
+        var (afterJob, afterAt) = await RunningAsync(after);
 
-        Assert.Equal("", await HandAsync(attemptedBefore, job, attempted, "t1"));
-        Assert.Equal("t1", await HandAsync(fresh, freshJob, freshAt, "t1"));
+        Assert.Equal("", await HandAsync(before, job, attempted, "t1"));
+        Assert.Equal("t1", await HandAsync(after, afterJob, afterAt, "t1"));
     }
 }

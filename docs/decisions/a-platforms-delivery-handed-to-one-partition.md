@@ -32,7 +32,7 @@ Not taken:
   partition, so it's refused as it's enqueued, as a parent's caller's is.
 - **A caller of its own for the handed delivery** (a partition's connection principal): the caller is the platform's vendor
   account, the system, whose subject the inbox holds every write to; the binding, not a new principal, holds the partition.
-- **A delivery tried before 0.10.0 handed after the upgrade:** what it wrote before left no trace of where, so it's taken to
-  have written at the platform's level and is handed nowhere; one accepted and not yet tried is handed as any other.
+- **A delivery accepted before 0.10.0 handed after the upgrade:** what it wrote before left no trace of where (a replay
+  resets its attempts, not its committed steps), so it's taken to have written at the platform's level and is handed nowhere.
 - **A stream a handler keeps open past its own call:** a handoff waits for no send of the hook's, and none starts during one;
   an enumerator a handler leaks past its call is outside every hold Levee has, its transaction's and its scope's alike.

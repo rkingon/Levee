@@ -8,7 +8,7 @@ bump: minor
   that partition's own key or one of its subscopes, as the system. Recorded once, so a retry or a replay hands it to the
   same partition; another, or one after a write at the platform's level, ends the delivery refused
   `inbound.handed_elsewhere`. Once handed, a job isn't enqueued and a process isn't started from it. A platform's delivery
-  tried before 0.10.0 is taken to have written at the platform's level, and is handed nowhere. See
+  accepted before 0.10.0 is taken to have written at the platform's level, and is handed nowhere. See
   [Handed to one partition](docs/inbound.md#handed-to-one-partition).
 - **A `[Cached(Shared = true)]` read keys a vendor's delivery by its binding too:** what another caller's read reached
   isn't answered to a delivery its binding would refuse it.

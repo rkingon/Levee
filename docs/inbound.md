@@ -657,10 +657,10 @@ public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
 - **Platform or partition, never both:** a delivery that wrote at the platform's level is handed nowhere
   (`inbound.handed_elsewhere`), and one handed to a partition writes nothing at the platform's level, on this attempt or
   any after; before it's handed again, a later attempt reads at the platform's level to route, and writes nothing. A
-  delivery accepted before 0.10.0 that was tried before the upgrade is taken to have written at the platform's level.
-- **Held there:** once handed, a `Platform` or `Unscoped` operation, another partition, or a parent's level is refused
-  `scope.violation`, from the hook, a handler's nested send or a stream's item; a `CallerScoped` one is refused
-  `scope.caller`, since the system is scoped nowhere. A job is refused as it's enqueued, `IPlatformJobs.EnqueueAsAsync`
+  delivery accepted before 0.10.0 is taken to have written at the platform's level.
+- **Held there:** once handed, a `Platform` or `Unscoped` operation, or another partition, is refused `scope.violation`,
+  from the hook, a handler's nested send or a stream's item; a `CallerScoped` one, or one at a parent's level, is refused
+  `scope.caller`, since the system is scoped nowhere and held to no parent. A job is refused as it's enqueued, `IPlatformJobs.EnqueueAsAsync`
   included, and a process as it's started: either would run later where nothing holds it to the partition. The database
   holds each write the same, as the system, in the partition the delivery was handed to.
 - **Between sends:** a handoff while a send is still running, or a send while a handoff is, is a bug, thrown: what that
