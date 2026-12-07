@@ -164,6 +164,17 @@ public sealed class UnitCatalogTests
             widened.Select(c => c.Message[..c.Message.IndexOf(':', StringComparison.Ordinal)]).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>A unit moved off its type onto a member in another: the fix puts it back on the type, where the member's can't stay beside it.</summary>
+    [Fact]
+    public void A_types_unit_replaced_by_the_members_is_fixed_on_the_type_alone()
+    {
+        var change = Assert.Single(Changes(Contracts(Money(), result: "int"), Contracts(Money(""), paid: "[property: Unit(\"EUR\")] Money Paid", result: "int")));
+
+        Assert.True(change.Breaking);
+        Assert.EndsWith("Fix: keep it counted in USD, [Unit(\"USD\")] on App.Money, and the member's own [Unit] taken off; a value in another unit is a type of its own.",
+            change.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_catalog_whose_member_and_type_disagree_on_a_unit_is_none_the_build_writes()
     {

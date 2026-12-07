@@ -498,7 +498,7 @@ internal static class CatalogDiff
             // Once per number, whatever its wire: a value object's own unit is read wherever it's carried, a member's where it is.
             if (Counts(a, was, out var typeA) && Counts(b, now, out var typeB) && (saidA ?? typeA) != (saidB ?? typeB))
             {
-                Unit(saidA ?? typeA, saidB ?? typeB, path, saidA is null && typeA is not null ? ((NamedRef)a).Name : null, (b as NamedRef)?.Name, typeB is not null);
+                Unit(saidA ?? typeA, saidB ?? typeB, path, saidA is null && typeA is not null ? ((NamedRef)a).Name : null, (b as NamedRef)?.Name, typeB is not null, saidB is not null);
             }
             switch (Resolve(a, was), Resolve(b, now))
             {
@@ -656,12 +656,13 @@ internal static class CatalogDiff
         /// <param name="onType">The value object whose type said <paramref name="before"/>, where the member didn't.</param>
         /// <param name="carried">The type carried there now, when it's one of the app's.</param>
         /// <param name="typeCounts">Whether the type carried now says a unit of its own, where a member's can't be said.</param>
-        private void Unit(string? before, string? after, string at, string? onType, string? carried, bool typeCounts) =>
+        /// <param name="memberSays">Whether the member says one now, which LEVEE104 refuses beside a type's that disagrees.</param>
+        private void Unit(string? before, string? after, string at, string? onType, string? carried, bool typeCounts, bool memberSays) =>
             Judge(before is null ? $"{at} is counted in {after} now" : after is null ? $"{at} is no longer said to be counted in {before}" : $"{at} is counted in {after}, was {before}",
                 e => before is null ? null : $"{e.Who} reads it in {before}",
                 onType is not null ? onType == carried
-                    ? $"keep it counted in {before}, [Unit(\"{before}\")] on {onType}; a value in another unit is a type of its own."
-                    : $"keep carrying {onType} there, counted in {before}; a value in another unit is a member of its own."
+                    ? $"keep it counted in {before}, [Unit(\"{before}\")] on {onType}{(memberSays ? ", and the member's own [Unit] taken off" : "")}; a value in another unit is a type of its own."
+                    : $"keep carrying {onType} there, counted in {before}{(memberSays ? ", and the member's own [Unit] taken off" : "")}; a value in another unit is a member of its own."
                 : typeCounts ? $"keep it counted in {before}: a number with [property: Unit(\"{before}\")], or a type counted in {before}; a value in another unit is a member of its own."
                 : $"keep it counted in {before}, [property: Unit(\"{before}\")]; a value in another unit is a member of its own.");
 

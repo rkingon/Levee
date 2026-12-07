@@ -5,7 +5,6 @@ using Levee;
 namespace Examples.Kernel;
 
 // begin-snippet: value-object-unit
-// Counted in cents wherever a contract carries it: the catalog publishes the unit once, on the type.
 [JsonConverter(typeof(CentsJson))]
 [ValueObject(typeof(long))]
 [Unit("cent")]

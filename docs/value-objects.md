@@ -160,7 +160,6 @@ its scalar, read wherever the type is carried (a member, a list's items, a resul
 
 <!-- snippet: value-object-unit -->
 ```csharp
-// Counted in cents wherever a contract carries it: the catalog publishes the unit once, on the type.
 [JsonConverter(typeof(CentsJson))]
 [ValueObject(typeof(long))]
 [Unit("cent")]
