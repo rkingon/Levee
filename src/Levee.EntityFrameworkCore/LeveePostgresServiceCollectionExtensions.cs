@@ -38,6 +38,10 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
         services.TryAddSingleton<IOnceLedger, PostgresOnceLedger>();
+        services.TryAddSingleton<IOAuthGrantLedger, PostgresOAuthGrantLedger>();
+        services.TryAddSingleton<IOAuthGrantSeal>(provider => new DataProtectionOAuthGrantSeal(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+        services.TryAddSingleton(provider => new OAuthGrants(provider.GetRequiredService<IOAuthGrantLedger>(), provider.GetRequiredService<IOAuthGrantSeal>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IJobEnds, PostgresJobEnds<TContext>>();
         services.AddScoped<IInbox, PostgresInbox<TContext>>();
         services.AddScoped<IInboundDeliveries, PostgresInboundDeliveries<TContext>>();
@@ -67,6 +71,8 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, new TlsAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
         StartChecks.Add(services, new SealedAtStart<TContext>());
+        StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
+        StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
     }

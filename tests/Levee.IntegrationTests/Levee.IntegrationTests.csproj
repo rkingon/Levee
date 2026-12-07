@@ -27,5 +27,7 @@
     <!-- dev's owner steps, as Levee.Testing and dotnet levee dev compile them. -->
     <Compile Include="../../src/Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
     <Compile Include="../../src/Shared/PostgresTls.cs" Link="PostgresTls.cs" />
+    <!-- The grant ledgers' conformance kit and in-memory ledger, run here against each ledger Levee ships. -->
+    <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
   </ItemGroup>
 </Project>

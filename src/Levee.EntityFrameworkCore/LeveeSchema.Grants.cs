@@ -108,6 +108,11 @@ public static partial class LeveeSchema
                 execute 'grant select on {schema}.{OnceTable} to {role}';
                 execute 'grant execute on function {string.Join(", ", OnceFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.11.0 keeps no connection's OAuth grant until the owner upgrades it. Neither table is the
+              -- role's: it reaches a grant through the writers alone.
+              if to_regprocedure('{OAuthGrantFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", OAuthGrantFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';

@@ -13,6 +13,8 @@
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
     <!-- A credential an entity keeps is sealed under the app's Data Protection key ring. -->
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
+    <!-- Connections' OAuth grants are kept only under a ring every node reads: its repository and name are checked at start. -->
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
