@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Identity.Pages.Account;
 
@@ -11,7 +12,8 @@ namespace Levee.Identity.Pages.Account;
 /// person's to place: a new account of its own, or added to one they have once they sign into it and confirm it there. An
 /// address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
-internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts) : PageModel
+internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
+    ILogger<ExternalLoginModel> log) : PageModel
 {
     public string? Error { get; private set; }
 
@@ -53,16 +55,39 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
             return Page();
         }
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        // What the provider said, kept with the sign-in it proves for the app's decision at every issuance, only where the app decides.
+        var evidence = decisions.Declared ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims) : null;
+        if (evidence is not null && SignInEvidence.TooLarge(evidence))
+        {
+            LogTooLarge(log, info.LoginProvider, SignInEvidence.MostBytes);
+            Error = "That sign-in couldn't be held here. Start again from the app.";
+            return Page();
+        }
         if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } user)
         {
-            return Done(await accounts.SignInAsync(HttpContext, user, guest, "external", Accounts.Login(info.LoginProvider, info.ProviderKey), ct, existing: true));
+            return Done(await accounts.SignInAsync(HttpContext, user, guest, "external", Accounts.Login(info.LoginProvider, info.ProviderKey), ct, existing: true,
+                login: evidence));
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
-        Pending = new PendingLogin(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName ?? info.LoginProvider, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl);
-        Pending.Keep(HttpContext);
+        var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName ?? info.LoginProvider, info.Principal.FindFirstValue(ClaimTypes.Name),
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence);
+        if (!pending.Keep(HttpContext))
+        {
+            LogUnheld(log, info.LoginProvider);
+            Error = "That sign-in couldn't be held here. Start again from the app.";
+            return Page();
+        }
+        Pending = pending;
         return Page();
     }
+
+    [LoggerMessage(LogLevel.Warning, "{Provider}'s sign-in carried more claims than Levee keeps for the app's sign-in decision ({Bytes} bytes), so it was refused. "
+        + "Fix: keep fewer of the provider's claims, on its options' ClaimActions (DeleteClaim, or MapJsonKey only those the decision reads).")]
+    private static partial void LogTooLarge(ILogger logger, string provider, int bytes);
+
+    [LoggerMessage(LogLevel.Warning, "{Provider}'s login, waiting for the person to say where it goes, didn't fit one cookie with its return address, so it was refused. "
+        + "Fix: keep fewer of the provider's claims, on its options' ClaimActions, or a shorter return address.")]
+    private static partial void LogUnheld(ILogger logger, string provider);
 
     /// <summary>A new account of the login's own, or the guest on this browser becoming one with it.</summary>
     public async Task<IActionResult> OnPostNewAsync()
@@ -82,7 +107,7 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
             {
                 return Done(SignedIn.NotAllowed);
             }
-            var promoted = await accounts.PromoteAsync(HttpContext, guest, "external", proof, ct);
+            var promoted = await accounts.PromoteAsync(HttpContext, guest, "external", proof, ct, login: pending.Evidence);
             if (promoted == SignedIn.Lost)
             {
                 await accounts.UndoAsync(guest.Id, proof);
@@ -100,7 +125,7 @@ internal sealed class ExternalLoginModel(SignInManager<IdentityUser> signIn, Use
             Error = "That login was just added to another account. Sign in with it.";
             return Page();
         }
-        return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "external", proof, ct));
+        return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "external", proof, ct, login: pending.Evidence));
     }
 
     /// <summary>Added to an account the person has: they sign into it first, and confirm it there.</summary>
