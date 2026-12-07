@@ -118,6 +118,12 @@ public static class LeveeIdentityServiceCollectionExtensions
                     .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
                     .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
+                if (methods.Guest is not null)
+                {
+                    // A native app's guest, offered only where guests are declared, to a client registered for it.
+                    o.AllowCustomFlow(IdentityEndpoints.GuestGrant);
+                    o.AddEventHandler(GuestsTooMany.Descriptor);
+                }
                 LeveeIntrospection.Compose(o);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
@@ -165,6 +171,19 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.LoginPath = SignInPages.Login;
                 o.LogoutPath = SignInPages.Logout;
                 o.AccessDeniedPath = SignInPages.AccessDenied;
+                // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
+                // renewal would otherwise carry the cookie past it.
+                var stamp = o.Events.OnValidatePrincipal;
+                o.Events.OnValidatePrincipal = async context =>
+                {
+                    if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
+                        return;
+                    }
+                    await stamp(context);
+                };
             });
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
