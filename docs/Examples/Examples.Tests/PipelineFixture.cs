@@ -29,6 +29,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
+    public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
+
     /// <summary>
     /// The mail vendor's wire, faked in this Host: the one that works the queue, so a job's or a process's mail reaches it,
     /// where a Host of a test's own would leave the queue to this one and its real vendor.

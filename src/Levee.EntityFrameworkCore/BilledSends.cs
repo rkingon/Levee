@@ -181,22 +181,36 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
         // range rather than every scope's rows filtered. A platform's read is every scope's, served by (at, id).
         var scoped = scope.Platform ? "" : "and scope = {2}";
         // Npgsql writes a timestamptz only from UTC.
-        var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create($$"""
-            select id as "Id", at as "At", provider as "Provider", action as "Action", operation as "Operation", subject as "Subject",
-              outcome as "Outcome", status as "Status", failure as "Failure", may_have_reached as "MayHaveReached", connection as "Connection", retry_of as "RetryOf",
-              origin as "Origin",
-              (extract(epoch from ended_at - at) * 1000)::bigint as "ElapsedMs"
+        var rows = await db.Database.SqlQuery<BilledSendRows.Row>(FormattableStringFactory.Create($$"""
+            select {{BilledSendRows.Columns}}
             from {{schema}}.{{LeveeSchema.BilledSendTable}}
             where at >= {0} and at < {1} {{scoped}}
             order by at, id
             """, from.ToUniversalTime(), to.ToUniversalTime(), scope.Key ?? "")).ToListAsync(ct);
-        return [.. rows.Select(r => new BilledSend(r.Id, r.At, r.Provider, r.Action, r.Operation, r.Subject,
-            r.Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, "unsent" => BilledOutcome.Unsent, _ => BilledOutcome.Unknown },
-            r.Status, r.Failure, r.Outcome is null || (r.MayHaveReached ?? true), r.ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null) { Connection = r.Connection, RetryOf = r.RetryOf, Origin = r.Origin })];
+        return [.. rows.Select(r => r.Send())];
     }
+}
+
+/// <summary>A billed send's record as it's read back: <see cref="IBilledSends"/>'s, and Levee.Testing's of a scope's.</summary>
+internal static class BilledSendRows
+{
+    public const string Columns = """
+        id as "Id", at as "At", provider as "Provider", action as "Action", operation as "Operation", subject as "Subject",
+          outcome as "Outcome", status as "Status", failure as "Failure", may_have_reached as "MayHaveReached", connection as "Connection", retry_of as "RetryOf",
+          origin as "Origin",
+          (extract(epoch from ended_at - at) * 1000)::bigint as "ElapsedMs"
+        """;
 
     internal sealed record Row(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, string? Outcome, int? Status,
-        string? Failure, bool? MayHaveReached, string? Connection, Guid? RetryOf, string? Origin, long? ElapsedMs);
+        string? Failure, bool? MayHaveReached, string? Connection, Guid? RetryOf, string? Origin, long? ElapsedMs)
+    {
+        public BilledSend Send() => new(Id, At, Provider, Action, Operation, Subject,
+            Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, "unsent" => BilledOutcome.Unsent, _ => BilledOutcome.Unknown },
+            Status, Failure, Outcome is null || (MayHaveReached ?? true), ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null)
+        {
+            Connection = Connection, RetryOf = RetryOf, Origin = Origin,
+        };
+    }
 }
 
 internal static class BilledSendChecks
