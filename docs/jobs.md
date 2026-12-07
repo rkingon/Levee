@@ -399,7 +399,7 @@ before 0.9.0 has no discard.
 that acts there: a billed send it began, unless the vendor refused its credential; an effect done once that landed, or was
 handed over and never settled; or an unbilled send that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`,
 through a provider or a tenant's endpoint), marked on the job as it's handed to the wire, whatever came back, a 4xx
-included. A read never sets it, nor a send Levee refused before the wire (a deadline passed, a credential that won't open).
+included. An unbilled read never sets it, nor a send Levee refused before the wire (a deadline passed, a credential that won't open).
 The mark commits beside the run, before the send leaves, so a crash after it still counts.
 
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again

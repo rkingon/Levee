@@ -113,11 +113,14 @@ internal static partial class NewApp
         return (found, pinned.Count > 0 ? $"{relative} (it pins {string.Join(", ", pinned.Select(t => t.Key))} at another version than this one's)" : null);
     }
 
+    // The manifest's tools, each an object pinning a version, as dotnet tool restore reads them; null for anything else.
     private static JsonObject? Tools(string manifest)
     {
         try
         {
-            return JsonNode.Parse(manifest)?["tools"] as JsonObject;
+            return JsonNode.Parse(manifest)?["tools"] is JsonObject tools
+                && tools.All(t => t.Value is JsonObject tool && tool["version"] is JsonValue version && version.TryGetValue<string>(out _))
+                ? tools : null;
         }
         catch (JsonException)
         {

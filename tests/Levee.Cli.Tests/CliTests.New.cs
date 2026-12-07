@@ -161,12 +161,18 @@ public sealed partial class CliTests
         await File.WriteAllTextAsync(Path.Combine(two, "dotnet-tools.json"), """{ "version": 1, "tools": {} }""", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(two, ".config", "dotnet-tools.json"), """{ "version": 1, "tools": {} }""", TestContext.Current.CancellationToken);
 
+        var broken = Directory.CreateDirectory(Path.Combine(_dir, "broken")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(broken, "dotnet-tools.json"), """{ "version": 1, "tools": { "levee.cli": null } }""", TestContext.Current.CancellationToken);
+
         var (_, _, refusedPin) = await Run(pinned, "new", "Ledger", "--output", ".", "--no-build");
+        var (_, _, refusedBroken) = await Run(broken, "new", "Ledger", "--output", ".", "--no-build");
         var (_, _, refusedTwo) = await Run(two, "new", "Ledger", "--output", ".", "--no-build");
 
         Assert.Contains("dotnet-tools.json (it pins levee.cli at another version than this one's)", refusedPin, StringComparison.Ordinal);
         Assert.Contains("(two tool manifests; keep one)", refusedTwo, StringComparison.Ordinal);
+        Assert.Contains("dotnet-tools.json (it isn't a tool manifest)", refusedBroken, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(pinned, "Ledger.slnx")));
+        Assert.Equal(["dotnet-tools.json"], Directory.GetFiles(broken).Select(Path.GetFileName));
     }
 
     [Fact]

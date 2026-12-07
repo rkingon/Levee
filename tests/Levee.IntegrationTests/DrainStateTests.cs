@@ -15,7 +15,7 @@ public sealed class DrainStateTests(PostgresFixture postgres) : IClassFixture<Po
         var name = $"drains_{Guid.CreateVersion7():N}";
         await postgres.DatabaseAsync(name);
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
-        var drain = $"drain_{Guid.NewGuid():N}"[..20];
+        var drain = $"drain_{Guid.NewGuid():N}{Guid.NewGuid():N}"[..60];
         await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(drain)}\n{LeveeSchema.DrainGrants(drain)}", Ct);
 
         var granted = await OwnerSetup.StateAsync(owner, "public", Ct);
@@ -24,6 +24,8 @@ public sealed class DrainStateTests(PostgresFixture postgres) : IClassFixture<Po
 
         Assert.Contains(drain, granted.Drains!);
         Assert.DoesNotContain(drain, revoked.Drains!);
+        // Still a reader of every scope's audit, so another role named as the drains' is refused while it is.
+        Assert.Contains(drain, revoked.DrainReaders!);
     }
 }
 
@@ -55,6 +57,16 @@ public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Contains("public's Levee schema is from before 0.9.0, which marks a job whose run may have reached a vendor", before, StringComparison.Ordinal);
         Assert.Null(after);
+    }
+
+    [Fact]
+    public async Task The_apps_role_writes_no_mark_but_through_levees_own_function()
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var write = new NpgsqlCommand($"insert into {LeveeSchema.JobReachedTable} (job_table, job_id) values ('public.oxbow_job'::regclass, 1)", app);
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => write.ExecuteNonQueryAsync(Ct))).SqlState);
     }
 
     private static async Task<string?> MissingAsync(string app)

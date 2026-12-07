@@ -588,7 +588,7 @@ public sealed class DevDatabaseTests : IDisposable
         var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { ToolGrantsDrains = true }, roles, new Owner(OwnerState.Empty),
             Connection, "/app", (_, _, _) => Task.FromResult((0, "Migrated.")), Ct));
         Assert.Contains("drain couldn't read every scope's audit and move a drain's cursor", refused.Message, StringComparison.Ordinal);
-        var elsewhere = DevDatabase.GrantedElsewhere(OwnerState.Empty with { Drains = new HashSet<string>(["old_drain"]) }, roles);
+        var elsewhere = DevDatabase.GrantedElsewhere(OwnerState.Empty with { DrainReaders = new HashSet<string>(["old_drain"]) }, roles);
         Assert.StartsWith("The database dev keeps is granted to old_drain as the drains' role", elsewhere, StringComparison.Ordinal);
     }
 

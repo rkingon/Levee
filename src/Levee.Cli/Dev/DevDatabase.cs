@@ -821,7 +821,7 @@ internal static partial class DevDatabase
     internal static string? GrantedElsewhere(OwnerState state, Roles roles)
     {
         var others = new[] { (Role: state.Runtime, Named: roles.App, Login: AppLogin), (Role: state.Worker, Named: roles.Jobs, Login: JobsLogin) }
-            .Concat((state.Drains ?? new HashSet<string>()).Select(d => (Role: (string?)d, Named: roles.Drain, Login: DrainLogin)))
+            .Concat((state.DrainReaders ?? new HashSet<string>()).Select(d => (Role: (string?)d, Named: roles.Drain, Login: DrainLogin)))
             .Where(o => o.Role is not null && o.Named is not null && o.Role != o.Named).ToList();
         return others.Count == 0 ? null
             : $"The database dev keeps is granted to {string.Join(" and ", others.Select(o => $"{o.Role} as the {o.Login switch { JobsLogin => "jobs role", DrainLogin => "drains' role", _ => "app's role" }}"))}, "
