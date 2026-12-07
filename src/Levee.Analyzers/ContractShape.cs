@@ -181,7 +181,8 @@ internal sealed class ContractShape
             var wire = (ITypeSymbol)value.ConstructorArguments[0].Value!;
             var scalar = wire is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : wire;
             string Named(string key) => value.NamedArguments.FirstOrDefault(n => n.Key == key).Value.Value is string s ? Json(s) : "null";
-            return $"{{\"kind\":\"value\",\"wire\":{Json(Core(scalar, register: true))},\"format\":{Named("Format")},\"pattern\":{Named("Pattern")}}}";
+            var unit = UnitOf(type) is { } counted ? $",\"unit\":{Json(counted)}" : "";
+            return $"{{\"kind\":\"value\",\"wire\":{Json(Core(scalar, register: true))},\"format\":{Named("Format")},\"pattern\":{Named("Pattern")}{unit}}}";
         }
         if (type.IsAbstract)
         {
@@ -196,7 +197,7 @@ internal sealed class ContractShape
             var wire = WireName(type, p);
             var said = Described(type.GetMembers(p.Name).OfType<IPropertySymbol>().FirstOrDefault()) ?? VocabularyOf(type.ContainingAssembly)?.Describe(wire);
             var description = said is null ? "" : $",\"description\":{Json(said)}";
-            var unit = UnitOf(type, p) is { } counted ? $",\"unit\":{Json(counted)}" : "";
+            var unit = UnitOf(type, p) is { } counted && !(Counted(p.Type) is { } number && UnitOf(number) == counted) ? $",\"unit\":{Json(counted)}" : "";
             return $"{{\"name\":{Json(wire)},\"type\":{Json(Member(p))}{fallback}{description}{unit}}}";
         });
         var retired = Retired(type).OfType<string>().OrderBy(n => n, StringComparer.Ordinal).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -220,9 +221,49 @@ internal sealed class ContractShape
         symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")?.ConstructorArguments
             .FirstOrDefault().Value is string { Length: > 0 } text ? text : null;
 
-    /// <summary>What a member is counted in, its property's <c>[Unit]</c>; null with none.</summary>
+    /// <summary>What a member's numbers are counted in, its property's <c>[Unit]</c>; null with none.</summary>
     internal static string? UnitOf(INamedTypeSymbol record, IParameterSymbol member) =>
-        record.GetMembers(member.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property ? Argument(property, "Levee.UnitAttribute") : null;
+        record.GetMembers(member.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property ? UnitOf(property) : null;
+
+    /// <summary>A property's or a value object's <c>[Unit]</c>: null with none, and empty where it names none, for LEVEE104 to refuse.</summary>
+    internal static string? UnitOf(ISymbol symbol) =>
+        symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.UnitAttribute") is { } unit
+            ? unit.ConstructorArguments.FirstOrDefault().Value as string ?? ""
+            : null;
+
+    /// <summary>
+    /// What a member's unit counts, as the catalog lists it: the member when it's a number (or a value object written as
+    /// one), else a list's items when they are; null for anything else. <c>byte[]</c> is the scalar <c>bytes</c>, and a
+    /// dictionary isn't a list.
+    /// </summary>
+    internal static ITypeSymbol? Counted(ITypeSymbol type)
+    {
+        var place = Underlying(type);
+        if (Counts(place))
+        {
+            return place;
+        }
+        var item = place switch
+        {
+            IArrayTypeSymbol { Rank: 1 } array when array.ElementType.SpecialType != SpecialType.System_Byte => array.ElementType,
+            INamedTypeSymbol { TypeArguments.Length: 1 } named when OperationGenerator.MetadataName(named.OriginalDefinition) is { } collection
+                && ContractLanguage.Collections.Contains(collection) => named.TypeArguments[0],
+            _ => null,
+        };
+        return item is not null && Counts(Underlying(item)) ? Underlying(item) : null;
+
+        static bool Counts(ITypeSymbol type) =>
+            Number(type) || type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute") is { } value
+                && value.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol wire && Number(Underlying(wire));
+    }
+
+    internal static ITypeSymbol Underlying(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+
+    internal static bool Number(ITypeSymbol type) =>
+        type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+            or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal;
 
     /// <summary>The wire names a record retired (<c>[Retired]</c>), which no member of it takes again; null as written, for LEVEE104 to refuse.</summary>
     internal static IReadOnlyList<string?> Retired(INamedTypeSymbol record) =>

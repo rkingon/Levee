@@ -482,7 +482,8 @@ internal static class CatalogDiff
             change(why.Count > 0, why.Count == 0 ? $"{what}." : $"{what}: {string.Join("; ", why)}. Fix: {fix}");
         }
 
-        public void Compare(TypeRef a, TypeRef b, string path)
+        /// <param name="saidA">What the member that holds <paramref name="a"/> says its numbers are counted in, its own <c>[Unit]</c>: itself, or a list's items.</param>
+        public void Compare(TypeRef a, TypeRef b, string path, string? saidA = null, string? saidB = null)
         {
             if (a.Nullable != b.Nullable)
             {
@@ -493,6 +494,11 @@ internal static class CatalogDiff
                     b.Nullable
                         ? "keep answering a value; what isn't there is a value of the contract's own (an empty list, a case of a choice)."
                         : "keep it nullable while anything written with null may still be read.");
+            }
+            // Once per number, whatever its wire: a value object's own unit is read wherever it's carried, a member's where it is.
+            if (Counts(a, was, out var typeA) && Counts(b, now, out var typeB) && (saidA ?? typeA) != (saidB ?? typeB))
+            {
+                Unit(saidA ?? typeA, saidB ?? typeB, path, saidA is null && typeA is not null ? ((NamedRef)a).Name : null, (b as NamedRef)?.Name, typeB is not null, saidB is not null);
             }
             switch (Resolve(a, was), Resolve(b, now))
             {
@@ -508,7 +514,7 @@ internal static class CatalogDiff
                 case (ScalarRef x, ScalarRef y) when x.Name == y.Name:
                     break;
                 case (ListRef x, ListRef y):
-                    Compare(x.Item, y.Item, path + "[]");
+                    Compare(x.Item, y.Item, path + "[]", saidA, saidB);
                     break;
                 case (MapRef x, MapRef y):
                     Compare(x.Key, y.Key, path + "{key}");
@@ -569,11 +575,7 @@ internal static class CatalogDiff
                 {
                     Judge($"{at}'s description {(current.Description is null ? "is gone" : member.Description is null ? "is new" : "changed")}", _ => null, "");
                 }
-                if (member.Unit != current.Unit)
-                {
-                    Unit(member.Unit, current.Unit, at);
-                }
-                Compare(member.Type, current.Type, at);
+                Compare(member.Type, current.Type, at, member.Unit, current.Unit);
             }
             foreach (var added in y.Members.Where(m => !before.Contains(m.Name)))
             {
@@ -651,10 +653,39 @@ internal static class CatalogDiff
         /// A number is read by what it's counted in: one in another unit, or in none said, is the same number meaning something
         /// else to every reader built on the unit, whichever side wrote it. A unit said where none was strands no one.
         /// </summary>
-        private void Unit(string? before, string? after, string at) =>
+        /// <param name="onType">The value object whose type said <paramref name="before"/>, where the member didn't.</param>
+        /// <param name="carried">The type carried there now, when it's one of the app's.</param>
+        /// <param name="typeCounts">Whether the type carried now says a unit of its own, where a member's can't be said.</param>
+        /// <param name="memberSays">Whether the member says one now, which LEVEE104 refuses beside a type's that disagrees.</param>
+        private void Unit(string? before, string? after, string at, string? onType, string? carried, bool typeCounts, bool memberSays) =>
             Judge(before is null ? $"{at} is counted in {after} now" : after is null ? $"{at} is no longer said to be counted in {before}" : $"{at} is counted in {after}, was {before}",
                 e => before is null ? null : $"{e.Who} reads it in {before}",
-                $"keep it counted in {before}, [property: Unit(\"{before}\")]; a value in another unit is a member of its own.");
+                onType is not null ? onType == carried
+                    ? $"keep it counted in {before}, [Unit(\"{before}\")] on {onType}{(memberSays ? ", and the member's own [Unit] taken off" : "")}; a value in another unit is a type of its own."
+                    : $"keep carrying {onType} there, counted in {before}{(memberSays ? ", and the member's own [Unit] taken off" : "")}; a value in another unit is a member of its own."
+                : typeCounts ? $"keep it counted in {before}: a number with [property: Unit(\"{before}\")], or a type counted in {before}; a value in another unit is a member of its own."
+                : $"keep it counted in {before}, [property: Unit(\"{before}\")]; a value in another unit is a member of its own.");
+
+        /// <summary>Whether a type is a number, a scalar or a value object written as one, and the unit its value object's type says.</summary>
+        private static bool Counts(TypeRef type, IReadOnlyDictionary<string, TypeShape> types, out string? unit)
+        {
+            unit = null;
+            switch (Resolve(type, types))
+            {
+                case ScalarRef scalar:
+                    return Numbers.Contains(scalar.Name);
+                case ValueShape value when Numbers.Contains(value.Wire.Name):
+                    unit = value.Unit;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static readonly HashSet<string> Numbers = new(StringComparer.Ordinal)
+        {
+            "sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double", "decimal",
+        };
 
         private static bool IsNull(WireValue? value) => value is { Json: "null" };
 
