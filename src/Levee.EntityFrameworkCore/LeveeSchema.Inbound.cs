@@ -70,8 +70,25 @@ public static partial class LeveeSchema
                 alter table {{schema}}.{{InboundTable}} add constraint {{InboundBindingCheck}} check (bound_scope is null or bound_parent is null);
               end if;
             end $levee$;
-            -- The way each came in (0.9.0): a webhook's, or a poll's, whose processing needs its root and where but no key.
-            alter table {{schema}}.{{InboundTable}} add column if not exists via text not null default 'webhook' check (via in ('webhook', 'poll'));
+            -- The way each came in (0.9.0): a webhook's, or a poll's or a held socket's (0.11.0), whose processing needs its root
+            -- and where but no key. 0.9.0's check, found by its exact definition whatever it's named, gives way to one with the socket.
+            alter table {{schema}}.{{InboundTable}} add column if not exists via text not null default 'webhook';
+            do $levee$
+            declare r record;
+            declare v_quote text := current_setting('quote_all_identifiers');
+            begin
+              -- Deparsed as the definition was printed: quoting every identifier would miss it.
+              perform set_config('quote_all_identifiers', 'off', true);
+              for r in select c.conname from pg_constraint c
+                  where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.contype = 'c'
+                    and pg_get_constraintdef(c.oid) = '{{LegacyInboundViaCheck.Replace("'", "''", StringComparison.Ordinal)}}' loop
+                execute format('alter table {{schema}}.{{InboundTable}} drop constraint %I', r.conname);
+              end loop;
+              perform set_config('quote_all_identifiers', v_quote, true);
+              if not exists (select 1 from pg_constraint c where c.conrelid = '{{schema}}.{{InboundTable}}'::regclass and c.conname = '{{InboundViaCheck}}') then
+                alter table {{schema}}.{{InboundTable}} add constraint {{InboundViaCheck}} check (via in ('webhook', 'poll', 'socket'));
+              end if;
+            end $levee$;
             -- How many times a later copy took the place of the delivery after its record didn't read (0.9.0).
             alter table {{schema}}.{{InboundTable}} add column if not exists {{InboundReopenedColumn}} integer not null default 0;
             -- The partition it's bound to, any of its scopes (0.10.0): a root its table isolates by partition. Bound so, it's
@@ -117,6 +134,19 @@ public static partial class LeveeSchema
               at timestamptz not null default clock_timestamp(),
               primary key (source, namespace)
             );
+            -- Each held socket's claim (0.11.0), by its source and its owner's namespace: the token its holder accepts under, until
+            -- when, and the cursor its envelopes committed. Apart from a poll's: a source held open may be polled as a backstop.
+            create table if not exists {{schema}}.{{InboundSocketTable}} (
+              source text not null,
+              namespace text not null,
+              connection text not null,
+              claim uuid,
+              claimed_until timestamptz,
+              taken_at timestamptz,
+              cursor text,
+              at timestamptz not null default clock_timestamp(),
+              primary key (source, namespace)
+            );
             -- Each transaction a platform's delivery wrote in at the platform's level (0.10.0), kept as long as the delivery, so it's
             -- never handed to a partition after. One kept before 0.10.0 left no such trace (a replay resets its attempts, not its
             -- committed steps), so every one is taken to have written so.
@@ -139,9 +169,11 @@ public static partial class LeveeSchema
             alter table {{schema}}.{{InboundTable}} enable row level security;
             alter table {{schema}}.{{InboundDecisionTable}} enable row level security;
             alter table {{schema}}.{{InboundCursorTable}} enable row level security;
+            alter table {{schema}}.{{InboundSocketTable}} enable row level security;
             revoke all on table {{schema}}.{{InboundTable}} from public;
             revoke all on table {{schema}}.{{InboundDecisionTable}} from public;
             revoke all on table {{schema}}.{{InboundCursorTable}} from public;
+            revoke all on table {{schema}}.{{InboundSocketTable}} from public;
 
             -- The transaction as Levee marked it: its own bookkeeping of deliveries. A platform operation's SQL is no part of it.
             create or replace function {{schema}}.levee_inbound_guard() returns void
@@ -347,6 +379,109 @@ public static partial class LeveeSchema
                 if not {{schema}}.levee_platform() then
                   raise exception 'A vendor''s polls are kept by Levee alone' using errcode = '42501';
                 end if;
+              end $$;
+            -- A held socket's bookkeeping: Levee's own transaction, as the platform.
+            create or replace function {{schema}}.levee_inbound_socket_guard() returns void
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_inbound_guard();
+                if not {{schema}}.levee_platform() then
+                  raise exception 'A vendor''s held sockets are kept by Levee alone' using errcode = '42501';
+                end if;
+              end $$;
+            -- A connection's socket claimed by its next holder, in the transaction that holds its root: when no one holds it (none
+            -- yet, released, or lapsed), or when the claim held is p_over, the one its successor was started to take over. It
+            -- waits on an accept in flight, so all that commits under a claim commits before the next is taken.
+            create or replace function {{schema}}.levee_inbound_socket_take(p_source text, p_namespace text, p_connection text, p_over uuid, p_lease interval)
+              returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundSocketTable}};
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                insert into {{schema}}.{{InboundSocketTable}} (source, namespace, connection) values (p_source, p_namespace, p_connection) on conflict do nothing;
+                select * into r from {{schema}}.{{InboundSocketTable}} c where c.source = p_source and c.namespace = p_namespace for update;
+                if r.claim is not null and r.claimed_until > clock_timestamp() and r.claim is distinct from p_over then
+                  return null;
+                end if;
+                update {{schema}}.{{InboundSocketTable}} c set connection = p_connection, claim = gen_random_uuid(), claimed_until = clock_timestamp() + p_lease,
+                    taken_at = clock_timestamp(), at = clock_timestamp()
+                  where c.source = p_source and c.namespace = p_namespace returning * into r;
+                return jsonb_build_object('claim', r.claim, 'cursor', r.cursor);
+              end $$;
+            -- The connection's row, locked to the end of the transaction, while p_claim is the one held and live; null when it
+            -- isn't. Judged once the lock is held, on the clock then: a wait behind a lock that changed nothing re-reads no row.
+            create or replace function {{schema}}.levee_inbound_socket_held(p_source text, p_namespace text, p_claim uuid)
+              returns {{schema}}.{{InboundSocketTable}} language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundSocketTable}};
+              begin
+                select * into r from {{schema}}.{{InboundSocketTable}} c where c.source = p_source and c.namespace = p_namespace for update;
+                if not found or r.claim is null or r.claim is distinct from p_claim or r.claimed_until <= clock_timestamp() then
+                  return null;
+                end if;
+                return r;
+              end $$;
+            -- A holder's claim kept live another p_lease, while it's still the one held and live: null once it isn't.
+            create or replace function {{schema}}.levee_inbound_socket_renew(p_source text, p_namespace text, p_claim uuid, p_lease interval)
+              returns timestamptz language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_until timestamptz;
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                if ({{schema}}.levee_inbound_socket_held(p_source, p_namespace, p_claim)).source is null then
+                  return null;
+                end if;
+                update {{schema}}.{{InboundSocketTable}} c set claimed_until = clock_timestamp() + p_lease, at = clock_timestamp()
+                  where c.source = p_source and c.namespace = p_namespace
+                  returning c.claimed_until into v_until;
+                return v_until;
+              end $$;
+            -- An envelope the socket brought, kept as a webhook's delivery is, under the vendor's id for it, in this transaction,
+            -- which also holds the root: only while p_claim is the one held, live, for this connection, and, when it carries a
+            -- cursor, the cursor its holder last committed is the one kept; held false otherwise, before its key is looked at, so
+            -- a superseded holder is answered nothing it could acknowledge, its duplicate included.
+            create or replace function {{schema}}.levee_inbound_socket_accept(p_jobs regclass, p_source text, p_namespace text, p_claim uuid, p_from text,
+              p_next text, p_id uuid, p_key text, p_payload text, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
+              p_max_attempts integer)
+              returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundSocketTable}};
+              declare v_kept jsonb;
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                if coalesce(p_key, '') = '' then
+                  raise exception 'A socket''s envelope is named by the vendor''s id for it' using errcode = '22023';
+                end if;
+                r := {{schema}}.levee_inbound_socket_held(p_source, p_namespace, p_claim);
+                if r.source is null or r.connection is distinct from p_connection or (p_next is not null and r.cursor is distinct from p_from) then
+                  return jsonb_build_object('held', false);
+                end if;
+                v_kept := {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, 'vendor', p_key, p_connection, p_subject, p_scope, p_parent,
+                  p_partition, p_payload, p_queue, p_max_attempts, 'socket');
+                if p_next is not null then
+                  update {{schema}}.{{InboundSocketTable}} c set cursor = p_next, at = clock_timestamp() where c.source = p_source and c.namespace = p_namespace;
+                end if;
+                return v_kept || jsonb_build_object('held', true);
+              end $$;
+            -- A holder's end with no successor: its claim given up, so the next take needn't wait for it to lapse.
+            create or replace function {{schema}}.levee_inbound_socket_release(p_source text, p_namespace text, p_claim uuid) returns void
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                update {{schema}}.{{InboundSocketTable}} c set claim = null, claimed_until = null, at = clock_timestamp()
+                  where c.source = p_source and c.namespace = p_namespace and c.claim = p_claim;
+              end $$;
+            -- A source's held sockets, each its claim, when it was taken and until when, for whatever starts their holders.
+            create or replace function {{schema}}.levee_inbound_socket_holders(p_source text) returns setof jsonb
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                return query select jsonb_build_object('namespace', c.namespace, 'connection', c.connection, 'claim', c.claim, 'taken_at', c.taken_at,
+                    'claimed_until', c.claimed_until)
+                  from {{schema}}.{{InboundSocketTable}} c where c.source = p_source order by c.namespace;
               end $$;
             -- The job p_job's attempt p_attempted, held for share in this transaction, as the delivery's current job; raises
             -- LVJ01 when it isn't the one running.
@@ -607,11 +742,13 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_held(text, text, uuid, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_guard() from public;
-            {{string.Join("\n", InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
+            revoke all on function {{schema}}.levee_inbound_socket_guard() from public;
+            revoke all on function {{schema}}.levee_inbound_socket_held(text, text, uuid) from public;
+            {{string.Join("\n", InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", InboundFunctions(schema).Concat(InboundPollFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -655,6 +792,25 @@ public static partial class LeveeSchema
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, uuid)",
+    ];
+
+    /// <summary>Each held socket's claim and cursor (0.11.0), by source and namespace.</summary>
+    internal const string InboundSocketTable = "levee_inbound_socket";
+
+    /// <summary>The inbox's check of the way a delivery came in (0.11.0): a webhook, a poll or a held socket.</summary>
+    internal const string InboundViaCheck = "levee_inbound_via";
+
+    /// <summary>0.9.0's check of it, a webhook or a poll, as Postgres prints it.</summary>
+    internal const string LegacyInboundViaCheck = "CHECK ((via = ANY (ARRAY['webhook'::text, 'poll'::text])))";
+
+    /// <summary>What the runtime role is granted of a vendor's held sockets (0.11.0): every one of their functions it calls.</summary>
+    internal static string[] InboundSocketFunctions(string schema) =>
+    [
+        $"{schema}.levee_inbound_socket_take(text, text, text, uuid, interval)",
+        $"{schema}.levee_inbound_socket_renew(text, text, uuid, interval)",
+        $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer)",
+        $"{schema}.levee_inbound_socket_release(text, text, uuid)",
+        $"{schema}.levee_inbound_socket_holders(text)",
     ];
 
     /// <summary>Oxbow's attempts past a delivery's own, for runs that crash before Levee decides: the delivery's count is what ends it.</summary>

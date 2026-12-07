@@ -110,6 +110,55 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
     public Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct) =>
         PerformAsync("levee_inbound_poll_release({0}, {1}, {2})", [source, @namespace, claim.Token], ct);
 
+    public async Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, CancellationToken ct)
+    {
+        var taken = await db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_socket_take({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"", source, @namespace, connection,
+            over is { } claim ? claim : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid }, lease)).SingleAsync(ct);
+        if (taken is null)
+        {
+            return null;
+        }
+        using var document = JsonDocument.Parse(taken);
+        var row = document.RootElement;
+        return new SocketClaim(row.GetProperty("claim").GetGuid(), row.GetProperty("cursor").ValueKind == JsonValueKind.String ? row.GetProperty("cursor").GetString() : null);
+    }
+
+    public Task<DateTimeOffset?> SocketRenewAsync(string source, string @namespace, Guid claim, TimeSpan lease, CancellationToken ct) =>
+        db.Database.SqlQuery<DateTimeOffset?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_socket_renew({{0}}, {{1}}, {{2}}, {{3}}) as \"Value\"", source, @namespace, claim, lease)).SingleAsync(ct);
+
+    public async Task<(bool Held, bool Duplicate, bool Reopened)> SocketAcceptAsync(string jobs, string source, InboundBinding binding, Guid claim, string? from,
+        string? next, Guid id, string key, string payload, string connection, string subject, string queue, int maxAttempts, CancellationToken ct)
+    {
+        var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_socket_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, {{14}}, {{15}})::text as \"Value\"",
+            jobs, source, binding.Namespace, claim, Text(from), Text(next), id, key, payload, connection, subject, Text(binding.Scope), Text(binding.Parent),
+            Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
+        using var document = JsonDocument.Parse(accepted);
+        var row = document.RootElement;
+        return row.GetProperty("held").GetBoolean()
+            ? (true, row.GetProperty("duplicate").GetBoolean(), row.GetProperty("reopened").GetBoolean())
+            : (false, false, false);
+    }
+
+    public Task SocketReleaseAsync(string source, string @namespace, Guid claim, CancellationToken ct) =>
+        PerformAsync("levee_inbound_socket_release({0}, {1}, {2})", [source, @namespace, claim], ct);
+
+    public async Task<IReadOnlyList<SocketHolder>> SocketHoldersAsync(string source, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select h::text as \"Value\" from {Schema}.levee_inbound_socket_holders({{0}}) h", source)).ToListAsync(ct);
+        return [.. rows.Select(json =>
+        {
+            using var document = JsonDocument.Parse(json);
+            var row = document.RootElement;
+            DateTimeOffset? At(string name) => row.GetProperty(name).ValueKind == JsonValueKind.String ? row.GetProperty(name).GetDateTimeOffset() : null;
+            return new SocketHolder(row.GetProperty("namespace").GetString()!, row.GetProperty("connection").GetString()!,
+                row.GetProperty("claim").ValueKind == JsonValueKind.String ? row.GetProperty("claim").GetGuid() : null, At("taken_at"), At("claimed_until"));
+        })];
+    }
+
     // A void function read as a row, since SqlQuery reads one.
     private Task<int> PerformAsync(string call, object[] arguments, CancellationToken ct) =>
         db.Database.SqlQuery<int>(FormattableStringFactory.Create($"select 1 as \"Value\" from (select {Schema}.{call}) performed", arguments)).SingleAsync(ct);

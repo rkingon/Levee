@@ -138,6 +138,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.11.0 holds no vendor's socket until the owner upgrades it.
+              if to_regprocedure('{InboundSocketFunctions(schema)[2]}') is not null then
+                execute 'grant execute on function {string.Join(", ", InboundSocketFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then
                 execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
