@@ -114,6 +114,30 @@ public sealed class ProcessCatalogTests
             + "Fix: keep App.DigestDue and an IProcess of it until no run of it is queued; a new input is a process of its own.", Diff.Line(process));
     }
 
+    /// <summary>What a run keeps is read by its unit after the deploy: a value object's changed reaches its input and each step's items alike.</summary>
+    [Fact]
+    public void A_value_objects_unit_changed_strands_a_run_in_flight_where_it_keeps_one()
+    {
+        static string Counted(string unit) => Contracts + $$"""
+
+            [System.Text.Json.Serialization.JsonConverter(typeof(MoneyJson))][ValueObject(typeof(decimal))][Unit("{{unit}}")] public readonly record struct Money(decimal Value);
+            public sealed class MoneyJson : System.Text.Json.Serialization.JsonConverter<Money>
+            {
+                public override Money Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new NotSupportedException();
+                public override void Write(System.Text.Json.Utf8JsonWriter w, Money v, System.Text.Json.JsonSerializerOptions o) => throw new NotSupportedException();
+            }
+            """;
+        var digest = Digest(input: "public sealed record DigestDue(string Tenant, Money Paid);",
+            steps: "await context.StepAsync(\"totals\", t => Task.FromResult<Result<IReadOnlyList<Money>>>(new List<Money>()), ct);");
+
+        var changes = CatalogDiff.Between(Published(digest, Counted("USD")), Published(digest, Counted("EUR")));
+
+        Assert.Equal([("input.paid is counted in EUR, was USD", true), ("step 'totals'[] is counted in EUR, was USD", true)],
+            changes.Where(c => c.Process == "App.DigestDue, App.Application").Select(c => (c.Message[..c.Message.IndexOf(':', StringComparison.Ordinal)], c.Breaking))
+                .Order());
+        Assert.All(changes, c => Assert.Equal("App.DigestDue, App.Application", c.Process));
+    }
+
     /// <summary>A step written in a process's generic base, or in a helper the process hands its context to, is the process's too.</summary>
     [Fact]
     public void A_step_in_a_base_or_a_helper_is_published_with_the_process()
