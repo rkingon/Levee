@@ -22,6 +22,7 @@ there to write it with.
 - `AdapterAttribute(string? name = null) -> void`
 - `Lifetime { get; set; } -> Levee.AdapterLifetime`
 - `Name { get; } -> string?`
+- `TakesCredentials { get; set; } -> bool`: It's handed a sealed credential opened for what isn't an HTTP send (a CLI's environment, a socket's handshake), through `ICredentialHandover`: trusted with it, as a provider's handlers are with what's on the wire (LEVEE152).
 
 **`Levee.AdapterLifetime`**
 
@@ -161,22 +162,24 @@ there to write it with.
 - `Unavailable = 2 -> Levee.CredentialOpened`: The key ring couldn't reach its key now: `provider.credential_unavailable` at a send.
 - `Unreadable = 1 -> Levee.CredentialOpened`: It didn't open under its own row, or opened without what its use needs: `provider.credential_unreadable` at a send.
 
-**`Levee.CredentialOpening`**: A sealed credential Levee opened, or tried to: the row and column it's kept in, how it came out, and what for, a send (`CredentialOpening.Provider`, `CredentialOpening.Action`, in `CredentialOpening.Operation`) or a vendor's delivery being accepted (`CredentialOpening.Source`), before its signature is verified. Never the credential.
+**`Levee.CredentialOpening`**: A sealed credential Levee opened, or tried to: the row and column it's kept in, how it came out, and what for, a send (`CredentialOpening.Provider`, `CredentialOpening.Action`, in `CredentialOpening.Operation`), a vendor's delivery being accepted (`CredentialOpening.Source`), before its signature is verified, or an adapter it's handed to (`CredentialOpening.Adapter`, in `CredentialOpening.Operation` or `CredentialOpening.Step`). Never the credential.
 
 - `Action { get; init; } -> string?`: The provider's action the send is; null for a delivery's.
+- `Adapter { get; init; } -> System.Type?`: The adapter it was handed to (`ICredentialHandover`); null for a send's or a delivery's.
 - `At { get; init; } -> System.DateTimeOffset`: When it was judged.
-- `Caller { get; init; } -> Levee.Principal?`: Who the operation runs as, or, for a delivery, the connection's own caller the row makes.
+- `Caller { get; init; } -> Levee.Principal?`: Who the operation or the long step runs as, or, for a delivery, the connection's own caller the row makes.
 - `Column { get; init; } -> string!`: The column it's kept in.
 - `Connection { get; } -> string!`: The connection, as a billed send's record names it: `schema.table/key`.
 - `CredentialOpening(System.Type! Root, string! Schema, string! Table, System.Guid Key, string! Column, Levee.CredentialOpened Outcome, System.DateTimeOffset At) -> void`
 - `Key { get; init; } -> System.Guid`: Its row's key.
-- `Operation { get; init; } -> Levee.OperationDescriptor?`: The operation whose send opened it; null for a delivery's.
+- `Operation { get; init; } -> Levee.OperationDescriptor?`: The operation whose send opened it, or whose handler it was handed in; null for a delivery's or a long step's.
 - `Outcome { get; init; } -> Levee.CredentialOpened`: How it came out, judged as what opened it uses it.
 - `Provider { get; init; } -> string?`: The provider the send is to; null for a delivery's.
 - `Root { get; init; } -> System.Type!`: The entity it's kept on.
 - `Schema { get; init; } -> string!`: The schema its table resolved to.
-- `Scope { get; init; } -> Levee.WorkScope?`: The operation's scope; null for a delivery's.
+- `Scope { get; init; } -> Levee.WorkScope?`: The operation's scope, or the long step's (null for the platform's); null for a delivery's.
 - `Source { get; init; } -> string?`: The inbound source whose delivery opened its webhook key; null for a send's.
+- `Step { get; init; } -> string?`: The process's long step it was handed in; null outside one.
 - `Table { get; init; } -> string!`: Its table.
 
 **`Levee.Dispatcher`**: Every operation, from every client and job, goes through here: find its contract, authorize the principal, open a unit of work scoped and read-only as the contract says, admit, run its one handler, audit, commit. Each call gets its own DI scope, shared by the unit of work and the handler. A subscription is authorized and scoped the same way as it opens. In-process callers (the host, jobs) reach internal operations; clients reach them only through the `FromClient` methods, which refuse them.
@@ -267,6 +270,11 @@ there to write it with.
 - `Next { get; init; } -> Levee.FeedCursor`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
+**`Levee.HandedCredential<TCredential>`**: A sealed credential opened for the call it's handed to (`ICredentialHandover`): the members selected, read by name. It prints as its connection alone, isn't written as JSON, and reads nothing once its call has ended.
+
+- `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
+- `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
+
 **`Levee.IAccessLimitedPrincipal`**: A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher refuses an operation whose access isn't among them (`LeveeErrors.AccessNotGranted`), whatever the policy grants, and, when it's an `IScopedPrincipal`, any scope but its own key, whole.
 
 - `Access { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
@@ -311,6 +319,11 @@ there to write it with.
 
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Consent!>!>!`: The calling person's consents, newest first. From their unscoped read, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the calling person's consent `id`, and every token issued under it, at once: false when they hold no such consent. From their unscoped write; it's the identity store's, so it holds whether or not the write commits.
+
+**`Levee.ICredentialHandover`**: Hands a sealed credential to an adapter marked `AdapterAttribute.TakesCredentials`, for what isn't an HTTP send (a CLI's environment, a socket's handshake): opened for the call it's handed to alone, the members it selects judged first, told to `ICredentialOpenings` as that adapter's, and ended as that call returns. The adapter is trusted with what it's handed, as a provider's handlers are with what's on the wire; nothing else of the app's is handed it (LEVEE152, LEVEE153). A credential that doesn't open answers `provider.credential_unreadable`, one whose key the ring can't reach `provider.credential_unavailable`, the call never made.
+
+- `OpenAsync<TCredential, T>(object! adapter, Levee.Sealed<TCredential!>! credential, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!`
+- `OpenAsync<TRoot, TCredential, T>(object! adapter, System.Guid key, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TCredential!>?>!>! column, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 
 **`Levee.ICredentialOpenings`**: Told of every sealed credential Levee opens or tries to (at a send, and as a vendor's delivery is accepted), after it's judged, and never awaited by what opened it: every hook in turn, in one DI scope per opening, within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or overruns is logged, and the send stands; an opening told as a process stops may be lost.
 

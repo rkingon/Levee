@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 
@@ -194,6 +195,21 @@ internal static class SealedPayload
             values[name] = json.TokenType == JsonTokenType.Null ? null : json.GetString();
         }
         return values;
+    }
+
+    /// <summary>
+    /// The member a selection names, one of the record's positional parameters, by its name: what's read from the sealed
+    /// payload, so no code of the app's runs as it's opened.
+    /// </summary>
+    public static string Member<TCredential>(Expression<Func<TCredential, string?>> selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        if (selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on }
+            && on == selection.Parameters[0] && Members(typeof(TCredential)).Any(m => m.Name == property.Name))
+        {
+            return property.Name;
+        }
+        throw new ArgumentException(SealedChecks.SealedSelectionNotAMember.Format(typeof(TCredential).Name, selection), nameof(selection));
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, IReadOnlyList<(string Name, PropertyInfo Property)>> Positional = new();

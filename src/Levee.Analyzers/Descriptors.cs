@@ -817,6 +817,36 @@ internal static class Descriptors
         "Long step {0} answers {1}, which carries a secret ({2}), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. "
         + "Fix: answer a reference to it (its row's id), never the value.");
 
+    public static readonly DiagnosticDescriptor HandoverHeld = Rule(
+        "LEVEE152", "A credential is handed only to an adapter marked for it",
+        "{0} holds ICredentialHandover as {1}, but {2}, and a credential it hands is opened for whatever holds it. "
+        + "Fix: take it in the constructor of the adapter that uses the credential, marked [Adapter(TakesCredentials = true)] in the Adapter project and implementing the port its caller calls; anywhere else, pass the connection's credential, or its key, down that port.");
+
+    public static readonly DiagnosticDescriptor HandoverNotItself = Rule(
+        "LEVEE152", "A credential is handed only to an adapter marked for it",
+        "{0} hands a credential to {1}, not to itself, and a credential is handed only to the adapter making the call, the one its opening names. "
+        + "Fix: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);");
+
+    public static readonly DiagnosticDescriptor HandoverConverted = Rule(
+        "LEVEE152", "A credential is handed only to an adapter marked for it",
+        "{0} makes ICredentialHandover.OpenAsync a delegate, so whatever calls it is handed a credential as {0}. "
+        + "Fix: call it directly in {0}'s own method: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);");
+
+    public static readonly DiagnosticDescriptor HandoverUsedElsewhere = Rule(
+        "LEVEE152", "A credential is handed only to an adapter marked for it",
+        "{0} hands a credential to {1}, which isn't {0}'s own code, so another is handed it while its opening names {0}. "
+        + "Fix: a lambda written in the call, or a method of {0}'s own: (credential, ct) => <YourUse>(credential, ct).");
+
+    public static readonly DiagnosticDescriptor HandedKept = Rule(
+        "LEVEE153", "What's handed stays in the call it's handed to",
+        "{0} keeps a handed credential as {1}, and what's handed lives only while the call it's handed to runs. "
+        + "Fix: take it only as a parameter, of the call it's handed to or a helper that call hands it to, and keep nothing of it.");
+
+    public static readonly DiagnosticDescriptor HandedEscapes = Rule(
+        "LEVEE153", "What's handed stays in the call it's handed to",
+        "{0} {1} what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. "
+        + "Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -831,5 +861,6 @@ internal static class Descriptors
         "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130", "LEVEE131",
         "LEVEE142", "LEVEE143", "LEVEE144",
         "LEVEE150", "LEVEE151",
+        "LEVEE152", "LEVEE153",
     ];
 }

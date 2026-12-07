@@ -887,4 +887,30 @@ Long step … answers …, which carries a secret (…), and what a long step an
 
 ```text wrap
 … sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+## LEVEE152: A credential is handed only to an adapter marked for it
+
+```text wrap
+… holds ICredentialHandover as …, but …, and a credential it hands is opened for whatever holds it. Fix: take it in the constructor of the adapter that uses the credential, marked [Adapter(TakesCredentials = true)] in the Adapter project and implementing the port its caller calls; anywhere else, pass the connection's credential, or its key, down that port.
+```
+
+```text wrap
+… hands a credential to …, not to itself, and a credential is handed only to the adapter making the call, the one its opening names. Fix: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);
+```
+
+```text wrap
+… makes ICredentialHandover.OpenAsync a delegate, so whatever calls it is handed a credential as …. Fix: call it directly in …'s own method: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);
+```
+
+```text wrap
+… hands a credential to …, which isn't …'s own code, so another is handed it while its opening names …. Fix: a lambda written in the call, or a method of …'s own: (credential, ct) => <YourUse>(credential, ct).
+```
+
+## LEVEE153: What's handed stays in the call it's handed to
+
+```text wrap
+… keeps a handed credential as …, and what's handed lives only while the call it's handed to runs. Fix: take it only as a parameter, of the call it's handed to or a helper that call hands it to, and keep nothing of it.
+```
+
+```text wrap
+… … what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.
 ```

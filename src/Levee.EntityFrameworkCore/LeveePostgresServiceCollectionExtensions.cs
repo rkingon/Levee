@@ -46,6 +46,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IInbox, PostgresInbox<TContext>>();
         services.AddScoped<IInboundDeliveries, PostgresInboundDeliveries<TContext>>();
         services.AddScoped<IInboundRoots, PostgresInboundRoots<TContext>>();
+        services.AddScoped<ISealedRows, PostgresSealedRows<TContext>>();
+        services.TryAddSingleton<ISealedKeyRing>(provider => new DataProtectionSealedKeyRing(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
         services.AddHybridCache();
         services.TryAddSingleton<IReadCache, HybridReadCache>();

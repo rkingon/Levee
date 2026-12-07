@@ -75,6 +75,102 @@ The … whose inputs are fingerprinted isn't tracked, so the version it was read
 
 ## Connections
 
+### Handed after its call
+
+```text wrap
+A … handed from … was read after its call ended (its use returned, or its long step ended): what's handed lives only while it's used. Fix: use it inside the call it's handed to, and keep nothing of it.
+```
+
+### Handed before saved
+
+```text wrap
+… was handed a … that hasn't been saved, so it names no row and may never commit. Fix: hand it from a job the operation that sets it enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Handed column not sealed
+
+```text wrap
+A …'s credential was asked for by …, which isn't a property of … keeping a Sealed<…>. Fix: name the property itself, (<YourRoot> r) => r.<YourColumn>.
+```
+
+### Handed from no row
+
+```text wrap
+… was handed a … read from no row (a query that selected the column alone), so what it is can't be told. Fix: load the entity that keeps it (await connections.FindAsync(id, ct)) and hand its credential.
+```
+
+### Handed held to an endpoint
+
+```text wrap
+… was handed …'s credential, which is held to the tenant's endpoint on its row, and only a provider's send to that endpoint holds it there. Fix: send it with the provider, ProviderCredential.Bearer(connection.<YourColumn>, c => c.<YourMember>), to the endpoint.
+```
+
+### Handed member unselected
+
+```text wrap
+… read … of a handed …, which it didn't select, so it wasn't judged before it was handed. Fix: select it with the others, [c => c.…], in the handover's call.
+```
+
+### Handed nothing selected
+
+```text wrap
+… was handed a sealed … with no member selected, so nothing of it is judged before it's handed. Fix: select what it uses, [c => c.<YourMember>], each one of …'s positional parameters.
+```
+
+### Handed outside a long step
+
+```text wrap
+… asked for a …'s credential by its key outside a long step that's running (an operation's call, detached work, or a step that has ended or was cancelled). Fix: call its port from a process's long step, and hand it within that call: handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct); in an External operation's handler, pass the connection's Sealed<TCredential> down the port instead.
+```
+
+### Handed outside external
+
+```text wrap
+… was handed …'s credential in …, which isn't External, and a credential handed to an adapter goes outside the platform. Fix: declare … Effects = Effects.External, Idempotency = Idempotency.Idempotent; or hand it in a process's long step.
+```
+
+### Handed outside its operation
+
+```text wrap
+… was handed …'s credential outside the operation that loaded it (kept past its operation, carried into another, or handed from a check). Fix: load the connection in the External operation whose handler calls …'s port, and pass its credential down within that handler; in a process's long step, hand it by its row's key: handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct).
+```
+
+### Handed root unmapped
+
+```text wrap
+A …'s credential was asked for by its key, but … doesn't map … to one table of its own with … a column of it. Fix: map … in …, its own table, keyed by the Guid its credential is sealed to, … a column of that table.
+```
+
+### Handed table unisolated
+
+```text wrap
+A …'s credential was asked for by its key, but its table … isn't held by one of Levee's isolations (…), so the caller's read may find another's row. Fix: isolate it in its migration with Levee's own (EnableScopeIsolation, ShareAcrossScopes or EnablePlatformOnly), and no policy of the app's beside it.
+```
+
+### Handed to an unmarked adapter
+
+```text wrap
+… was handed a sealed …, but isn't an adapter marked for it, so nothing says it's trusted with what it opens to. Fix: [Adapter(TakesCredentials = true)] on …, in the Adapter project, implementing the port its caller calls.
+```
+
+### Handed to another step
+
+```text wrap
+… asked for a …'s credential in long step …, whose adapter is another (…): a credential is handed only to the adapter resolved for its step. Fix: hand it in that adapter's own call, handover.OpenAsync(this, ...), from the port the step calls.
+```
+
+### Handed where it was sealed
+
+```text wrap
+… was handed …'s credential in the operation that sealed it, which may still roll back. Fix: hand it from a job the operation enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Handed with no key ring
+
+```text wrap
+… was handed …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
 ### Sealed credential moved
 
 ```text wrap
@@ -407,6 +503,12 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 
 ```text wrap
 A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
+```
+
+### Long step handed
+
+```text wrap
+Long step …'s result carries the … of a credential handed in it, and what a long step answers is kept for every later run. Fix: use the credential inside the handover's call, and answer what it did (an id, an outcome), never a value it was handed.
 ```
 
 ### Long step in call

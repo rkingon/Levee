@@ -17,8 +17,9 @@ public enum CredentialOpened
 
 /// <summary>
 /// A sealed credential Levee opened, or tried to: the row and column it's kept in, how it came out, and what for, a send
-/// (<see cref="Provider"/>, <see cref="Action"/>, in <see cref="Operation"/>) or a vendor's delivery being accepted
-/// (<see cref="Source"/>), before its signature is verified. Never the credential.
+/// (<see cref="Provider"/>, <see cref="Action"/>, in <see cref="Operation"/>), a vendor's delivery being accepted
+/// (<see cref="Source"/>), before its signature is verified, or an adapter it's handed to (<see cref="Adapter"/>, in
+/// <see cref="Operation"/> or <see cref="Step"/>). Never the credential.
 /// </summary>
 /// <param name="Root">The entity it's kept on.</param>
 /// <param name="Schema">The schema its table resolved to.</param>
@@ -32,13 +33,13 @@ public sealed record CredentialOpening(Type Root, string Schema, string Table, G
     /// <summary>The connection, as a billed send's record names it: <c>schema.table/key</c>.</summary>
     public string Connection => $"{Schema}.{Table}/{Key:D}";
 
-    /// <summary>The operation whose send opened it; null for a delivery's.</summary>
+    /// <summary>The operation whose send opened it, or whose handler it was handed in; null for a delivery's or a long step's.</summary>
     public OperationDescriptor? Operation { get; init; }
 
-    /// <summary>The operation's scope; null for a delivery's.</summary>
+    /// <summary>The operation's scope, or the long step's (null for the platform's); null for a delivery's.</summary>
     public WorkScope? Scope { get; init; }
 
-    /// <summary>Who the operation runs as, or, for a delivery, the connection's own caller the row makes.</summary>
+    /// <summary>Who the operation or the long step runs as, or, for a delivery, the connection's own caller the row makes.</summary>
     public Principal? Caller { get; init; }
 
     /// <summary>The provider the send is to; null for a delivery's.</summary>
@@ -49,6 +50,12 @@ public sealed record CredentialOpening(Type Root, string Schema, string Table, G
 
     /// <summary>The inbound source whose delivery opened its webhook key; null for a send's.</summary>
     public string? Source { get; init; }
+
+    /// <summary>The adapter it was handed to (<see cref="ICredentialHandover"/>); null for a send's or a delivery's.</summary>
+    public Type? Adapter { get; init; }
+
+    /// <summary>The process's long step it was handed in; null outside one.</summary>
+    public string? Step { get; init; }
 }
 
 /// <summary>

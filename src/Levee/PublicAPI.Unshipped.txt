@@ -12,3 +12,16 @@ static Levee.OAuthGrant.New() -> Levee.OAuthGrant!
 override Levee.OAuthGrant.ToString() -> string!
 const Levee.LeveeErrors.ProviderConsentRequired = "provider.consent_required" -> string!
 const Levee.LeveeErrors.ProviderConsentSuperseded = "provider.consent_superseded" -> string!
+Levee.AdapterAttribute.TakesCredentials.get -> bool
+Levee.AdapterAttribute.TakesCredentials.set -> void
+Levee.CredentialOpening.Adapter.get -> System.Type?
+Levee.CredentialOpening.Adapter.init -> void
+Levee.CredentialOpening.Step.get -> string?
+Levee.CredentialOpening.Step.init -> void
+Levee.HandedCredential<TCredential>
+Levee.HandedCredential<TCredential>.Connection.get -> string!
+Levee.HandedCredential<TCredential>.Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!
+Levee.ICredentialHandover
+Levee.ICredentialHandover.OpenAsync<TCredential, T>(object! adapter, Levee.Sealed<TCredential!>! credential, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
+Levee.ICredentialHandover.OpenAsync<TRoot, TCredential, T>(object! adapter, System.Guid key, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TCredential!>?>!>! column, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
+override Levee.HandedCredential<TCredential>.ToString() -> string!
