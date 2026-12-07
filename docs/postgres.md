@@ -573,28 +573,27 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 1. `begin`; `set transaction read only` when the operation declares only reads.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
-   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
-   its own, or refused `scope.parent`), or a parent-level read's parent.
+   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
+   to its own, or refused `scope.parent`), or a parent-level read's parent.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
-   the handler again. An equal request still in flight is waited for, so equal requests at once make one write. After
-   the admissions, so a refused caller learns nothing of what a key did.
-5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them;
-   each flush, and the last save, writes every aggregate it changes held to the version it was read at
-   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
-   operation, as does a flush that failed, however the handler caught it: every later flush, and the commit, throws the
+   the handler again; an equal request in flight is waited for, so equal requests at once make one write. After the
+   admissions, so a refused caller learns nothing of what a key did.
+5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them; each flush and the
+   last save write every changed aggregate held to the version it was read at
+   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, refused by
+   LEVEE004), or a flush that failed, however caught, fails the operation: every later flush, and the commit, throws the
    same failure.
 6. For a write, the audit record, through `levee_audit_write`, after the last save: who, which operation, its input
    (`[Secret]` and `[Personal]` values replaced, [Security](security.md#redaction)), and every aggregate its saves wrote,
-   by table and key, with each child row's change. The caller's cancellation is heard up to here: everything before it
-   rolls back.
+   by table and key, with each child row's change. The caller's cancellation is heard up to here, rolling all back.
 7. `commit`, never cancelled by the caller once sent, or a rollback on a failure before it. The commit is the
-   connection's own, not EF's, so whether it committed is the store's answer alone; when that answer is lost (the
-   connection drops while COMMIT is in flight), the outcome is unknown, the caller is answered `store.unavailable`,
-   transient, and a retry under the same idempotency key answers what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a
-   statement failed and the handler caught it) with ROLLBACK and no error, so the commit asks first: refused, nothing
-   committed, and the caller answered `internal`, the handler's bug. A statement that may fail and be recovered from runs
-   inside a savepoint. What follows a commit is a job the operation enqueues, which commits with it.
+   connection's own, not EF's, so whether it committed is the store's answer alone; when that's lost (the connection
+   drops mid-COMMIT), the caller gets `store.unavailable`, transient, and a retry under the same idempotency key answers
+   what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a statement failed and
+   the handler caught it) with ROLLBACK and no error, so the commit asks first: nothing committed, the caller answered
+   `internal`, the handler's bug. A statement that may fail and be recovered from runs inside a savepoint. What follows a
+   commit is a job the operation enqueues, committed with it.
 
 Postgres's refusals come back as Levee's errors:
 
@@ -602,27 +601,25 @@ Postgres's refusals come back as Levee's errors:
 |---|---|
 | A write in a read-only transaction | `effects.undeclared` |
 | A row inserted or moved outside the scope | `scope.violation` |
-| An update or delete EF tracked finds no row (changed first, or hidden by the scope) | `store.stale` |
+| An update or delete EF tracked finds no row (changed first, or out of scope) | `store.stale` |
 | A unique key taken | `conflict` |
 | Any other constraint or trigger | `store.constraint` |
-| A value its column's type refuses (a scope key that isn't the policy's uuid) | `store.invalid_value` |
-| Serialization failure, deadlock, an unreachable database | `Unavailable`, transient: a job retries it |
+| A value its column's type refuses | `store.invalid_value` |
+| Serialization failure, deadlock, unreachable database | `Unavailable`, transient: a job retries it |
 
-A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
-changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
-doesn't name what it changed. Each aggregate's tables carry Levee's triggers (`migrationBuilder.HoldAggregates<AppDbContext>()`,
-from the context's model, refused at start where missing): in a versioned operation, a write of its root's row however it's
-made is held to the version its caller saw, and a write of any other aggregate is refused; a raw write of a child row moves
-its root's version. One of a child table set-based is refused as it's compiled ([bypasses](aggregates.md#bypasses)).
+A set-based `ExecuteUpdate` or `ExecuteDelete` runs as called, past the change tracker, answering how many rows it
+changed (checked by a handler that needs one); it's rolled back and audited with the operation, but the record doesn't
+name what it changed. Each aggregate's tables carry Levee's triggers (`migrationBuilder.HoldAggregates<AppDbContext>()`,
+from the context's model, refused at start where missing): in a versioned operation a write of its root's row, however
+made, is held to the version its caller saw, and a write of any other aggregate is refused; a raw write of a child row
+moves its root's version, and a set-based one is refused as it's compiled ([bypasses](aggregates.md#bypasses)). The
+settings those triggers read (`levee.aggregate`, `levee.expected`, `levee.saving`), like the scope's, are local to the
+transaction: a guard against a mistake, not a boundary, since the app's own SQL could set them.
 
-The settings the unit of work names to those triggers (`levee.aggregate`, `levee.expected`, `levee.saving`), as the scope's
-are, are local to the transaction and a guard against a mistake, not a boundary: SQL of the app's own could set them.
-
-An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
-so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
-`uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
-never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
-history under the old name.
+History, `IAggregateHistory.OfAsync(id, ct)`, is read from the audit in the operation's own transaction, so row-level
+security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one `uuid`,
+`smallint`, `integer` or `bigint` column, copied into the append-only audit (so a surrogate, never a person's data),
+under the stored schema and table: a migration renaming a root's table leaves its history under the old name.
 
 ## Outside an operation
 

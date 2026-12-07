@@ -1443,9 +1443,7 @@ Right: the record, and the handler taking it.
 
 <!-- snippet: settings-record -->
 ```csharp
-// The settings a handler needs, as a record: each parameter a key under its section (Trials:Days, Trials__Days in the
-// environment), required unless it's nullable or has a default, converted to its type, and checked with every other
-// setting as the Host starts.
+// The settings a handler needs, checked as the Host starts.
 [Settings("Trials")]
 internal sealed record TrialSettings(int Days, string? Banner = null);
 ```

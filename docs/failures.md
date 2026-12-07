@@ -30,37 +30,35 @@ caller gets the error, and nothing of the write commits.
 
 ## Every kind of failure
 
-- **Declared.** `[Operation(..., Errors = ["notes.too_long"])]` lists what the handler fails with: the catalog shows it
-  beside the input and result, and a literal code the handler doesn't declare fails the build (LEVEE110). Levee's own
-  codes (`LeveeErrors`) come on top of every operation's. A code the build can't see (from a domain method, a helper)
-  is logged when returned undeclared; tests set `RefuseUndeclaredErrors` to fail on it instead.
-- **Refusals.** The access policy and admissions declare what they refuse with (`[Refuses(...)]`, LEVEE111); the
-  catalog lists those once, for every operation (`OperationCatalog.Refusals`, `refusals` in `GET /ops`).
+- **Declared.** `[Operation(..., Errors = ["notes.too_long"])]` lists what the handler fails with, shown in the catalog
+  beside the input and result; a literal code the handler doesn't declare fails the build (LEVEE110). Levee's own codes
+  (`LeveeErrors`) come on top of every operation's. A code the build can't see (from a domain method, a helper) is
+  logged when returned undeclared; tests set `RefuseUndeclaredErrors` to fail on it instead.
+- **Refusals.** The access policy and admissions declare theirs (`[Refuses(...)]`, LEVEE111), listed once for every
+  operation (`OperationCatalog.Refusals`, `refusals` in `GET /ops`).
 - **Bugs.** A handler that throws is `internal`: the dispatcher rolls back, logs the exception once under the trace,
-  tells `IOperationOutcome`, and answers with nothing but the trace to quote. A subscription that throws mid-stream ends
-  with `OperationFailedException` (over HTTP, a last `error` event).
-- **Retries.** `Error.Transient` says whether the same call, unchanged, may succeed later, and everything that retries
-  reads it: a client within its key, window and budget ([Clients](clients.md#a-typed-client)), a job with Oxbow's backoff
-  or after the error's own `RetryAfter`, cancelled on anything else ([Jobs](jobs.md#an-operation-as-a-job)). `Unavailable`
-  is transient: the store's contention (serialization failures, deadlocks), an unreachable database, a vendor's wait
-  (`Error.Unavailable(code, message, retryAfter)`). An ordinary bug, `internal`, is transient too, since a handler that
-  threw may not throw again; an `internal` the same call meets every time (an aggregate loaded in part,
-  [Aggregates](aggregates.md#concurrency-case-by-case)) isn't, and says so, so nothing retries it. A vendor's own
-  failures, through `Levee.Http`, are Levee's `provider.*` codes, transient wherever sending again may help, since every
-  action is safe to send again. A vendor's answer is never `Unavailable` unless it names a wait: what an action reads
-  came after Levee answered what's transient, so a refusal of the caller's input is `Validation`, a credential the vendor
-  refused `provider.credential_refused` (`reply.CredentialRefused`, `Forbidden`), and an answer the platform didn't
-  expect `provider.unexpected_response` (`reply.Unexpected`), none retried. A sealed credential that won't open is
-  `provider.credential_unreadable`, or `provider.credential_unavailable` while its key can't be reached
-  ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
-- **Fields.** `Error.Validation(code, message, fields)` says what's wrong with each field by its path: `fields` is an
-  `IReadOnlyDictionary<string, IReadOnlyList<string>>`, each field's path (`lines[0].quantity`) to its messages, as
-  `new Dictionary<string, IReadOnlyList<string>> { ["price"] = ["Write a price, as 12.50."] }` makes one, and read back as
-  `Error.Fields` (null when no field is named), by a client and by a web's form alike. Malformed input names the field it
-  broke on.
-- **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's own
-  validation or the host's own identity lookup included: `title`, `status`, `detail`, `code`, `kind`,
-  `transient`, `trace` and, for validation, `errors` by field. `Unavailable` with a wait sets `Retry-After`.
+  tells `IOperationOutcome`, and answers nothing but the trace to quote. A subscription that throws mid-stream ends with
+  `OperationFailedException` (over HTTP, a last `error` event).
+- **Retries.** `Error.Transient` says whether the same call, unchanged, may succeed later; everything that retries reads
+  it: a client within its key, window and budget ([Clients](clients.md#a-typed-client)), a job with Oxbow's backoff or
+  after the error's `RetryAfter`, cancelled otherwise ([Jobs](jobs.md#an-operation-as-a-job)). Transient are
+  `Unavailable` (the store's contention: serialization failures, deadlocks; an unreachable database; a vendor's wait,
+  `Error.Unavailable(code, message, retryAfter)`) and an ordinary `internal`, since a handler that threw may not again;
+  an `internal` the same call meets every time (an aggregate loaded in part,
+  [Aggregates](aggregates.md#concurrency-case-by-case)) says it isn't, so nothing retries it. A vendor's failures through
+  `Levee.Http` are `provider.*` codes, transient wherever sending again may help, every action being safe to send again;
+  its answer is `Unavailable` only when it names a wait, since what an action reads comes after Levee answered what's
+  transient: a refusal of the caller's input is `Validation`, a refused credential `provider.credential_refused`
+  (`reply.CredentialRefused`, `Forbidden`), an unexpected answer `provider.unexpected_response` (`reply.Unexpected`),
+  none retried ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)).
+- **Fields.** `Error.Validation(code, message, fields)` names what's wrong by each field's path: `fields`, an
+  `IReadOnlyDictionary<string, IReadOnlyList<string>>`, maps a path (`lines[0].quantity`) to its messages,
+  `new Dictionary<string, IReadOnlyList<string>> { ["price"] = ["Write a price, as 12.50."] }`, read back as
+  `Error.Fields` (null when none is named) by a client and a web's form alike. Malformed input names the field it broke
+  on.
+- **Over HTTP**, every failure is `application/problem+json` (RFC 9457), a bug in a policy, an admission, an input's
+  validation or the host's identity lookup included: `title`, `status`, `detail`, `code`, `kind`, `transient`, `trace`
+  and, for validation, `errors` by field. `Unavailable` with a wait sets `Retry-After`.
 
 ## What holds it
 

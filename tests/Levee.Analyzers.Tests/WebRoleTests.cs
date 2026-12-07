@@ -68,7 +68,7 @@ public sealed class WebRoleTests
 
         var output = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, application.Reference());
 
-        Assert.Contains(Messages(output, "LEVEE002"), m => m.Contains("a Client or a Web reaches the application only by sending its operations through the LeveeClient", StringComparison.Ordinal));
+        Assert.Contains(Messages(output, "LEVEE002"), m => m.Contains("a Client or a Web sends its operations through the LeveeClient", StringComparison.Ordinal));
     }
 
     [Theory]

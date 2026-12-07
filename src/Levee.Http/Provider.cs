@@ -11,7 +11,7 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A vendor's API over HTTP",
-    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
+    Shape = "In its adapter, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 public sealed class ProviderAttribute(string name) : Attribute
@@ -30,16 +30,16 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// restates it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-[Brief("A vendor call that's billed per request, and a record of each to reconcile against the vendor's invoice",
-    Shape = "[ProviderAction(..., Billed = true)], with SendIdHeader = \"...\" where the vendor takes a request id: Levee records each send before it leaves, in its own transaction under the operation's scope, and its outcome after, so no rollback or crash loses a charge; IBilledSends reads them. Sent only from an operation's handler; an adapter's test registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends, a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")) and reads its tenant's with LeveePostgres.BilledSendsAsync(tenant), never SQL on Levee's table. Resent only after an attempt that never reached the wire; one the vendor may have answered is transient. A refused credential's send keeps Failure provider.credential_refused; Levee's next send names it (BilledSend.RetryOf). No record of the app's.",
-    Index = "`[ProviderAction(..., Billed = true)]`: each send recorded before it leaves",
+[Brief("A vendor call that's billed per request, and a record of each for its invoice",
+    Shape = "[ProviderAction(..., Billed = true)], SendIdHeader = \"...\" where the vendor takes a request id, sent only from an operation's handler: each send recorded before it leaves (its own transaction, under the operation's scope), its outcome after. Tests: an adapter's registers services.AddLeveeBilledSendRecorder() (Levee.Testing), asserting its Sends; a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")), reading LeveePostgres.BilledSendsAsync(tenant), never SQL on Levee's table. Resent only if it never reached the wire; one the vendor may have answered is transient, for the caller to retry; a refused credential's send keeps Failure provider.credential_refused, the next naming it (BilledSend.RetryOf). No record of the app's.",
+    Index = "`[ProviderAction(..., Billed = true)]`, recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]
-[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message each event that calls for one)",
+[Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",
     Shape = "[ProviderAction(\"name\", Acts.ByKey)], keyed by a send id it takes as a [SendId] parameter: WithIdempotencyKey(sendId). The key names each distinct send the app means: give each intended send its own stable key, made of what durably names it (the subscription and its billing period, the id of the event that calls for a message) and copied into the input of the job that sends by the operation that decides to send, so every rerun of one send repeats it (a job's retry, a run after a crash) and the next send gets its own; context.NewId() only in an operation that runs once, held by an idempotency key (its caller's, or the one a process's step sends it under); the entity's id alone only for an action meant once per entity, ever.",
     Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
     Doc = "docs/providers.md#What a key names")]
-[Brief("A vendor that reads an action's idempotency key from a query parameter or a member of the body, not a header",
-    Shape = "[ProviderAction(\"name\", Acts.ByKey, KeyQuery = \"<your_key_parameter>\")], WithIdempotencyKey(sendId) putting the key there; or KeyMember = \"<your_key_member>\", the body's top-level member as the wire names it, carrying the key WithIdempotencyKey(sendId) is handed. One of KeyHeader, KeyQuery, KeyMember, where the vendor documents the endpoint's key; never the key set by WithQuery, written into the path, or a body that doesn't carry it.",
+[Brief("A vendor taking an idempotency key in the query or the body, not a header",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey, KeyQuery = \"<your_key_parameter>\")] or KeyMember = \"<your_key_member>\" (the body's top-level member as the wire names it), WithIdempotencyKey(sendId) putting the key there: KeyHeader, KeyQuery or KeyMember, as the vendor documents the endpoint's key; never the key by WithQuery, in the path, or a body not carrying it.",
     Index = "`[ProviderAction(..., Acts.ByKey, KeyQuery = \"...\")]` or `KeyMember = \"...\"`",
     Doc = "docs/providers.md#Where the key goes")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute

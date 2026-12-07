@@ -9,7 +9,7 @@ namespace Levee;
 /// the event keys a webhook's deliveries are (so what both bring is one delivery), and processed by the source's hook.
 /// </summary>
 /// <typeparam name="TRecord">The source's record: what its hook processes, a webhook's or a poll's alike.</typeparam>
-[Brief("A vendor's deliveries kept before they're answered, processed as the connection, each write once, and replayed when they didn't process",
+[Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
     Shape = "An IInboundPoll<TRecord> in a Projection, o.PolledBy<TPoll>(every) beside ConnectFrom, or o.PollFrom<TRoot>(where) for a vendor with no webhook (an IInboundHook<TRecord> source): PollAsync reads past poll.Cursor through poll.ReadAsync, answering an InboundPage of InboundPolled(event id, record) and the next cursor. No cursor or poll job of the app's.",
     Index = "`o.PolledBy<TPoll>(every)`",
     Doc = "docs/inbound.md#Polled")]

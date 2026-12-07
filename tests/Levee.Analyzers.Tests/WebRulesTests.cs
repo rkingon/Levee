@@ -162,7 +162,7 @@ public sealed class WebRulesTests
         var messages = Messages(output, "LEVEE027").ToList();
         Assert.Equal(2, messages.Count);
         Assert.Contains(messages, m => m.StartsWith("<x-mony> is an element's tag (its prefix, x-, is this web's elements')", StringComparison.Ordinal)
-            && m.Contains("add ui/src/elements/x-mony.ts (in the app's shared Web project when more than one web shows it), export default class XMony extends LeveeElement", StringComparison.Ordinal));
+            && m.Contains("add ui/src/elements/x-mony.ts (in the shared Web project when several webs show it), export default class XMony extends LeveeElement", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.StartsWith("<levee-toast> is an element's tag", StringComparison.Ordinal));
     }
 

@@ -745,61 +745,61 @@ there to write it with.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
-- `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued.
-- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read, whatever the access policy grants.
-- `const AccessUnknown = "access.unknown" -> string!`: A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued.
+- `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
+- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read, whatever the policy grants.
+- `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
-- `const AnswersOnce = "operation.answers_once" -> string!`: The operation answers once, subscribed to as if it streamed: send it.
-- `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page.
-- `const CallerChanged = "live.caller_changed" -> string!`: A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now.
-- `const CallerUnconfirmed = "caller.unconfirmed" -> string!`: A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again.
+- `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
+- `const AntiforgeryInvalid = "antiforgery.invalid" -> string!`: A request other than a GET without its page's antiforgery token, or with a stale one (a sign-in since): reload the page.
+- `const CallerChanged = "live.caller_changed" -> string!`: A live page's stream ended: the browser's caller changed (signed out, or in as another). The page loads again as whoever is signed in.
+- `const CallerUnconfirmed = "caller.unconfirmed" -> string!`: A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again.
 - `const CallerUnscoped = "scope.caller" -> string!`: A caller-scoped operation's caller carries no scope.
-- `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the operation ended: it was rolled back. What `IOperationOutcome` is told.
-- `const Conflict = "conflict" -> string!`: The store refused a duplicate: what a repeated `Idempotency.Conflicts` write gets.
-- `const ConstraintViolation = "store.constraint" -> string!`: The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help.
-- `const Contention = "store.contention" -> string!`: Concurrent transactions collided (a serialization failure, a deadlock): try again.
-- `const DeviceDenied = "device.denied" -> string!`: The person asked to approve a device's sign-in denied it: the device isn't signed in.
-- `const DeviceExpired = "device.expired" -> string!`: A device's sign-in code expired before the person answered it: start the sign-in again.
+- `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the end: rolled back. What `IOperationOutcome` is told.
+- `const Conflict = "conflict" -> string!`: A duplicate the store refused: what a repeated `Idempotency.Conflicts` write gets.
+- `const ConstraintViolation = "store.constraint" -> string!`: A check, foreign key or trigger refused the change: repeating it can't help.
+- `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock): try again.
+- `const DeviceDenied = "device.denied" -> string!`: The person denied the device's sign-in: it isn't signed in.
+- `const DeviceExpired = "device.expired" -> string!`: The sign-in code expired unanswered: start the sign-in again.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
 - `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
-- `const GuestElsewhere = "scope.guest" -> string!`: A guest (`IGuestPrincipal`) sent work to a partition that isn't its own, or across every scope: nothing was read. A guest reaches its own partition and what's in no one's, whatever the access policy grants.
-- `const IdempotencyMismatch = "idempotency.mismatch" -> string!`: The idempotency key was sent before with other input: a key names one request.
-- `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The request with this idempotency key was done already, and its result isn't kept: it carries a secret, shown once.
+- `const GuestElsewhere = "scope.guest" -> string!`: An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants.
+- `const IdempotencyMismatch = "idempotency.mismatch" -> string!`: The key was sent before with other input: a key names one request.
+- `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The key's request was done already, its result not kept: it carries a secret, shown once.
 - `const InboundAttemptsSpent = "inbound.attempts_spent" -> string!`: A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.
-- `const InboundBindingChanged = "inbound.binding_changed" -> string!`: A vendor's delivery whose connection is gone, or isn't bound as it was when the delivery was accepted (reassigned, moved to another scope): it isn't processed as whoever holds the connection now.
-- `const InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!`: A vendor's delivery bound to the platform, handed to a partition after it wrote at the platform's level, or to another partition than an earlier attempt handed it to: a delivery is handed to one partition, once, so it ends refused.
-- `const InboundUndecided = "inbound.undecided" -> string!`: A vendor's delivery whose processing read something that decides what it does next (where a text is routed) and found it not decided yet (no project takes the conversation): it's tried again later, and nothing is recorded.
-- `const InboundUnreadable = "inbound.unreadable" -> string!`: A vendor's delivery whose payload couldn't be read as its source's record, or named no event: kept, and not processed.
+- `const InboundBindingChanged = "inbound.binding_changed" -> string!`: A delivery whose connection is gone or rebound since it was accepted (reassigned, moved scope): never processed as its holder now.
+- `const InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!`: A platform-bound delivery handed to a partition after writing at the platform's level, or to another than an earlier attempt: it goes to one partition, once, so it ends refused.
+- `const InboundUndecided = "inbound.undecided" -> string!`: A delivery found what decides its next step undecided (no project takes the conversation): tried later, nothing recorded.
+- `const InboundUnreadable = "inbound.unreadable" -> string!`: A delivery whose payload isn't its source's record, or names no event: kept, not processed.
 - `const Internal = "internal" -> string!`: The operation threw: a bug, logged under the error's trace.
-- `const InvalidIdempotencyKey = "idempotency.invalid_key" -> string!`: An idempotency key that isn't one (empty, longer than 255 characters, or holding a control character), or any key an anonymous caller sends: a key is held by a caller who signs in.
-- `const InvalidInput = "input.invalid" -> string!`: The input couldn't be read as the operation's (malformed, a member missing or mistyped) or its own validation refused it; the error's fields say where.
-- `const InvalidValue = "store.invalid_value" -> string!`: The store refused a value as its column's type: invalid text for the type (a scope key that isn't the policy's uuid), out of range, too long, a malformed date. The rest of SQL's data exceptions are the query's own bug.
-- `const JobDeadlinePassed = "job.deadline_passed" -> string!`: A job's deadline (`JobOptions.Deadline`) passed: the job isn't run, and nothing more of it that changes a vendor is handed to one. Repeating it can't help.
-- `const LastOwner = "scope.last_owner" -> string!`: A membership change would leave the partition with no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written.
-- `const NotAMember = "scope.member" -> string!`: A member (`IMemberPrincipal`) sent work to a partition it holds no membership of, as the unit of work opened: nothing was read.
-- `const NotImplemented = "not_implemented" -> string!`: A generated handler that hasn't been written yet.
-- `const ParentElsewhere = "scope.parent" -> string!`: A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
-- `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
-- `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
-- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send puts on the wire: nothing was sent, and nothing helps until the tenant enters it again.
-- `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points elsewhere.
-- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A URL taken as a tenant's endpoint (`TenantEndpoint.Of(url)`) isn't one the platform sends to: not https, user info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
-- `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
-- `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
-- `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
-- `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent for this window: try again after the error's `Error.RetryAfter`, when the window ends. Answered 429 over HTTP: the caller's own rate, not the platform down.
-- `const RoleRefused = "scope.role" -> string!`: A member's role in the partition doesn't grant the operation's access (`LeveeOptions.Membership`): nothing was read.
+- `const InvalidIdempotencyKey = "idempotency.invalid_key" -> string!`: A key that isn't one (empty, over 255 characters, a control character), or any from an anonymous caller: a key is a signed-in caller's.
+- `const InvalidInput = "input.invalid" -> string!`: Input malformed, mistyped or missing a member, or refused by its validation; the error's fields say where.
+- `const InvalidValue = "store.invalid_value" -> string!`: A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug.
+- `const JobDeadlinePassed = "job.deadline_passed" -> string!`: The job's `JobOptions.Deadline` passed: not run, and none of it that changes a vendor sent. Repeating it can't help.
+- `const LastOwner = "scope.last_owner" -> string!`: It would leave the partition no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written.
+- `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
+- `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
+- `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read.
+- `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential.
+- `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring's store (or its KMS) didn't answer for the sealed credential's key: nothing was sent; try again once it answers.
+- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send needs: nothing was sent; nothing helps until the tenant enters it again.
+- `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, cloud metadata): nothing was sent; nothing helps until it points elsewhere.
+- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A tenant's endpoint URL (`TenantEndpoint.Of(url)`) the platform won't send to (not https, user info or a fragment, an IP literal a tenant may not reach): the tenant gives another.
+- `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit (429): try again after `Error.RetryAfter`, when it said.
+- `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor unreachable, never had the request whole (408), failed (5xx) or too slow: try again, after `Error.RetryAfter` when it said. Every vendor action is safe to send again, by nature or by its key.
+- `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help.
+- `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent this window: try again after `Error.RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down.
+- `const RoleRefused = "scope.role" -> string!`: The member's role doesn't grant the access (`LeveeOptions.Membership`): nothing was read.
 - `const ScopeMissing = "scope.missing" -> string!`: An input-scoped operation's scope key is missing or blank.
-- `const ScopeUndeclared = "scope.undeclared" -> string!`: The operation declares no scope, or more than one: its contract is wrong (LEVEE106).
+- `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
-- `const Stale = "store.stale" -> string!`: An update or delete found no row to change: another write changed it first (a concurrency token), or it isn't the operation's scope's (row-level security hides it). Nothing was written; repeating it as it is can't help.
-- `const StoreUnavailable = "store.unavailable" -> string!`: The store couldn't be reached, or timed out: try again.
-- `const Streams = "operation.streams" -> string!`: The operation is a subscription, sent as if it answered once: subscribe to it.
-- `const Taken = "scope.taken" -> string!`: A person sent a founding write (`Joins = Join.Found`) for a partition that has a member already, or in which a write was audited: the key is taken. Nothing was read or written.
-- `const Unauthenticated = "unauthenticated" -> string!`: The call has no caller the platform can confirm: no credentials, or ones it doesn't accept.
-- `const UndeclaredWrite = "effects.undeclared" -> string!`: A write through a read-only unit of work: the contract or the handler is wrong.
-- `const Uninvited = "scope.uninvited" -> string!`: A person sent a write that accepts an invitation (`Joins = Join.Invited`) to a partition where no pending invitation names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read.
-- `const UnknownOperation = "operation.unknown" -> string!`: No operation of that name is in the catalog, or none a client may call.
+- `const Stale = "store.stale" -> string!`: An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help.
+- `const StoreUnavailable = "store.unavailable" -> string!`: The store unreachable, or timed out: try again.
+- `const Streams = "operation.streams" -> string!`: A subscription, sent: subscribe to it.
+- `const Taken = "scope.taken" -> string!`: A founding write (`Joins = Join.Found`) for a partition with a member or an audited write: nothing was read or written.
+- `const Unauthenticated = "unauthenticated" -> string!`: No credentials, or ones the platform doesn't accept.
+- `const UndeclaredWrite = "effects.undeclared" -> string!`: A write in a read-only unit of work: the contract or the handler is wrong.
+- `const Uninvited = "scope.uninvited" -> string!`: An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read.
+- `const UnknownOperation = "operation.unknown" -> string!`: No such operation in the catalog, or none a client may call.
 - `const Unreachable = "platform.unreachable" -> string!`: A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again.
 
 **`Levee.LeveeEventAttribute`**: Generated: one per product event the assembly declares (a `ProductEventAttribute` record that isn't an operation), its shape as the audit writes it, for `dotnet levee catalog` to publish and `diff` to hold as it holds an operation's result: the platform writes it, and what reads it downstream was built on the published catalog.

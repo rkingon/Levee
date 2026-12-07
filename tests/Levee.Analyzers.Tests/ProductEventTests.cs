@@ -361,7 +361,7 @@ public sealed class ProductEventTests
 
         var refused = Assert.Single(output.Errors, e => e.Id == "LEVEE119");
         Assert.StartsWith("ProductEvent.SubjectKind is compared to \"operator\", a kind written by hand", Message(refused), StringComparison.Ordinal);
-        Assert.Contains("Fix: ask by Levee's enum, e.By(SubjectKind.Operator) (or !e.By(SubjectKind.Operator))", Message(refused), StringComparison.Ordinal);
+        Assert.Contains("Fix: ask by Levee's enum, as the principal declares it: e.By(SubjectKind.Operator) (or !e.By(SubjectKind.Operator))", Message(refused), StringComparison.Ordinal);
     }
 
     [Fact]
