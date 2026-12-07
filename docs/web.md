@@ -1196,9 +1196,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
   cookie ([Sign-in](sign-in.md#guests)). Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
   replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
-- **Who the session is, a person or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()` is
-  `Caller.Person`, `Caller.Guest`, or null for no one (and for a session signed in before its provider named it, until it
-  signs in again). What the caller may do is still the platform's to decide:
+- **Who the session is, a person, staff or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()`
+  is `Caller.Person`, `Caller.Staff`, `Caller.Guest`, or null for no one (and for a session signed in before its provider
+  named it, until it signs in again); which web each may sign into is the app's sign-in decision
+  ([Sign-in](sign-in.md#staff-and-who-signs-into-which-web)). What the caller may do is still the platform's to decide:
 
 <!-- snippet: web-caller -->
 ```razor

@@ -102,7 +102,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Staff)] ((string Subject), Kind => SubjectKind.Operator, no membership: the policy grants it), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); a person's, staff's or guest's may take string SessionId too (the token's sid); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn]` on the app's principal records",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute
@@ -127,6 +127,33 @@ public enum Caller
     /// <see cref="IGuestPrincipal"/>. Verifying makes it a person, and what it made moves to them in the operation the app declares.
     /// </summary>
     Guest,
+
+    /// <summary>
+    /// The platform's own staff, signed in as people are, decided per sign-in by the app (<c>o.SignIn.Decides</c>): no
+    /// <see cref="IMemberPrincipal"/>, holding no membership, granted by the access policy, its <see cref="Principal.Kind"/>
+    /// <see cref="SubjectKind.Operator"/>.
+    /// </summary>
+    Staff,
+}
+
+/// <summary>
+/// What the app's sign-in decision answers for an attempt to sign into one of its clients (Levee.Identity's
+/// <c>o.SignIn.Decides</c>): refused, or the kind of caller the tokens it issues name. A person's attempt is admitted as a
+/// <see cref="Person"/> or <see cref="Staff"/>, a guest's only as a <see cref="Guest"/>; any other answer refuses it.
+/// </summary>
+public enum SignInAs
+{
+    /// <summary>Not into this client: the default, so an answer the handler never set refuses.</summary>
+    Refused,
+
+    /// <summary>A person, held to their memberships (<see cref="Caller.Person"/>).</summary>
+    Person,
+
+    /// <summary>The platform's own staff (<see cref="Caller.Staff"/>), granted by the access policy, holding no membership.</summary>
+    Staff,
+
+    /// <summary>A guest, still held to its own partition (<see cref="Caller.Guest"/>).</summary>
+    Guest,
 }
 
 /// <summary>The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.</summary>
@@ -135,7 +162,7 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>client</c>, <c>platform</c> or <c>guest</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>platform</c> or <c>guest</c>.</summary>
     public const string Caller = "levee_caller";
 
     /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
@@ -144,6 +171,12 @@ public static class LeveeClaims
     /// <summary>An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.</summary>
     public const string Access = "levee_access";
 
+    /// <summary>
+    /// The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's <c>sid</c>): the same across its
+    /// refreshes, another for each sign-in; a device's approval is a session of its own.
+    /// </summary>
+    public const string SessionId = "sid";
+
     /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
     public static string Of(Caller caller) => caller switch
     {
@@ -151,6 +184,7 @@ public static class LeveeClaims
         Levee.Caller.Client => "client",
         Levee.Caller.Platform => "platform",
         Levee.Caller.Guest => "guest",
+        Levee.Caller.Staff => "staff",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
 
@@ -161,6 +195,7 @@ public static class LeveeClaims
         "client" => Levee.Caller.Client,
         "platform" => Levee.Caller.Platform,
         "guest" => Levee.Caller.Guest,
+        "staff" => Levee.Caller.Staff,
         _ => null,
     };
 }
