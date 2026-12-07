@@ -260,7 +260,7 @@ public enum InboundKeyText
 /// source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its <see cref="Source"/>.
 /// </summary>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "A [Credential] record for the webhook key ([property: Secret] string Secret), sealed on the connection's root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB: a rotation writes the older, an app job clears it after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} the root's key, the policy granting ConnectionInScope or ConnectionUnderParent by its Source. Never a lookup of the key in Connect.",
+    Shape = "A [Credential] record for the webhook key ([property: Secret] string Secret), sealed on the connection's root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, an app job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} the root's key, the policy granting ConnectionInScope or ConnectionUnderParent by its Source. Never a lookup of the key in Connect.",
     Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root",
     Doc = "docs/inbound.md#From a connection")]
 public sealed record ConnectionInScope : Principal, IScopedPrincipal

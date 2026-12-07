@@ -19,7 +19,7 @@ internal sealed class Vendor(ProviderClient<Vendor> vendor)
         vendor.SendAsync<Quote>(ProviderRequest.Get($"parts/{Uri.EscapeDataString(part)}").WithQuery("currency", "usd & eur"), ct);
 
     [ProviderAction("price", Acts.Reads, Billed = true)]
-    public Task<Result<Quote>> RateAsync(string part, CancellationToken ct) =>
+    public Task<Result<Quote>> PriceAsync(string part, CancellationToken ct) =>
         vendor.SendAsync<Quote>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(part)}"), ct);
 
     [ProviderAction("quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]

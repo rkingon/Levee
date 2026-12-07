@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests.Declared;
 
-/// <summary>The rest of the catalog: what anyone may read, a member's keys, credit and devices, and the platform's own record.</summary>
+/// <summary>The rest of the catalog: what anyone may read, a member's keys, identity checks and devices, and the platform's own record.</summary>
 [Collection(PipelineFixture.Name)]
 public sealed class PlatformReadsTests(PipelineFixture pipeline)
 {
@@ -50,15 +50,15 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_credit_pull_answers_the_tax_ids_last_four_alone()
+    public async Task An_identity_check_answers_the_tax_ids_last_four_alone()
     {
         var ada = NewMember();
         Assert.True(TaxId.TryParse("123-45-6789", out var taxId));
         var person = Guid.CreateVersion7();
 
-        var pulled = await Dispatcher.SendAsync(new VerifyIdentity(person, ada.Tenant, taxId), ada, Ct);
+        var verified = await Dispatcher.SendAsync(new VerifyIdentity(person, ada.Tenant, taxId), ada, Ct);
 
-        Assert.Equal(new IdentityVerified(person, "6789"), pulled.Value);
+        Assert.Equal(new IdentityVerified(person, "6789"), verified.Value);
     }
 
     [Fact]

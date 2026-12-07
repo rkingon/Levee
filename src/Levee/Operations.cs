@@ -321,7 +321,7 @@ public enum Uncounted
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("A key, a password, a token, or an identifier only the handler reads (a tax id)",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record), on an input of any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest kept, a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(...), over a key ring every node shares: the Host won't start without it), and answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), on an input of any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest kept, a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...), over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting: the Host won't start without it), and answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
     Index = "`[Secret]` on the property",
     Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;
@@ -391,7 +391,7 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("Data about a person (a name, a phone number, an email)",
-    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer is kept for the key's lifetime (24 hours), so a write that needn't answer a personal value answers its id.",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer is kept past its key's lifetime (24 hours) until swept: by Levee's jobs, or the owner's SweepExpiredKeys where no process works a queue; a write that needn't answer a personal value answers its id.",
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;

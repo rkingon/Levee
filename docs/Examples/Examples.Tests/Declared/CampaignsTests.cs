@@ -44,7 +44,7 @@ public sealed class CampaignsTests(PipelineFixture pipeline)
         var none = await Dispatcher.SendAsync(new CurrentEstimate(campaign, ada.Tenant), ada, Ct);
         var read = await Dispatcher.SendAsync(new ReadCampaign(campaign, ada.Tenant), ada, Ct);
         // Its version moves; its inputs don't.
-        await Owner.RunAsync(pipeline, $"""update campaigns set "Name" = 'the new roof' where "Id" = '{campaign}'""", Ct);
+        await Owner.RunAsync(pipeline, $"""update campaigns set "Name" = 'autumn launch' where "Id" = '{campaign}'""", Ct);
         var published = await Dispatcher.SendAsync(new PublishEstimate(campaign, ada.Tenant, read.Value.Version, read.Value.Inputs,
             EstimateEngine.Version, EstimateEngine.Policy, 1234m), ada, Ct);
         var estimate = await Dispatcher.SendAsync(new CurrentEstimate(campaign, ada.Tenant), ada, Ct);

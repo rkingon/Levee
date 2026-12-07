@@ -418,7 +418,7 @@ internal static partial class GenerateAdapter
     /// <summary>A port's name without its interface's I: IShippingRates is ShippingRates.</summary>
     private static string Bare(string port) => port.Length > 1 && port[0] == 'I' && char.IsUpper(port[1]) ? port[1..] : port;
 
-    /// <summary>AcmeRates is acme_prices: a provider's and an adapter's name, as operations are named.</summary>
+    /// <summary>AcmeRates is acme_rates: a provider's and an adapter's name, as operations are named.</summary>
     private static string Snake(string pascal) =>
         string.Concat(pascal.Select((c, i) => char.IsUpper(c) ? (i > 0 && !char.IsUpper(pascal[i - 1]) ? "_" : "") + char.ToLowerInvariant(c) : c.ToString()));
 

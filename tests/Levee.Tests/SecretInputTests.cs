@@ -37,16 +37,16 @@ internal sealed class TaxIdJson : JsonConverter<TaxId>
 public sealed record CreditFile(string Name, string LastFour);
 
 [Operation("probe.pull_credit", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.no_file"])]
-public sealed record VerifyIdentity(string Tenant, string Name, [property: Secret] TaxId TaxId) : IOperation<CreditFile>, IScopedOperation
+public sealed record PullCredit(string Tenant, string Name, [property: Secret] TaxId TaxId) : IOperation<CreditFile>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-internal sealed class VerifyIdentityHandler : IOperationHandler<VerifyIdentity, CreditFile>
+internal sealed class PullCreditHandler : IOperationHandler<PullCredit, CreditFile>
 {
     public static ConcurrentDictionary<string, string> Read { get; } = new(StringComparer.Ordinal);
 
-    public Task<Result<CreditFile>> HandleAsync(VerifyIdentity operation, OperationContext context, CancellationToken ct)
+    public Task<Result<CreditFile>> HandleAsync(PullCredit operation, OperationContext context, CancellationToken ct)
     {
         Read[operation.Name] = operation.TaxId.Digits();
         return Task.FromResult<Result<CreditFile>>(operation.Name == "nobody"
@@ -71,16 +71,16 @@ internal sealed class DriftingJson : JsonConverter<Drifting>
 }
 
 [Operation("probe.pull_credit_noted", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record VerifyIdentityNoted(string Tenant, Drifting Note, [property: Secret] TaxId TaxId) : IOperation<int>, IScopedOperation
+public sealed record PullCreditNoted(string Tenant, Drifting Note, [property: Secret] TaxId TaxId) : IOperation<int>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-internal sealed class VerifyIdentityNotedHandler : IOperationHandler<VerifyIdentityNoted, int>
+internal sealed class PullCreditNotedHandler : IOperationHandler<PullCreditNoted, int>
 {
     private static int _runs;
 
-    public Task<Result<int>> HandleAsync(VerifyIdentityNoted operation, OperationContext context, CancellationToken ct) =>
+    public Task<Result<int>> HandleAsync(PullCreditNoted operation, OperationContext context, CancellationToken ct) =>
         Task.FromResult<Result<int>>(Interlocked.Increment(ref _runs));
 }
 
@@ -116,10 +116,10 @@ public sealed class SecretInputTests : IAsyncDisposable
     {
         var name = Name();
 
-        var pulled = await Build().SendAsync(new VerifyIdentity("acme", name, TaxId.Parse("123-45-6789")), Ada, Ct);
+        var pulled = await Build().SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ada, Ct);
 
         Assert.Equal("6789", pulled.Value.LastFour);
-        Assert.Equal("123456789", VerifyIdentityHandler.Read[name]);
+        Assert.Equal("123456789", PullCreditHandler.Read[name]);
         Assert.Equal($$"""{"tenant":"acme","name":"{{name}}","taxId":"[secret]"}""", Assert.Single(_store.Audited).Input);
         Assert.Equal($$"""{"tenant":"acme","name":"{{name}}","taxId":"[secret]"}""", Assert.Single(_outcomes.Seen).Input);
     }
@@ -133,7 +133,7 @@ public sealed class SecretInputTests : IAsyncDisposable
         var refused = await dispatcher.SendFromClientAsync(Entry.Http, "probe.pull_credit", wire, Ada, Ct);
 
         Assert.Equal("probe.no_file", refused.Error!.Code);
-        Assert.Equal("987654321", VerifyIdentityHandler.Read["nobody"]);
+        Assert.Equal("987654321", PullCreditHandler.Read["nobody"]);
         Assert.True(_buffer.Reader.TryRead(out var observed));
         Assert.Equal("[secret]", observed.Input!.Value.GetProperty("taxId").GetString());
         Assert.DoesNotContain("4321", observed.Input.Value.GetRawText(), StringComparison.Ordinal);
@@ -142,7 +142,7 @@ public sealed class SecretInputTests : IAsyncDisposable
     [Fact]
     public void Every_schema_shows_it_write_only_as_the_scalar_its_converter_writes()
     {
-        var schema = LeveeJson.Schema(typeof(VerifyIdentity))["properties"]!["taxId"]!;
+        var schema = LeveeJson.Schema(typeof(PullCredit))["properties"]!["taxId"]!;
 
         Assert.Equal((true, "string", TaxId.Format), (schema["writeOnly"]!.GetValue<bool>(), schema["type"]!.GetValue<string>(), schema["pattern"]!.GetValue<string>()));
     }
@@ -153,11 +153,11 @@ public sealed class SecretInputTests : IAsyncDisposable
         var dispatcher = Build();
         var name = Name();
 
-        var first = await dispatcher.SendAsync(new VerifyIdentity("acme", name, TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
+        var first = await dispatcher.SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
         // Its hash is the input's with the secret as its marker: the same whatever the secret, so a repeat differing only in it
         // is the same request.
-        var other = await dispatcher.SendAsync(new VerifyIdentity("acme", name, TaxId.Parse("111-22-3333")), Ada, "key-1", Ct);
-        var mismatched = await dispatcher.SendAsync(new VerifyIdentity("acme", Name(), TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
+        var other = await dispatcher.SendAsync(new PullCredit("acme", name, TaxId.Parse("111-22-3333")), Ada, "key-1", Ct);
+        var mismatched = await dispatcher.SendAsync(new PullCredit("acme", Name(), TaxId.Parse("123-45-6789")), Ada, "key-1", Ct);
 
         Assert.Equal(first.Value, other.Value);
         Assert.Equal(LeveeErrors.IdempotencyMismatch, mismatched.Error!.Code);
@@ -201,10 +201,10 @@ public sealed class SecretInputTests : IAsyncDisposable
         var client = new LeveeClient(new HttpClient(_app.GetTestServer().CreateHandler()) { BaseAddress = new Uri("http://platform") }, LeveeComposition.Catalog);
         var name = Name();
 
-        var pulled = await client.SendAsync(new VerifyIdentity("acme", name, TaxId.Parse("123-45-6789")), Ct);
+        var pulled = await client.SendAsync(new PullCredit("acme", name, TaxId.Parse("123-45-6789")), Ct);
 
         Assert.Equal("6789", pulled.Value.LastFour);
-        Assert.Equal("123456789", VerifyIdentityHandler.Read[name]);
+        Assert.Equal("123456789", PullCreditHandler.Read[name]);
         Assert.DoesNotContain("123456789", Assert.Single(_store.Audited).Input, StringComparison.Ordinal);
     }
 }

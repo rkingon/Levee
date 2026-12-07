@@ -71,7 +71,7 @@ public sealed record PriceTicks(string Tenant, string Part) : ISubscription<Tick
 internal sealed class RateHandler(IServiceProvider services) : IOperationHandler<Rate, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(Rate operation, OperationContext context, CancellationToken ct) =>
-        (await services.GetRequiredService<Vendor>().RateAsync(operation.Part, ct)).Map(q => q.Price);
+        (await services.GetRequiredService<Vendor>().PriceAsync(operation.Part, ct)).Map(q => q.Price);
 }
 
 internal sealed class RateAsTenantHandler(IServiceProvider services) : IOperationHandler<RateAsTenant, decimal>

@@ -117,9 +117,9 @@ public sealed class SettingsTests
 
         var output = await Compile("Adapter", """
             namespace App.Adapters;
-            [Adapter("acme")] internal sealed class AcmeRates(AcmeSettings settings) : App.IPrices { }
+            [Adapter("acme")] internal sealed class AcmePrices(AcmeSettings settings) : App.IPrices { }
             [Adapter("none")] internal sealed class NoPrices : App.IPrices { }
-            [Settings("Acme", Adapter = typeof(AcmeRates))] internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
+            [Settings("Acme", Adapter = typeof(AcmePrices))] internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
             """, "Market", application.Reference());
 
         Assert.Empty(output.Errors);
@@ -270,7 +270,7 @@ public sealed class SettingsTests
         var application = await Compile("Application", "namespace App;\n[Port(SelectedBy = \"acme:KEY\")] public interface IPrices { }", "Market");
         var adapters = await Compile("Adapter", """
             namespace App.Adapters;
-            [Adapter("acme")] internal sealed class AcmeRates : App.IPrices { }
+            [Adapter("acme")] internal sealed class AcmePrices : App.IPrices { }
             [Settings("Acme")] internal sealed partial record AcmeSettings([property: Secret] string Key);
             """, "Market", application.Reference());
 
