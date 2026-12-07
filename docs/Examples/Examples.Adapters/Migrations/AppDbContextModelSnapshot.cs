@@ -359,6 +359,39 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("tenant_connections", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("NewestSecretIsB")
+                        .HasColumnType("boolean");
+
+                    b.Property<byte[]>("SecretA")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("SecretB")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("tenant_webhooks", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.TextLine", b =>
                 {
                     b.Property<Guid>("Id")

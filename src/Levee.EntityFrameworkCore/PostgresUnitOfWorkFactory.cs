@@ -537,7 +537,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
         static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
         var schemas = new Dictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>();
-        foreach (var type in db.Model.GetEntityTypes().Where(t => SealedColumns.Of(t).Count > 0))
+        foreach (var type in db.Model.GetEntityTypes().Where(SealedColumns.Keeps))
         {
             var relation = type.GetSchema() is { } schema ? $"{Quote(schema)}.{Quote(type.GetTableName()!)}" : Quote(type.GetTableName()!);
             schemas[type] = await db.Database.SqlQuery<string>($"""

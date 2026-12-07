@@ -225,3 +225,9 @@ static Levee.InvitationDelivery.operator ==(Levee.InvitationDelivery? left, Leve
 static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
 static Levee.PendingInvitation.operator !=(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 static Levee.PendingInvitation.operator ==(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
+const Levee.LeveeErrors.ProviderDestinationRefused = "provider.destination_refused" -> string!
+const Levee.LeveeErrors.ProviderEndpointRefused = "provider.endpoint_refused" -> string!
+Levee.TenantEndpoint
+Levee.TenantEndpoint.Origin.get -> string!
+override Levee.TenantEndpoint.ToString() -> string!
+static Levee.TenantEndpoint.Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>

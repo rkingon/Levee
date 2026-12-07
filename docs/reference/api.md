@@ -682,6 +682,8 @@ there to write it with.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
 - `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
 - `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+- `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points elsewhere.
+- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A URL taken as a tenant's endpoint (`TenantEndpoint.Of`) isn't one the platform sends to: not https, user info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -1123,6 +1125,11 @@ there to write it with.
 - `override Kind { get; } -> Levee.SubjectKind`
 - `SystemPrincipal(string! Subject) -> void`
 
+**`Levee.TenantEndpoint`**: Where a tenant has the platform send (its webhook's URL, its own service serving the app's contract): a value on the app's connection aggregate, saved by the unit of work, its origin kept in the clear and its path and query sealed under the row it's saved on, since a catch-hook's URL is itself a credential and no app can tell which ones are. An adapter sends to it, in the operation that loaded the connection; no handler passes a URL, so a send goes only where the connection points. Every sealed credential on the same row is held to its origin: a changed endpoint leaves them unopenable.
+
+- `static Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>`: `url` as a tenant's endpoint, judged by its syntax alone (no lookup): https, a host, no user info or fragment, an IP literal in no range a tenant may not reach (loopback, private, link-local, CGNAT, reserved, multicast, unspecified, unique-local, IPv6 forms of IPv4). Its host is judged again by every address it resolves to as each connection is made. Refused `LeveeErrors.ProviderEndpointRefused`, the URL never quoted.
+- `Origin { get; } -> string!`: The scheme, host and port it's sent to (`https://hooks.example.com`): what records, logs and spans name, never its path.
+
 **`Levee.Unit`**
 
 - `Unit() -> void`
@@ -1188,7 +1195,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeConventionsExtensions`**
 
-- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; and every `Sealed` is a `bytea` of ciphertext. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
+- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; every `Sealed` is a `bytea` of ciphertext; and a `TenantEndpoint` is `text`, its origin and its sealed path. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
 
 **`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
 
@@ -1427,6 +1434,7 @@ there to write it with.
 
 - `static AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
+- `static AddLeveeEndpointProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Http.ProviderOptions!>? options = null, bool localhost = false) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient, TSettings>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TSettings!, System.Uri!>! address, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Http.ProviderOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 
@@ -1468,6 +1476,7 @@ there to write it with.
 - `static Path<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 - `static Query(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in the query, where the vendor takes it there alone.
 - `static Query<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
+- `static Signed<TCredential>(System.Collections.Generic.IReadOnlyList<Levee.Sealed<TCredential!>?>! slots, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret) -> Levee.Http.ProviderCredential!`
 
 **`Levee.Http.ProviderCredentialExchange`**: The app's own exchange for a call's credential (a token for one of its connections, which live in its database, so no registration's): had before the send, and had again, once, when the action's read answers `ProviderReply.CredentialRefused`, the request then sent once more and recorded as a retry of the refused send. `refused` is the credential the vendor refused, which the exchange never hands back; null for the call's first. A failure it answers is the call's, nothing sent.
 
@@ -1491,12 +1500,18 @@ there to write it with.
 
 **`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
-- `static Delete(string! path) -> Levee.Http.ProviderRequest!`
-- `static Get(string! path) -> Levee.Http.ProviderRequest!`
+- `static Delete(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
+- `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
+- `static Patch<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
-- `static Post(string! path) -> Levee.Http.ProviderRequest!`
+- `static Post(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post(string! path) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
+- `static Put<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
 - `WithCredential(Levee.Http.ProviderCredentialExchange! exchange) -> Levee.Http.ProviderRequest!`: The same request authenticated by what `exchange` has, the app's own exchange for the call's credential (a token per connection, its connections in its own database): had before the send, and when the action's read answers `ProviderReply.CredentialRefused`, had again and the request sent once more, the second recorded as a retry of the first. Each credential it has is held as `ProviderRequest.WithCredential` holds one.
@@ -1597,6 +1612,15 @@ there to write it with.
 
 - `static AddLeveeBilledSendRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.BilledSendRecorder!`: Records the billed vendor sends of what `services` composes in memory, in place of the database's record, and returns the recorder to assert: for a test of an adapter alone, whose billed sends are otherwise refused outside any operation's handler.
 
+**`Levee.Testing.EndpointResolver`**: What a tenant's endpoint's host resolves to, as a test says, in place of DNS: each connection asks it, as each does in production, so a test can show an endpoint refused for the address it resolves to now (a private one, the cloud's metadata), whatever it resolved to when it was saved. A host it hasn't been told is thrown, never looked up.
+
+- `Lookups(string! host) -> int`: How many times `host` was resolved: once per connection made to it.
+- `Resolves(string! host, params string![]! addresses) -> Levee.Testing.EndpointResolver!`: `host`'s next lookup answers `addresses`; told again, the lookup after that answers the next, and the last answer told repeats: `Resolves(host, "203.0.113.7").Resolves(host, "10.0.0.7")` is a host that rebinds to a private address after its first connection.
+
+**`Levee.Testing.EndpointResolverServiceCollectionExtensions`**
+
+- `static AddLeveeEndpointResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.EndpointResolver!`: Resolves tenants' endpoints' hosts as the test says (`EndpointResolver.Resolves`), for production's own transport and for a faked wire (`AddLeveeVendorWire`), which vets each send's destination as production's connection would.
+
 **`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
 
 - `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope.
@@ -1668,6 +1692,7 @@ there to write it with.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
+- `SignedWith(string! secret) -> bool`: Whether it was signed as Standard Webhooks sign one under `secret` (`whsec_` and base64): one of its `webhook-signature`'s signatures is that secret's over its `webhook-id`, `webhook-timestamp` and the body as it was sent. Compared, never printed.
 
 **`Levee.Testing.VendorWire`**: One provider's wire, faked: its primary handler, beneath everything production runs above it (the typed client, Levee's timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping). Each send it's handed takes the next answer the test queued, in order, and is kept to assert. A send with no answer left is thrown, never answered: an answer that repeated unasked would stand in for a send nobody meant (a retry the test didn't count, a billed action sent twice), and the test would pass on an answer queued for another. One that's to repeat says so, `VendorWire.EveryTime`.
 

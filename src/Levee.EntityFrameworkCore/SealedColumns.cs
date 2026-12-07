@@ -27,10 +27,21 @@ internal static class SealedColumns
 {
     private static readonly ConditionalWeakTable<IReadOnlyEntityType, IReadOnlyList<IProperty>> Columns = [];
 
+    private static readonly ConditionalWeakTable<IReadOnlyEntityType, IReadOnlyList<IProperty>> Endpoints = [];
+
     public static bool IsSealed(Type type) => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Sealed<>);
+
+    public static bool IsEndpoint(Type type) => type == typeof(TenantEndpoint);
 
     public static IReadOnlyList<IProperty> Of(IEntityType type) =>
         Columns.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsSealed(p.ClrType))]);
+
+    /// <summary>The entity's tenant's endpoint, its path and query sealed as a credential is: one at most, which its credentials are held to.</summary>
+    public static IReadOnlyList<IProperty> EndpointsOf(IEntityType type) =>
+        Endpoints.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsEndpoint(p.ClrType))]);
+
+    /// <summary>Whether the entity keeps anything sealed under its row: a credential, or an endpoint's path.</summary>
+    public static bool Keeps(IEntityType type) => Of(type).Count > 0 || EndpointsOf(type).Count > 0;
 
     /// <summary>The ciphertext a column stores: never a credential not yet sealed, which reaching the store is a bug.</summary>
     public static byte[] Stored(ISealed value) => value.Ciphertext
@@ -59,7 +70,11 @@ internal static class SealedColumns
             {
                 return SealedChecks.SealedInAComplexValue.Format(type.ClrType.Name, complex);
             }
-            if (Of(type) is not [var first, ..])
+            if (EndpointsOf(type) is [var one, var two, ..])
+            {
+                return SealedChecks.EndpointTwice.Format(type.ClrType.Name, one.Name, two.Name);
+            }
+            if (Of(type).Concat(EndpointsOf(type)).FirstOrDefault() is not { } first)
             {
                 continue;
             }
@@ -82,7 +97,7 @@ internal static class SealedColumns
         {
             foreach (var complex in owner.GetComplexProperties())
             {
-                if (complex.ComplexType.GetProperties().FirstOrDefault(p => IsSealed(p.ClrType)) is { } sealedOne)
+                if (complex.ComplexType.GetProperties().FirstOrDefault(p => IsSealed(p.ClrType) || IsEndpoint(p.ClrType)) is { } sealedOne)
                 {
                     yield return $"{complex.Name}.{sealedOne.Name}";
                 }
@@ -94,7 +109,7 @@ internal static class SealedColumns
         }
     }
 
-    public static bool Any(IModel model) => model.GetEntityTypes().Any(t => Of(t).Count > 0);
+    public static bool Any(IModel model) => model.GetEntityTypes().Any(Keeps);
 
     /// <summary>
     /// As the save begins writing: each credential not yet sealed on an entity added or changed is sealed for its row and
@@ -105,6 +120,7 @@ internal static class SealedColumns
     {
         foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())
         {
+            var origin = SealEndpoint(entry, sealing);
             foreach (var column in Of(entry.Metadata))
             {
                 var property = entry.Property(column);
@@ -120,7 +136,8 @@ internal static class SealedColumns
                 if (value.Pending is { } pending)
                 {
                     var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
-                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.Purposes).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType);
+                    property.CurrentValue = value.Bind(protection.CreateProtector(slot.PurposesHeldTo(origin)).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType,
+                        origin);
                     SealedHere.Remember(sealing.Work, slot);
                 }
                 else if (value.Slot is not { } from)
@@ -136,24 +153,66 @@ internal static class SealedColumns
     }
 
     /// <summary>
-    /// As an entity loads in a unit of work, tracked or not: each credential it holds is bound to its row and column, and to
-    /// the unit, which alone may send it.
+    /// The entity's endpoint, its path and query sealed for its row and its origin where it's new, as its save begins: the
+    /// origin its row's credentials are held to, or null for a row with none.
+    /// </summary>
+    private static string? SealEndpoint(EntityEntry entry, SealedUnit? sealing)
+    {
+        if (EndpointsOf(entry.Metadata) is not [var column] || entry.Property(column) is not { CurrentValue: TenantEndpoint value } property)
+        {
+            return null;
+        }
+        if (sealing is null)
+        {
+            throw new RepeatedBugException(SealedChecks.SealedOutsideAUnit.Format(entry.Metadata.ClrType.Name, column.Name));
+        }
+        var slot = SlotOf(entry.Metadata, column, entry.Property(entry.Metadata.FindPrimaryKey()!.Properties[0].Name).CurrentValue, sealing);
+        if (value.Pending is { } pending)
+        {
+            var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
+            property.CurrentValue = value.Sealed(protection.CreateProtector(value.Purposes(slot)).Protect(System.Text.Encoding.UTF8.GetBytes(pending)), slot, sealing.Work,
+                entry.Metadata.ClrType);
+            SealedHere.Remember(sealing.Work, slot);
+        }
+        else if (value.Slot is not { } from)
+        {
+            throw new RepeatedBugException(SealedChecks.SealedFromNoRow.Format(entry.Metadata.ClrType.Name, column.Name, nameof(TenantEndpoint)));
+        }
+        else if (from != slot)
+        {
+            throw new RepeatedBugException(SealedChecks.SealedCredentialMoved.Format(entry.Metadata.ClrType.Name, column.Name, nameof(TenantEndpoint)));
+        }
+        return value.Origin;
+    }
+
+    /// <summary>
+    /// As an entity loads in a unit of work, tracked or not: each credential it holds, and its endpoint, bound to its row and
+    /// column, and to the unit, which alone may send it; each credential held to the origin of the endpoint its row holds.
     /// </summary>
     public static void Bind(MaterializationInterceptionData data, object entity, SealedUnit? sealing)
     {
-        if (sealing is null || data.EntityType is not IEntityType type || Of(type) is not { Count: > 0 } columns)
+        if (sealing is null || data.EntityType is not IEntityType type || !Keeps(type))
         {
             return;
         }
         var key = data.GetPropertyValue(type.FindPrimaryKey()!.Properties[0]);
-        foreach (var column in columns)
+        string? origin = null;
+        if (EndpointsOf(type) is [var endpoint] && data.GetPropertyValue(endpoint) is TenantEndpoint read)
         {
-            if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } read)
+            origin = read.Origin;
+            Set(endpoint, entity, read.Bind(SlotOf(type, endpoint, key, sealing), sealing.Work, type.ClrType));
+        }
+        foreach (var column in Of(type))
+        {
+            if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } sealedOne)
             {
-                Set(column, entity, read.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType));
+                Set(column, entity, sealedOne.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType, origin));
             }
         }
     }
+
+    /// <summary>The origin of the endpoint a row holds, as its column's text holds it, for a reader of the row that isn't EF's.</summary>
+    public static string? OriginOf(string? stored) => stored is null ? null : TenantEndpoint.Read(stored).Origin;
 
     private static void Set(IProperty column, object entity, object value)
     {
@@ -246,4 +305,18 @@ internal sealed class SealedAtStart<TContext> : IStartCheck
         }
         return Task.FromResult<IReadOnlyList<string>>([]);
     }
+}
+
+internal sealed class TenantEndpointConverter() : ValueConverter<TenantEndpoint, string>(value => value.Store(), stored => TenantEndpoint.Read(stored));
+
+/// <summary>Compared by what's stored, never by the URL it seals: one not yet sealed is itself alone.</summary>
+internal sealed class TenantEndpointComparer() : ValueComparer<TenantEndpoint>(
+    (a, b) => Same(a, b), value => Hash(value), value => value)
+{
+    private static bool Same(TenantEndpoint? a, TenantEndpoint? b) =>
+        ReferenceEquals(a, b) || (a?.Pending is null && b?.Pending is null && a?.Ciphertext is { } x && b?.Ciphertext is { } y && a.Origin == b.Origin
+            && x.AsSpan().SequenceEqual(y));
+
+    private static int Hash(TenantEndpoint value) =>
+        value.Pending is not null || value.Ciphertext is null ? RuntimeHelpers.GetHashCode(value) : HashCode.Combine(value.Origin, value.Ciphertext.Length);
 }

@@ -242,6 +242,175 @@ included, so one that no longer opens is never sent; the client's id and secret 
 aren't kept with the token. `ClientCredentialsOptions.Connections` bounds how many connections' tokens a process
 keeps. A provider authenticates by its own client or by each connection's, never both.
 
+## A tenant's endpoint
+
+The mirror of [inbound from a connection](inbound.md#from-a-connection): the platform sends to a URL the tenant gives (its
+webhook, its own service serving the app's contract). The endpoint is a `TenantEndpoint` on the connection, never a
+string a handler passes, so a send goes only where the connection the operation loaded points. Its origin is kept in the
+clear; its path and query are sealed on its row as a credential is, since a catch-hook's URL is itself one and no app can
+tell which are. Every sealed credential on the same row is held to the endpoint's origin: changed, by the app or by hand
+in the database, they no longer open, so whoever can edit the endpoint can't send its secret to their own host. A vendor's
+key belongs on a connection of its own.
+
+<!-- snippet: endpoint-root -->
+```csharp
+// Where a tenant has the platform send its events: the endpoint, its path and query sealed on this row, and the secret each send
+// is signed by, held to the endpoint's origin. Pointed elsewhere, the old secret no longer opens: the tenant is issued a new one.
+public sealed class TenantWebhook : IAggregateRoot
+{
+    private TenantWebhook(Guid id, string tenant, TenantEndpoint endpoint)
+    {
+        Id = id;
+        Tenant = tenant;
+        Endpoint = endpoint;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public TenantEndpoint Endpoint { get; private set; }
+
+    public Sealed<WebhookSecret>? SecretA { get; private set; }
+
+    public Sealed<WebhookSecret>? SecretB { get; private set; }
+
+    public bool NewestSecretIsB { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static TenantWebhook Point(Guid id, string tenant, TenantEndpoint endpoint, WebhookSecret secret)
+    {
+        var webhook = new TenantWebhook(id, tenant, endpoint);
+        webhook.Rotate(secret);
+        return webhook;
+    }
+
+    // Pointed elsewhere with a secret of its own: one held to the old origin wouldn't open there.
+    public void Repoint(TenantEndpoint endpoint, WebhookSecret secret)
+    {
+        Endpoint = endpoint;
+        (SecretA, SecretB, NewestSecretIsB) = (Sealed.Of(secret), null, false);
+    }
+
+    // Both slots sign while the tenant moves to the newer: a rotation writes the one that isn't the newest.
+    public void Rotate(WebhookSecret next)
+    {
+        NewestSecretIsB = SecretA is not null && !NewestSecretIsB;
+        if (NewestSecretIsB)
+        {
+            SecretB = Sealed.Of(next);
+        }
+        else
+        {
+            SecretA = Sealed.Of(next);
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The URL is taken in `[property: Secret]`, and judged by its syntax alone as `TenantEndpoint.Of(url)` makes it: https, no
+user info or fragment, no IP literal in a range below, `provider.endpoint_refused` otherwise. No lookup: what the host
+resolves to is judged as each connection is made.
+
+<!-- snippet: endpoint-intake-contract -->
+```csharp
+// The tenant's endpoint, taken in once: a catch-hook's URL is itself a credential, so it's written, never answered back, kept out
+// of the audit, and its path and query sealed where it's kept.
+[Operation("webhooks.point", "member", Summary = "Points the tenant's webhook at its endpoint, signed by the secret it was issued.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = [LeveeErrors.ProviderEndpointRefused])]
+public sealed record PointWebhook(Guid Webhook, string Tenant, [property: Secret] string Url, [property: Secret] string Secret)
+    : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+The client is registered for tenants' endpoints, with no address of its own, and its action signs as Standard Webhooks
+do: `webhook-id`, `webhook-timestamp` and `webhook-signature`, the outbound twin of
+`InboundSignatures.StandardWebhooks`, computed at the last handler before the wire for each attempt, so the secret opens
+in no code of the app's. Every live slot of a rotation signs. A write is `Acts.ByKey` and its `webhook-id` is its key,
+made where the app decided to send, the same across retries and reruns; a read's is minted for the call. Deduplicating on
+it is the tenant's, which the app's published contract says.
+
+<!-- snippet: endpoint-client -->
+```csharp
+// Tenants' endpoints, sent the app's events: no address of its own, each send to the endpoint it's handed, signed by the secrets
+// held to it, its webhook-id the send id the tenant deduplicates on.
+[Provider("tenant_webhooks")]
+internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
+{
+    [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]
+    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, WebhookEvent body, string sendId, ProviderCredential signature, CancellationToken ct) =>
+        webhooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, body).WithIdempotencyKey(sendId).WithCredential(signature), ct);
+}
+
+internal sealed class WebhookDeliveries(TenantWebhooksApi webhooks) : IWebhookDeliveries
+{
+    public Task<Result<Unit>> SendAsync(TenantEndpoint endpoint, IReadOnlyList<Sealed<WebhookSecret>?> secrets, string sendId, string kind, CancellationToken ct) =>
+        webhooks.SendAsync(endpoint, new WebhookEvent(kind), sendId, ProviderCredential.Signed(secrets, s => s.Secret), ct);
+}
+
+internal static class TenantWebhooksSetup
+{
+    [AdapterSetup]
+    internal static void AddTenantWebhooks(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeEndpointProvider<TenantWebhooksApi>();
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: endpoint-send -->
+```csharp
+// The webhook loaded in the operation that sends: its endpoint and secrets go down the port as they are, so the send goes only
+// where this row points.
+internal sealed class SendWebhookHandler(ITenantWebhooks webhooks, IWebhookDeliveries deliveries) : IOperationHandler<SendWebhook, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(SendWebhook operation, OperationContext context, CancellationToken ct) =>
+        await webhooks.FindAsync(operation.Webhook, ct) is { } webhook
+            ? await deliveries.SendAsync(webhook.Endpoint, [webhook.SecretA, webhook.SecretB], operation.SendId, operation.Kind, ct)
+            : Error.NotFound("webhooks.unknown", "The tenant has no such webhook.");
+}
+```
+<!-- end-snippet -->
+
+As each connection is made, every address the host resolves to is judged, so a name that rebinds after it was saved is
+refused then: loopback, private, link-local, CGNAT (`100.64/10`), `240/4`, multicast, unspecified, the cloud's metadata
+(`169.254.169.254`, `fd00:ec2::254`), unique-local (`fc00::/7`), and IPv6 forms of IPv4 (mapped, translated, `64:ff9b::/96`,
+`2002::/16`, Teredo). One refused refuses the send, `provider.destination_refused`, never retried. Nothing of the
+platform's goes with it: no redirect followed, no proxy, cookie, client certificate, handler of the app's or default header
+of its client, and a credential's headers and the endpoint's path go on only at the wire. Records, logs and spans name the
+origin and the connection, never the path. `localhost: true` lets an endpoint resolve to loopback, in Development alone: the
+Host doesn't start with it anywhere else, Testing included. A test answers the host itself:
+
+<!-- snippet: endpoint-test -->
+```csharp
+[Fact]
+public async Task An_event_reaches_the_webhooks_endpoint_signed_by_its_secret()
+{
+    var ada = NewMember();
+    var webhook = Guid.CreateVersion7();
+    pipeline.Endpoints.Resolves("hooks.example.com", "93.184.216.34");
+    pipeline.Webhooks.Answers(HttpStatusCode.NoContent);
+    var sendId = $"evt-{Guid.CreateVersion7():N}";
+
+    var pointed = await Dispatcher.SendAsync(new PointWebhook(webhook, ada.Tenant, "https://hooks.example.com/in/c-91?token=t-91", Secret), ada, Ct);
+    var sent = await Dispatcher.SendAsync(new SendWebhook(webhook, ada.Tenant, sendId, "invoice.paid"), ada, Ct);
+
+    Assert.True(pointed.IsSuccess, pointed.Error?.Message);
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    var delivered = Assert.Single(pipeline.Webhooks.Sent, s => s.Header("webhook-id") == sendId);
+    Assert.Equal("{endpoint}", delivered.Path);
+    Assert.True(delivered.SignedWith(Secret));
+}
+```
+<!-- end-snippet -->
+
+`services.AddLeveeEndpointResolver().Resolves(host, address)` beside the faked wire: each send's host is resolved and
+judged as production's connection would, so `Resolves(host, "10.0.0.7")` is refused there too.
+
 ## Where it's opened
 
 A sealed credential opens only as it's sent: before the billed send's record, any exchange or the wire, and only
@@ -349,6 +518,11 @@ audited), then the old column dropped. No schema of Levee's changes.
   saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, or without a
   key ring; a selection that isn't one of the record's members; a connection's client sent
   to a provider without a token endpoint for one, or sealed as another record ([run-time checks](reference/run-time-checks.md#connections)).
+- **A tenant's endpoint:** two on one entity refused at start; as it runs, one sent before it's saved, from no row, outside
+  the operation that loaded it or in the one that set it, to a vendor's registration, with a credential not held to it, or
+  through a transport, handler or header of anyone else's; a credential held to an endpoint sent anywhere else; a billed
+  action or a token on its client, and loopback outside Development, refused at start
+  ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 - **The database:** the column holds ciphertext alone, under the table's row-level security, and the audit keeps
   `[secret]` for it, changed or not.
 
@@ -359,7 +533,8 @@ it's linked to), and which one a call uses, a router over [`IAdapters<TPort>`](d
 a tenant's own falls back to the platform's. The platform's own key stays a [setting](shape.md#settings), a send made with
 it naming no connection. Where the ring lives and what protects its keys, and how many connections' tokens a process keeps.
 What `provider.credential_unreadable` and `provider.credential_unavailable` say to the tenant, and what's kept of each
-opening (an `ICredentialOpenings`).
+opening (an `ICredentialOpenings`). For a tenant's endpoint: which capabilities a tenant may point elsewhere, the action and
+envelope it's sent as, and what's done with an endpoint that keeps failing.
 
 ## Not here
 

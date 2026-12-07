@@ -42,12 +42,13 @@ public sealed class Sealed<TCredential> : ISealed
 {
     internal Sealed(byte[] pending) => Pending = pending;
 
-    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root)
+    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root, string? heldTo)
     {
         Ciphertext = ciphertext;
         Slot = slot;
         LoadedBy = loadedBy;
         Root = root;
+        HeldTo = heldTo;
     }
 
     /// <summary>The payload not yet sealed: set by <see cref="Sealed.Of"/>, until the save that seals it.</summary>
@@ -61,6 +62,8 @@ public sealed class Sealed<TCredential> : ISealed
 
     private Type? Root { get; }
 
+    private string? HeldTo { get; }
+
     Type ISealed.Credential => typeof(TCredential);
 
     byte[]? ISealed.Pending => Pending;
@@ -73,10 +76,13 @@ public sealed class Sealed<TCredential> : ISealed
 
     Type? ISealed.Root => Root;
 
-    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
-    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null);
+    string? ISealed.HeldTo => HeldTo;
 
-    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root) => new Sealed<TCredential>(ciphertext, slot, loadedBy, root);
+    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
+    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null, null);
+
+    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo) =>
+        new Sealed<TCredential>(ciphertext, slot, loadedBy, root, heldTo);
 
     public override string ToString() => $"[sealed {typeof(TCredential).Name}]";
 }
@@ -99,7 +105,13 @@ internal interface ISealed
     /// <summary>The entity it's kept on, as the model maps it: what an opening names, never what opens it.</summary>
     Type? Root { get; }
 
-    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root);
+    /// <summary>The origin of the endpoint on its row, which it's sealed under beside its slot, or null on a row with none.</summary>
+    string? HeldTo { get; }
+
+    /// <summary>What opens it: its slot's purposes, and the origin it's held to.</summary>
+    string[] Purposes => Slot!.PurposesHeldTo(HeldTo);
+
+    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo);
 }
 
 /// <summary>
@@ -113,6 +125,12 @@ internal sealed record SealedSlot(string Database, string Schema, string Table, 
 
     // Each its own purpose, never joined: a schema and a table with a dot in either would otherwise name another's.
     public string[] Purposes => [Purpose, Database, Schema, Table, Column, Key.ToString("D")];
+
+    /// <summary>Its purposes and, for a credential on a row with a tenant's endpoint, that endpoint's origin: a changed endpoint doesn't open it.</summary>
+    public string[] PurposesHeldTo(string? origin) => origin is null ? Purposes : [.. Purposes, $"origin:{origin}"];
+
+    /// <summary>Whether <paramref name="other"/> is on the same row, whichever column.</summary>
+    public bool SameRow(SealedSlot other) => Database == other.Database && Schema == other.Schema && Table == other.Table && Key == other.Key;
 
     public string Connection => $"{Schema}.{Table}/{Key:D}";
 }

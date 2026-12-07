@@ -43,6 +43,10 @@ internal sealed partial class ProviderCall
         activity?.SetTag("levee.provider.action", action.Name);
         activity?.SetTag("levee.provider.call", Id);
         activity?.SetTag("levee.provider.connection", request.Connection);
+        if (request.Endpoint is { } endpoint)
+        {
+            activity?.SetTag("levee.provider.origin", endpoint.Origin);
+        }
         if (operation is not null)
         {
             activity?.SetTag(Telemetry.Tag.Operation, operation);
@@ -114,6 +118,9 @@ internal sealed partial class ProviderCall
     public int HandOff() => Interlocked.Increment(ref _handoffs);
 
     public long Timestamp() => _time.GetTimestamp();
+
+    /// <summary>Now, on the call's clock: what a signed attempt's timestamp is.</summary>
+    public DateTimeOffset Now => _time.GetUtcNow();
 
     /// <summary>
     /// The answer is read here, inside what's told, never before it, so a measure that throws never changes the answer the
@@ -199,6 +206,8 @@ internal sealed partial class ProviderCall
     public Error? Failure(Exception exception) => exception switch
     {
         DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
+        _ when DestinationRefusedException.In(exception) is { } refused => Error.Forbidden(LeveeErrors.ProviderDestinationRefused,
+            $"{Named} wasn't sent: the tenant's endpoint, {Request.Endpoint?.Origin}, resolved to an address that's {refused.Why}, which the platform doesn't send to."),
         TimeoutRejectedException or OperationCanceledException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
         HttpRequestException e => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} failed: {e.HttpRequestError}.", null),
         IOException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s exchange with {Provider.Name} broke off.", null),

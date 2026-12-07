@@ -33,6 +33,10 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
                 builder.AdditionalHandlers.RemoveAt(i);
             }
         }
+        if (provider.Endpoint && builder.AdditionalHandlers.FirstOrDefault() is { } added)
+        {
+            throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(provider.Client.Name, $"a handler of the app's, {added.GetType().Name}, would see each send"));
+        }
         builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options)));
         builder.AdditionalHandlers.Add(new ProviderWire());
     };
@@ -64,6 +68,8 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
     private static bool Retryable(Outcome<HttpResponseMessage> outcome) => outcome switch
     {
         { Result: { } response } => response.Headers.RetryAfter is null && (int)response.StatusCode is >= 500 or 408,
+        // A tenant's endpoint that resolves somewhere it may not reach resolves there again: refused once, never retried.
+        { Exception: { } failure } when DestinationRefusedException.In(failure) is not null => false,
         { Exception: HttpRequestException or IOException or TimeoutRejectedException } => true,
         _ => false,
     };
@@ -193,6 +199,17 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             // The factory gives every pipeline its primary handler.
             var transport = edge.InnerHandler!;
+            if (call.Provider.Endpoint)
+            {
+                // Nothing of anyone's between the last handler and Levee's own transport: no wrapper of its primary handler sees a send.
+                var unheld = !ReferenceEquals(edge, this) ? $"a wrapper of its transport, {edge.GetType().Name}, would see each send"
+                    : transport is IFakedEndpointWire ? null
+                    : EndpointTransport.Unheld(transport, call.Provider);
+                if (unheld is not null)
+                {
+                    throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(call.Provider.Client.Name, unheld));
+                }
+            }
             switch (transport)
             {
                 // Set only where it differs: a transport the app shares between clients refuses a change once it has sent.
@@ -266,6 +283,16 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
         }
+        if (call.Request.HeaderAdded(request) is { } added)
+        {
+            throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, added));
+        }
+        if (call.Request.Endpoint is not null)
+        {
+            // HTTP/3 connects over QUIC, past the connect callback that vets each address: a tenant's endpoint is sent over TCP alone.
+            request.Version = System.Net.HttpVersion.Version20;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+        }
         // Checked here, on every attempt, after any backoff: the deadline is the latest time Levee hands a send to the transport.
         if (call.PastDeadline())
         {
@@ -280,7 +307,7 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             request.Headers.Remove(field);
         }
-        call.Request.Place(request);
+        await call.Request.PlaceAsync(request, call.Now, cancellationToken);
         call.Leaving();
         HttpResponseMessage response;
         try
@@ -292,6 +319,10 @@ internal sealed class TransportEdge : DelegatingHandler
             call.WireFailed(failure);
             throw;
         }
+        finally
+        {
+            call.Request.Unplace(request);
+        }
         call.WireAnswered(response.StatusCode);
         return response;
     }
@@ -299,3 +330,6 @@ internal sealed class TransportEdge : DelegatingHandler
 
 /// <summary>An attempt its job's deadline stopped at the transport's edge, before anything of it was handed over.</summary>
 internal sealed class DeadlinePassedException() : Exception("The job's deadline passed before the attempt was handed to the transport.");
+
+/// <summary>A test's fake of a tenant's endpoint's wire (Levee.Testing's), which vets each send's destination itself.</summary>
+internal interface IFakedEndpointWire;

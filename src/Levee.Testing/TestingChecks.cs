@@ -47,4 +47,12 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck WireCredentialRead = new(Area,
         "{0} isn't what {1}'s request set: it's what authenticated it (a handler of the provider's, or its credential), which is never read, so no assertion prints it. "
         + "Fix: compare it, Assert.True(sent.Carries({2})).");
+
+    internal static readonly RunTimeCheck WireEndpointUnresolved = new(Area,
+        "{0}'s wire is faked, and it sends to tenants' endpoints, whose every host is resolved as it connects: the test hasn't said what {1} "
+        + "resolves to. Fix: services.AddLeveeEndpointResolver().Resolves(\"{1}\", \"<your-public-address>\"), beside the faked wire.");
+
+    internal static readonly RunTimeCheck ResolverUnanswered = new(Area,
+        "{0} was resolved for a tenant's endpoint, and the test's resolver has no answer for it. "
+        + "Fix: resolver.Resolves(\"{0}\", \"<your-address>\"), an address the endpoint's host would answer.");
 }
