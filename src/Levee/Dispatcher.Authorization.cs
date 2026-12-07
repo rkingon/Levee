@@ -38,6 +38,16 @@ public sealed partial class Dispatcher
         {
             return held;
         }
+        // Nothing keeps a parent with a job, and a parent's write changes its memberships alone: Levee's own delivery aside.
+        if (descriptor.Level == ScopeLevel.Parent)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentLevelJob.Format(descriptor.Name));
+        }
+        if (enqueuing is { Scope.Parent: not null } && !(ReferenceEquals(principal, InvitationSender.Principal) && options.Roles.Delivers(descriptor.InputType)))
+        {
+            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(enqueuing.Descriptor.Name, $"enqueues {descriptor.Name}",
+                "enqueue it from a partition's write, or from the caller once this write has committed"));
+        }
         // A confined process's enqueue is held to its scope as its own steps are.
         var scope = Confine(ScopeOf(descriptor, operation, principal), descriptor, principal);
         if (!scope.IsSuccess)
@@ -61,13 +71,13 @@ public sealed partial class Dispatcher
         {
             return null;
         }
-        if (enqueuing is not { Role: { } role } || enqueuing.Principal != principal || enqueuing.Scope.Partition != scope.Partition)
+        if (enqueuing?.MemberGrants(options.Roles) is not { } grants || enqueuing.Principal != principal || enqueuing.Scope.Partition != scope.Partition)
         {
             return Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} is enqueued by a member into a partition its own operation's membership doesn't hold.");
         }
-        return options.Roles.Grants(role, descriptor.Access)
+        return grants.Contains(descriptor.Access)
             ? null
-            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
+            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {enqueuing.Role ?? enqueuing.ParentRole}, doesn't grant '{descriptor.Access}'.");
     }
 
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, by name and JSON, for a client.</summary>
@@ -164,7 +174,7 @@ public sealed partial class Dispatcher
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var admissions = services.ServiceProvider.GetServices<IAdmission>().ToList();
         // A caller held to a parent, or a member, is held as a unit of work opens, so one opens to ask, admissions or not.
-        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal or IMemberPrincipal && scope.Key is not null))
+        if (admissions.Count == 0 && !(principal is IParentScopedPrincipal or IMemberPrincipal && (scope.Key is not null || scope.Parent is not null)))
         {
             return null;
         }
@@ -177,7 +187,7 @@ public sealed partial class Dispatcher
             {
                 return unentitled;
             }
-            var context = new OperationContext(principal, descriptor, reading, Now()) { Role = unit.MemberRole };
+            var context = new OperationContext(principal, descriptor, reading, Now()) { Role = unit.MemberRole ?? unit.MemberParentRole, ParentRole = unit.MemberParentRole };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
             {
@@ -214,13 +224,16 @@ public sealed partial class Dispatcher
     }
 
     /// <summary>
-    /// For a member in a partition, whether the role its unit of work pinned grants the operation's access: the membership
-    /// itself the unit of work held as it opened (<see cref="LeveeErrors.NotAMember"/>), so no admission of the app's asks.
+    /// For a member in a partition or at a parent's level, whether the roles its unit of work pinned grant the operation's
+    /// access: in a partition its own and its parent's, either; the membership itself the unit of work held as it opened
+    /// (<see cref="LeveeErrors.NotAMember"/>), so no admission of the app's asks.
     /// </summary>
     private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, IUnitOfWork unit)
     {
-        // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds.
-        if (principal is not IMemberPrincipal || scope.Key is null || descriptor.Joins != Join.None)
+        // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds. A caller
+        // held to a parent reads at its level by that hold, not a membership.
+        if (principal is not IMemberPrincipal || (scope.Key is null && scope.Parent is null) || descriptor.Joins != Join.None
+            || (scope.Parent is not null && principal is IParentScopedPrincipal))
         {
             return null;
         }
@@ -228,8 +241,9 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
-        var refused = unit.MemberRole is not { } role ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
-            : options.Roles.Grants(role, descriptor.Access) ? null
+        var role = unit.MemberRole ?? unit.MemberParentRole;
+        var refused = role is null ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
+            : options.Roles.Grants(unit.MemberRole, unit.MemberParentRole, descriptor.Access) ? null
             : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
         if (refused is not null)
         {
@@ -292,7 +306,7 @@ public sealed partial class Dispatcher
                 return Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}'s caller is now scoped elsewhere than when it was asked for.");
             }
             var scoped = descriptor.Level == ScopeLevel.Parent
-                ? AtParent(descriptor, operation, (principal as IParentScopedPrincipal)?.ParentKey)
+                ? AtParent(descriptor, operation, principal)
                 : Scoping(descriptor, operation, caller);
             // Only a person becomes a member: a guest verifies first, and a credential or the platform is granted by the policy.
             return descriptor.Joins != Join.None && principal is not IMemberPrincipal && scoped.IsSuccess
@@ -323,12 +337,43 @@ public sealed partial class Dispatcher
         }
     }
 
-    private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, string? parent) =>
-        descriptor.Platform || descriptor.Unscoped || descriptor.CallerScoped || operation is IScopedOperation
-            ? Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, its caller's parent's, none, or the platform's.")
-            : parent is { } key && !string.IsNullOrWhiteSpace(key)
+    private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, Principal principal)
+    {
+        if (descriptor.Platform || descriptor.Unscoped || descriptor.CallerScoped || operation is IScopedOperation)
+        {
+            return Error.Forbidden(LeveeErrors.ScopeUndeclared, $"{descriptor.Name} must declare one scope: its input's, its caller's, its caller's parent's, none, or the platform's.");
+        }
+        var held = (principal as IParentScopedPrincipal)?.ParentKey;
+        if (operation is not IParentScopedOperation named)
+        {
+            return held is { } key && !string.IsNullOrWhiteSpace(key)
                 ? new WorkScope(null, descriptor.ReadOnly) { Parent = key }
                 : Error.Forbidden(LeveeErrors.CallerUnscoped, $"{descriptor.Name} runs at its caller's parent's level, and this caller is held to no parent.");
+        }
+        if (named.ParentKey is not { } parent || string.IsNullOrWhiteSpace(parent))
+        {
+            return Error.Validation(LeveeErrors.ScopeMissing, $"{descriptor.Name} needs its parent.");
+        }
+        // A credential bound to one scope reaches no parent, whatever else its principal is.
+        if (principal is IScopedPrincipal { ScopeKey: var bound } && !string.IsNullOrWhiteSpace(bound))
+        {
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs at the parent its input names, and its caller is bound to one scope.");
+        }
+        if (held is not null)
+        {
+            return held == parent && descriptor.ReadOnly
+                ? new WorkScope(null, ReadOnly: true) { Parent = parent }
+                : Error.Forbidden(LeveeErrors.ParentElsewhere, held == parent
+                    ? $"{descriptor.Name} writes at its parent's level, which only the parent's members do."
+                    : $"{descriptor.Name} names a parent other than the one its caller is held to.");
+        }
+        return principal switch
+        {
+            IMemberPrincipal => new WorkScope(null, descriptor.ReadOnly) { Parent = parent },
+            AnonymousPrincipal => Error.Unauthenticated($"{descriptor.Name} runs at the parent its input names, which its members reach: sign in first."),
+            _ => Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} runs at the parent its input names, which only its members reach."),
+        };
+    }
 
     private static Result<WorkScope> Scoping(OperationDescriptor descriptor, IOperation operation, string? caller) =>
         (descriptor.Platform || descriptor.Unscoped, descriptor.CallerScoped, operation) switch

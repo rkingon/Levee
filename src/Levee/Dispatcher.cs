@@ -183,6 +183,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(exceeds);
         }
+        if (AmbientOperation.Current is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
+        {
+            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
+                "send it from the caller once this write has committed, or from a partition's write"));
+        }
     }
 
     /// <summary>The input of a call by name, its refusal ending the call: sent when it streams, opened when it answers once, or not its contract.</summary>
@@ -545,7 +550,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var sender = observed.SentBy;
             var context = new OperationContext(principal, descriptor, scope, Now())
             {
-                Role = unit.MemberRole,
+                Role = unit.MemberRole ?? unit.MemberParentRole,
+                ParentRole = unit.MemberParentRole,
                 SentBy = sender,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,

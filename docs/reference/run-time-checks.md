@@ -623,6 +623,12 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 … runs as …, a caller held to a parent (IParentScopedPrincipal), and …'s Levee schema can't hold it to its parent (an installation from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Parent membership not installed
+
+```text wrap
+Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership there (an installation from before 0.10.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Quota uncounted
 
 ```text wrap
@@ -675,10 +681,22 @@ The drain … filters by type, and … is neither an operation in the catalog no
 
 ## Security
 
+### At parent write
+
+```text wrap
+… writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it …. Fix: ….
+```
+
 ### Blank subject
 
 ```text wrap
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
+```
+
+### Changed by join
+
+```text wrap
+… joins its caller by an invitation (Joins = Join.Invited) and asked to …: the accepting write joins and does nothing else, so no invitation grants more than it names. Fix: … from a member's own write, whose role there grants it.
 ```
 
 ### Claimed by unheld
@@ -705,6 +723,18 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
 ```
 
+### Found parent outside platform
+
+```text wrap
+… asked IMemberships to found the parent … as …, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.
+```
+
+### Invitation by join
+
+```text wrap
+… joins its caller by an invitation (Joins = Join.Invited) and asked IInvitations to …: the accepting write joins and does nothing else. Fix: … from a member's own write, whose role there grants it.
+```
+
 ### Invitation not the persons
 
 ```text wrap
@@ -720,7 +750,7 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### Invitation outside partition
 
 ```text wrap
-… asked IInvitations to … …: an invitation is a partition's. Fix: ….
+… asked IInvitations to … …: an invitation is a partition's or, at its level, a parent's. Fix: ….
 ```
 
 ### Invitations cached
@@ -786,13 +816,19 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 ### Outside partition
 
 ```text wrap
-… asked IMemberships to … …: a membership is a partition's. Fix: ….
+… asked IMemberships to … …: a membership is a partition's or, at its level, a parent's. Fix: ….
 ```
 
 ### Outside scope
 
 ```text wrap
 … asked IApiKeys to … …: a key is a scope's. Fix: ….
+```
+
+### Parent level job
+
+```text wrap
+… is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. Fix: send it as the caller does, or enqueue a partition's operation instead.
 ```
 
 ### Password undeclared

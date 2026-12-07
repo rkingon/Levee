@@ -2587,21 +2587,25 @@ public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End
 ```
 <!-- end-snippet -->
 
-## LEVEE124: A parent's level only reads
+## LEVEE124: A parent's level reads, and writes only its memberships
 
-`Level = ScopeLevel.Parent` runs an operation at its caller's parent's level: the parent an `IParentScopedPrincipal` is
-held to (an organization, for its webhook), reading the parent's own rows (`EnableScopeParentIsolation`) and what every
-scope shares, and no partition's. It's a read, and only a read:
+`Level = ScopeLevel.Parent` runs an operation at a parent's level, with no partition: the parent an
+`IParentScopedPrincipal` is held to (an organization, for its webhook), or the one its input names
+(`IParentScopedOperation`), which only a member of that parent reaches ([Security](security.md#membership-at-a-parents-level)).
+It reads the parent's own rows (`EnableScopeParentIsolation`) and what every scope shares, and no partition's:
 
-- **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
-  kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
-  ([held](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
-  to the caller's parent.
+- **A write only where its input names the parent:** a member's write of the parent's memberships and invitations, its
+  records kept as no one's, never under a key a partition's records could share. Any other write at a parent's level has no
+  partition its audit, idempotency keys, billed sends and jobs are kept under
+  ([held](decisions/a-scope-at-the-parent-level.md)): write in the partition the work goes to, which the database holds to
+  the caller's parent.
+- **Never a vendor's action:** a write at a parent's level acts on nothing outside its memberships (`Effects.External`).
 - **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
 - **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
 
-The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database holds
-the rest (the transaction is read-only, and its parent pinned by the unit of work alone).
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the database and the
+dispatcher hold the rest (a read's transaction is read-only and its parent pinned by the unit of work alone; a write at a
+parent's level saves, signals, sends, enqueues and starts nothing).
 
 Wrong: an organization's own write, at its level.
 
@@ -2946,5 +2950,59 @@ internal sealed class AcmePayments(AcmePayApi acme) : IPayments
     public async Task<Result<Unit>> ChargeAsync(Guid subscription, decimal amount, string sendId, CancellationToken ct) =>
         (await acme.ChargeAsync(new AcmeChargeRequest(subscription.ToString(), amount), sendId, ct)).Map(_ => Unit.Value);
 }
+```
+<!-- end-snippet -->
+
+## LEVEE131: An operation that names its parent runs at its level
+
+An input that's an `IParentScopedOperation` names a parent (an organization) whose members it's for: a member reaches it
+as the unit of work pins their membership of that parent, and only at its level. Declared at any other level, nothing reads
+the parent it names: the operation runs in the partition, the caller's scope, no one's or every one, and the name only looks
+like a check. So an input that names its parent is declared `Level = ScopeLevel.Parent`, and no other scope.
+
+Wrong: an organization named, in no one's scope.
+
+<!-- snippet: levee131-wrong -->
+```csharp
+// Names its organization, but runs in no one's scope: nothing pins the caller's membership of the organization it names.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Unscoped = true)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+Right: at the organization's level, its members' alone.
+
+<!-- snippet: organization-membership-contract -->
+```csharp
+// An organization's own membership, at its level: its members name it, and the database pins their membership there as each
+// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+    Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The invitee's write at the organization's level, which makes them its member.
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The platform's write that makes an organization: its first owner commits with it.
+[Operation("organizations.create", "system", Summary = "Creates an organization, its first owner with it.", Platform = true, Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
 ```
 <!-- end-snippet -->

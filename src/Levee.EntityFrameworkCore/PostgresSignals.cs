@@ -34,6 +34,11 @@ internal sealed partial class PostgresSignals<TContext>(TContext db, SignalHub<T
         {
             throw new InvalidOperationException(SignalChecks.FromRead.Format(kind, context.Descriptor.Name));
         }
+        if (context.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(context.Descriptor.Name, $"raises the signal {kind}",
+                "raise it from the write that changes what it names, in its partition"));
+        }
         if (scope is not null && !context.Scope.Platform)
         {
             throw new InvalidOperationException(SignalChecks.IntoAnotherScope.Format(context.Descriptor.Name, kind));

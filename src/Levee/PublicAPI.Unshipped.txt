@@ -226,7 +226,7 @@ static Levee.Invitation.operator !=(Levee.Invitation? left, Levee.Invitation? ri
 static Levee.Invitation.operator ==(Levee.Invitation? left, Levee.Invitation? right) -> bool
 static Levee.InvitationDelivery.operator !=(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
 static Levee.InvitationDelivery.operator ==(Levee.InvitationDelivery? left, Levee.InvitationDelivery? right) -> bool
-static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false) -> Levee.OperationDescriptor!
+static Levee.OperationDescriptor.CreateJoining<TOperation, TResult>(string! name, string! summary, string! access, Levee.Effects effects, Levee.Idempotency idempotency, Levee.Join joins, bool internal = false, System.Collections.Generic.IReadOnlyList<System.Attribute!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? errors = null, bool resultNullable = false, Levee.ScopeLevel level = Levee.ScopeLevel.Partition) -> Levee.OperationDescriptor!
 static Levee.PendingInvitation.operator !=(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 static Levee.PendingInvitation.operator ==(Levee.PendingInvitation? left, Levee.PendingInvitation? right) -> bool
 const Levee.LeveeErrors.ProviderDestinationRefused = "provider.destination_refused" -> string!
@@ -367,3 +367,14 @@ static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingE
 static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
 Levee.InboundDeliveryView.Reopened.get -> int
 Levee.InboundDeliveryView.Reopened.init -> void
+Levee.IMemberships.FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.IParentScopedOperation
+Levee.IParentScopedOperation.ParentKey.get -> string!
+Levee.InvitationDelivery.Level.get -> Levee.ScopeLevel
+Levee.InvitationDelivery.Level.init -> void
+Levee.Membership.Level.get -> Levee.ScopeLevel
+Levee.Membership.Level.init -> void
+Levee.MembershipRoles.ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
+Levee.OperationContext.ParentRole.get -> string?
+Levee.PendingInvitation.Level.get -> Levee.ScopeLevel
+Levee.PendingInvitation.Level.init -> void
