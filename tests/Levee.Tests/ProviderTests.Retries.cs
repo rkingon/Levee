@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -89,20 +87,13 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task Each_attempt_its_authentication_fails_before_the_wire_is_told_as_one()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var traced = Traced.Start();
 
         var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new KeyUnreadable())).LookupAsync("p", Ct);
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error!.Code);
         Assert.Empty(_transport.Sent);
-        var call = Assert.Single(spans, s => s.DisplayName == "vendor lookup");
+        var call = traced.Span("vendor lookup");
         Assert.Equal(3, call.GetTagItem("levee.provider.attempts"));
         Assert.Equal([1, 2, 3], call.Events.Select(e => (int)e.Tags.Single(t => t.Key == "levee.provider.attempt").Value!));
         Assert.Equal(3, _logs.Entries.Count(e => e.Message.Contains("lookup attempt", StringComparison.Ordinal) && e.Message.Contains("failed", StringComparison.Ordinal)));
@@ -111,20 +102,13 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task What_an_answer_is_measured_by_for_its_attempt_never_changes_it_and_an_unknown_length_still_tells_it()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var traced = Traced.Start();
 
         var quote = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new Throttles())).LookupAsync("p", Ct);
 
         Assert.Equal((LeveeErrors.ProviderRateLimited, TimeSpan.FromSeconds(40)), (quote.Error!.Code, quote.Error.RetryAfter));
         Assert.Empty(_transport.Sent);
-        var attempt = Assert.Single(Assert.Single(spans, s => s.DisplayName == "vendor lookup").Events);
+        var attempt = Assert.Single(traced.Span("vendor lookup").Events);
         Assert.Equal(429, attempt.Tags.Single(t => t.Key == "http.response.status_code").Value);
         Assert.DoesNotContain(attempt.Tags, t => t.Key == "http.response.body.size");
         Assert.Single(_logs.Entries, e => e.Message.Contains("lookup attempt 1 answered 429", StringComparison.Ordinal));
