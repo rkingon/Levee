@@ -401,7 +401,7 @@ admission, a hosted loop, a Tool's own work) has no operation or scope to be hel
 sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
 needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
 what it recorded ([below](#testing-an-adapter)). A Host that registers a billed action doesn't start against an
-installation from before 0.0.1-alpha.6.1, or a runtime role not granted the record's writers, until its owner upgrades
+installation from before 0.10.0, or a runtime role not granted the record's writers, until its owner upgrades
 it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postgres.md#setup-as-the-owner)).
 
 #### Which connection it was made with
@@ -437,6 +437,12 @@ name each member that goes on the wire, `ProviderCredential.Bearer(sealed, c => 
 `.Headers(sealed, (name, c => c.Account), ...)`, `.Query` and `.Path`, opened only as the send is made, in the operation
 that loaded it, and named on the record as its row, never as text the adapter passes ([A tenant's vendor
 connection](connections.md)).
+
+A billed action on a tenant's endpoint (`AddLeveeEndpointProvider`), one the platform pays for, is recorded as any vendor's
+is, and its record names the endpoint's origin, `BilledSend.Origin` (`https://hooks.tenant.example`), never its path or
+query, which can carry the tenant's secret: two tenants' endpoints under one provider reconcile apart, as
+`provider.attempt` tells them apart ([A tenant's endpoint](connections.md#a-tenants-endpoint)). A send to the provider's
+own address names none.
 
 HTTP Basic (RFC 7617) is the username and password joined by a colon, as UTF-8, in base64, encoded as it's sent: a
 username holding a colon, or either holding a control character, is refused where it's made, or, sealed, answered

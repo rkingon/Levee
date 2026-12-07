@@ -36,7 +36,7 @@ public sealed class BilledSendRecorder : IBilledSendLedger
         lock (_lock)
         {
             _sends.Add(new BilledSend(send.Id, DateTimeOffset.UtcNow, send.Provider, send.Action, call?.Descriptor.Name ?? "(none)",
-                call?.Principal.Subject ?? "(none)", BilledOutcome.Unknown, null, null, MayHaveReached: true, null) { Connection = send.Connection, RetryOf = send.RetryOf });
+                call?.Principal.Subject ?? "(none)", BilledOutcome.Unknown, null, null, MayHaveReached: true, null) { Connection = send.Connection, RetryOf = send.RetryOf, Origin = send.Origin });
         }
         return Task.FromResult<Error?>(null);
     }

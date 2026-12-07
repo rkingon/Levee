@@ -45,6 +45,13 @@ public sealed record BilledSend(Guid Id, DateTimeOffset At, string Provider, str
     /// app made, the first refused (<see cref="Failure"/> <c>provider.credential_refused</c>). Null for any other send.
     /// </summary>
     public Guid? RetryOf { get; init; }
+
+    /// <summary>
+    /// The origin of the tenant's endpoint it was sent to (<c>TenantEndpoint.Origin</c>: its scheme, host and port), never its
+    /// path or query, which can carry the tenant's secret; null for a send to the provider's own address, and for every send
+    /// recorded before 0.10.0.
+    /// </summary>
+    public string? Origin { get; init; }
 }
 
 /// <summary>How a billed send ended, as far as the app knows.</summary>
@@ -105,9 +112,10 @@ internal sealed record BilledActions(string Provider, IReadOnlyList<string> Acti
 
 /// <summary>
 /// A billed send's record before it leaves: its connection the one its request named, or null for the provider's own
-/// credentials; and the send it's sent again after, the vendor having refused that one's credential.
+/// credentials; the send it's sent again after, the vendor having refused that one's credential; and the origin of the
+/// tenant's endpoint it goes to, or null for the provider's own address.
 /// </summary>
-internal sealed record BilledSendStart(Guid Id, string Provider, string Action, string? Connection, Guid? RetryOf = null);
+internal sealed record BilledSendStart(Guid Id, string Provider, string Action, string? Connection, Guid? RetryOf = null, string? Origin = null);
 
 /// <summary>How a billed send ended: <see cref="BilledSend"/>'s outcome, status, failure and reach, and how many attempts it took.</summary>
 internal sealed record BilledSendEnd(BilledOutcome Outcome, int? Status, string? Failure, bool MayHaveReached, int Attempts);
