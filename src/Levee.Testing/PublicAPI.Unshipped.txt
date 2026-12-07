@@ -6,3 +6,9 @@ static Levee.Testing.InboundCallers.InScope(string! source, string! table, Syste
 static Levee.Testing.InboundCallers.UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!
 Levee.Testing.LeveeWebSession
 static Levee.Testing.LeveeWebSession.CookieAsync(System.IServiceProvider! web, string! accessToken, params (string! Claim, string! Value)[]! claims) -> System.Threading.Tasks.Task<string!>!
+Levee.Testing.EndpointResolver
+Levee.Testing.EndpointResolver.Lookups(string! host) -> int
+Levee.Testing.EndpointResolver.Resolves(string! host, params string![]! addresses) -> Levee.Testing.EndpointResolver!
+Levee.Testing.EndpointResolverServiceCollectionExtensions
+Levee.Testing.VendorSend.SignedWith(string! secret) -> bool
+static Levee.Testing.EndpointResolverServiceCollectionExtensions.AddLeveeEndpointResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.EndpointResolver!

@@ -87,6 +87,21 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        if (request.Credential is { Place: CredentialPlace.Signed, Sources.Count: 0 } unset)
+        {
+            HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+            return unset.Unset(_provider.Name, action.Name);
+        }
+        if (request.Endpoint is { } endpoint)
+        {
+            return _provider.Endpoint
+                ? await AimedAsync(request, endpoint, action, read, ct)
+                : throw new InvalidOperationException(EndpointChecks.EndpointToVendor.Format(_provider.Name, action.Name));
+        }
+        if (_provider.Endpoint)
+        {
+            throw new InvalidOperationException(EndpointChecks.PathToEndpointProvider.Format(_provider.Name, action.Name));
+        }
         if (request.Credential is { Place: CredentialPlace.Client } client)
         {
             return await ConnectedAsync(request, client, action, read, ct);
@@ -130,6 +145,7 @@ public sealed class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        EndpointChecks.Hold(client.Source!, null, _provider.Name, action.Name, client.Connection);
         var connections = _connections ?? throw new InvalidOperationException(ProviderChecks.ConnectionClientUnregistered.Format(_provider.Name, action.Name));
         if (client.Source!.Credential != connections.Credential)
         {
@@ -231,12 +247,16 @@ public sealed class ProviderClient<TClient>
     /// A credential an entity keeps sealed, opened for this send before anything is recorded or sent: in the operation that
     /// loaded it, to the provider's https origin alone.
     /// </summary>
-    private Result<ProviderCredential> Opened(ProviderCredential held, ProviderAction action)
+    private Result<ProviderCredential> Opened(ProviderCredential held, ProviderAction action, OpenedEndpoint? endpoint = null)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        foreach (var source in held.Place == CredentialPlace.Signed ? held.Sources : [held.Source!])
+        {
+            EndpointChecks.Hold(source, endpoint, _provider.Name, action.Name, held.Connection);
+        }
         // Held to the address the provider was registered with, as a client-credentials token is: a later configuration of
         // its named client can't move where the opened credential goes.
-        if (_registered?.Invoke() is not { Scheme: "https" } registered || !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered))
+        if (endpoint is null && (_registered?.Invoke() is not { Scheme: "https" } registered || !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered)))
         {
             throw new InvalidOperationException(SealedChecks.SealedSentOffItsOrigin.Format(_provider.Name, action.Name, held.Connection,
                 _http.BaseAddress is { } address ? ClientCredentials.Shown(address) : "no base address"));
@@ -245,6 +265,46 @@ public sealed class ProviderClient<TClient>
     }
 
     private Opener Opener(ProviderAction action) => new(_protection, _told, _log, _provider.Name, action.Name);
+
+    /// <summary>
+    /// A send to a tenant's endpoint: authenticated by nothing but a credential sealed on the endpoint's own row, held to the
+    /// origin it's sent to, judged before anything opens; the endpoint opened in the operation that loaded it, its URL the
+    /// send's alone.
+    /// </summary>
+    private async Task<Result<TResponse>> AimedAsync<TResponse>(ProviderRequest request, TenantEndpoint endpoint, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        var unheld = request.Exchange is not null ? "an exchange"
+            : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
+            : request.Credential is { Place: CredentialPlace.Client } ? "a connection's own OAuth client"
+            : request.Credential is { Source: null, Place: not CredentialPlace.Signed } plain ? $"{plain}, made from text"
+            : null;
+        if (unheld is not null)
+        {
+            throw new InvalidOperationException(EndpointChecks.EndpointCredentialUnheld.Format(_provider.Name, action.Name, endpoint.Slot?.Connection ?? endpoint.Origin, unheld));
+        }
+        var opened = EndpointChecks.Open(endpoint, _protection, _provider.Name, action.Name);
+        if (!opened.IsSuccess)
+        {
+            ProviderCall.Unopened(_log, null, _provider.Name, action.Name, endpoint.Slot!.Connection, opened.Error.Code);
+            return opened.Error;
+        }
+        request = request.Aimed(opened.Value);
+        if (request.Credential is { Source: not null } held)
+        {
+            var credential = Opened(held, action, opened.Value);
+            if (!credential.IsSuccess)
+            {
+                return credential.Error;
+            }
+            request = request.Had(credential.Value);
+        }
+        using (_log.BeginScope(new Dictionary<string, object> { ["levee.provider.origin"] = opened.Value.Origin }))
+        {
+            return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
+        }
+    }
 
     /// <summary>What the exchange handed back, and what's sent of it: the same unless it's sealed, opened for the send alone.</summary>
     private readonly record struct Had(ProviderCredential Handed, ProviderCredential Sent);
@@ -263,6 +323,10 @@ public sealed class ProviderClient<TClient>
         if (credential.Place == CredentialPlace.Client)
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionClientFromAnExchange.Format(_provider.Name, action.Name));
+        }
+        if (credential is { Place: CredentialPlace.Signed, Sources.Count: 0 })
+        {
+            return credential.Unset(_provider.Name, action.Name);
         }
         if (credential.Source is null)
         {
@@ -296,7 +360,7 @@ public sealed class ProviderClient<TClient>
         {
             return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
         }
-        var address = _http.BaseAddress ?? throw new InvalidOperationException(
+        var address = (request.Opened is { } aimed ? new Uri(aimed.Origin) : _http.BaseAddress) ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
         var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Issued.Value, written);

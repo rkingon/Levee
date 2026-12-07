@@ -721,6 +721,12 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+### Resolver unanswered
+
+```text wrap
+… was resolved for a tenant's endpoint, and the test's resolver has no answer for it. Fix: resolver.Resolves("…", "<your-address>"), an address the endpoint's host would answer.
+```
+
 ### Shared named database
 
 ```text wrap
@@ -743,6 +749,12 @@ Shared gives each start a database of its own, named by Levee.Testing, and Datab
 
 ```text wrap
 … isn't what …'s request set: it's what authenticated it (a handler of the provider's, or its credential), which is never read, so no assertion prints it. Fix: compare it, Assert.True(sent.Carries(…)).
+```
+
+### Wire endpoint unresolved
+
+```text wrap
+…'s wire is faked, and it sends to tenants' endpoints, whose every host is resolved as it connects: the test hasn't said what … resolves to. Fix: services.AddLeveeEndpointResolver().Resolves("…", "<your-public-address>"), beside the faked wire.
 ```
 
 ### Wire every time of nothing
@@ -851,6 +863,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 …'s credential names … twice: a header of the credential's has one value, the one it's held to. Fix: name each header once, ProviderCredential.Headers(<yourConnectionId>, ("<Your-Account-Header>", <yourAccountId>), ("<Your-Key-Header>", <yourKey>)).
 ```
 
+### Credential held to endpoint
+
+```text wrap
+… … was sent with …'s credential, which is held to that connection's tenant's endpoint, …, and the send isn't to it. Fix: keep a credential sent to a vendor on a connection of its own, one with no TenantEndpoint.
+```
+
 ### Credential in actions place
 
 ```text wrap
@@ -899,10 +917,64 @@ A request was given …'s credential after …'s: a request is authenticated by 
 A billed send's record would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing is sent. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
 ```
 
+### Endpoint credential unheld
+
+```text wrap
+… … was sent to …'s endpoint with …, which isn't held to it: a tenant who changed where the endpoint points would be handed it. Fix: keep the endpoint's credential on the same row as the endpoint, a [Credential] Sealed<<YourSecret>>, and send WithCredential(ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>)) or ProviderCredential.Bearer(<yourConnection>.<YourSecret>, s => s.<YourSecretMember>).
+```
+
+### Endpoint from no row
+
+```text wrap
+… … was sent to a tenant's endpoint read from no row (a query that selected the column alone). Fix: load the connection that keeps it (await <yourConnections>.FindAsync(<yourConnectionId>, ct)) and send to its endpoint.
+```
+
+### Endpoint header added
+
+```text wrap
+… … was sent to a tenant's endpoint with …, which its action didn't send (a default header of its client, a handler's): nothing of the platform's goes to a host the tenant chose. Fix: send what the endpoint reads from the action itself, WithHeader("<Your-Header>", <yourValue>), and configure nothing on its client.
+```
+
 ### Endpoint moved
 
 ```text wrap
 …'s token endpoint is registered at …, and its client would send to …: a configuration of its named client after AddLeveeClientCredentials moved it, and the client's secret would go there. Fix: set the token endpoint once, in the settings the ClientCredentials are made from, and configure no base address of its client.
+```
+
+### Endpoint outside its operation
+
+```text wrap
+… … was sent to …'s endpoint outside the operation that loaded it (kept past its operation, carried into another). Fix: load the connection in the operation that sends, and pass its endpoint down the port within that operation's handler.
+```
+
+### Endpoint queried
+
+```text wrap
+… … was sent to a tenant's endpoint with …, which would add to the endpoint's own query: a tenant's endpoint is its URL, whole. Fix: send what the action adds in its body or a header, WithHeader("<Your-Header>", <yourValue>).
+```
+
+### Endpoint to vendor
+
+```text wrap
+… … was sent to a tenant's endpoint, and … is registered for its vendor's own address: what a vendor's registration authenticates would go to a host the tenant chose. Fix: register the client that sends to tenants' endpoints on its own, services.AddLeveeEndpointProvider<<YourEndpointClient>>(), and send the endpoint through it.
+```
+
+### Endpoint transport unheld
+
+```text wrap
+… sends to tenants' endpoints, and …: each connection to a tenant's host is Levee's own, made to an address it vetted, carrying nothing of the platform's. Fix: configure nothing on its client (no ConfigurePrimaryHttpMessageHandler, AddHttpMessageHandler, proxy, certificate or cookie); a test fakes its wire with services.AddLeveeVendorWire("<your-provider>") and services.AddLeveeEndpointResolver() (Levee.Testing).
+```
+
+### Endpoint unsaved
+
+```text wrap
+… … was sent to a tenant's endpoint that hasn't been saved, so it names no row. Fix: send it from a job the operation that sets it enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Endpoint where it was set
+
+```text wrap
+… … was sent to …'s endpoint in the operation that set it, which may still roll back. Fix: send it from a job the operation enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.
 ```
 
 ### Exchange had none
@@ -947,6 +1019,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
 ```
 
+### Path to endpoint provider
+
+```text wrap
+… … was sent to a path, and … sends only to tenants' endpoints. Fix: send it to the endpoint on the connection the operation loaded, ProviderRequest.Post(<yourConnection>.Endpoint, <yourBody>).
+```
+
 ### Primary propagates
 
 ```text wrap
@@ -957,6 +1035,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
+```
+
+### Reserved for signing
+
+```text wrap
+… … is signed, and sends its … in …, a header its signature takes. Fix: name another header the vendor reads it from, or, for a signed action's idempotency key, KeyHeader = "webhook-id", which carries both.
 ```
 
 ### Resource moved
@@ -975,6 +1059,30 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
+```
+
+### Signed by an unmarked member
+
+```text wrap
+A send was signed by ….…, which isn't marked a secret, so it would print. Fix: mark it on the record, [Credential] public sealed partial record …([property: Secret] string …);
+```
+
+### Signed header by hand
+
+```text wrap
+… … is signed, and was sent with … set by WithHeader: Levee sets each of a signed send's webhook-id, webhook-timestamp and webhook-signature. Fix: take the WithHeader off; a write's webhook-id is its key, WithIdempotencyKey(<yourSendId>).
+```
+
+### Signed id changed
+
+```text wrap
+… …'s webhook-id was changed by a handler of the provider's before it was sent: the tenant deduplicates on it, so each attempt would be another delivery. Fix: leave webhook-id as Levee sets it; a handler of the provider's never touches a signed send's headers.
+```
+
+### Signed unkeyed write
+
+```text wrap
+… … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
 ```
 
 ### Token changed

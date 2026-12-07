@@ -294,6 +294,21 @@ public static class LeveeErrors
     public const string ProviderCredentialUnavailable = "provider.credential_unavailable";
 
     /// <summary>
+    /// A URL taken as a tenant's endpoint (<see cref="TenantEndpoint.Of"/>) isn't one the platform sends to: not https, user
+    /// info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string ProviderEndpointRefused = "provider.endpoint_refused";
+
+    /// <summary>
+    /// A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private,
+    /// link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points
+    /// elsewhere.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ProviderDestinationRefused = "provider.destination_refused";
+
+    /// <summary>
     /// A job's deadline (<c>JobOptions.Deadline</c>) passed: the job isn't run, and nothing more of it that changes a vendor is
     /// handed to one. Repeating it can't help.
     /// </summary>
@@ -358,7 +373,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
     };
 }
 

@@ -141,10 +141,27 @@ public sealed class VendorWire
         return response;
     }
 
+    /// <summary>What vets a tenant's endpoint's destination, as production's connection does: the test's resolver, or none told.</summary>
+    internal Func<EndpointGuard?>? Guard { get; set; }
+
     internal async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var call = ProviderCall.Of(request);
-        var sent = new VendorSend(call, request, request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct));
+        if (call.Request.Endpoint is { } endpoint)
+        {
+            var host = request.RequestUri!.IdnHost;
+            var guard = Guard?.Invoke() ?? throw new InvalidOperationException(TestingChecks.WireEndpointUnresolved.Format(Provider, host));
+            try
+            {
+                await guard.VetAsync(host, call.Provider.Localhost, ct);
+            }
+            catch (DestinationRefusedException refused)
+            {
+                throw new HttpRequestException(HttpRequestError.ConnectionError, $"{endpoint.Origin} was refused as it connected (a test's wire).", refused);
+            }
+        }
+        var bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(ct);
+        var sent = new VendorSend(call, request, System.Text.Encoding.UTF8.GetString(bytes), bytes);
         Func<ProviderCall, CancellationToken, Task<HttpResponseMessage>>? answer;
         lock (_lock)
         {
@@ -179,11 +196,15 @@ public sealed class VendorSend
     private readonly Dictionary<string, string> _ownHeaders;
     private readonly Uri _sentTo;
 
-    internal VendorSend(ProviderCall call, HttpRequestMessage request, string body)
+    private readonly byte[] _bytes;
+
+    internal VendorSend(ProviderCall call, HttpRequestMessage request, string body, byte[] bytes)
     {
+        _bytes = bytes;
         _request = call.Request;
         _wire = call.Provider.Wire;
-        _sentTo = request.RequestUri!;
+        // A tenant's endpoint is shown by its origin alone: its path and query are a credential.
+        _sentTo = call.Request.Endpoint is null ? request.RequestUri! : call.Request.Shown;
         _wireHeaders = Headers(request);
         using var prepared = _request.Message();
         // Authorization is a credential whoever set it (a per-call credential, a client-credentials token, a token endpoint's
@@ -199,7 +220,8 @@ public sealed class VendorSend
         Body = call.Provider.Client == typeof(ClientCredentialsEndpoint) ? WithoutSecret(body) : body;
         var under = _request.Base.AbsolutePath;
         // A path credential's segment is shown as the action's path names it: the request reached here held to it whole.
-        var path = _request.Credential is { Place: CredentialPlace.Path }
+        var path = _request.Endpoint is not null ? $"/{OpenedEndpoint.Placeholder}"
+            : _request.Credential is { Place: CredentialPlace.Path }
             ? _request.Shown.AbsolutePath.Replace(Uri.EscapeDataString(ProviderCredential.InPath), ProviderCredential.InPath, StringComparison.Ordinal)
             : _sentTo.AbsolutePath;
         Path = path.StartsWith(under, StringComparison.Ordinal) ? path[under.Length..] : path;
@@ -290,6 +312,23 @@ public sealed class VendorSend
         };
     }
 
+    /// <summary>
+    /// Whether it was signed as Standard Webhooks sign one under <paramref name="secret"/> (<c>whsec_</c> and base64): one of
+    /// its <c>webhook-signature</c>'s signatures is that secret's over its <c>webhook-id</c>, <c>webhook-timestamp</c> and the
+    /// body as it was sent. Compared, never printed.
+    /// </summary>
+    public bool SignedWith(string secret)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(secret);
+        if (InboundRoot.Bytes(secret, InboundKeyText.StandardWebhooks) is not { Length: > 0 } key
+            || Sent("webhook-id") is not { } id || Sent("webhook-timestamp") is not { } timestamp || Sent("webhook-signature") is not { } signatures)
+        {
+            return false;
+        }
+        var expected = Convert.ToBase64String(InboundSignatures.HmacSha256(key, System.Text.Encoding.UTF8.GetBytes($"{id}.{timestamp}."), _bytes));
+        return signatures.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(s => s.StartsWith("v1,", StringComparison.Ordinal) && InboundSignatures.Equal(expected, s[3..]));
+    }
+
     /// <summary>The body read back as one of the vendor's records, as strictly as the provider's wire reads an answer.</summary>
     public T Read<T>()
         where T : class
@@ -334,7 +373,11 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
-        services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s => new WireAsPrimary(wire, s.GetServices<ProviderRegistration>()));
+        services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s =>
+        {
+            wire.Guard = () => s.GetService<IEndpointResolver>() is EndpointResolver ? s.GetService<EndpointGuard>() : null;
+            return new WireAsPrimary(wire, s.GetServices<ProviderRegistration>());
+        });
         return wire;
     }
 }
@@ -373,7 +416,7 @@ internal sealed class WireAsPrimary : IHttpMessageHandlerBuilderFilter
         }
     };
 
-    private sealed class Handler(VendorWire wire) : HttpMessageHandler
+    private sealed class Handler(VendorWire wire) : HttpMessageHandler, IFakedEndpointWire
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => wire.SendAsync(request, cancellationToken);
     }

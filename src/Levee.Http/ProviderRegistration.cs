@@ -14,6 +14,12 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// </summary>
     public Func<IServiceProvider, Uri?>? Address { get; set; }
 
+    /// <summary>Sends to tenants' endpoints (<c>AddLeveeEndpointProvider</c>), each send's own, rather than one vendor's address.</summary>
+    public bool Endpoint { get; init; }
+
+    /// <summary>A tenant's endpoint may resolve to loopback: Development's alone.</summary>
+    public bool Localhost { get; init; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -113,6 +119,24 @@ internal static class ProviderChecks
     public static readonly StartupCheck SendIdHeaderIsTheKeys = new("Vendor calls",
         "{0}.{1} sends its key and its send id in one header, {2}: a key is the same on every send of one act, and a send id is each send's own. "
         + "Fix: name the header the vendor reads a request's id from, apart from its key's.");
+
+    public static readonly StartupCheck BilledToEndpoint = new("Vendor calls",
+        "{0}.{1} is billed, and {0} sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint "
+        + "isn't a vendor the platform pays. Fix: take Billed off {0}.{1}; a vendor that bills is a provider of its own, "
+        + "AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).");
+
+    public static readonly StartupCheck EndpointTokened = new("Vendor calls",
+        "{0} sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and "
+        + "hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off {0}; a send to a tenant's "
+        + "endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).");
+
+    public static readonly RunTimeCheck ReservedForSigning = new("Vendor calls",
+        "{0} {1} is signed, and sends its {2} in {3}, a header its signature takes. Fix: name another header the vendor reads it from, "
+        + "or, for a signed action's idempotency key, KeyHeader = \"webhook-id\", which carries both.");
+
+    public static readonly RunTimeCheck SignedIdChanged = new("Vendor calls",
+        "{0} {1}'s webhook-id was changed by a handler of the provider's before it was sent: the tenant deduplicates on it, so each attempt would "
+        + "be another delivery. Fix: leave webhook-id as Levee sets it; a handler of the provider's never touches a signed send's headers.");
 
     public static readonly RunTimeCheck SendIdHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
@@ -229,6 +253,19 @@ internal static class ProviderChecks
         "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "
         + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.");
 
+    public static readonly RunTimeCheck SignedByAnUnmarkedMember = new("Vendor calls",
+        "A send was signed by {0}.{1}, which isn't marked a secret, so it would print. Fix: mark it on the record, "
+        + "[Credential] public sealed partial record {0}([property: Secret] string {1});");
+
+    public static readonly RunTimeCheck SignedUnkeyedWrite = new("Vendor calls",
+        "{0} {1} is signed and acts {2}: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on "
+        + "every send of one act. Fix: declare it [ProviderAction(\"{1}\", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the "
+        + "operation that decided to send made.");
+
+    public static readonly RunTimeCheck SignedHeaderByHand = new("Vendor calls",
+        "{0} {1} is signed, and was sent with {2} set by WithHeader: Levee sets each of a signed send's webhook-id, webhook-timestamp and "
+        + "webhook-signature. Fix: take the WithHeader off; a write's webhook-id is its key, WithIdempotencyKey(<yourSendId>).");
+
     public static readonly RunTimeCheck ActsOutsideExternal = new("Vendor calls",
         "{0} {1} changes the vendor's state (Acts.{2}), and {3}: what an operation does outside the platform is declared in the catalog. "
         + "Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; "
@@ -325,5 +362,41 @@ internal static class ProviderActions<TClient>
             }
         }
         return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
+    }
+}
+
+/// <summary>Standard Webhooks' headers, which a signed send's signature takes: none the action sets itself.</summary>
+internal static class Signing
+{
+    public const string Id = "webhook-id";
+
+    public const string Timestamp = "webhook-timestamp";
+
+    public const string Signature = "webhook-signature";
+
+    public static bool Reserved(string header) => IsId(header) || header.Equals(Timestamp, StringComparison.OrdinalIgnoreCase)
+        || header.Equals(Signature, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsId(string header) => header.Equals(Id, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <c>webhook-signature</c>'s value: <c>v1,</c> and the base64 HMAC-SHA256 of <c>id.timestamp.body</c> under each key (its
+    /// bytes in base64), space apart, as <see cref="InboundSignatures.StandardWebhooks"/> verifies any one of.
+    /// </summary>
+    public static string Sign(string id, string timestamp, byte[] body, IEnumerable<string> keys)
+    {
+        var signing = System.Text.Encoding.UTF8.GetBytes($"{id}.{timestamp}.");
+        return string.Join(' ', keys.Select(key =>
+        {
+            var secret = Convert.FromBase64String(key);
+            try
+            {
+                return $"v1,{Convert.ToBase64String(InboundSignatures.HmacSha256(secret, signing, body))}";
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
+            }
+        }));
     }
 }

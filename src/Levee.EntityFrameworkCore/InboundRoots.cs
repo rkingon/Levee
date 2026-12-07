@@ -58,7 +58,8 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         var account = root.Account is { } named
             ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
             : null;
-        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, slots, ct);
+        var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
+        var row = await RowAsync(relation, keyColumn, key, isolation.Column, account, endpoint, slots, ct);
         if (row is null || row.Value.Keys.All(k => k is null))
         {
             return null;
@@ -81,7 +82,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         {
             return new Connected(caller, binding, null, Owned: false);
         }
-        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, caller);
+        var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), caller);
         return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
     }
 
@@ -91,7 +92,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     /// told to the app's <see cref="ICredentialOpenings"/> as the connection's caller, before the delivery's signature is verified.
     /// </summary>
     private List<byte[]> Open(string source, InboundRoot root, SealedUnit sealing, string schema, string table, Guid key, List<string> slots, byte[]?[] ciphertexts,
-        Principal caller)
+        string? origin, Principal caller)
     {
         var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.NoKeyRingForSealedCredentials.Format(typeof(TContext).Name));
         var keys = new List<byte[]>();
@@ -103,7 +104,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
                 continue;
             }
             var slot = new SealedSlot(sealing.Database, schema, table, slots[i], key);
-            var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.Purposes).Unprotect(bytes), ciphertext);
+            var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.PurposesHeldTo(origin)).Unprotect(bytes), ciphertext);
             var told = CredentialOpened.Unreadable;
             switch (outcome)
             {
@@ -139,11 +140,18 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         return keys;
     }
 
-    /// <summary>The row's owner and account as the database holds them (as text, whatever the model makes of them), and its keys' ciphertext.</summary>
-    private async Task<(string? Owner, string? Account, byte[]?[] Keys)?> RowAsync(string relation, string keyColumn, Guid key, string? owner, string? account,
-        List<string> slots, CancellationToken ct)
+    /// <summary>
+    /// The row's owner and account as the database holds them (as text, whatever the model makes of them), its endpoint's text,
+    /// which its keys are held to, and its keys' ciphertext.
+    /// </summary>
+    private async Task<(string? Owner, string? Account, string? Endpoint, byte[]?[] Keys)?> RowAsync(string relation, string keyColumn, Guid key, string? owner,
+        string? account, string? endpoint, List<string> slots, CancellationToken ct)
     {
-        var columns = new List<string> { owner is null ? "null::text" : $"{Identifiers.Quote(owner)}::text", account is null ? "null::text" : $"{Identifiers.Quote(account)}::text" };
+        var columns = new List<string>
+        {
+            owner is null ? "null::text" : $"{Identifiers.Quote(owner)}::text", account is null ? "null::text" : $"{Identifiers.Quote(account)}::text",
+            endpoint is null ? "null::text" : $"{Identifiers.Quote(endpoint)}::text",
+        };
         columns.AddRange(slots.Select(Identifiers.Quote));
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
@@ -157,9 +165,9 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         var keys = new byte[]?[slots.Count];
         for (var i = 0; i < keys.Length; i++)
         {
-            keys[i] = await reader.IsDBNullAsync(i + 2, ct) ? null : reader.GetFieldValue<byte[]>(i + 2);
+            keys[i] = await reader.IsDBNullAsync(i + 3, ct) ? null : reader.GetFieldValue<byte[]>(i + 3);
         }
-        return (await Text(reader, 0, ct), await Text(reader, 1, ct), keys);
+        return (await Text(reader, 0, ct), await Text(reader, 1, ct), await Text(reader, 2, ct), keys);
 
         static async Task<string?> Text(DbDataReader reader, int at, CancellationToken ct) => await reader.IsDBNullAsync(at, ct) ? null : reader.GetString(at);
     }

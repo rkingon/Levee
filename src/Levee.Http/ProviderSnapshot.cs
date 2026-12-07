@@ -9,15 +9,24 @@ namespace Levee.Http;
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, HeldKey? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null,
-    string? connection = null)
+    string? connection = null, OpenedEndpoint? endpoint = null)
 {
+    /// <summary>The tenant's endpoint it's sent to, or null for its vendor's address.</summary>
+    public OpenedEndpoint? Endpoint => endpoint;
+
+    /// <summary>
+    /// Whether its credential's headers go on only at the last handler before the wire, and come off again before control
+    /// returns: a send to a tenant's endpoint, whose credential no handler of anyone's is to see.
+    /// </summary>
+    private bool PlacedAtTheWire => endpoint is not null && credential is { Place: CredentialPlace.Header };
+
     /// <summary>The address as it leaves for the vendor, its credential's query or path segment included.</summary>
     public Uri Target => target;
 
     /// <summary>
     /// The address every handler of the provider's, and .NET's own telemetry of the send (its <c>System.Net.Http</c>
     /// events log the path whole), is handed: a path credential's segment as the action's path names it,
-    /// <c>{credential}</c>, put in only by <see cref="Place"/>, directly before the transport.
+    /// <c>{credential}</c>, put in only by <see cref="PlaceAsync"/>, directly before the transport.
     /// </summary>
     public Uri Shown => shown ?? target;
 
@@ -56,7 +65,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             message.Headers.Add(id.Key, id.Value);
         }
-        if (credential is { Place: CredentialPlace.Header } header)
+        if (credential is { Place: CredentialPlace.Header } header && !PlacedAtTheWire)
         {
             foreach (var (name, value) in header.Parts)
             {
@@ -121,6 +130,16 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         return (await content.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
     }
 
+    /// <summary>A signed send's <c>webhook-id</c> as it was taken: its key, or the id minted for the call.</summary>
+    private string? SignedId => credential is { Place: CredentialPlace.Signed }
+        ? headers.Where(h => Signing.IsId(h.Key)).Select(h => h.Value).FirstOrDefault() ?? key?.Value
+        : null;
+
+    /// <summary>Whether <paramref name="request"/> carries a signed send's <c>webhook-id</c> as it was taken, alone: the id its signature covers.</summary>
+    public bool SignedIdHeld(HttpRequestMessage request) =>
+        SignedId is not { } id
+        || (request.Headers.TryGetValues(Signing.Id, out var sent) && sent.ToArray() is [var only] && string.Equals(only, id, StringComparison.Ordinal));
+
     /// <summary>Whether <paramref name="request"/> carries the send id as it was taken, alone, as its record names it.</summary>
     public bool SendIdHeld(HttpRequestMessage request) =>
         sendId is not { } id
@@ -134,7 +153,8 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// </summary>
     public string? CredentialUnheld(HttpRequestMessage request) => credential switch
     {
-        null => null,
+        null or { Place: CredentialPlace.Signed } => null,
+        { Place: CredentialPlace.Header } header when PlacedAtTheWire => header.Parts.Select(p => p.Name).FirstOrDefault(request.Headers.Contains),
         { Place: CredentialPlace.Header } header => header.Parts
             .Where(p => !(request.Headers.TryGetValues(p.Name, out var sent) && sent.ToArray() is [var only] && string.Equals(only, p.Value, StringComparison.Ordinal)))
             .Select(p => p.Name)
@@ -142,13 +162,85 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         _ => string.Equals(request.RequestUri?.AbsoluteUri, Shown.AbsoluteUri, StringComparison.Ordinal) ? null : CredentialName,
     };
 
-    /// <summary>A path credential put into the address it leaves on, once it was held as it was taken.</summary>
-    public void Place(HttpRequestMessage request)
+    /// <summary>
+    /// What's put on only as it leaves, once it was held as it was taken: a path credential, or a tenant's endpoint's URL, into
+    /// the address; an endpoint's credential's headers; a signed send's timestamp and signature, over the body as it's sent.
+    /// </summary>
+    public async Task PlaceAsync(HttpRequestMessage request, DateTimeOffset now, CancellationToken ct)
     {
-        if (credential is { Place: CredentialPlace.Path })
+        if (credential is { Place: CredentialPlace.Path } || endpoint is not null)
         {
             request.RequestUri = target;
         }
+        if (PlacedAtTheWire)
+        {
+            foreach (var (name, value) in credential!.Parts)
+            {
+                request.Headers.TryAddWithoutValidation(name, value);
+            }
+        }
+        if (credential is { Place: CredentialPlace.Signed } signed)
+        {
+            request.Headers.Remove(Signing.Timestamp);
+            request.Headers.Remove(Signing.Signature);
+            var id = SignedId!;
+            var timestamp = now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            byte[] sent = [];
+            if (request.Content is { } content)
+            {
+                await content.LoadIntoBufferAsync(ct);
+                sent = await content.ReadAsByteArrayAsync(ct);
+            }
+            request.Headers.TryAddWithoutValidation(Signing.Timestamp, timestamp);
+            request.Headers.TryAddWithoutValidation(Signing.Signature, Signing.Sign(id, timestamp, sent, signed.Parts.Select(p => p.Value)));
+        }
+    }
+
+    /// <summary>What <see cref="PlaceAsync"/> put on taken off again, so no handler above the wire sees it after it returns.</summary>
+    public void Unplace(HttpRequestMessage request)
+    {
+        if (credential is { Place: CredentialPlace.Path } || endpoint is not null)
+        {
+            request.RequestUri = Shown;
+        }
+        if (PlacedAtTheWire)
+        {
+            foreach (var name in credential!.Parts.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                request.Headers.Remove(name);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A header a send to a tenant's endpoint carries that its action didn't send (a default header of its client, a
+    /// handler's), to name in a refusal, or null: nothing of the platform's goes to a host the tenant chose.
+    /// </summary>
+    public string? HeaderAdded(HttpRequestMessage request)
+    {
+        if (endpoint is null)
+        {
+            return null;
+        }
+        using var prepared = Message();
+        var expected = prepared.Headers.SelectMany(h => h.Value.Select(v => (Name: h.Key.ToLowerInvariant(), Value: v))).ToList();
+        foreach (var (name, values) in request.Headers.NonValidated)
+        {
+            // A signed send's are set again as it leaves; an unsigned one's are the platform's, held as any other.
+            if (credential is { Place: CredentialPlace.Signed }
+                && (name.Equals(Signing.Timestamp, StringComparison.OrdinalIgnoreCase) || name.Equals(Signing.Signature, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+            foreach (var value in values)
+            {
+                if (!expected.Remove((name.ToLowerInvariant(), value)))
+                {
+                    return name;
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>Where the credential goes, to name in a refusal: its headers' names, never a value.</summary>

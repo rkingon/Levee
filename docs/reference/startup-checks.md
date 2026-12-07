@@ -297,6 +297,12 @@ since) is checked by its first operation, which fails with the same message.
 
 ## Connections
 
+### Endpoint twice
+
+```text wrap
+… keeps two tenant's endpoints, … and …, and every sealed credential on a row is held to its one endpoint's origin. Fix: a connection of its own for each endpoint, its secret on the same row.
+```
+
 ### Key ring that doesnt seal
 
 ```text wrap
@@ -766,6 +772,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Vendor calls
 
+### Billed to endpoint
+
+```text wrap
+….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).
+```
+
 ### Clients of both kinds
 
 ```text wrap
@@ -776,6 +788,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
+```
+
+### Endpoint tokened
+
+```text wrap
+… sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off …; a send to a tenant's endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).
 ```
 
 ### Key header propagated
@@ -794,6 +812,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 ….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
+```
+
+### Localhost outside development
+
+```text wrap
+… sends to tenants' endpoints on localhost (localhost: true), and the environment is …: a tenant's endpoint reaches no address of the platform's own outside Development. Fix: register it AddLeveeEndpointProvider<…>(localhost: builder.Environment.IsDevelopment()); a test answers the endpoint's host with services.AddLeveeEndpointResolver() (Levee.Testing).
 ```
 
 ### Named twice

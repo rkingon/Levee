@@ -33,6 +33,11 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// </summary>
     public VendorWire Mail { get; private set; } = null!;
 
+    /// <summary>Tenants' endpoints' wire, faked, and what their hosts resolve to, as each send's connection would vet it.</summary>
+    public VendorWire Webhooks { get; private set; } = null!;
+
+    public EndpointResolver Endpoints { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -74,6 +79,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             host.ConfigureTestServices(services =>
             {
                 Mail = services.AddLeveeVendorWire("acme_mail");
+                Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so a forecast's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkForecasts());
             });

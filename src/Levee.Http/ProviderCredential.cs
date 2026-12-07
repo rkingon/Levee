@@ -31,7 +31,7 @@ public sealed class ProviderCredential
     /// </summary>
     public const string InPath = "{credential}";
 
-    private ProviderCredential(string connection, CredentialPlace place, CredentialPart[] parts)
+    private ProviderCredential(string connection, CredentialPlace place, CredentialPart[] parts, bool allowRepeats = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connection);
         if (parts.Length == 0)
@@ -57,7 +57,7 @@ public sealed class ProviderCredential
                 throw new InvalidOperationException(ProviderChecks.CredentialHeaderPropagated.Format(connection, name));
             }
         }
-        if (parts.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { Key: var twice })
+        if (!allowRepeats && parts.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { Key: var twice })
         {
             throw new InvalidOperationException(ProviderChecks.CredentialHeaderTwice.Format(connection, twice));
         }
@@ -83,6 +83,19 @@ public sealed class ProviderCredential
         Place = place;
         Parts = [];
     }
+
+    private ProviderCredential(IReadOnlyList<ISealed> sources, string member, Type credential)
+    {
+        Sources = sources;
+        Source = sources.Count > 0 ? sources[0] : null;
+        Selected = [new("webhook-signature", member)];
+        Connection = Source?.Slot?.Connection ?? $"a {credential.Name} never set";
+        Place = CredentialPlace.Signed;
+        Parts = [];
+    }
+
+    /// <summary>A signed send's live slots, each a key it's signed with; none where no secret was ever set.</summary>
+    internal IReadOnlyList<ISealed> Sources { get; } = [];
 
     /// <summary>The app's id for the connection the credential is kept under, which a billed send's record names.</summary>
     internal string Connection { get; }
@@ -205,6 +218,33 @@ public sealed class ProviderCredential
         where TCredential : class => new(credential, CredentialPlace.Client, []);
 
     /// <summary>
+    /// A send signed as Standard Webhooks signs it (standardwebhooks.com), the outbound twin of
+    /// <see cref="InboundSignatures.StandardWebhooks"/>: <c>webhook-id</c>, <c>webhook-timestamp</c> and
+    /// <c>webhook-signature</c>, <c>v1,</c> and the base64 HMAC-SHA256 of <c>id.timestamp.body</c> under each live slot of
+    /// <paramref name="slots"/> (a rotation's two, either null), the secret its <paramref name="secret"/> member
+    /// (<c>whsec_</c> and base64, or base64), marked <c>[property: Secret]</c>. Computed at the last handler before the wire
+    /// for each attempt, so the secret opens in no code of the app's. <c>webhook-id</c> is an <see cref="Acts.ByKey"/>
+    /// action's key, the same on every send of one act, which the tenant deduplicates on; a read's is minted for the call. A
+    /// write that isn't keyed isn't signed.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720", Justification = "A send signed, as Standard Webhooks say it; no integer's sign.")]
+    public static ProviderCredential Signed<TCredential>(IReadOnlyList<Sealed<TCredential>?> slots, Expression<Func<TCredential, string?>> secret)
+        where TCredential : class
+    {
+        ArgumentNullException.ThrowIfNull(slots);
+        if (slots.Count == 0)
+        {
+            throw new ArgumentException("A send is signed by a slot or more: [<yourConnection>.<YourSecret>], or a rotation's two.", nameof(slots));
+        }
+        var member = Member(secret);
+        if (!typeof(TCredential).GetProperty(member)!.IsDefined(typeof(SecretAttribute), inherit: false))
+        {
+            throw new ArgumentException(ProviderChecks.SignedByAnUnmarkedMember.Format(typeof(TCredential).Name, member), nameof(secret));
+        }
+        return new([.. slots.OfType<ISealed>()], member, typeof(TCredential));
+    }
+
+    /// <summary>
     /// The member a selection names, one of the record's positional parameters, by its name: what's read from the sealed
     /// payload, so no code of the app's runs as it's opened.
     /// </summary>
@@ -223,7 +263,7 @@ public sealed class ProviderCredential
     /// The credential as it's sent: opened with the key ring, its parts read from the payload by name and held to what the
     /// wire carries. One that doesn't open, or can't be sent, is answered, nothing sent.
     /// </summary>
-    internal Result<ProviderCredential> Open(Opener opener) => Judged<ProviderCredential>(opener, (slot, payload) =>
+    internal Result<ProviderCredential> Open(Opener opener) => Place == CredentialPlace.Signed ? OpenSigned(opener) : Judged<ProviderCredential>(opener, (slot, payload) =>
     {
         var parts = new CredentialPart[Selected.Count];
         for (var i = 0; i < parts.Length; i++)
@@ -265,14 +305,38 @@ public sealed class ProviderCredential
         return new ProviderCredential(slot.Connection, Place, parts);
     });
 
+    /// <summary>Each live slot's key, as the bytes it signs with: every one opens, or nothing is sent.</summary>
+    private Result<ProviderCredential> OpenSigned(Opener opener)
+    {
+        var keys = new List<CredentialPart>();
+        foreach (var source in Sources)
+        {
+            var key = Judged(opener, (slot, payload) => Required(payload, Selected[0].Member, slot, opener).Bind(text =>
+                InboundRoot.Bytes(text, InboundKeyText.StandardWebhooks) is { Length: > 0 } bytes
+                    ? Result<string>.Success(Convert.ToBase64String(bytes))
+                    : Unreadable(opener, slot, $"its {Selected[0].Member} isn't a Standard Webhooks secret (whsec_ and base64)")), source);
+            if (!key.IsSuccess)
+            {
+                return key.Error;
+            }
+            keys.Add(new("webhook-signature", key.Value));
+        }
+        return new ProviderCredential(Connection, CredentialPlace.Signed, [.. keys], allowRepeats: true);
+    }
+
+    /// <summary>A signed send whose every slot is empty: nothing it could be signed with, so nothing is sent.</summary>
+    internal Error Unset(string provider, string action) =>
+        Error.Forbidden(LeveeErrors.ProviderCredentialUnreadable,
+            $"{provider} {action} wasn't sent: {Connection}, so there's no secret to sign it with. It's taken in again (the tenant enters it once more).");
+
     /// <summary>
     /// The sealed credential opened and read by <paramref name="read"/>, judged once: held to the operation that loaded it,
     /// never one that sealed it, and only from a row, each of which is a bug, thrown; then opened, and what it opened to
     /// answered, the app's <see cref="ICredentialOpenings"/> told how it came out.
     /// </summary>
-    internal Result<T> Judged<T>(Opener opener, Func<SealedSlot, IReadOnlyDictionary<string, string?>, Result<T>> read)
+    internal Result<T> Judged<T>(Opener opener, Func<SealedSlot, IReadOnlyDictionary<string, string?>, Result<T>> read, ISealed? one = null)
     {
-        var source = Source!;
+        var source = one ?? Source!;
         if (source.Pending is not null)
         {
             throw new InvalidOperationException(SealedChecks.SealedSentBeforeSaved.Format(opener.Provider, opener.Action, source.Credential.Name));
@@ -291,7 +355,7 @@ public sealed class ProviderCredential
             throw new InvalidOperationException(SealedChecks.SealedSentWhereItWasSealed.Format(opener.Provider, opener.Action, slot.Connection));
         }
         var protection = opener.Protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(opener.Provider, opener.Action, slot.Connection));
-        var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(slot.Purposes).Unprotect(bytes), source.Ciphertext!);
+        var (outcome, payload, failure) = SealedOpen.Open(bytes => protection.CreateProtector(source.Purposes).Unprotect(bytes), source.Ciphertext!);
         Result<T> judged;
         try
         {
@@ -391,6 +455,9 @@ internal enum CredentialPlace
 
     /// <summary>A connection's own OAuth client, exchanged for the token that's sent: what goes where is the registration's.</summary>
     Client,
+
+    /// <summary>Standard Webhooks' signature, computed per attempt at the wire from each part's key: nothing of it is sent as it is.</summary>
+    Signed,
 }
 
 /// <summary>

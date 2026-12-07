@@ -20,6 +20,8 @@ public sealed class ProviderRequest
     private ProviderCredential? _credential;
     private ProviderCredentialExchange? _exchange;
     private string? _connection;
+    private TenantEndpoint? _endpoint;
+    private OpenedEndpoint? _opened;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -28,6 +30,13 @@ public sealed class ProviderRequest
         _body = body;
         _bodyType = bodyType;
         _form = form;
+    }
+
+    private ProviderRequest(HttpMethod method, TenantEndpoint endpoint, object? body = null, Type? bodyType = null)
+        : this(method, ".", body, bodyType)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        _endpoint = endpoint;
     }
 
     /// <summary>This request with what's named changed: a request is never changed in place, so one kept and sent twice is the same.</summary>
@@ -40,6 +49,8 @@ public sealed class ProviderRequest
         _credential = credential ?? _credential,
         _exchange = exchange ?? _exchange,
         _connection = _connection,
+        _endpoint = _endpoint,
+        _opened = _opened,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -68,6 +79,51 @@ public sealed class ProviderRequest
 
     public static ProviderRequest Patch<TBody>(string path, TBody body)
         where TBody : notnull => With(HttpMethod.Patch, path, body);
+
+    /// <summary>
+    /// A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through
+    /// a client registered with <c>AddLeveeEndpointProvider</c>.
+    /// </summary>
+    public static ProviderRequest Get(TenantEndpoint endpoint) => new(HttpMethod.Get, endpoint);
+
+    /// <summary>A DELETE of a tenant's endpoint.</summary>
+    public static ProviderRequest Delete(TenantEndpoint endpoint) => new(HttpMethod.Delete, endpoint);
+
+    /// <summary>A POST with no body to a tenant's endpoint.</summary>
+    public static ProviderRequest Post(TenantEndpoint endpoint) => new(HttpMethod.Post, endpoint);
+
+    /// <summary>A POST of <paramref name="body"/>, one of the app's published records, to a tenant's endpoint.</summary>
+    public static ProviderRequest Post<TBody>(TenantEndpoint endpoint, TBody body)
+        where TBody : notnull => To(HttpMethod.Post, endpoint, body);
+
+    /// <summary>A PUT of <paramref name="body"/> to a tenant's endpoint.</summary>
+    public static ProviderRequest Put<TBody>(TenantEndpoint endpoint, TBody body)
+        where TBody : notnull => To(HttpMethod.Put, endpoint, body);
+
+    /// <summary>A PATCH of <paramref name="body"/> to a tenant's endpoint.</summary>
+    public static ProviderRequest Patch<TBody>(TenantEndpoint endpoint, TBody body)
+        where TBody : notnull => To(HttpMethod.Patch, endpoint, body);
+
+    private static ProviderRequest To<TBody>(HttpMethod method, TenantEndpoint endpoint, TBody body)
+        where TBody : notnull
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return new(method, endpoint, body, typeof(TBody));
+    }
+
+    /// <summary>The tenant's endpoint it's sent to, or null for a path under its provider's address.</summary>
+    internal TenantEndpoint? Endpoint => _endpoint;
+
+    /// <summary>The request with its endpoint opened for one send.</summary>
+    internal ProviderRequest Aimed(OpenedEndpoint opened)
+    {
+        var aimed = Copy();
+        aimed._opened = opened;
+        return aimed;
+    }
+
+    /// <summary>The endpoint it was aimed at, opened, or null.</summary>
+    internal OpenedEndpoint? Opened => _opened;
 
     /// <summary>The same request with <paramref name="name"/>=<paramref name="value"/> on its query, escaped.</summary>
     public ProviderRequest WithQuery(string name, string value)
@@ -146,13 +202,13 @@ public sealed class ProviderRequest
     /// </summary>
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _connection = connection,
+        _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _credential = credential,
+        _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened,
     };
 
     /// <summary>
@@ -161,6 +217,11 @@ public sealed class ProviderRequest
     /// </summary>
     internal bool Authenticated => _credential is not null || _exchange is not null
         || _headers.Any(h => string.Equals(h.Key, "Authorization", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A header the action set by hand that authenticates, which to a tenant's endpoint would be no credential held to it.</summary>
+    internal string? Authenticating => _headers.Select(h => h.Key)
+        .FirstOrDefault(h => h.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || h.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
+            || h.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase));
 
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
         where TBody : notnull
@@ -194,7 +255,7 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ClientCredentialsChecks.CredentialOfItsOwn.Format(provider, action.Name));
         }
-        if (_credential is { } held && held.Parts.FirstOrDefault(p => _headers.Any(h => string.Equals(h.Key, p.Name, StringComparison.OrdinalIgnoreCase))
+        if (_credential is { Place: not CredentialPlace.Signed } held && held.Parts.FirstOrDefault(p => _headers.Any(h => string.Equals(h.Key, p.Name, StringComparison.OrdinalIgnoreCase))
             || (held.Place == CredentialPlace.Query && _query.Any(q => q.Key == p.Name))) is { Name: { } byHand })
         {
             throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, byHand));
@@ -203,6 +264,24 @@ public sealed class ProviderRequest
         if (_credential is { } credential && Clash(credential, action, key) is { } clash)
         {
             throw new InvalidOperationException(ProviderChecks.CredentialInActionsPlace.Format(provider, action.Name, credential.Connection, clash.Where, clash.What));
+        }
+        var headers = Signed(action, provider, key);
+        if (_opened is { } aimed)
+        {
+            var added = _query.Length > 0 ? "WithQuery"
+                : key is { At.Place: KeyPlace.Query } ? $"its key in the query's {key.At.Name}"
+                : _credential is { Place: CredentialPlace.Query or CredentialPlace.Path } ? "a credential in its query or path"
+                : null;
+            if (added is not null)
+            {
+                throw new InvalidOperationException(EndpointChecks.EndpointQueried.Format(provider, action.Name, added));
+            }
+            var aimedBody = written ?? Written(wire);
+            if (key is { At.Place: KeyPlace.Member } inBody && Unheld(aimedBody, inBody) is { } unheldKey)
+            {
+                throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, inBody.At.Name, unheldKey));
+            }
+            return new(_method, aimed.Target, baseAddress, headers, key, aimedBody, null, _credential, null, aimed.Shown, _connection ?? aimed.Slot.Connection, aimed);
         }
         var queried = new List<KeyValuePair<string, string>>(_query);
         if (key is { At.Place: KeyPlace.Query } inQueryKey)
@@ -251,7 +330,38 @@ public sealed class ProviderRequest
                 throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, inPath.Connection));
             }
         }
-        return new(_method, target, baseAddress, _headers, key, body, sent, _credential, bearer, shown, _connection);
+        return new(_method, target, baseAddress, headers, key, body, sent, _credential, bearer, shown, _connection);
+    }
+
+    /// <summary>
+    /// The action's headers, and a signed send's <c>webhook-id</c>: a keyed write's key, the same on every send of one act; a
+    /// read's minted for the call. A write that isn't keyed isn't signed, and no header a signature takes is set by hand.
+    /// </summary>
+    private KeyValuePair<string, string>[] Signed(ProviderAction action, string provider, HeldKey? key)
+    {
+        if (_credential is not { Place: CredentialPlace.Signed })
+        {
+            return _headers;
+        }
+        if (_headers.FirstOrDefault(h => Signing.Reserved(h.Key)) is { Key: { } byHand })
+        {
+            throw new InvalidOperationException(ProviderChecks.SignedHeaderByHand.Format(provider, action.Name, byHand));
+        }
+        if (key is { At.Place: KeyPlace.Header, At.Name: var keyHeader } && Signing.Reserved(keyHeader) && !Signing.IsId(keyHeader))
+        {
+            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(provider, action.Name, "idempotency key", keyHeader));
+        }
+        if (action.SendIdHeader is { } sendId && Signing.Reserved(sendId))
+        {
+            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(provider, action.Name, "send id", sendId));
+        }
+        var id = action.Acts switch
+        {
+            Acts.ByKey => key!.Value,
+            Acts.Reads => $"msg_{Guid.CreateVersion7():N}",
+            _ => throw new InvalidOperationException(ProviderChecks.SignedUnkeyedWrite.Format(provider, action.Name, action.Acts)),
+        };
+        return key is { At.Place: KeyPlace.Header } carried && Signing.IsId(carried.At.Name) ? _headers : [.. _headers, new(Signing.Id, id)];
     }
 
     /// <summary>
