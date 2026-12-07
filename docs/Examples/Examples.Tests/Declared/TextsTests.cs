@@ -58,4 +58,15 @@ public sealed class TextsTests(PipelineFixture pipeline)
         Assert.True(deliveries.IsSuccess, deliveries.Error?.Message);
         Outcomes.Failed(replayed, ErrorKind.Conflict, "texts.not_replayable");
     }
+
+    [Fact]
+    public async Task Only_the_system_routes_and_receives_a_text_sent_to_the_platforms_short_code()
+    {
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+
+        var routed = await Dispatcher.SendAsync(new RouteShortCodeText("HELP"), ada, Ct);
+        var received = await Dispatcher.SendAsync(new ReceiveShortCodeText(WorkScope.Partitioned(ada.Tenant, "live"), "short-code", "evt-1", "+15550111", "Hi"), ada, Ct);
+
+        Assert.Equal((ErrorKind.Forbidden, ErrorKind.Forbidden), (routed.Error?.Kind, received.Error?.Kind));
+    }
 }

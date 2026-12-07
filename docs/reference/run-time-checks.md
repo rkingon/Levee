@@ -173,6 +173,18 @@ The inbound source … names its connection twice (two of Connect, ConnectFrom a
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Handed from tenant
+
+```text wrap
+A vendor's delivery bound to a tenant's scope, a partition or a parent was handed to …: only a delivery bound to the platform is handed a partition, since any other's binding already holds where it writes. Fix: send its operations where its binding holds them, each naming its scope in its input; hand a delivery off only from a connection bound to the platform.
+```
+
+### Handed mid send
+
+```text wrap
+A vendor's delivery's hook handed it to a partition while it sent …: what a send opens (a stream) would go on where it was opened, on either side of the handoff. Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.
+```
+
 ### Key unreachable
 
 ```text wrap
@@ -445,6 +457,12 @@ A process of … is started with a deadline, and a process's steps are operation
 IExternalEffects.… was called from …, …: a marker is settled by the platform's operator, in a write the audit records. Fix: call it from an operator's operation declared [Operation(..., Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]….
 ```
 
+### Started by handed delivery
+
+```text wrap
+… starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.
+```
+
 ### Started by parent
 
 ```text wrap
@@ -667,6 +685,12 @@ No drain named … is registered here: a job for it was enqueued by a process th
 An S3EventDrain's prefix is the folder its objects are keyed under, so it ends in '/' and doesn't start with one (or is empty, the bucket's root), and "…" doesn't. Fix: new S3EventDrain(<yourS3>, <yourBucket>, "…").
 ```
 
+### Replay not granted
+
+```text wrap
+The drain …'s role may not run levee_event_replay_take and levee_event_replay_settle, so what the owner asks of its rejected events again waits, and the rest is drained as before. Fix: as the database's owner, run what dotnet levee db drain <your-drain-role> prints (LeveeSchema.DrainGrants), after the schema's upgrade.
+```
+
 ### Tracked no event
 
 ```text wrap
@@ -676,7 +700,7 @@ An S3EventDrain's prefix is the folder its objects are keyed under, so it ends i
 ### Unplaceable
 
 ```text wrap
-The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.
+The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; once it's back, run what … prints as the database's owner, and the drain's next run delivers it.
 ```
 
 ## Security

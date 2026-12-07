@@ -48,6 +48,11 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
             $"select {Schema}.levee_inbound_decision({{0}}, {{1}}) as \"Value\"", receipt, step)).SingleAsync(ct);
 
+    public Task<string?> HandAsync(Guid receipt, JobLink job, DateTimeOffset attempted, string partition, CancellationToken ct) =>
+        Held(() => db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_inbound_hand({{0}}, {{1}}::regclass, {{2}}, {{3}}, {{4}}) as \"Value\"", receipt, job.Table, job.Id, attempted.ToUniversalTime(), partition))
+            .SingleAsync(ct));
+
     public Task SettleAsync(JobLink job, DateTimeOffset attempted, string state, string? code, string? reason, CancellationToken ct) =>
         Held(() => PerformAsync("levee_inbound_settle({0}::regclass, {1}, {2}, {3}, {4}, {5})",
             [job.Table, job.Id, attempted.ToUniversalTime(), state, Text(code), Text(reason)], ct));
@@ -138,7 +143,7 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         return new InboundReceipt(row.GetProperty("id").GetGuid(), Text("source")!, Text("namespace")!, Text("key_kind")!, Text("event_key")!,
             Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("bound_partition"), Text("payload"), Text("state")!,
             row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset(),
-            Text("via") ?? "webhook");
+            Text("via") ?? "webhook") { HandedTo = Text(LeveeSchema.InboundHandedColumn) };
     }
 }
 
@@ -175,6 +180,11 @@ internal static class InboxChecksAtStart
                   and a.attname = '{{LeveeSchema.InboundPartitionColumn}}' and not a.attisdropped)
                 or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and c.conname = '{{LeveeSchema.InboundPartitionCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundPartitionCheckDefinition}}')
+                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and a.attname = '{{LeveeSchema.InboundHandedColumn}}' and not a.attisdropped)
+                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and c.conname = '{{LeveeSchema.InboundHandedCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundHandedCheckDefinition}}')
+                or to_regclass('{{schema}}.{{LeveeSchema.InboundPlatformWriteTable}}') is null
                 then 'unpartitioned'
               when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
               when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
@@ -190,7 +200,7 @@ internal static class InboxChecksAtStart
         {
             "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
-            "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes"),
+            "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes, and hands a platform's delivery to one partition"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,
