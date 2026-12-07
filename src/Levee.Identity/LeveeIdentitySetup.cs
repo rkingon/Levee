@@ -13,7 +13,7 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync(owner, id, secret, redirect, signedOut, ct) per web, ScopedClientAsync(owner, id, secret, scopeKey, ct) per tenant's server, PlatformClientAsync for the platform's.",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync(owner, id, secret, redirect, signedOut, ct) per web, ScopedClientAsync(owner, id, secret, scopeKey, ct) per tenant's server, PlatformClientAsync for the platform's, NativeClientAsync(owner, id, displayName, redirect, guests, ct) per native app, its guests attested by the Host's IGuestAttestation where it registers one.",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup
@@ -117,6 +117,42 @@ public static class LeveeIdentitySetup
         return SaveAsync(owner, client, ct);
     }
 
+    /// <summary>
+    /// A native app (a phone's, a desktop's) that signs a person in through the system browser: a public client, no secret,
+    /// the authorization code flow with PKCE and refresh tokens, sent back to <paramref name="redirect"/>, which the app owns: a
+    /// claimed <c>https</c> link, or a private-use scheme named for a domain it holds (<c>com.example.app:/signed-in</c>, RFC
+    /// 8252). With <paramref name="guests"/>, it may start a guest at the token endpoint with no browser, and carry that guest
+    /// into its sign-in. <paramref name="displayName"/> is what the provider's pages name it. Made, or brought to these values.
+    /// </summary>
+    public static Task NativeClientAsync(NpgsqlDataSource owner, string clientId, string displayName, Uri redirect, bool guests, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
+        ArgumentNullException.ThrowIfNull(redirect);
+        if (!redirect.IsAbsoluteUri || redirect.Scheme != Uri.UriSchemeHttps && !redirect.Scheme.Contains('.', StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "A native app's redirect is one it owns: a claimed https link, or a private-use scheme named for a domain it holds (com.example.app:/signed-in).",
+                nameof(redirect));
+        }
+        var client = new OpenIddictApplicationDescriptor
+        {
+            ClientId = clientId, DisplayName = displayName, ClientType = ClientTypes.Public, ConsentType = ConsentTypes.Implicit,
+        };
+        client.RedirectUris.Add(redirect);
+        client.Permissions.UnionWith([
+            Permissions.Endpoints.Authorization, Permissions.Endpoints.Token, Permissions.Endpoints.Revocation,
+            Permissions.GrantTypes.AuthorizationCode, Permissions.GrantTypes.RefreshToken, Permissions.ResponseTypes.Code,
+            Permissions.Prefixes.Scope + Scopes.OfflineAccess,
+        ]);
+        if (guests)
+        {
+            client.Permissions.Add(Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant);
+        }
+        client.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
+        return SaveAsync(owner, client, ct);
+    }
+
     private static OpenIddictApplicationDescriptor Client(string clientId, string secret)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
@@ -151,9 +187,14 @@ public static class LeveeIdentitySetup
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
-            if (RegisteredClientUnit.CopyOf(await applications.GetPropertiesAsync(found, ct)) is not null)
+            var properties = await applications.GetPropertiesAsync(found, ct);
+            if (RegisteredClientUnit.CopyOf(properties) is not null)
             {
                 throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
+            }
+            if (ThirdParty.Kind(properties) is { } kind)
+            {
+                throw new InvalidOperationException($"The client id {client.ClientId} is a third-party client's ({kind}); register the Tool's client under an id of its own.");
             }
             await applications.UpdateAsync(found, client, ct);
         }

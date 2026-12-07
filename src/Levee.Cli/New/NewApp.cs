@@ -546,7 +546,8 @@ internal static partial class NewApp
                   "Logging": {
                     "LogLevel": {
                       "Default": "Information",
-                      "Microsoft.AspNetCore": "Warning"
+                      "Microsoft.AspNetCore": "Warning",
+                      "Microsoft.EntityFrameworkCore.Database.Command": "Warning"
                     }
                   }
                 }

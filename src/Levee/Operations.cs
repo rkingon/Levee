@@ -277,25 +277,32 @@ public sealed class CachedAttribute : Attribute
 }
 
 /// <summary>
-/// How many calls of an operation (and of every operation naming the same quota) one subject, or one scope, may make in a
-/// window: <see cref="Limit"/> per <see cref="WindowSeconds"/>, in fixed windows. A write's call is counted in its own transaction,
-/// after its admissions and its idempotency key's claim, so a repeat its key answers isn't counted and a rollback gives the call
-/// back; a read's is counted apart, before its kept answer or its handler, and stays counted. Past it, the call is refused
-/// <see cref="LeveeErrors.QuotaExceeded"/>, with the time until the window ends.
+/// How many calls of an operation (and of every operation naming the same quota) one subject, one scope, or one value of a
+/// member of its input may make in a window: <see cref="Limit"/> per <see cref="WindowSeconds"/>, in fixed windows. A write's
+/// call is counted in its own transaction, after its admissions and its idempotency key's claim, so a repeat its key answers
+/// isn't counted and a rollback gives the call back; a read's is counted apart, before its kept answer or its handler, and
+/// stays counted. Past it, the call is refused <see cref="LeveeErrors.QuotaExceeded"/>, with the time until the window ends.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A limit on how often something is done (lookups per hour, invitations per day)",
-    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit. Never a count then an insert, nor a reservation in an admission.",
-    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation",
+    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value (sign-ups per address), kept under a keyed digest. Never a count then an insert, nor a reservation in an admission.",
+    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation, `Member = nameof(...)` to count by an input's value",
     Doc = "docs/operations.md#A quota")]
 public sealed class QuotaAttribute(string name) : Attribute
 {
     /// <summary>Lowercase and dotted (<c>lookups</c>, <c>invitations.sent</c>): operations naming one quota share its count, and declare it alike.</summary>
     public string Name { get; } = name;
 
-    /// <summary>What a count is kept for: each subject, or each scope.</summary>
+    /// <summary>What a count is kept for: each subject, each scope, or each value of <see cref="Member"/>.</summary>
     public QuotaBy By { get; set; }
+
+    /// <summary>
+    /// The input's property a <see cref="QuotaBy.Member"/> quota counts by, written <c>nameof(...)</c>: a non-nullable
+    /// <c>string</c>, <c>Guid</c>, <c>int</c>, <c>long</c>, or a value object written as one of them. Values are the same
+    /// when Levee writes them the same, so a normalized value is its value object's to make (an address lower-cased by its parse).
+    /// </summary>
+    public string? Member { get; set; }
 
     /// <summary>How many calls a window allows, at least 1.</summary>
     public int Limit { get; set; }
@@ -315,6 +322,12 @@ public enum QuotaBy
 
     /// <summary>Each scope's count, whoever calls in it.</summary>
     Scope,
+
+    /// <summary>
+    /// Each value of the input's <see cref="QuotaAttribute.Member"/>'s count, whoever calls: within the scope the operation runs
+    /// in, or across the platform for one that runs in none. Kept under a keyed digest of the value, never the value.
+    /// </summary>
+    Member,
 }
 
 /// <summary>What a read whose <see cref="QuotaAttribute"/> count can't be taken does.</summary>

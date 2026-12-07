@@ -18,6 +18,12 @@ namespace Levee.Tests;
 /// <summary>A caller its credential limits: an API key or a registered client, held to its access words and its scope key, whatever the policy grants.</summary>
 public sealed record Limited(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
+/// <summary>A third-party client acting for a member, in the one partition and with the words the member consented to.</summary>
+public sealed record Acting(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>A person as a job restored them.</summary>
+public sealed record Restored(string Subject) : Principal(Subject), IMemberPrincipal;
+
 /// <summary>Grants everything, so what refuses is Levee's own.</summary>
 internal sealed class GrantsAll : IAccessPolicy
 {
@@ -234,6 +240,25 @@ public sealed class ApiKeyTests
         Outcomes(ungranted, ErrorKind.Forbidden, LeveeErrors.AccessNotGranted);
         Outcomes(elsewhere, ErrorKind.Forbidden, LeveeErrors.ScopeViolation);
         Outcomes(job, ErrorKind.Forbidden, LeveeErrors.AccessNotGranted);
+    }
+
+    [Fact]
+    public async Task A_delegate_and_work_restored_from_one_reach_no_scope_but_the_partition_consented_to()
+    {
+        await using var services = Dispatching();
+        var dispatcher = services.GetRequiredService<Dispatcher>();
+        var restored = new Restored("ada");
+        CredentialLimits.Keep(restored, Member, "acme");
+
+        // A member's own unscoped read (their memberships, their consents) is no delegate's, nor its job's.
+        var unscoped = await dispatcher.SendAsync(new Myself(), new Acting("ada", "acme", "https://client.example/c.json", Member), Ct);
+        var job = await dispatcher.SendAsync(new Myself(), restored, Ct);
+        // A person, with nothing limiting them, still reads their own.
+        var person = await dispatcher.SendAsync(new Myself(), new Restored("ada"), Ct);
+
+        Outcomes(unscoped, ErrorKind.Forbidden, LeveeErrors.ScopeViolation);
+        Outcomes(job, ErrorKind.Forbidden, LeveeErrors.ScopeViolation);
+        Assert.True(person.IsSuccess, person.Error?.Message);
     }
 
     private static void Outcomes<T>(Result<T> result, ErrorKind kind, string code) =>

@@ -554,6 +554,7 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
     public SubjectKind SubjectKind { get; init; }
     public Entry Entry { get; init; }
     public CredentialKind? Credential { get; init; }
+    public string? Client { get; init; }
     public HttpArrival? Http { get; init; }
     public string? TraceId { get; init; }
     public string? AppVersion { get; init; }
@@ -577,6 +578,10 @@ internal sealed record AuditEntry(DateTimeOffset At, string? Scope, string Subje
             writer.WriteString("subject_kind", EventFacts.Name(SubjectKind));
             writer.WriteString("entry", EventFacts.Name(Entry));
             writer.WriteString("credential", EventFacts.Name(Credential));
+            if (Client is not null)
+            {
+                writer.WriteString("client", Client);
+            }
             if (Http is { } http)
             {
                 writer.WriteStartObject("http");
@@ -710,9 +715,9 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// <summary>
     /// Counts one call against <paramref name="quota"/>: in this transaction for a write, so its rollback gives the call back; on
     /// a connection of its own for a read, committed before the handler. Null when it's within the limit, otherwise how long
-    /// until its window ends.
+    /// until its window ends. <paramref name="value"/> is the SHA-256 of the member a <see cref="QuotaBy.Member"/> quota counts by.
     /// </summary>
-    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
+    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
 
     /// <summary>
     /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it

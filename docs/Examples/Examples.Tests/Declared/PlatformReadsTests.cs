@@ -30,6 +30,22 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_address_joins_the_waitlist_three_times_a_day_whoever_sends_it()
+    {
+        var address = $"ada.{Guid.NewGuid():N}@example.com";
+        Assert.True(EmailAddress.TryParse(address, out var lower));
+        Assert.True(EmailAddress.TryParse(address.ToUpperInvariant(), out var upper));
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True((await Dispatcher.SendAsync(new JoinWaitlist(lower), new AnonymousPrincipal(), Ct)).IsSuccess);
+        }
+        var fourth = await Dispatcher.SendAsync(new JoinWaitlist(upper), new AnonymousPrincipal(), Ct);
+
+        Assert.Equal(LeveeErrors.QuotaExceeded, fourth.Error?.Code);
+    }
+
+    [Fact]
     public async Task A_key_is_issued_once_as_a_secret_of_its_own_listed_without_it_and_revoked()
     {
         var ada = NewMember();

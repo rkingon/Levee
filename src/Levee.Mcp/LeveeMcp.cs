@@ -81,6 +81,8 @@ public static class LeveeMcpBuilderExtensions
         {
             throw new InvalidOperationException("BoundInputs are filled by Bind: set it.");
         }
+        builder.Services.AddSingleton<IProjectedTools>(services => new ProjectedTools(
+            OperationTool.For(mcp.Catalog ?? services.GetRequiredService<OperationCatalog>(), mcp).ToDictionary(t => t.ProtocolTool.Name, t => t.Descriptor, StringComparer.Ordinal)));
         builder.Services.AddOptions<McpServerOptions>().PostConfigure<IServiceProvider>((options, services) =>
         {
             var catalog = mcp.Catalog ?? services.GetService<OperationCatalog>()
@@ -102,6 +104,11 @@ public static class LeveeMcpBuilderExtensions
         });
         return builder;
     }
+}
+
+internal sealed class ProjectedTools(IReadOnlyDictionary<string, OperationDescriptor> tools) : IProjectedTools
+{
+    public OperationDescriptor? Find(string tool) => tools.GetValueOrDefault(tool);
 }
 
 internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, LeveeMcpOptions mcp) : McpServerTool

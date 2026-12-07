@@ -23,5 +23,5 @@ public sealed record KeepGuestWork(string Partition, string Member) : IOperation
 // Who signs into which web, as what: asked by Levee as the system as someone signs into a client, and again for every token
 // it issues, so what it reads is read each time, never kept.
 [Operation("sign_in.decide", "sign-in", Summary = "Decides who signs into which web, and as what.", Internal = true, Unscoped = true)]
-public sealed record DecideSignIn(string Subject, string Client, bool Guest) : IOperation<SignInAs>;
+public sealed record DecideSignIn(string Subject, string Client, bool Guest, bool ThirdParty) : IOperation<SignInAs>;
 // end-snippet

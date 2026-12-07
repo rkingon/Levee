@@ -33,7 +33,7 @@ internal static class SendChecks
 
     public static readonly RunTimeCheck StreamUnderSharedFill = new(Area,
         "{0} was {1} under {2}, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's "
-        + "own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
+        + "own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send {2} "
         + "the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take "
         + "AcrossScopes off {2}.");
 }

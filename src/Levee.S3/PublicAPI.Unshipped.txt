@@ -1,4 +1,1 @@
 #nullable enable
-Levee.S3.S3EventDrain
-Levee.S3.S3EventDrain.DeliverAsync(Levee.EventBatch! batch, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
-Levee.S3.S3EventDrain.S3EventDrain(Amazon.S3.IAmazonS3! s3, string! bucket, string! prefix = "events/") -> void

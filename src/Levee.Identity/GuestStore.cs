@@ -1,4 +1,8 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
 using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -13,38 +17,141 @@ internal sealed record GuestRow(string Subject, string? Member, string? Proof, D
 }
 
 /// <summary>
-/// Guests, in <c>identity.levee_guests</c> on the identity role: started a few an hour per client address on every replica,
-/// and a promotion decided once, before the app's operation is sent, so a stop between the two resumes rather than loses
-/// what the guest made or grants it twice.
+/// Guests, in <c>identity.levee_guests</c> on the identity role: started a few an hour per client address, or per attested
+/// device, on every replica, and a promotion decided once, before the app's operation is sent, so a stop between the two
+/// resumes rather than loses what the guest made or grants it twice.
 /// </summary>
-internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time)
+internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time)
 {
+    private const string DevicePurpose = "guest_device";
+
+    private readonly IDataProtector _keys = protection.CreateProtector("Levee.Identity.GuestDevices");
+
     /// <summary>Records a new guest unless <paramref name="client"/> started its hour's guests already: false then.</summary>
-    public async Task<bool> StartAsync(string subject, string? client, int perClient, CancellationToken ct)
+    public Task<bool> StartAsync(string subject, string? client, int perClient, CancellationToken ct) =>
+        StartAsync(subject, client is null ? null : ("client", client), perClient, ct);
+
+    /// <summary>Records a native app's guest, counted by its attested <paramref name="device"/> (<see cref="DeviceAsync"/>) alone.</summary>
+    public Task<bool> StartOnDeviceAsync(string subject, byte[] device, int perDevice, CancellationToken ct) =>
+        StartAsync(subject, ("device", device), perDevice, ct);
+
+    // Counted and recorded under one lock per counted key, so two at once can't both fit under the hour's count.
+    private async Task<bool> StartAsync(string subject, (string Column, object Key)? counted, int limit, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         var now = time.GetUtcNow();
-        if (client is not null)
+        if (counted is var (column, key))
         {
+            var held = key is byte[] bytes ? "device:" + Convert.ToHexString(bytes) : (string)key;
             await using var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended('levee_guests:' || $1, 0))", connection, transaction);
-            turn.Parameters.Add(new() { Value = client });
+            turn.Parameters.Add(new() { Value = held });
             await turn.ExecuteNonQueryAsync(ct);
-            await using var count = new NpgsqlCommand("select count(*) from identity.levee_guests where client = $1 and created_at > $2", connection, transaction);
-            count.Parameters.Add(new() { Value = client });
+            await using var count = new NpgsqlCommand($"select count(*) from identity.levee_guests where {column} = $1 and created_at > $2", connection, transaction);
+            count.Parameters.Add(new() { Value = key });
             count.Parameters.Add(new() { Value = now.AddHours(-1) });
-            if ((long)(await count.ExecuteScalarAsync(ct))! >= perClient)
+            if ((long)(await count.ExecuteScalarAsync(ct))! >= limit)
             {
                 return false;
             }
         }
-        await using var insert = new NpgsqlCommand("insert into identity.levee_guests (subject, client, created_at) values ($1, $2, $3)", connection, transaction);
+        await using var insert = new NpgsqlCommand("insert into identity.levee_guests (subject, client, device, created_at) values ($1, $2, $3, $4)", connection, transaction);
         insert.Parameters.Add(new() { Value = subject });
-        insert.Parameters.Add(new() { Value = (object?)client ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        insert.Parameters.Add(new() { Value = counted is ("client", string c) ? c : DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        insert.Parameters.Add(new() { Value = counted is ("device", byte[] d) ? d : DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
         insert.Parameters.Add(new() { Value = now });
         await insert.ExecuteNonQueryAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
+    }
+
+    /// <summary>
+    /// A device key as it's kept: an HMAC under a key of its own, made once and kept protected by the key ring, so a copy of the
+    /// table names no device. Null while the key ring can't open the key: it's never replaced, which would reset every count.
+    /// </summary>
+    public async Task<byte[]?> DeviceAsync(string deviceKey, CancellationToken ct)
+    {
+        await using (var make = identity.CreateCommand("insert into identity.levee_keys (purpose, key) values ($1, $2) on conflict (purpose) do nothing"))
+        {
+            make.Parameters.Add(new() { Value = DevicePurpose });
+            make.Parameters.Add(new() { Value = _keys.Protect(RandomNumberGenerator.GetBytes(32)) });
+            await make.ExecuteNonQueryAsync(ct);
+        }
+        await using var read = identity.CreateCommand("select key from identity.levee_keys where purpose = $1");
+        read.Parameters.Add(new() { Value = DevicePurpose });
+        try
+        {
+            return HMACSHA256.HashData(_keys.Unprotect((byte[])(await read.ExecuteScalarAsync(ct))!), Encoding.UTF8.GetBytes(deviceKey));
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>How long a guest's proof is honored: long enough to open the system browser, never long enough to keep.</summary>
+    public static readonly TimeSpan HandoffLifetime = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// A new proof that carries <paramref name="subject"/> into <paramref name="client"/>'s sign-in, until <paramref name="until"/>,
+    /// bound to the session (<paramref name="authorization"/>) the token that asked was issued under; a new one ends the last.
+    /// Null when it's no live, undecided guest.
+    /// </summary>
+    public async Task<string?> HandoffAsync(string subject, string client, string? authorization, DateTimeOffset until, CancellationToken ct)
+    {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        await using var command = identity.CreateCommand("""
+            update identity.levee_guests set handoff_hash = $2, handoff_client = $3, handoff_authorization = $4, handoff_until = $5
+            where subject = $1 and member is null and promoted_at is null and deleted_at is null
+            """);
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
+        command.Parameters.Add(new() { Value = client });
+        command.Parameters.Add(new() { Value = (object?)authorization ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = until });
+        return await command.ExecuteNonQueryAsync(ct) == 1 ? $"{subject}.{Base64Url.EncodeToString(secret)}" : null;
+    }
+
+    /// <summary>
+    /// Spends <paramref name="proof"/> for <paramref name="client"/>: once, before it expires, while its guest is live and
+    /// undecided. Answers whether it was spent, and the session it's bound to.
+    /// </summary>
+    public async Task<(bool Spent, string? Authorization)> SpendAsync(string proof, string client, CancellationToken ct)
+    {
+        if (Handoff(proof) is not var (subject, secret))
+        {
+            return (false, null);
+        }
+        await using var command = identity.CreateCommand("""
+            update identity.levee_guests g set handoff_hash = null, handoff_client = null, handoff_authorization = null, handoff_until = null
+            from (select subject, handoff_authorization from identity.levee_guests where subject = $1) kept
+            where g.subject = kept.subject and g.handoff_hash = $2 and g.handoff_client = $3 and g.handoff_until > $4
+              and g.member is null and g.promoted_at is null and g.deleted_at is null
+            returning kept.handoff_authorization
+            """);
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
+        command.Parameters.Add(new() { Value = client });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? (true, reader.IsDBNull(0) ? null : reader.GetString(0)) : (false, null);
+    }
+
+    /// <summary>The guest a proof names, and its secret; null for anything that isn't one.</summary>
+    public static (string Subject, byte[] Secret)? Handoff(string? proof)
+    {
+        if (proof?.Split('.') is not [{ Length: > 0 } subject, var encoded])
+        {
+            return null;
+        }
+        try
+        {
+            return Base64Url.DecodeFromChars(encoded) is { Length: 32 } secret ? (subject, secret) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     public async Task<GuestRow?> FindAsync(string subject, CancellationToken ct)

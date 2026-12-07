@@ -16,7 +16,7 @@ namespace Levee.IntegrationTests;
 public sealed partial class IdentityHostTests
 {
     private static void Decided(SignInMethods m) => m.Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Method, attempt.Login?.Provider,
-        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value));
+        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty));
 
     /// <summary>The browser signed in on the provider's own page, before any client asks.</summary>
     private static async Task PasswordAsync(HttpClient http, string email, string password)
@@ -335,7 +335,7 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, m => m.Passwords().Decides(a => new DecideByWriting(a.Subject))));
 
-        Assert.Equal(SignInChecks.OperationMisdeclared.Format("DecideByWriting", "Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]"),
+        Assert.Equal(SignInChecks.OperationMisdeclared.Format("DecideByWriting", "o.SignIn.Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]"),
             refused.Message);
     }
 

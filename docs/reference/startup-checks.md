@@ -522,7 +522,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Unfit
 
 ```text wrap
-… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, and WhenUncounted = Uncounted.Allow only on a read.
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -591,6 +591,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Quota by member not installed
+
+```text wrap
+… … counted by a member of its input (By = QuotaBy.Member), and …'s Levee schema can't count one (an installation from before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### Registered twice
@@ -775,16 +781,34 @@ AddLeveeIdentity declares external logins and the Host adds none, so the sign-in
 AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
+### Issuer unset
+
+```text wrap
+AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+```
+
+### Localhost outside development
+
+```text wrap
+AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
+```
+
+### No delegate
+
+```text wrap
+AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
+```
+
 ### Operation misdeclared
 
 ```text wrap
-…, named by o.SignIn.…, isn't declared as sign-in sends it. Fix: declare it …, and grant it to the system principal "levee.identity" in the access policy.
+…, named by …, isn't declared as sign-in sends it. Fix: declare it …, and grant it to the system principal "levee.identity" in the access policy.
 ```
 
 ### Operation unknown
 
 ```text wrap
-…, named by o.SignIn.…, isn't an operation of the catalog with a handler, so sign-in has nothing to send. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true)], …, and its handler in Application.
+…, named by …, isn't an operation of the catalog with a handler, so sign-in has nothing to send. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true)], …, and its handler in Application.
 ```
 
 ### Outside development
@@ -797,6 +821,18 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Unknown word
+
+```text wrap
+The resource … is marked for '…', which no operation declares, so a client consented to it could do nothing it names. Fix: mark it for the access words its operations declare, .LeveeResource("…", "<your.access>").
+```
+
+### Untaken
+
+```text wrap
+The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
 ```
 
 ### Vouch unoffered
