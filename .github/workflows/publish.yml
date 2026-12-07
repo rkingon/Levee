@@ -30,7 +30,7 @@ jobs:
           global-json-file: global.json
       # KeyBump's actions install the KeyBump their tag names, so they're pinned by tag.
       - id: plan
-        uses: rkingon/dotnet-keybump/actions/plan@v0.4.0
+        uses: rkingon/dotnet-keybump/actions/plan@v0.4.1
 
   # The whole suite (both Postgres versions, the CLI's and the web's) on each release's own commit, the tree its packages
   # are built from, before anything ships; it needs services and a container the publish job's pack can't have. A
@@ -67,7 +67,7 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ vars.NUGET_USER }}
-      - uses: rkingon/dotnet-keybump/actions/publish@v0.4.0
+      - uses: rkingon/dotnet-keybump/actions/publish@v0.4.1
         with:
           nuget-api-key: ${{ steps.login.outputs.NUGET_API_KEY }}
           github-token: ${{ secrets.KEYBUMP_TOKEN || github.token }}
