@@ -33,6 +33,10 @@ internal sealed partial class Vendor
     public async Task<Result<Quote>> TakenChargeAsync(HttpRequestMessage message, string key, CancellationToken ct) =>
         await vendor.SendAsync((await ProviderRequest.TakenAsync(message, ct)).WithIdempotencyKey(key), ProviderActions<Vendor>.Find(nameof(TakenChargeAsync)), Quoted, ct);
 
+    [ProviderAction("sdk.refund", Acts.ByKey, KeyQuery = "request_id")]
+    public async Task<Result<Quote>> TakenRefundAsync(HttpRequestMessage message, string key, CancellationToken ct) =>
+        await vendor.SendAsync((await ProviderRequest.TakenAsync(message, ct)).WithIdempotencyKey(key), ProviderActions<Vendor>.Find(nameof(TakenRefundAsync)), Quoted, ct);
+
     [ProviderAction("events", Acts.Reads)]
     public Task<Result<OpenAnswer>> EventsAsync(long cap, CancellationToken ct) =>
         vendor.SendAsync(ProviderRequest.Get("events").Streamed(cap), Opened, ct);
@@ -409,6 +413,141 @@ public sealed partial class ProviderTests
         Assert.Equal([LeveeErrors.ProviderUnavailable, LeveeErrors.ProviderUnavailable, LeveeErrors.ProviderUnexpectedResponse],
             new[] { before, after, answered }.Select(r => r.Error?.Code));
         Assert.Equal([(false, null), (true, null), (true, 200)], new[] { unsent, reached, unread }.Select(s => (s.Reached, s.Status)));
+    }
+
+    [Fact]
+    public async Task A_taken_requests_key_in_its_query_or_its_form_is_held_and_its_version_kept()
+    {
+        var versions = new ConcurrentQueue<(Version, HttpVersionPolicy)>();
+        _transport.Then((request, _) =>
+        {
+            versions.Enqueue((request.Version, request.VersionPolicy));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Part, Encoding.UTF8, "application/json") });
+        });
+        var queried = Sdk("https://vendor.test/v1/refunds?request_id=send-1");
+        queried.Version = HttpVersion.Version20;
+        queried.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+
+        var refunded = await Charging(() => Vendor().TakenRefundAsync(queried, "send-1", Ct));
+        var formed = await Charging(() => Vendor().TakenChargeAsync(Sdk("https://vendor.test/v1/charges", "amount=1&request_id=send-1", "application/x-www-form-urlencoded"),
+            "send-1", Ct));
+
+        Assert.True(refunded.IsSuccess && formed.IsSuccess);
+        Assert.Equal((HttpVersion.Version20, HttpVersionPolicy.RequestVersionExact), versions.First());
+        Assert.Equal("https://vendor.test/v1/refunds?request_id=send-1", _transport.Sent.First().Uri.AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData("""{"request_id":"send-1","request_id":7}""")]
+    [InlineData("""{"request_id":"send-1","request_id":"send-1"}""")]
+    [InlineData("""{"request_id":null}""")]
+    public async Task A_taken_requests_key_its_body_carries_more_than_once_or_not_as_text_is_another_key(string body)
+    {
+        var other = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Charging(() => Vendor().TakenChargeAsync(Sdk("https://vendor.test/v1/charges", body, "application/json"), "send-1", Ct)));
+
+        Assert.StartsWith("vendor sdk.charge is held to its key, and the request its vendor's SDK built carries another in the body's request_id", other.Message,
+            StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_streamed_calls_refusal_is_read_whole_within_its_attempt_so_one_that_stalls_is_out_of_time()
+    {
+        var stalls = new Gated();
+        stalls.Write("{");
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = stalls }));
+
+        var refused = await Vendor(o => (o.Retries, o.AttemptTimeout, o.TotalTimeout) = (0, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1))).EventsAsync(1024, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, refused.Error?.Code);
+        Assert.True(stalls.Disposed);
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_a_handler_of_the_apps_buffered_ends_its_call_once_its_handed_on()
+    {
+        using var stopped = Stops();
+        var body = new Gated();
+        body.Write("whole");
+        body.End();
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = body }));
+
+        using (var answer = (await Vendor(client: c => c.AddHttpMessageHandler(() => new Buffers())).EventsAsync(1024, Ct)).Value)
+        {
+            Assert.Equal("whole", await new StreamReader(answer.Body).ReadToEndAsync(Ct));
+        }
+
+        Assert.Equal([("vendor events", null)], stopped.Of("vendor events"));
+    }
+
+    [Fact]
+    public async Task A_streamed_2xx_its_read_doesnt_take_ends_with_the_send_as_what_the_read_answered()
+    {
+        using var stopped = Stops();
+        _transport.Then(HttpStatusCode.NoContent);
+
+        var none = await Vendor().EventsAsync(1024, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, none.Error?.Code);
+        Assert.Equal([("vendor events", LeveeErrors.ProviderUnexpectedResponse)], stopped.Of("vendor events"));
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_let_go_of_by_its_content_its_body_and_its_response_ends_its_call_once()
+    {
+        using var stopped = Stops();
+        var first = new Gated();
+        first.Write("a");
+        var second = new Gated();
+        second.Write("a");
+        _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = first }))
+            .Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = second }));
+        var vendor = Vendor();
+
+        var answer = (await vendor.EventsAsync(1024, Ct)).Value;
+        answer.Response.Content.Dispose();
+        answer.Dispose();
+        var bodied = (await vendor.EventsAsync(1024, Ct)).Value;
+        await bodied.Body.DisposeAsync();
+
+        Assert.Equal([("vendor events", null), ("vendor events", null)], stopped.Of("vendor events"));
+        Assert.True(first.Disposed && second.Disposed);
+    }
+
+    private static Stopping Stops() => new();
+
+    /// <summary>Each of Levee's spans as it stops, its name and its error code as they were then.</summary>
+    private sealed class Stopping : IDisposable
+    {
+        private readonly ConcurrentQueue<(string Name, string? Code)> _stopped = new();
+        private readonly ActivityListener _listener;
+
+        public Stopping()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = s => s.Name == "Levee",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = a => _stopped.Enqueue((a.DisplayName, (string?)a.GetTagItem("levee.error.code"))),
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public IEnumerable<(string Name, string? Code)> Of(string name) => _stopped.Where(s => s.Name == name);
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    /// <summary>A handler of the app's that reads every answer whole before handing it back.</summary>
+    private sealed class Buffers : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            await response.Content.LoadIntoBufferAsync(cancellationToken);
+            return response;
+        }
     }
 
     /// <summary>A handler that runs for each attempt, counted.</summary>

@@ -380,10 +380,13 @@ internal sealed record AnswerRead(bool Streamed, long Cap)
 
     public static AnswerRead Stream(long cap) => new(true, cap);
 
-    /// <summary>The answer held as it's read: buffered whole, or its first bytes kept and the rest capped; over the cap, thrown.</summary>
+    /// <summary>
+    /// The answer held as it's read: buffered whole, or a streamed 2xx's first bytes kept and the rest capped; over the cap,
+    /// thrown. Any other answer of a streamed call is read whole within its attempt too, so its timeout covers a refusal's body.
+    /// </summary>
     public async Task HoldAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        if (!Streamed)
+        if (!Streamed || !response.IsSuccessStatusCode)
         {
             await AnswerBody.HoldAsync(response, Cap, ct);
             return;
@@ -410,8 +413,9 @@ internal sealed record AnswerEnd(Exception? Failure = null, bool Cancelled = fal
 /// A streamed answer's content: the bytes its attempt read, then what arrives as it arrives, thrown past its cap rather
 /// than read on. Whatever the content it wraps is (the transport's, or one an app's handler wrote that only writes itself),
 /// it's copied through a pipe that holds no more than its bound ahead of the reader, so nothing is read further than the
-/// reader asks. Its end is told once (<see cref="Ending"/>), however it comes: the last byte read, a read's failure, or
-/// its disposal, which disposing the response it's on does, so a holder that only ever sees the response ends it too.
+/// reader asks. Its end is told once to whoever it's handed on to (<see cref="HandedOn"/>), however it comes: the last byte
+/// read, a read's failure, or its disposal, which disposing the response it's on, or its body, does, so a holder that only
+/// ever sees the response ends it too.
 /// </summary>
 internal sealed class CappedContent : HttpContent
 {
@@ -425,6 +429,9 @@ internal sealed class CappedContent : HttpContent
     private long _counted;
     private int _opened;
     private int _ended;
+    private int _disposed;
+    private AnswerEnd? _end;
+    private Action<AnswerEnd>? _ending;
 
     private CappedContent(HttpContent read, Stream body, ReadOnlyMemory<byte> first, long cap, CancellationTokenSource stop)
     {
@@ -435,8 +442,18 @@ internal sealed class CappedContent : HttpContent
         }
     }
 
-    /// <summary>Told once as the answer's read ends; null where nobody holds it open.</summary>
-    public Action<AnswerEnd>? Ending { get; set; }
+    /// <summary>
+    /// The answer handed on: <paramref name="ending"/> is told once as its read ends, at once if it already has (a handler of
+    /// the app's read it whole before it was handed on). Until then an end is kept, never told.
+    /// </summary>
+    public void HandedOn(Action<AnswerEnd> ending)
+    {
+        Volatile.Write(ref _ending, ending);
+        if (Volatile.Read(ref _end) is { } ended && Interlocked.Exchange(ref _ended, 1) == 0)
+        {
+            ending(ended);
+        }
+    }
 
     /// <summary>
     /// <paramref name="read"/>'s first bytes read under the attempt's <paramref name="ct"/> (to its first byte, or its end),
@@ -477,8 +494,10 @@ internal sealed class CappedContent : HttpContent
     }
 
     // Read once: what arrives isn't kept, so a second reader would start where the first stopped.
-    protected override Stream CreateContentReadStream(CancellationToken cancellationToken) =>
-        Interlocked.Exchange(ref _opened, 1) == 0 ? new CappedStream(this) : throw new InvalidOperationException("A streamed answer is read once, as it arrives.");
+    protected override Stream CreateContentReadStream(CancellationToken cancellationToken) => Opened(owns: true);
+
+    private CappedStream Opened(bool owns) =>
+        Interlocked.Exchange(ref _opened, 1) == 0 ? new CappedStream(this, owns) : throw new InvalidOperationException("A streamed answer is read once, as it arrives.");
 
     protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) => Task.FromResult(CreateContentReadStream(cancellationToken));
 
@@ -486,8 +505,8 @@ internal sealed class CappedContent : HttpContent
 
     protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
     {
-        await using var read = CreateContentReadStream(cancellationToken);
-        await read.CopyToAsync(stream, cancellationToken);
+        // Copied whole (a handler buffering it): the content is still the response's, read from its buffer after.
+        await Opened(owns: false).CopyToAsync(stream, cancellationToken);
     }
 
     protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
@@ -500,7 +519,7 @@ internal sealed class CappedContent : HttpContent
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             End(new AnswerEnd());
             _stop.Cancel();
@@ -516,9 +535,11 @@ internal sealed class CappedContent : HttpContent
 
     private void End(AnswerEnd end)
     {
-        if (Interlocked.Exchange(ref _ended, 1) == 0)
+        // The first end is the one: kept until it's handed on, told once whichever comes first.
+        Interlocked.CompareExchange(ref _end, end, null);
+        if (Volatile.Read(ref _ending) is { } ending && Interlocked.Exchange(ref _ended, 1) == 0)
         {
-            Ending?.Invoke(end);
+            ending(Volatile.Read(ref _end)!);
         }
     }
 
@@ -588,7 +609,8 @@ internal sealed class CappedContent : HttpContent
         }
     }
 
-    private sealed class CappedStream(CappedContent content) : Stream
+    /// <param name="owns">Whether letting go of it lets go of the answer: a reader's body does, a copy into a buffer doesn't.</param>
+    private sealed class CappedStream(CappedContent content, bool owns) : Stream
     {
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -648,6 +670,16 @@ internal sealed class CappedContent : HttpContent
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        // Its body is read once, so letting go of it lets go of the answer: the copy stops, and the call ends.
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && owns)
+            {
+                content.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 }
 

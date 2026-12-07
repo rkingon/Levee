@@ -692,7 +692,7 @@ public sealed class ProviderClient<TClient>
     /// <remarks>
     /// A streamed call's 2xx is handed to the read unread, to take with <see cref="ProviderReply.Open"/>: then the response
     /// isn't disposed here, and its end is told to <paramref name="ending"/> as it comes. Any other answer of a streamed call
-    /// is read whole, to its cap, as a refusal's body is a record.
+    /// was read whole within its attempt, as a refusal's body is a record.
     /// </remarks>
     private async Task<(Result<TResponse> Result, bool Refused, OpenAnswer? Opened)> ExchangeAsync<TResponse>(ProviderCall call, Func<ProviderReply, Result<TResponse>> read,
         BearerToken? token, Action<AnswerEnd> ending, CancellationToken ct)
@@ -733,10 +733,13 @@ public sealed class ProviderClient<TClient>
             {
                 var content = response.Content as CappedContent
                     ?? throw new System.Diagnostics.UnreachableException("A streamed call's answer is held capped by the provider's handlers.");
-                content.Ending = ending;
                 var reply = new ProviderReply(call, response);
                 var answered = read(reply);
-                opened = reply.Opened;
+                // Its end is its holder's only once the read has handed it on: one the read refused ends with the send.
+                if ((opened = reply.Opened) is not null)
+                {
+                    content.HandedOn(ending);
+                }
                 return (answered, false, opened);
             }
             // Bounded here too: a handler of the app's may have answered, or replaced the body, after the wire's read.

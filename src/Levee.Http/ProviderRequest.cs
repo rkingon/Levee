@@ -432,10 +432,10 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(provider, action.Name));
         }
-        string[] found = action.Key switch
+        string?[] found = action.Key switch
         {
             { Place: KeyPlace.Header, Name: var header } => [.. _headers.Where(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value)],
-            { Place: KeyPlace.Query, Name: var parameter } => ProviderSnapshot.Queried(taken.Address, parameter),
+            { Place: KeyPlace.Query, Name: var parameter } => [.. ProviderSnapshot.Queried(taken.Address, parameter)],
             { Place: KeyPlace.Member, Name: var member } => Member(taken.Body, member),
             _ => [],
         };
@@ -446,7 +446,7 @@ public sealed class ProviderRequest
             (null, null, _) => null,
             (null, { }, _) => throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(provider, action.Name, action.Acts)),
             ({ }, null, _) or ({ }, _, []) => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
-            ({ } at, { } stable, [var only]) when string.Equals(only, stable, StringComparison.Ordinal) => new(at, only),
+            ({ } at, { } stable, [{ } only]) when string.Equals(only, stable, StringComparison.Ordinal) => new(at, only),
             ({ } at, _, _) => throw new InvalidOperationException(ProviderChecks.TakenKeyOther.Format(provider, action.Name, at.Where)),
         };
         var headers = key is { At.Place: KeyPlace.Header } carried
@@ -468,18 +468,25 @@ public sealed class ProviderRequest
         return new(_method, taken.Address, baseAddress, headers, key, taken.Body, sent, null, bearer, taken: taken);
     }
 
-    /// <summary>Every text value of a JSON body's top-level <paramref name="member"/>; none where it isn't JSON or doesn't carry it.</summary>
-    private static string[] Member(ProviderBody? body, string member)
+    /// <summary>
+    /// Every occurrence of a body's top-level <paramref name="member"/>, a form's field or a JSON object's member, each its
+    /// text, or null where it isn't text: a vendor that reads another occurrence than the one held reads another key.
+    /// </summary>
+    private static string?[] Member(ProviderBody? body, string member)
     {
         if (body is null)
         {
             return [];
         }
+        if (body.MediaType == "application/x-www-form-urlencoded")
+        {
+            return [.. ProviderSnapshot.Queried(System.Text.Encoding.UTF8.GetString(body.Bytes), member)];
+        }
         try
         {
             using var json = JsonDocument.Parse(body.Bytes);
             return json.RootElement.ValueKind != JsonValueKind.Object ? []
-                : [.. json.RootElement.EnumerateObject().Where(m => m.Name == member && m.Value.ValueKind == JsonValueKind.String).Select(m => m.Value.GetString()!)];
+                : [.. json.RootElement.EnumerateObject().Where(m => m.Name == member).Select(m => m.Value.ValueKind == JsonValueKind.String ? m.Value.GetString() : null)];
         }
         catch (JsonException)
         {
