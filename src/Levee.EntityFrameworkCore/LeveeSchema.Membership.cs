@@ -88,6 +88,7 @@ public static partial class LeveeSchema
               as $$ select m.partition, m.role from {{schema}}.{{MembershipTable}} m
                     where coalesce(current_setting('levee.membered', true), '') = 'on'
                       and coalesce(current_setting('levee.scope', true), '') = '' and not {{schema}}.levee_platform()
+                      and coalesce(current_setting('levee.parent_member', true), '') = ''
                       and m.subject = coalesce(current_setting('levee.subject', true), '')
                     order by m.partition $$;
             -- One change to a partition's memberships at a time, until its transaction ends: each then counts the top role's
@@ -108,7 +109,8 @@ public static partial class LeveeSchema
                 end if;
                 return split_part({{schema}}.levee_scope(), '{{WorkScope.PartitionSeparator}}', 1);
               end $$;
-            -- p_subject a member of the transaction's partition as p_role, after the partition's turn, leaving it a holder of p_top.
+            -- p_subject a member of the transaction's partition as p_role, after the partition's turn, leaving it a holder of p_top,
+            -- its own or through its parent.
             create or replace function {{schema}}.levee_membership_grant(p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -121,7 +123,7 @@ public static partial class LeveeSchema
                 insert into {{schema}}.{{MembershipTable}} as m (partition, subject, role) values (v_partition, p_subject, p_role)
                   on conflict (partition, subject) do update set role = excluded.role,
                     granted_at = case when m.role = excluded.role then m.granted_at else now() end;
-                if not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.role = p_top) then
+                if not {{schema}}.levee_membership_top_held(v_partition, p_top) then
                   raise exception 'The partition would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
               end $$;
@@ -137,7 +139,7 @@ public static partial class LeveeSchema
                 end if;
                 perform {{schema}}.levee_membership_turn(v_partition);
                 delete from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = p_subject returning m.role into v_was;
-                if v_was = p_top and not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.role = p_top) then
+                if v_was = p_top and not {{schema}}.levee_membership_top_held(v_partition, p_top) then
                   raise exception 'The partition would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
                 return v_was is not null;
