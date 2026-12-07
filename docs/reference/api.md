@@ -353,7 +353,6 @@ there to write it with.
 
 **`Levee.IInboundSource<TRecord>`**: A vendor's deliveries to the platform (an inbound text, a payment's event), declared once in a Projection: how one is verified, which event it is, and what it sends through the pipeline. Levee keeps each verified delivery before the vendor is answered, then processes it as the connection it came for, through `IInboundHook.DeliverAsync`, at least once.
 
-- `DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`
 - `EventId(Levee.InboundEnvelope! envelope) -> string?`: The vendor's id for the event, read from what its signature covers (a signed header, a member of the raw body), never the bound record: a delivery whose payload doesn't bind still has one. Null when there's none, which keeps the delivery unprocessed, unless the source identifies deliveries by their body (`InboundOptions.IdentifyByBody`).
 - `Verify(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now) -> bool`: Whether the vendor signed `envelope` with the connection's `material`: constant time, its timestamp's skew bounded where the vendor signs one (`InboundSignatures`). Where accounts share material, also whether the account the envelope names is the connection's.
 
