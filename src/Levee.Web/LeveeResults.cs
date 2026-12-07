@@ -10,7 +10,7 @@ namespace Levee.Web;
 /// or an operation's failure as the browser should see it.
 /// </summary>
 [Brief("A form whose input may be refused",
-    Shape = "<HxForm Post=\"@SaveNote.For(Tenant)\"> around the fields, posting to a post fragment ([Parameter]s: the route's values, the fields) sending the operation in LoadAsync; refused by the platform (ErrorKind.Validation) or the web (return Refuse(\"text\", \"Write something first.\")), it renders the form again under @if (Refused is not null), 422, in place, focused, errors beside fields (Refused.For(\"text\"), aria-invalid=\"true\", aria-describedby); other failures fail the render (<levee-failure>). A post sending nothing: Http.Refuse(\"text\", \"...\"); an app's own endpoint: LeveeResults.Invalid<TForm>(...).",
+    Shape = "<HxForm Post=\"@SaveNote.For(Tenant)\"> around the fields, posting to a post fragment ([Parameter]s: the route's values, the fields) sending the operation in LoadAsync; refused by the platform (ErrorKind.Validation) or the web (return Refuse(\"text\", \"Write something first.\")), it renders the form again under @if (Refused is not null), 422, in place, focused, errors beside fields (Refused.For(\"text\"), aria-invalid=\"true\", aria-describedby); other failures fail the render (<levee-failure>). Sending nothing: Http.Refuse(\"text\", \"...\"); an app's endpoint: LeveeResults.Invalid<TForm>(...).",
     Index = "`<HxForm Post=\"@SaveNote.For(tenant)\">` to a post fragment answering the form again, 422",
     Doc = "docs/web.md#Failures and 422")]
 public static class LeveeResults

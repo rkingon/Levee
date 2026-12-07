@@ -21,7 +21,7 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "No Levee.Identity: each web signs in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false), forwarding the saved access token as a bearer; the Host validates it with AddJwtBearer (MapInboundClaims = false), MapLeveeOperations' delegate making the app's Principal from its claims (a person: an IMemberPrincipal from sub alone). Never an app credential table, hand-hashed token, operation verifying a credential, or cookie a web writes.",
+    Shape = "No Levee.Identity: each web signs in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false), forwarding the access token as a bearer, which the Host validates with AddJwtBearer (MapInboundClaims = false), MapLeveeOperations' delegate making the app's Principal of its claims (a person: an IMemberPrincipal from sub). Never an app credential table, hand-hashed token, credential-checking operation, or cookie a web writes.",
     Index = "an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host",
     Doc = "docs/sign-in.md#An external provider")]
 public static class LeveeEndpointRouteBuilderExtensions
@@ -359,7 +359,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page reached by a link carrying its own token (a share link, an emailed receipt)",
-    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)), verifying the token and making a principal scoped to what it opens (an IScopedPrincipal naming that record), which the policy grants that one thing. Never an operation sent as a SystemPrincipal or AnonymousPrincipal with the token in its input (LEVEE045 in a Host): only sign-in, [Operation(..., SignsIn = true)], takes a credential.",
+    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)), verifying the token, making a principal scoped to what it opens (an IScopedPrincipal naming that record), which the policy grants that one thing. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, the token in its input (LEVEE045 in a Host): only sign-in, [Operation(..., SignsIn = true)], takes a credential.",
     Index = "a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input",
     Doc = "LEVEE021")]
 public static class LeveeProblems

@@ -72,7 +72,7 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("An adapter's own setup (a typed client, its options, a vendor's SDK)",
-    Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration), which every composition root's AddLeveeOperations calls: nothing registers the adapter's needs by hand.",
+    Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration), which every composition root's AddLeveeOperations calls: nothing registers its needs by hand.",
     Index = "an internal static `[AdapterSetup]` method in the Adapter project",
     Doc = "LEVEE118")]
 public sealed class AdapterSetupAttribute : Attribute;

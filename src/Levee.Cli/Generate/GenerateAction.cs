@@ -11,7 +11,7 @@ namespace Levee.Cli;
 /// version.
 /// </summary>
 [Brief("A button on each row of a live list (archive, mark done)",
-    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a generate live page: a post fragment sending the operation as the page's caller from the route, the row (its id, and the Version the reader saw into whichever member an IVersionedOperation's ExpectedVersion reads) and --set, answering the list read again; stale or refused, that list, 422, why above it. <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> in the row, so each push renders its current version.",
+    Shape = "Start from dotnet levee generate action Archive --on Notes --operation ArchiveNote, over a generate live page: a post fragment sending the operation as the page's caller from the route, the row (its id; the Version the reader saw, into the member an IVersionedOperation's ExpectedVersion reads) and --set, answering the list read again; stale or refused, that list, 422, why above it. <HxButton Post=\"@Archive.For(Tenant, item.Id, item.Version)\"> in the row, so each push renders its current version.",
     Doc = "docs/web.md#Actions on a live list's rows")]
 internal static partial class GenerateAction
 {

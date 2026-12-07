@@ -10,7 +10,7 @@ public sealed record ChangeSignal(string Kind, string? Key, string? Scope);
 /// opens none of its own (LEVEE018).
 /// </summary>
 [Brief("A live screen",
-    Shape = "The changing operation raises a signal (RaiseAsync), delivered only if it commits; the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data.",
+    Shape = "The write raises a signal (RaiseAsync), delivered only if it commits; the subscription's handler watches (WatchAsync) and reads again. A signal is a kind and a key, never the data.",
     Index = "`IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription",
     Doc = "docs/subscriptions.md#Following changes")]
 public interface IChangeSignals

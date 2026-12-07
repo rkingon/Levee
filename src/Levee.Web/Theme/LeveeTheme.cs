@@ -18,7 +18,7 @@ public sealed record ThemeColor(string Light, string? Dark = null)
 /// <c>Brand.Theme with { Primary = "#0f766e" }</c>.
 /// </summary>
 [Brief("A brand's look (colors, fonts, corners), one web or several",
-    Shape = "A LeveeTheme, every role required, rendered by <ThemeVariables Theme=\"...\" /> in the layout's head before <ViteAssets />. Markup names roles (bg-primary, text-muted-foreground, rounded-card), never a palette color or raw value: one stylesheet, a LeveeTheme per brand. An app's own role goes in Colors, mapped in main.css.",
+    Shape = "A LeveeTheme, every role required, rendered by <ThemeVariables Theme=\"...\" /> in the layout's head before <ViteAssets />. Markup names roles (bg-primary, text-muted-foreground, rounded-card), never a palette color or raw value: one stylesheet, a LeveeTheme per brand. An app's own role: in Colors, mapped in main.css.",
     Index = "a `LeveeTheme`, rendered by `<ThemeVariables>`",
     Doc = "docs/web.md#Styles and the theme")]
 public sealed partial record LeveeTheme

@@ -11,7 +11,7 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A vendor's API over HTTP",
-    Shape = "A typed provider client in its adapter: a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
+    Shape = "In its adapter, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 public sealed class ProviderAttribute(string name) : Attribute
@@ -31,7 +31,7 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor call that's billed per request, and a record of each for its invoice",
-    Shape = "[ProviderAction(..., Billed = true)], SendIdHeader = \"...\" where the vendor takes a request id, sent only from an operation's handler: Levee records each send before it leaves (its own transaction) and its outcome after. Tests: an adapter's registers services.AddLeveeBilledSendRecorder() (Levee.Testing) and asserts its Sends; a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")) and reads LeveePostgres.BilledSendsAsync(tenant), never SQL on Levee's table. Resent only if it never reached the wire; a refused credential's send keeps Failure provider.credential_refused, the next naming it (BilledSend.RetryOf). No record of the app's.",
+    Shape = "[ProviderAction(..., Billed = true)], SendIdHeader = \"...\" where the vendor takes a request id, sent only from an operation's handler: each send recorded before it leaves (its own transaction), its outcome after. Tests: an adapter's registers services.AddLeveeBilledSendRecorder() (Levee.Testing), asserting its Sends; a pipeline test fakes the wire (services.AddLeveeVendorWire(\"<provider>\")), reading LeveePostgres.BilledSendsAsync(tenant), never SQL on Levee's table. Resent only if it never reached the wire; a refused credential's send keeps Failure provider.credential_refused, the next naming it (BilledSend.RetryOf). No record of the app's.",
     Index = "`[ProviderAction(..., Billed = true)]`, recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]
 [Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",
@@ -39,7 +39,7 @@ public sealed class ProviderAttribute(string name) : Attribute
     Index = "`[ProviderAction(\"name\", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever",
     Doc = "docs/providers.md#What a key names")]
 [Brief("A vendor taking an idempotency key in the query or the body, not a header",
-    Shape = "[ProviderAction(\"name\", Acts.ByKey, KeyQuery = \"<your_key_parameter>\")] or KeyMember = \"<your_key_member>\" (the body's top-level member as the wire names it), WithIdempotencyKey(sendId) putting the key there: KeyHeader, KeyQuery or KeyMember, as the vendor documents the endpoint's key; never the key set by WithQuery, written into the path, or a body that doesn't carry it.",
+    Shape = "[ProviderAction(\"name\", Acts.ByKey, KeyQuery = \"<your_key_parameter>\")] or KeyMember = \"<your_key_member>\" (the body's top-level member as the wire names it), WithIdempotencyKey(sendId) putting the key there: KeyHeader, KeyQuery or KeyMember, as the vendor documents the endpoint's key; never the key by WithQuery, in the path, or a body not carrying it.",
     Index = "`[ProviderAction(..., Acts.ByKey, KeyQuery = \"...\")]` or `KeyMember = \"...\"`",
     Doc = "docs/providers.md#Where the key goes")]
 public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute

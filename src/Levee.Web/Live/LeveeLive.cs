@@ -77,7 +77,7 @@ internal enum LiveEventKind
 
 /// <summary>A page that follows a subscription, as the page's caller, over one stream of server-sent events.</summary>
 [Brief("A live screen",
-    Shape = "Start from dotnet levee generate live <Page> --from <Subscription> (a list operation taking its input): it writes it all, with its test. One stream per page: an endpoint answering LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))) renders the fragment as the page's caller per change and pushes it; the page's <HxLive Stream=\"...\"> wraps <HxRegion Get=\"@NoteList.For(Tenant)\" Push=\"@NoteEvents.Changed\"> around its first paint (<NoteList Tenant=\"@Tenant\" />), one SseEvent (new(\"notes\")) for both. LiveEvent.Changed and Live=\"@...\" where the stream can't render it (it reads the page's query).",
+    Shape = "Start from dotnet levee generate live <Page> --from <Subscription> (a list operation taking its input), which writes it all, with its test. One stream per page: an endpoint answering LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))) renders the fragment as the page's caller per change and pushes it; the page's <HxLive Stream=\"...\"> wraps <HxRegion Get=\"@NoteList.For(Tenant)\" Push=\"@NoteEvents.Changed\"> around its first paint (<NoteList Tenant=\"@Tenant\" />), one SseEvent (new(\"notes\")) for both. LiveEvent.Changed and Live=\"@...\" where the stream can't render it (it reads the page's query).",
     Index = "in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`",
     Doc = "docs/web.md#Live pages")]
 public static class LeveeLive

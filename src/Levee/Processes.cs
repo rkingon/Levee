@@ -14,11 +14,11 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes; each step's write commits alone under a key of the process, step and write, a rerun getting back what it committed (the same write twice in one run is refused). A vendor's send: an Effects.External operation the step sends, keyed from the process's input.",
+    Shape = "An IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes; a step's write commits alone under a key of the process, step and write, a rerun getting back what it committed (the same write twice in one run is refused). A vendor's send: an Effects.External operation the step sends, keyed from the process's input.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows, or every row recomputed without flooding the queue",
-    Shape = "An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal platform operation as a SystemPrincipal, starting an IProcess<TInput> per tenant that retries and resumes alone. Never a hosted loop, which runs on every node.",
+    Shape = "An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal platform operation as a SystemPrincipal, starting an IProcess<TInput> per tenant, each retrying and resuming alone. Never a hosted loop, which runs on every node.",
     Index = "Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant",
     Doc = "docs/jobs.md#Scheduled work")]
 public interface IProcess<in TInput>
@@ -208,7 +208,7 @@ public sealed class ProcessContext
 /// it with its own members (<c>record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
 /// </summary>
 [Brief("A nightly run over thousands of rows, or every row recomputed without flooding the queue",
-    Shape = "A process paging the rows: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading roots past the cursor (keyset, its own order) and enqueuing a job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> (Queued, Next, Done); the queue's MaxWorkers caps a node, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, nor enqueuing in a loop outside a step.",
+    Shape = "A process paging the rows: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an operation reading roots past the cursor (keyset, its own order), enqueuing a job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> (Queued, Next, Done); the queue's MaxWorkers caps a node, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, or enqueuing in a loop outside a step.",
     Index = "`context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`",
     Doc = "docs/jobs.md#A backfill, a page at a time")]
 public interface IPageQueued<out TCursor>

@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, the signature verified with the connection's material, the delivery kept with its processing, then 2xx; a duplicate 2xx too, an unknown connection or bad signature 401, over the cap 413, the inbox or connection store down 503. Never 4xx for the payload's shape.",
+    Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx; a duplicate 2xx, an unknown connection or bad signature 401, over the cap 413, the inbox or connection store down 503. Never 4xx for the payload's shape.",
     Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
     Doc = "docs/inbound.md")]
 public static class LeveeWebhookEndpointRouteBuilderExtensions

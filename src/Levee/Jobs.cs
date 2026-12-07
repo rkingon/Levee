@@ -43,7 +43,7 @@ internal interface IPlatformJobs
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>
 [Brief("A vendor send worthless after a time (a reminder after the appointment)",
-    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http hands the transport nothing that changes the vendor (job.deadline_passed), checked before the billed record and every attempt. Never the handler's own time check, which a backoff or slow record outlasts.",
+    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http hands the transport nothing that changes the vendor (job.deadline_passed), checked before the billed record and each attempt. Never the handler's own time check, which a backoff or slow record outlasts.",
     Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
     Doc = "docs/jobs.md#A job's deadline")]
 [Brief("Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)",
