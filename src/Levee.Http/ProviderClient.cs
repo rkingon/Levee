@@ -830,10 +830,14 @@ public sealed class ProviderClient<TClient>
                     ?? throw new System.Diagnostics.UnreachableException("A streamed call's answer is held capped by the provider's handlers.");
                 var reply = new ProviderReply(call, response);
                 var answered = read(reply);
-                // Its end is its holder's only once the read has handed it on: one the read refused, or opened and answered
-                // something else, ends with the send. A holder that judges the end itself (a stream of events) is handed it to tell.
-                if (answered.IsSuccess && reply.Opened is { } handed && (handed.Holder is null || ReferenceEquals(handed.Holder, answered.Value)))
+                // Its end is its holder's only once the read has handed it on: one the read refused ends with the send. A holder
+                // that judges the end itself (a stream of events) is handed it to tell, and is what the read answers.
+                if (answered.IsSuccess && reply.Opened is { } handed)
                 {
+                    if (handed.Holder is not null && !ReferenceEquals(handed.Holder, answered.Value))
+                    {
+                        throw new InvalidOperationException(ProviderChecks.StreamDropped.Format(_provider.Name, call.Action.Name));
+                    }
                     opened = handed;
                     content.HandedOn(handed.Holder?.HandedOn(ending) ?? ending);
                 }

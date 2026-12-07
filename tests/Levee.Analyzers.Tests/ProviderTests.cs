@@ -930,7 +930,7 @@ public sealed class ProviderTests
             }
             """);
 
-        var transient = Raw(output).Where(m => m.Contains("'s read answers Error.Unavailable", StringComparison.Ordinal)).ToList();
+        var transient = Raw(output).Where(m => m.Contains("'s read of an event answers Error.Unavailable", StringComparison.Ordinal)).ToList();
         // The helper's own Error.Unavailable is refused wherever it's written; what each case adds is the read it hands over.
         Assert.Contains(transient, m => m.StartsWith("Other.Read's read", StringComparison.Ordinal));
         if (named is null)

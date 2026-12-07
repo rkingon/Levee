@@ -349,11 +349,18 @@ public sealed partial class Dispatcher
                     end.Error = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
                     throw;
                 }
-                // A failure no result could carry (a vendor's stream that broke off as it was read): the stream ends with its error.
+                // A failure no result could carry (a vendor's stream that broke off as it was read): the stream ends with its error,
+                // held to its contract as a returned one is.
                 catch (OperationFailedException e)
                 {
-                    end.Error = e.Error;
-                    throw;
+                    end.Error = ReferenceEquals(e.Error, Error.Uninitialized)
+                        ? Unexpected(new InvalidOperationException($"{descriptor.Name}'s stream failed with default(Result<T>)'s error: neither a value nor an error."), descriptor)
+                        : HeldToContract(descriptor, e.Error);
+                    if (ReferenceEquals(end.Error, e.Error))
+                    {
+                        throw;
+                    }
+                    throw new OperationFailedException(end.Error, e);
                 }
                 catch (Exception e)
                 {

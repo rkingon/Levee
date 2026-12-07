@@ -110,13 +110,48 @@ public sealed partial class ProviderTests
         body.Write(accented[..1]);
         body.Write(accented[1..]);
         body.Write("\"}\r");
-        body.Write("\n\r\ndata:{\"text\":\"b\"}\n\nevent: meta\ndata: {}\n\ndata: {\"text\":\ndata: \"multi\"}\n\ndata: {\"text\":\"c\"}\r\rdata: {\"text\":\"unfinished\"}");
+        body.Write("\n\r\nevent: meta\r\n\r\nevent:\ndata:{\"text\":\"b\"}\n\nevent: meta\ndata: {}\n\ndata: {\"text\":\ndata: \"multi\"}\n\ndata: {\"text\":\"c\"}\r\rdata: {\"text\":\"unfinished\"}");
         body.End();
 
         await using var stream = (await Vendor().MessagesAsync(endsWithEvent: false, Ct)).Value;
 
         Assert.Equal(["delta:hé", "message:b", "message:multi", "message:c"], await All(stream, Ct));
         Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task Events_framed_from_one_read_go_no_further_once_their_reader_stops_or_the_stream_goes_quiet()
+    {
+        using var traced = Traced.Start();
+        const string Three = "data: {\"text\":\"a\"}\n\ndata: {\"text\":\"b\"}\n\ndata: {\"text\":\"c\"}\n\n";
+        var quiet = new Gated();
+        quiet.Write(Three);
+        _transport.Then((_, _) => Task.FromResult(EventStream(Three))).Then((_, _) => Task.FromResult(EventStream(quiet)));
+        var vendor = Vendor(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(200));
+
+        using (var stop = new CancellationTokenSource())
+        {
+            await using var stream = (await vendor.ChatAsync(Ct)).Value;
+            var events = stream.GetAsyncEnumerator(stop.Token);
+            Assert.True(await events.MoveNextAsync());
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => events.MoveNextAsync().AsTask());
+            await events.DisposeAsync();
+        }
+        await using (var stream = (await vendor.ChatAsync(Ct)).Value)
+        {
+            var events = stream.GetAsyncEnumerator(Ct);
+            Assert.True(await events.MoveNextAsync());
+            for (var waited = 0; !quiet.Disposed && waited < 50; waited++)
+            {
+                await Task.Delay(50, Ct);
+            }
+            var idle = await Assert.ThrowsAsync<OperationFailedException>(() => events.MoveNextAsync().AsTask());
+            Assert.Equal(LeveeErrors.ProviderUnavailable, idle.Error.Code);
+            await events.DisposeAsync();
+        }
+
+        Assert.Equal([LeveeErrors.Cancelled, LeveeErrors.ProviderUnavailable], traced.Spans.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
     }
 
     [Fact]
@@ -281,9 +316,9 @@ public sealed partial class ProviderTests
         await Task.Delay(50, Ct);
         await stream.DisposeAsync();
 
-        await Assert.ThrowsAnyAsync<Exception>(() => waiting);
+        Assert.Equal(LeveeErrors.ProviderUnavailable, (await Assert.ThrowsAsync<OperationFailedException>(() => waiting)).Error.Code);
         await events.DisposeAsync();
-        Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat");
+        Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
         Assert.True(body.Disposed);
     }
 
@@ -332,18 +367,18 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
-    public async Task A_stream_its_read_opens_and_answers_otherwise_is_let_go_of_with_the_send()
+    public async Task A_stream_its_read_opens_and_answers_otherwise_is_its_bug_and_let_go_of_with_the_send()
     {
         using var traced = Traced.Start();
         var body = new Gated();
         body.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
 
-        var dropped = await Vendor().DroppedAsync(Ct);
+        var dropped = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor().DroppedAsync(Ct));
 
-        Assert.Equal(1, dropped.Value);
+        Assert.StartsWith("vendor chat.dropped's read opened its answer's events and answered something else", dropped.Message, StringComparison.Ordinal);
         Assert.True(body.Disposed);
-        Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat.dropped").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.Internal, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat.dropped").GetTagItem("levee.error.code"));
     }
 
     [Fact]

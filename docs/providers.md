@@ -562,7 +562,7 @@ is read as the vendor's record as it comes, and the action answers a `ProviderSt
 
 <!-- snippet: provider-stream -->
 ```csharp
-// Each server-sent event's data read as the vendor's record, as it arrives.
+// A model's tokens, read as they arrive: a whole answer would wait out the model.
 [ProviderAction("replies.stream", Acts.Reads)]
 public Task<Result<ProviderStream<AcmeDelta>>> ReplyAsync(AcmePrompt prompt, CancellationToken ct) =>
     acme.StreamAsync<AcmeDelta>(ProviderRequest.Post("replies", prompt), ct);
@@ -575,7 +575,7 @@ its last word (`e.DataIs("[DONE]")` compares a sentinel), `e.BrokeOff(why)` an e
 
 <!-- snippet: provider-stream-events -->
 ```csharp
-// Events named by what they carry, a vendor's error among them, and a last word that ends the answer.
+// An error Acme sends mid-answer is its break, and its last word ends the answer even with the connection left open.
 [ProviderAction("messages.stream", Acts.Reads)]
 public Task<Result<ProviderStream<AcmeDelta>>> MessagesAsync(AcmePrompt prompt, CancellationToken ct) =>
     acme.StreamAsync(ProviderRequest.Post("messages", prompt), reply => reply.Status switch
@@ -597,7 +597,7 @@ as it's read:
 
 <!-- snippet: provider-stream-adapter -->
 ```csharp
-// The vendor's events mapped into the port's own values as they're read; the stream's end is its reader's.
+// Mapped outside the read, so the stream the action answered is the one its reader lets go of.
 [Adapter]
 internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
 {

@@ -46,7 +46,7 @@ internal sealed class StreamBrokeHandler : IOperationHandler<StreamBroke, Unit>
 }
 
 [Operation("probe.broken_ticks", "member", Platform = true)]
-public sealed record BrokenTicks : ISubscription<Tick>;
+public sealed record BrokenTicks(string Code) : ISubscription<Tick>;
 
 internal sealed class BrokenTicksHandler : ISubscriptionHandler<BrokenTicks, Tick>
 {
@@ -54,7 +54,7 @@ internal sealed class BrokenTicksHandler : ISubscriptionHandler<BrokenTicks, Tic
     {
         await Task.Yield();
         yield return new Tick(1);
-        throw new OperationFailedException(Error.Unavailable(LeveeErrors.ProviderUnavailable, "The vendor's stream broke off."), new IOException("reset"));
+        throw new OperationFailedException(Error.Unavailable(subscription.Code, "The vendor's stream broke off."), new IOException("reset"));
     }
 }
 
@@ -125,10 +125,15 @@ public sealed class FailureTests
         Assert.Equal(result.Error, Assert.Single(_outcomes.Seen).Error);
     }
 
-    [Fact]
-    public async Task A_subscription_whose_vendor_stream_broke_off_ends_with_the_vendors_failure()
+    [Theory]
+    [InlineData(true, LeveeErrors.ProviderUnavailable, LeveeErrors.ProviderUnavailable)]
+    [InlineData(false, "probe.stream_odd", "probe.stream_odd")]
+    [InlineData(true, "probe.stream_odd", LeveeErrors.Internal)]
+    public async Task A_subscription_whose_vendor_stream_broke_off_ends_with_that_failure_held_to_its_contract(bool refuse, string thrown, string ended)
     {
-        var opened = await Build().SubscribeAsync(new BrokenTicks(), Ada, CancellationToken.None);
+        var dispatcher = DispatcherTests.Services(_store, _outcomes, more: s => s.AddSingleton(new LeveeOptions { RefuseUndeclaredErrors = refuse }))
+            .GetRequiredService<Dispatcher>();
+        var opened = await dispatcher.SubscribeAsync(new BrokenTicks(thrown), Ada, CancellationToken.None);
         var seen = new List<Tick>();
 
         var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
@@ -140,7 +145,7 @@ public sealed class FailureTests
         });
 
         Assert.Equal([new Tick(1)], seen);
-        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable), (failed.Error.Kind, failed.Error.Code));
+        Assert.Equal(ended, failed.Error.Code);
     }
 
     [Theory]

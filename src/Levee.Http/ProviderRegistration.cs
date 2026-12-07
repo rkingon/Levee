@@ -212,6 +212,10 @@ internal static class ProviderChecks
         "{0} {1} is billed, and a handler of the provider's sent one attempt of it to the vendor twice: each is a charge, and one send is recorded. "
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries are the ones that send again, and a billed send only after an attempt that failed before the wire.");
 
+    public static readonly RunTimeCheck StreamDropped = new("Vendor calls",
+        "{0} {1}'s read opened its answer's events and answered something else: nothing reads them, and the call can't end as they do. "
+        + "Fix: answer what reply.Events(...) answers, and map its events in the adapter, outside the read: (await <yourApi>.<YourAction>(<yourArguments>, ct)).Map(stream => stream.Select(<yourMapping>)).");
+
     public static readonly RunTimeCheck HandedTwice = new("Vendor calls",
         "{0} {1} is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). "
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.");

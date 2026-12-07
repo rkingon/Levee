@@ -1,4 +1,4 @@
-using System.Net.ServerSentEvents;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -92,7 +92,7 @@ public sealed class ProviderEvent
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711", Justification = "A stream is what it is: a vendor's answer as it arrives, not a System.IO.Stream.")]
 public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDisposable, IHoldsAnswer
 {
-    private const int Waiting = 0;
+    // Flags of _state: a read is in flight, and the stream was stopped; either may be set while the other is.
     private const int Reading = 1;
     private const int Stopped = 2;
 
@@ -168,8 +168,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
             {
                 throw new OperationFailedException(stopped);
             }
-            var parser = SseParser.Create(new Watched(this, _answer.Body, reading.Token), (_, data) => data.ToArray());
-            await using var events = parser.EnumerateAsync(reading.Token).GetAsyncEnumerator(reading.Token);
+            await using var events = EventFraming.ReadAsync(new Watched(this, _answer.Body, reading.Token), reading.Token).GetAsyncEnumerator(reading.Token);
             while (true)
             {
                 try
@@ -198,11 +197,21 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
                     Tell(new AnswerEnd(e));
                     throw;
                 }
+                // An event already framed from bytes read earlier is handed on only while the stream still reads.
+                if (reading.IsCancellationRequested)
+                {
+                    if (ct.IsCancellationRequested || sending.IsCancellationRequested)
+                    {
+                        Tell(new AnswerEnd(Cancelled: true));
+                        throw new OperationCanceledException(reading.Token);
+                    }
+                    throw new OperationFailedException(Volatile.Read(ref _reason) ?? _call.Failure(new OperationCanceledException(reading.Token))!);
+                }
                 Interlocked.Increment(ref _events);
                 Result<TEvent> read;
                 try
                 {
-                    read = _read(new ProviderEvent(_call, events.Current.EventType, events.Current.Data));
+                    read = _read(new ProviderEvent(_call, events.Current.Name, events.Current.Data));
                 }
                 catch (Exception e)
                 {
@@ -281,7 +290,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
     /// <summary>A read in flight woken, which lets go of the answer as it returns; the answer let go of now where none is.</summary>
     private void Halt()
     {
-        var was = Interlocked.Exchange(ref _state, Stopped);
+        var was = Interlocked.Or(ref _state, Stopped);
         try
         {
             _stop.Cancel();
@@ -290,7 +299,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
         {
             // Nothing left to wake.
         }
-        if (was != Reading)
+        if ((was & Reading) == 0)
         {
             _answer.Dispose();
         }
@@ -309,7 +318,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
         {
             // Before the bytes its attempt read are handed back, which needn't wait on anything.
             reading.ThrowIfCancellationRequested();
-            if (Interlocked.CompareExchange(ref stream._state, Reading, Waiting) != Waiting)
+            if (Interlocked.CompareExchange(ref stream._state, Reading, 0) != 0)
             {
                 throw new OperationCanceledException(reading);
             }
@@ -321,12 +330,12 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
             finally
             {
                 // Stopped while it read: the answer is let go of here, with no read left on it.
-                if (Interlocked.CompareExchange(ref stream._state, Waiting, Reading) != Reading)
+                if ((Interlocked.And(ref stream._state, ~Reading) & Stopped) != 0)
                 {
                     stream._answer.Dispose();
                 }
             }
-            if (Volatile.Read(ref stream._state) == Stopped)
+            if ((Volatile.Read(ref stream._state) & Stopped) != 0)
             {
                 throw new OperationCanceledException(reading);
             }
@@ -356,4 +365,105 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
 internal sealed class StreamRefusedException(Error error) : Exception($"{error.Code}: {error.Message}")
 {
     public Error Error { get; } = error;
+}
+
+/// <summary>
+/// Server-sent events framed from a body as the WHATWG spec reads them: lines ended by CR, LF or CRLF however the reads
+/// split them, a leading BOM dropped, comments and fields it doesn't name skipped, <c>data</c> lines joined by LF, and an
+/// event dispatched at a blank line only where it has data, its name reset at every blank line. An event the body ends in
+/// the middle of is dropped. <c>retry</c> and <c>id</c> are read past: nothing of Levee's reconnects a stream.
+/// </summary>
+internal sealed class EventFraming
+{
+    private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
+
+    private readonly ArrayBufferWriter<byte> _line = new();
+    private readonly ArrayBufferWriter<byte> _data = new();
+    private readonly Queue<(string Name, byte[] Data)> _framed = new();
+    private bool _hasData;
+    private string? _name;
+    private bool _afterCr;
+    private bool _started;
+
+    public static async IAsyncEnumerable<(string Name, byte[] Data)> ReadAsync(Stream body, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var framing = new EventFraming();
+        var chunk = new byte[16 * 1024];
+        while (await body.ReadAsync(chunk, ct) is var read and > 0)
+        {
+            framing.Feed(chunk.AsSpan(0, read));
+            while (framing._framed.TryDequeue(out var framed))
+            {
+                yield return framed;
+            }
+        }
+    }
+
+    private void Feed(ReadOnlySpan<byte> bytes)
+    {
+        foreach (var b in bytes)
+        {
+            if (_afterCr)
+            {
+                _afterCr = false;
+                if (b == (byte)'\n')
+                {
+                    continue;
+                }
+            }
+            if (b is (byte)'\r' or (byte)'\n')
+            {
+                _afterCr = b == (byte)'\r';
+                Line(_line.WrittenSpan);
+                _line.ResetWrittenCount();
+                continue;
+            }
+            _line.Write([b]);
+        }
+    }
+
+    private void Line(ReadOnlySpan<byte> line)
+    {
+        if (!_started)
+        {
+            _started = true;
+            if (line.StartsWith(Bom))
+            {
+                line = line[Bom.Length..];
+            }
+        }
+        if (line.IsEmpty)
+        {
+            if (_hasData)
+            {
+                // Each data line was joined by the LF after it: the last one's isn't the event's.
+                _framed.Enqueue((string.IsNullOrEmpty(_name) ? "message" : _name, _data.WrittenSpan[..^1].ToArray()));
+            }
+            _data.ResetWrittenCount();
+            _hasData = false;
+            _name = null;
+            return;
+        }
+        if (line[0] == (byte)':')
+        {
+            return;
+        }
+        var colon = line.IndexOf((byte)':');
+        var field = colon < 0 ? line : line[..colon];
+        var value = colon < 0 ? [] : line[(colon + 1)..];
+        if (!value.IsEmpty && value[0] == (byte)' ')
+        {
+            value = value[1..];
+        }
+        if (field.SequenceEqual("data"u8))
+        {
+            _data.Write(value);
+            _data.Write("\n"u8);
+            _hasData = true;
+        }
+        else if (field.SequenceEqual("event"u8))
+        {
+            _name = Encoding.UTF8.GetString(value);
+        }
+    }
 }

@@ -40,7 +40,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
-            Descriptors.VendorReadTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
+            Descriptors.VendorReadTransient, Descriptors.VendorEventTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
             Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient);
 
@@ -192,23 +192,26 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        var reads = false;
+        // The innermost read it's in says which: an event's read inside a reply's is the event's.
+        string? read = null;
         var sdk = false;
         ISymbol? within = null;
-        for (var at = invocation.Parent; at is not null && !reads && !sdk; at = at.Parent)
+        for (var at = invocation.Parent; at is not null && read is null && !sdk; at = at.Parent)
         {
-            (reads, sdk, within) = at switch
+            (read, sdk, within) = at switch
             {
-                IAnonymousFunctionOperation lambda => (TakesReply(lambda.Symbol), SdkCall(lambda, client), within ?? lambda.Symbol),
-                ILocalFunctionOperation local => (TakesReply(local.Symbol), false, within ?? local.Symbol),
-                _ => (false, false, within),
+                IAnonymousFunctionOperation lambda => (ReadOf(lambda.Symbol), SdkCall(lambda, client), within ?? lambda.Symbol),
+                ILocalFunctionOperation local => (ReadOf(local.Symbol), false, within ?? local.Symbol),
+                _ => ((string?)null, false, within),
             };
         }
+        read ??= context.ContainingSymbol is IMethodSymbol containing ? ReadOf(containing) : null;
         var action = Caller(context.ContainingSymbol);
         var named = $"{action?.ContainingType?.Name}.{action?.Name}";
-        if (reads || context.ContainingSymbol is IMethodSymbol containing && TakesReply(containing))
+        if (read is not null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(), named));
+            context.ReportDiagnostic(Diagnostic.Create(read == ProviderEvent ? Descriptors.VendorEventTransient : Descriptors.VendorReadTransient,
+                invocation.Syntax.GetLocation(), named));
         }
         else if (sdk)
         {
@@ -263,7 +266,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() is ProviderReply or ProviderEvent);
+    private static string? ReadOf(IMethodSymbol method) =>
+        method.Parameters.Select(p => p.Type.ToDisplayString()).FirstOrDefault(t => t is ProviderReply or ProviderEvent);
 
     /// <summary>
     /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
