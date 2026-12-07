@@ -828,8 +828,6 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 {
     private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
 
-    public ResultSeal? Seal { get; } = seal;
-
     /// <summary>
     /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's
     /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran, the child and its place.
@@ -854,7 +852,7 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
         }
         var key = $"{Owner(claimed.Key)}child{ProcessRun.Separator}{Convert.ToHexStringLower(hash.GetHashAndReset())}";
         return new ChildKey(new IdempotencyKey(principal.Subject, child.Name, key, System.Text.Encoding.UTF8.GetBytes(key), claimed.Lifetime,
-            Replayable: Seal is not null || Declared.KeptByKey(child.Effects, child.Streams, replayable: !carriesSecret)), Seal);
+            Replayable: seal is not null || Declared.KeptByKey(child.Effects, child.Streams, replayable: !carriesSecret)), seal);
     }
 
     /// <summary>What a key begins with that a sweep releases it by: a process's (<c>process␟table␟job␟</c>) or a delivery's (<c>inbound␟receipt␟</c>); none for a caller's.</summary>

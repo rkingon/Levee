@@ -167,8 +167,8 @@ public abstract class OperationDescriptor
     /// <returns>This descriptor.</returns>
     public OperationDescriptor HoldingResult(string nulls)
     {
-        var read = ContractNulls.Parse(nulls) ?? throw new ArgumentNullException(nameof(nulls));
-        _resultNulls = read with { TakesNull = ResultNullable };
+        ArgumentNullException.ThrowIfNull(nulls);
+        _resultNulls = ContractNulls.Parse(nulls) with { TakesNull = ResultNullable };
         return this;
     }
 

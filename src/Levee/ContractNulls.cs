@@ -18,14 +18,10 @@ internal sealed record ContractNulls(bool TakesNull, IReadOnlyList<ContractNulls
     /// </summary>
     public static ContractNulls Of(Type type, bool takesNull) => new(takesNull, [.. ArgumentsOf(type).Select(a => Of(a, !a.IsValueType || Nullable.GetUnderlyingType(a) is not null))]);
 
-    /// <summary>A tree as the generator writes it; null for none.</summary>
+    /// <summary>A tree as the generator writes it.</summary>
     /// <exception cref="FormatException">It isn't one.</exception>
-    public static ContractNulls? Parse(string? written)
+    public static ContractNulls Parse(string written)
     {
-        if (written is null)
-        {
-            return null;
-        }
         var at = 0;
         var read = Read(written, ref at);
         return at == written.Length ? read : throw new FormatException($"'{written}' isn't a tree of nulls: '{written[at..]}' is left over.");

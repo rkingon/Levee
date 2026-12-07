@@ -66,7 +66,8 @@ internal sealed class ContractShape
         {
             INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => type,
             IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte } => type,
-            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Opened(array.ElementType), elementNullableAnnotation: NullableAnnotation.Annotated is var a && array.ElementType.IsReferenceType ? a : NullableAnnotation.NotAnnotated)
+            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Opened(array.ElementType),
+                    elementNullableAnnotation: array.ElementType.IsReferenceType ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)
                 .WithNullableAnnotation(type.NullableAnnotation),
             INamedTypeSymbol { IsGenericType: true } named => named.ConstructedFrom.Construct(
                 [.. named.TypeArguments.Select(Opened)], [.. named.TypeArguments.Select(t => t.IsReferenceType ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)])
