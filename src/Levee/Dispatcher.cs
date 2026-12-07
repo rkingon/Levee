@@ -664,7 +664,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             Result<object?> result;
             using (AmbientOperation.Enter(context, caller))
             {
-                result = await handle(operation, context, ct);
+                try
+                {
+                    result = await handle(operation, context, ct);
+                }
+                // A failure no result could carry (a vendor's stream that broke off as the handler read it): held as one returned.
+                catch (OperationFailedException e)
+                {
+                    result = e.Error;
+                }
             }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
             {

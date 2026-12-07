@@ -349,6 +349,12 @@ public sealed partial class Dispatcher
                     end.Error = Error.Unavailable(LeveeErrors.Cancelled, $"{descriptor.Name} was cancelled by its reader.");
                     throw;
                 }
+                // A failure no result could carry (a vendor's stream that broke off as it was read): the stream ends with its error.
+                catch (OperationFailedException e)
+                {
+                    end.Error = e.Error;
+                    throw;
+                }
                 catch (Exception e)
                 {
                     end.Error = Unexpected(e, descriptor);

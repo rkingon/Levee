@@ -257,6 +257,16 @@ public sealed class OutcomeTests
     }
 
     [Theory]
+    [InlineData("""_acme.Streams(HttpStatusCode.Gone, events => events.EventData("{}"));""", false)]
+    [InlineData("""var gone = HttpStatusCode.Gone; _acme.Streams(gone, events => events.EventData("{}"));""", true)]
+    public async Task A_streamed_answer_on_the_wire_credits_its_status_as_any_answer_does(string answered, bool unanswered)
+    {
+        var output = await Compile(Tests(Everything.Replace("""_acme.AnswersJson(HttpStatusCode.Gone, "{}");""", answered, StringComparison.Ordinal)));
+
+        Assert.Equal(unanswered, Messages(output, "LEVEE127").Any(m => m.StartsWith("acme's parts.find reads its answer by Gone (410)", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData("""<LeveeSecondaryTests>""")]
     [InlineData("""without Levee.Testing""")]
     public async Task A_secondary_test_project_or_one_without_Levee_Testing_is_held_to_nothing_and_still_publishes(string why)

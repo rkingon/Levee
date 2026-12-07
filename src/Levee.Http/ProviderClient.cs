@@ -171,6 +171,37 @@ public sealed class ProviderClient<TClient>
         return sdk.Answered ?? made;
     }
 
+    /// <summary>
+    /// Sends <paramref name="request"/> as the action it's called from, its answer read as it arrives: a 2xx's server-sent
+    /// events, each event's data read as <typeparamref name="TEvent"/>, one of the vendor's records. Retried only before its
+    /// first byte; after it, held to <see cref="ProviderOptions.StreamIdleTimeout"/> and
+    /// <see cref="ProviderOptions.MaxStreamBytes"/> in place of the call's total timeout and <see cref="ProviderOptions.MaxAnswerBytes"/>.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<ProviderStream<TEvent>>> StreamAsync<TEvent>(ProviderRequest request, CancellationToken ct, [CallerMemberName] string action = "")
+        where TEvent : notnull
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var declared = Unprobed(ProviderActions<TClient>.Find(action));
+        VendorRecords.Hold(typeof(TEvent));
+        return SendAsync(request.Streamed(_provider.Options.MaxStreamBytes), declared,
+            reply => (int)reply.Status is >= 200 and < 300 ? reply.Events<TEvent>() : reply.Unexpected(), ct);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> as the action it's called from, its answer read as it arrives, and has
+    /// <paramref name="read"/> read whatever answer Levee doesn't answer itself: a 2xx taken as its events
+    /// (<see cref="ProviderReply.Events{TEvent}(Func{ProviderEvent, Result{TEvent}}, bool)"/>), the action's own statuses read whole.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<TResponse>> StreamAsync<TResponse>(ProviderRequest request, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct,
+        [CallerMemberName] string action = "")
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(read);
+        return SendAsync(request.Streamed(_provider.Options.MaxStreamBytes), Unprobed(ProviderActions<TClient>.Find(action)), read, ct);
+    }
+
     private ProviderAction Unprobed(ProviderAction action) =>
         action.Acts == Acts.Once ? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : action;
 
@@ -522,8 +553,9 @@ public sealed class ProviderClient<TClient>
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
             {
-                Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
+                Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap, _provider.Options.MaxAnswerBytes) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
                 Deadline = deadline,
+                Sending = ct,
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,
                 Once = once,
@@ -619,6 +651,7 @@ public sealed class ProviderClient<TClient>
     /// <summary>How an answer handed on open ended its call: its span's outcome told and the span stopped, once, wherever it ends.</summary>
     private void Ending(ProviderCall call, AnswerEnd end, Activity? activity, Activity? before)
     {
+        call.StreamEnded();
         if (end.Cancelled)
         {
             call.Cancelled();
@@ -797,16 +830,18 @@ public sealed class ProviderClient<TClient>
                     ?? throw new System.Diagnostics.UnreachableException("A streamed call's answer is held capped by the provider's handlers.");
                 var reply = new ProviderReply(call, response);
                 var answered = read(reply);
-                // Its end is its holder's only once the read has handed it on: one the read refused ends with the send.
-                if ((opened = reply.Opened) is not null)
+                // Its end is its holder's only once the read has handed it on: one the read refused, or opened and answered
+                // something else, ends with the send. A holder that judges the end itself (a stream of events) is handed it to tell.
+                if (answered.IsSuccess && reply.Opened is { } handed && (handed.Holder is null || ReferenceEquals(handed.Holder, answered.Value)))
                 {
-                    content.HandedOn(ending);
+                    opened = handed;
+                    content.HandedOn(handed.Holds?.Invoke(ending) ?? ending);
                 }
                 return (answered, false, opened);
             }
             // Bounded here too: a handler of the app's may have answered, or replaced the body, after the wire's read.
             var body = await call.Answer.ReadAsync(response.Content, ct);
-            return body is null ? (call.TooLarge(call.Answer.Cap), false, null) : (read(new ProviderReply(call, response, body)), false, null);
+            return body is null ? (call.TooLarge(call.Answer.WholeCap), false, null) : (read(new ProviderReply(call, response, body)), false, null);
         }
         finally
         {

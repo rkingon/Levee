@@ -47,6 +47,35 @@ public sealed class ProviderReply
 
     public HttpStatusCode Status => _response.StatusCode;
 
+    /// <summary>
+    /// A streamed send's 2xx as its server-sent events, each event's data read as <typeparamref name="TEvent"/>, one of the
+    /// vendor's records, as it arrives. An answer that isn't <c>text/event-stream</c> is
+    /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
+    /// </summary>
+    public Result<ProviderStream<TEvent>> Events<TEvent>()
+        where TEvent : notnull
+    {
+        VendorRecords.Hold(typeof(TEvent));
+        return Events(e => e.Read<TEvent>());
+    }
+
+    /// <summary>
+    /// A streamed send's 2xx as its server-sent events, each handed to <paramref name="read"/> as it arrives: an event's data
+    /// read into one of the vendor's records and mapped, <see cref="ProviderEvent.Skip"/> for one it passes over,
+    /// <see cref="ProviderEvent.End"/> for the answer's last word. With <paramref name="endsWithEvent"/>, the vendor always ends
+    /// its answer with that event, so one that stops before it was cut off (<see cref="LeveeErrors.ProviderUnavailable"/>).
+    /// </summary>
+    public Result<ProviderStream<TEvent>> Events<TEvent>(Func<ProviderEvent, Result<TEvent>> read, bool endsWithEvent = false)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        // A whole send's answer is refused by Open, as the bug it is; a streamed one that isn't events is the vendor's.
+        if (_body is null && !string.Equals(_response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+        {
+            return Unexpected("its body isn't server-sent events (text/event-stream)");
+        }
+        return new ProviderStream<TEvent>(_call, Open(), read, endsWithEvent);
+    }
+
     /// <summary>The first value of a header the vendor sent (a <c>Location</c>, its request's id), or null.</summary>
     public string? Header(string name)
     {
@@ -141,6 +170,15 @@ internal sealed class OpenAnswer(HttpResponseMessage response) : IDisposable
 
     public HttpStatusCode Status => response.StatusCode;
 
+    /// <summary>
+    /// Set by a holder that judges how the answer ended (a stream of events, whose last event may be refused after its last
+    /// byte): handed the call's end as the answer is handed on, it answers what the content's own ends are told to instead.
+    /// </summary>
+    public Func<Action<AnswerEnd>, Action<AnswerEnd>>? Holds { get; set; }
+
+    /// <summary>What holds it, where that's no <see cref="OpenAnswer"/> itself: handed on only as what the read answers.</summary>
+    public object? Holder { get; set; }
+
     /// <summary>The response itself, for a holder that hands one on: disposing it ends the call as disposing this does.</summary>
     public HttpResponseMessage Response => response;
 
@@ -152,6 +190,9 @@ internal sealed class OpenAnswer(HttpResponseMessage response) : IDisposable
     /// <see cref="Polly.Timeout.TimeoutRejectedException"/>), told before it cancels the read, which would end it cancelled.
     /// </summary>
     public void Fail(Exception cause) => ((CappedContent)response.Content).Fail(cause);
+
+    /// <summary>How many bytes of it have been read.</summary>
+    public long Read => ((CappedContent)response.Content).ReadSoFar;
 
     public void Dispose() => response.Dispose();
 }

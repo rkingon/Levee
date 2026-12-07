@@ -1,1 +1,7 @@
 #nullable enable
+Levee.Testing.VendorEvents
+Levee.Testing.VendorEvents.BreaksOff() -> Levee.Testing.VendorEvents!
+Levee.Testing.VendorEvents.Event<TRecord>(TRecord! record, string? name = null) -> Levee.Testing.VendorEvents!
+Levee.Testing.VendorEvents.EventData(string! data, string? name = null) -> Levee.Testing.VendorEvents!
+Levee.Testing.VendorEvents.GoesIdle() -> Levee.Testing.VendorEvents!
+Levee.Testing.VendorWire.Streams(System.Net.HttpStatusCode status, System.Action<Levee.Testing.VendorEvents!>! events) -> Levee.Testing.VendorWire!

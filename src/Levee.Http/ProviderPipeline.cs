@@ -374,11 +374,13 @@ internal sealed class TransportEdge : DelegatingHandler
 /// it's read, so a body that breaks off before its first byte is the attempt's failure and one after it the reader's,
 /// never sent again. Set by whoever makes the call (<see cref="ProviderRequest.Streamed"/>); whole unless it says.
 /// </summary>
-internal sealed record AnswerRead(bool Streamed, long Cap)
+/// <param name="WholeCap">The most of an answer read whole: every answer of a whole call, and a streamed call's refusal.</param>
+internal sealed record AnswerRead(bool Streamed, long Cap, long WholeCap)
 {
-    public static AnswerRead Whole(long cap) => new(false, cap);
+    public static AnswerRead Whole(long cap) => new(false, cap, cap);
 
-    public static AnswerRead Stream(long cap) => new(true, cap);
+    /// <param name="refusals">The most of its non-2xx read, whole within its attempt, as any call's answer is.</param>
+    public static AnswerRead Stream(long cap, long refusals) => new(true, cap, refusals);
 
     /// <summary>
     /// An answer to HEAD, which has no body: its <c>Content-Length</c> is what a GET would answer (an object's size, which an
@@ -398,7 +400,7 @@ internal sealed record AnswerRead(bool Streamed, long Cap)
         }
         if (!Streamed || !response.IsSuccessStatusCode)
         {
-            await AnswerBody.HoldAsync(response, Cap, ct);
+            await AnswerBody.HoldAsync(response, WholeCap, ct);
             return;
         }
         if (response.Content is CappedContent)
@@ -413,7 +415,7 @@ internal sealed record AnswerRead(bool Streamed, long Cap)
     }
 
     /// <summary>The body read whole, up to the cap; null past it.</summary>
-    public Task<byte[]?> ReadAsync(HttpContent content, CancellationToken ct) => Bodiless ? Task.FromResult<byte[]?>([]) : AnswerBody.ReadAsync(content, Cap, ct);
+    public Task<byte[]?> ReadAsync(HttpContent content, CancellationToken ct) => Bodiless ? Task.FromResult<byte[]?>([]) : AnswerBody.ReadAsync(content, WholeCap, ct);
 }
 
 /// <summary>How a streamed answer's read ended: at its end, by its reader's cancellation, or by a failure.</summary>
@@ -553,7 +555,9 @@ internal sealed class CappedContent : HttpContent
         }
     }
 
-    private int Kept(Span<byte> buffer)
+    public long ReadSoFar => Interlocked.Read(ref _counted);
+
+        private int Kept(Span<byte> buffer)
     {
         var kept = Math.Min(buffer.Length, _first.Length);
         _first.Span[..kept].CopyTo(buffer);
@@ -568,8 +572,7 @@ internal sealed class CappedContent : HttpContent
             End(new AnswerEnd());
             return 0;
         }
-        _counted += read;
-        return _counted > _cap ? throw new AnswerTooLargeException(_cap) : read;
+        return Interlocked.Add(ref _counted, read) > _cap ? throw new AnswerTooLargeException(_cap) : read;
     }
 
     private Exception Failed(Exception e, CancellationToken ct)

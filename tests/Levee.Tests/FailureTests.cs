@@ -35,6 +35,29 @@ internal sealed class CrashingTicksHandler : ISubscriptionHandler<CrashingTicks,
     }
 }
 
+/// <summary>A handler reading a vendor's stream that broke off as it read it, the failure thrown where no result could carry it.</summary>
+[Operation("probe.stream_broke", "member", Platform = true)]
+public sealed record StreamBroke(string Code) : IOperation<Unit>;
+
+internal sealed class StreamBrokeHandler : IOperationHandler<StreamBroke, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(StreamBroke operation, OperationContext context, CancellationToken ct) =>
+        throw new OperationFailedException(Error.Unavailable(operation.Code, "The vendor's stream broke off."), new IOException("reset"));
+}
+
+[Operation("probe.broken_ticks", "member", Platform = true)]
+public sealed record BrokenTicks : ISubscription<Tick>;
+
+internal sealed class BrokenTicksHandler : ISubscriptionHandler<BrokenTicks, Tick>
+{
+    public async IAsyncEnumerable<Tick> SubscribeAsync(BrokenTicks subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Yield();
+        yield return new Tick(1);
+        throw new OperationFailedException(Error.Unavailable(LeveeErrors.ProviderUnavailable, "The vendor's stream broke off."), new IOException("reset"));
+    }
+}
+
 public sealed class FailureTests
 {
     private static readonly Member Ada = new("ada", "acme");
@@ -85,6 +108,39 @@ public sealed class FailureTests
         Assert.Equal([new Tick(1)], seen);
         Assert.Equal(ErrorKind.Internal, failed.Error.Kind);
         Assert.IsType<InvalidOperationException>(failed.InnerException);
+    }
+
+    [Theory]
+    [InlineData(false, LeveeErrors.ProviderUnavailable, LeveeErrors.ProviderUnavailable)]
+    [InlineData(true, "probe.stream_odd", LeveeErrors.Internal)]
+    public async Task A_failure_thrown_where_no_result_could_carry_it_is_the_handlers_result_rolled_back(bool refuse, string thrown, string answered)
+    {
+        var dispatcher = DispatcherTests.Services(_store, _outcomes, more: s => s.AddSingleton(new LeveeOptions { RefuseUndeclaredErrors = refuse }))
+            .GetRequiredService<Dispatcher>();
+
+        var result = await dispatcher.SendAsync(new StreamBroke(thrown), Ada, CancellationToken.None);
+
+        Assert.Equal(answered, result.Error!.Code);
+        Assert.Equal((0, 1), (_store.Commits, _store.Disposed));
+        Assert.Equal(result.Error, Assert.Single(_outcomes.Seen).Error);
+    }
+
+    [Fact]
+    public async Task A_subscription_whose_vendor_stream_broke_off_ends_with_the_vendors_failure()
+    {
+        var opened = await Build().SubscribeAsync(new BrokenTicks(), Ada, CancellationToken.None);
+        var seen = new List<Tick>();
+
+        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+        {
+            await foreach (var tick in opened.Value)
+            {
+                seen.Add(tick);
+            }
+        });
+
+        Assert.Equal([new Tick(1)], seen);
+        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable), (failed.Error.Kind, failed.Error.Code));
     }
 
     [Theory]

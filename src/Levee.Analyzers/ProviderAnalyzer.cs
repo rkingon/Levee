@@ -29,6 +29,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
     private const string ProviderRequest = "Levee.Http.ProviderRequest";
     private const string ProviderReply = "Levee.Http.ProviderReply";
+    private const string ProviderEvent = "Levee.Http.ProviderEvent";
     private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string WithKey = "WithIdempotencyKey";
@@ -151,8 +152,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
+            ProviderEvent when method.Name == "Read" => method.TypeArguments[0],
+            // Each event read as the record it names; the overload with a read of its own maps them to what it answers.
+            ProviderReply when method.Name == "Events" && method.Parameters.Length == 0 => method.TypeArguments[0],
             // The overloads with a read of the action's own read their bodies with Read: what they answer needn't be one.
-            _ when IsSend(method, client) && ReadsRecord(method) => method.TypeArguments[0],
+            _ when IsSend(method, client) && (ReadsRecord(method) || StreamsRecord(method)) => method.TypeArguments[0],
             _ => null,
         };
         if (body is not null && !VendorBodies.Admits(body.ToDisplayString(), body is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class },
@@ -174,6 +178,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// <c>ProviderReply</c> (the lambda an action hands <c>SendAsync</c>, one kept in a local, a method or local function
     /// handed as a method group, a helper it calls with the reply). Levee answers what's transient before the read runs, so
     /// what it's handed is the vendor's answer, the same next time. A wait the vendor names (the overload with one) is held.
+    /// An event's read (whatever takes a <c>ProviderEvent</c>) is held the same: a vendor breaking its stream off says so with
+    /// <c>BrokeOff</c>, Levee's own code, which no operation declares.
     /// </summary>
     private static void OnReadTransient(OperationAnalysisContext context, INamedTypeSymbol client, SdkCalls sdkCalls)
     {
@@ -257,7 +263,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() == ProviderReply);
+    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() is ProviderReply or ProviderEvent);
 
     /// <summary>
     /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
@@ -506,6 +512,18 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
         && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
         && SymbolEqualityComparer.Default.Equals(result.TypeArguments[0], method.TypeArguments[0]);
+
+    /// <summary>
+    /// A send whose 2xx is read as events, each one of the vendor's records: it answers <c>Task&lt;Result&lt;ProviderStream&lt;T&gt;&gt;&gt;</c>
+    /// of its own type argument, with no read of the action's own.
+    /// </summary>
+    private static bool StreamsRecord(IMethodSymbol method) =>
+        method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Name == "read")
+        && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
+        && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
+        && result.TypeArguments[0] is INamedTypeSymbol { TypeArguments.Length: 1 } stream
+        && stream.OriginalDefinition.ToDisplayString() == "Levee.Http.ProviderStream<TEvent>"
+        && SymbolEqualityComparer.Default.Equals(stream.TypeArguments[0], method.TypeArguments[0]);
 
     /// <summary>
     /// A send of the typed client's: a method of <c>ProviderClient&lt;T&gt;</c> whose action the compiler names (its

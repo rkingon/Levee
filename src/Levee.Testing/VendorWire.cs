@@ -110,6 +110,19 @@ public sealed class VendorWire
         return Queue(status, json, retryAfter, headers);
     }
 
+    /// <summary>
+    /// The next send is answered <paramref name="status"/> with a stream of server-sent events (<c>text/event-stream</c>), as
+    /// <paramref name="events"/> writes them: each record as the provider's wire writes it, in the order written, then the
+    /// stream's end, its break or its silence.
+    /// </summary>
+    public VendorWire Streams(HttpStatusCode status, Action<VendorEvents> events)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var written = new VendorEvents();
+        events(written);
+        return Queue((call, _) => Task.FromResult(new HttpResponseMessage(status) { Content = written.Content(call.Provider.Wire, Provider) }));
+    }
+
     /// <summary>The next send never reaches the vendor's answer: the connection fails, as a transport's does.</summary>
     public VendorWire Unreachable() => Queue((call, _) =>
         throw new HttpRequestException(HttpRequestError.ConnectionError, $"{Provider} was unreached (a test's wire), sending {call.Action.Name}."));
@@ -223,6 +236,98 @@ public sealed class VendorWire
         var response = await answer(call, ct);
         response.RequestMessage = request;
         return response;
+    }
+}
+
+/// <summary>
+/// A streamed answer as a test writes it (<see cref="VendorWire.Streams"/>): its events in order, then how it stops. Each send
+/// it answers reads it afresh, so one queued <c>EveryTime()</c> streams the same events to each.
+/// </summary>
+public sealed class VendorEvents
+{
+    private readonly List<Func<JsonSerializerOptions, string>> _events = [];
+    private Ending _ending;
+
+    internal VendorEvents()
+    {
+    }
+
+    private enum Ending
+    {
+        Ends,
+        BreaksOff,
+        GoesIdle,
+    }
+
+    /// <summary>An event whose data is <paramref name="record"/>, one of the vendor's records as the provider's wire writes it, named <paramref name="name"/> where the vendor names its events.</summary>
+    public VendorEvents Event<TRecord>(TRecord record, string? name = null)
+        where TRecord : class
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        VendorRecords.Hold(typeof(TRecord));
+        _events.Add(wire => Framed(name, JsonSerializer.Serialize(record, wire)));
+        return this;
+    }
+
+    /// <summary>An event whose data is <paramref name="data"/> as it's written: the vendor's JSON as its documentation shows it, or a sentinel (<c>[DONE]</c>).</summary>
+    public VendorEvents EventData(string data, string? name = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        _events.Add(_ => Framed(name, data));
+        return this;
+    }
+
+    /// <summary>After its events, the connection breaks off, as a transport's does mid-answer.</summary>
+    public VendorEvents BreaksOff()
+    {
+        _ending = Ending.BreaksOff;
+        return this;
+    }
+
+    /// <summary>After its events, nothing more: neither an end nor a byte, until the reader lets go of it (its idle timeout).</summary>
+    public VendorEvents GoesIdle()
+    {
+        _ending = Ending.GoesIdle;
+        return this;
+    }
+
+    // Each line of the data its own data field, as the spec frames one that spans lines.
+    private static string Framed(string? name, string data) =>
+        (name is null ? "" : $"event: {name}\n") + string.Concat(data.Split('\n').Select(line => $"data: {line.TrimEnd('\r')}\n")) + "\n";
+
+    internal HttpContent Content(JsonSerializerOptions wire, string provider)
+    {
+        var bytes = Encoding.UTF8.GetBytes(string.Concat(_events.Select(e => e(wire))));
+        var content = new Written(bytes, _ending, provider);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream") { CharSet = "utf-8" };
+        return content;
+    }
+
+    /// <summary>The events written as they're asked for, then the stream's end, its break, or its silence until the read is let go of.</summary>
+    private sealed class Written(byte[] bytes, Ending ending, string provider) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await stream.WriteAsync(bytes, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            switch (ending)
+            {
+                case Ending.BreaksOff:
+                    throw new HttpRequestException(HttpRequestError.ResponseEnded, $"{provider}'s stream broke off (a test's wire).");
+                case Ending.GoesIdle:
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    break;
+            }
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 }
 

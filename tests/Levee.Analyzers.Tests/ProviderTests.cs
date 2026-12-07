@@ -882,6 +882,66 @@ public sealed class ProviderTests
         Assert.Contains("[ProviderAction(\"charge\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")]", refused, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_streamed_answers_events_are_the_vendors_records_where_they_are_read_and_mapped_values_are_the_adapters()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> TokensAsync(CancellationToken ct) => other.StreamAsync<string>(ProviderRequest.Post("tokens"), ct);
+
+                [ProviderAction("quotes", Acts.Reads)]
+                public Task<Result<ProviderStream<Quote>>> QuotesAsync(CancellationToken ct) => other.StreamAsync<Quote>(ProviderRequest.Post("quotes"), ct);
+
+                [ProviderAction("events", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> EventsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("events"), reply => reply.Events<string>(), ct);
+
+                [ProviderAction("texts", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> TextsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("texts"), reply => reply.Events(e => e.Read<string>()), ct);
+
+                [ProviderAction("parts", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> PartsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("parts"), reply => reply.Events(e => e.Name == "ping" ? e.Skip() : e.Read<Quote>().Map(q => q.Part)), ct);
+            }
+            """);
+
+        Assert.Equal(["ProviderClient.StreamAsync takes string", "ProviderEvent.Read takes string", "ProviderReply.Events takes string"],
+            Raw(output).Select(m => m[..m.IndexOf(" as a vendor's body", StringComparison.Ordinal)]).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("reply.Events(e => e.Name == \"error\" ? Error.Unavailable(\"acme.overloaded\", \"Overloaded.\") : e.Read<Quote>())", "Other.TokensAsync")]
+    [InlineData("reply.Events<Quote>(Read)", "Other.Read")]
+    [InlineData("reply.Events(e => e.Name == \"error\" ? e.BrokeOff(\"overloaded\") : e.Read<Quote>())", null)]
+    public async Task An_events_read_that_answers_transient_is_refused_and_one_its_vendor_broke_off_isnt(string events, string? named)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<ProviderStream<Quote>>> TokensAsync(CancellationToken ct) => other.StreamAsync(ProviderRequest.Post("tokens"), reply => {{events}}, ct);
+
+                private static Result<Quote> Read(ProviderEvent e) => e.Name == "error" ? Error.Unavailable("acme.overloaded", "Overloaded.") : e.Read<Quote>();
+            }
+            """);
+
+        var transient = Raw(output).Where(m => m.Contains("'s read answers Error.Unavailable", StringComparison.Ordinal)).ToList();
+        // The helper's own Error.Unavailable is refused wherever it's written; what each case adds is the read it hands over.
+        Assert.Contains(transient, m => m.StartsWith("Other.Read's read", StringComparison.Ordinal));
+        if (named is null)
+        {
+            Assert.Single(transient);
+            return;
+        }
+        Assert.Contains(transient, m => m.StartsWith($"{named}'s read", StringComparison.Ordinal));
+        Assert.Contains("<yourEvent>.BrokeOff(\"<your-reason>\")", transient[0], StringComparison.Ordinal);
+    }
+
     /// <summary>A Levee.Http with a send of another shape than today's: an answer streamed, its action named by the compiler as SendAsync's is.</summary>
     private static readonly MetadataReference NextHttp = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Levee.Http",
             [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""

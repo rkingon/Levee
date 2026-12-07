@@ -26,6 +26,7 @@ internal sealed partial class ProviderCall
     private int _handoffs;
     private int _wireStatus;
     private string? _wireFailure;
+    private readonly long _started;
 
     /// <param name="id">The call's id, as it's logged and traced: a billed send's own id, so its record, its logs and the
     /// vendor's are matched; otherwise its span's.</param>
@@ -39,6 +40,7 @@ internal sealed partial class ProviderCall
         Activity = activity;
         _log = log;
         _time = time;
+        _started = time.GetTimestamp();
         Id = id ?? activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
         activity?.SetTag("levee.provider", provider.Name);
         activity?.SetTag("levee.provider.action", action.Name);
@@ -64,6 +66,9 @@ internal sealed partial class ProviderCall
 
     /// <summary>How its answer is held, and so where each attempt ends: read whole within it, or streamed.</summary>
     public required AnswerRead Answer { get; init; }
+
+    /// <summary>Its caller's cancellation, which a streamed answer is read under too, past the send that returned it.</summary>
+    public CancellationToken Sending { get; init; }
 
     /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
     public DateTimeOffset? Deadline { get; init; }
@@ -148,6 +153,9 @@ internal sealed partial class ProviderCall
     public int HandOff() => Interlocked.Increment(ref _handoffs);
 
     public long Timestamp() => _time.GetTimestamp();
+
+    /// <summary>The call's clock, which a streamed answer's idle timeout runs on.</summary>
+    public TimeProvider Clock => _time;
 
     /// <summary>Now, on the call's clock: what a signed attempt's timestamp is.</summary>
     public DateTimeOffset Now => _time.GetUtcNow();
@@ -263,6 +271,7 @@ internal sealed partial class ProviderCall
         OnceClaimLostException => OnceAnswers.InFlight(Named),
         ReachUnmarkedException => Unavailable(LeveeErrors.StoreUnavailable, $"{Named} wasn't sent: its job's mark that it may reach {Provider.Name} couldn't be kept.", null),
         AnswerTooLargeException e => TooLarge(e.Max),
+        StreamRefusedException e => e.Error,
         _ when DestinationRefusedException.In(exception) is { } refused => Error.Forbidden(LeveeErrors.ProviderDestinationRefused,
             $"{Named} wasn't sent: the tenant's endpoint, {Request.Endpoint?.Origin}, resolved to an address that's {refused.Why}, which the platform doesn't send to."),
         TimeoutRejectedException or OperationCanceledException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
@@ -274,6 +283,22 @@ internal sealed partial class ProviderCall
     /// <summary>An answer whose body runs past what its provider reads: never read whole, and repeating it can't help.</summary>
     public Error TooLarge(long max) =>
         Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named}'s answer is over {max} bytes, more than {Provider.Name}'s answers are read to, which isn't its contract.");
+
+    /// <summary>A streamed answer's event its read refused, past its 2xx.</summary>
+    public Error UnexpectedEvent(string why) =>
+        Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named}'s stream sent {why}, which isn't its contract.");
+
+    /// <summary>A streamed answer the vendor broke off, saying so in an event: transient, as a connection that broke off is.</summary>
+    public Error BrokeOff(string? why) =>
+        Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s stream was broken off by {Provider.Name}{(why is null ? "" : $": {why}")}.", null);
+
+    /// <summary>A streamed answer that ended before the event its vendor always ends one with: cut off, as one that broke off is.</summary>
+    public Error CutOff() =>
+        Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s stream ended before its last event.", null);
+
+    /// <summary>A streamed answer that brought its reader nothing for <paramref name="idle"/>.</summary>
+    public Error WentIdle(TimeSpan idle) =>
+        Unavailable(LeveeErrors.ProviderUnavailable, $"{Named}'s stream went {idle.TotalSeconds:0.###} s with nothing read.", null);
 
     /// <summary>An answer the action doesn't read: <paramref name="why"/>, or its status when it says nothing else.</summary>
     public Error Unexpected(HttpStatusCode status, string? why) =>
@@ -356,6 +381,26 @@ internal sealed partial class ProviderCall
     public static void Unopened(ILogger log, Exception? failure, string provider, string action, string connection, string code) => Tell(() =>
         LogUnopened(log, failure, provider, action, connection, code, (AmbientOperation.Current as OperationContext)?.Descriptor.Name ?? "(none)"));
 
+    /// <summary>How many events and bytes of its streamed answer reached its reader, told as its call ends; null where none was handed on.</summary>
+    public Func<(long Events, long Bytes)>? Streamed { get; set; }
+
+    /// <summary>
+    /// A streamed answer let go of: how many events and bytes reached its reader, and for how long it was read, on its span
+    /// and in a log; never an event's data.
+    /// </summary>
+    public void StreamEnded() => Tell(() =>
+    {
+        if (Streamed is not { } shape)
+        {
+            return;
+        }
+        var (events, bytes) = shape();
+        var elapsed = (long)_time.GetElapsedTime(_started).TotalMilliseconds;
+        Activity?.SetTag("levee.provider.stream.events", events);
+        Activity?.SetTag("levee.provider.stream.bytes", bytes);
+        LogStreamEnded(_log, Provider.Name, Action.Name, events, bytes, elapsed, Id, Operation);
+    });
+
     public void Cancelled() => Tell(() =>
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
@@ -424,6 +469,9 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its client-credentials token wasn't had ({Code}) (operation {Operation})")]
     private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} streamed {Events} events ({Bytes} bytes) in {Elapsed} ms (call {Call}, operation {Operation})")]
+    private static partial void LogStreamEnded(ILogger logger, string provider, string action, long events, long bytes, long elapsed, string call, string operation);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record}: {Failure} (call {Call})")]
     private static partial void LogUnread(ILogger logger, string provider, string action, string record, string failure, string call);
