@@ -35,3 +35,11 @@ Not taken:
 - **Old and new inbox functions side by side through a rolling upgrade:** an older worker reads no partition binding, so
   it would refuse what a newer acceptor keeps whatever the functions; the inbox changes as it did in 0.0.1-alpha.6.9 and
   0.9.0, the schema then every Host that accepts or processes deliveries.
+
+Not yet:
+- **A job a delivery enqueues held to the delivery's binding:** the enqueue is held to the partition, but the job runs as
+  the connection's caller restored afresh, without the binding, so what its handler sends or enqueues next is held by the
+  access policy alone.
+- **The poll hook held as the delivery hook is:** `DeliverAsync` runs under a guard that refuses a Composition service it
+  calls sending as a principal of its own; `PollAsync` doesn't yet, so such a send from the poll hook isn't held to the
+  partition.

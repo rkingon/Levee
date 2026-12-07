@@ -5,7 +5,7 @@ bump: major
 ## Upgrading
 - **Run `UpgradeLeveeSchema` and the grants again, before deploying:** a Host with a billed action doesn't start until
   the installation's billed-send writers name a tenant endpoint's origin, and a read of `IBilledSends` (a reconciling
-  Host's, with no billed action of its own) fails until then. An instance of 0.9.0 still running through the upgrade
+  Host's, with no billed action of its own) fails until then. An instance of 0.9.x still running through the upgrade
   keeps recording by its own writer, which names none.
 
 ## Levee
@@ -19,7 +19,7 @@ bump: major
   ([guide](docs/providers.md#which-connection-it-was-made-with)).
 
 ## Levee.EntityFrameworkCore
-- **`levee_billed_send.origin`**, written by `levee_billed_send_begin`'s new form (and its job's); 0.9.0's forms forward
+- **`levee_billed_send.origin`**, written by `levee_billed_send_begin`'s new form (and its job's); 0.9.x's forms forward
   to it, naming none.
 
 ## Levee.Testing

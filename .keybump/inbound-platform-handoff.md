@@ -2,6 +2,11 @@
 bump: minor
 ---
 
+## Upgrading
+- **A platform's delivery accepted before 0.10.0 is handed nowhere:** it's taken to have written at the platform's level,
+  so a hook calling `HandToAsync` ends it refused `inbound.handed_elsewhere`, and a replay does too. Let pending ones
+  settle before deploying a hook that hands work to a partition.
+
 ## Levee
 - **`InboundSender.HandToAsync(partition)`:** a delivery bound to the platform (one short code, or one polled inbox, every
   project shares) hands itself to the one partition the app's routing chose, and everything it sends from there runs in

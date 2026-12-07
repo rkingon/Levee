@@ -1,2 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeSchema.ReplayRejected(string! drain, System.Collections.Generic.IReadOnlyCollection<string!>? eventIds = null, string! schema = "public") -> string!

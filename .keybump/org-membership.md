@@ -3,9 +3,9 @@ bump: major
 ---
 
 ## Upgrading
-- **Run every Host and worker on this release before an organization's first member is granted**: an earlier one pins a
-  project's own members alone, so it refuses, and a worker cancels, what an organization's role admits. Then
-  `migrationBuilder.UpgradeLeveeSchema()` and the runtime role's grants (`dotnet levee db grants`), as for any release.
+- **Run every Host and worker on this release before an organization's first member is granted**, after
+  `migrationBuilder.UpgradeLeveeSchema()` and the runtime role's grants (`dotnet levee db grants`), as for any release: an
+  earlier one pins a project's own members alone, so it refuses, and a worker cancels, what an organization's role admits.
 - **A partition under a parent is taken**: a founding write (`Joins = Join.Found`) of a partition the parent mapping
   already names answers `scope.taken`, where it made its founder the owner of a project the platform had made.
 - **An accepting write (`Joins = Join.Invited`) joins and does nothing more**: a grant, a revoke, an invitation or its revoke
