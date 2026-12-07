@@ -13,8 +13,9 @@ what the last release built; new shapes wait for the next alpha.
 
 ## Cutting one
 
-A release is a branch whose pull request into main is squashed as `Release <version>: <what it is>`, then tagged. Until
-then, each change has left its notes in `.keybump/` (`dotnet keybump release --dry-run` prints the release they make).
+A release is a branch whose pull request into main is squashed as `Release <version>: <what it is>`; merging it publishes.
+Until then, each change has left its notes in `.keybump/` (`dotnet keybump release --dry-run` prints the release they
+make).
 
 1. **Trial the branch** packed into a local feed (`dotnet pack Levee.slnx -c Release -p:Version=<version> -o <feed>`),
    with its docs at that commit. What it finds is fixed on the branch, with its notes.
@@ -27,8 +28,10 @@ then, each change has left its notes in `.keybump/` (`dotnet keybump release --d
    in a paragraph. It merges `.keybump/` into `CHANGELOG.md` and deletes them, writes **Upgrading:** where a change
    gave one, stamps each decision's `release: next` with the version, and moves releases past the newest two into
    `docs/changelog/`. Last, so nothing the steps before it found is left out.
-6. **Merge, then tag main** `v<version>`. Publish refuses a tag that isn't `CHANGELOG.md`'s newest release, on the
-   commit that released it, then runs every suite and pushes to nuget.org by Trusted Publishing, which is bound to
-   `publish.yml` and the `nuget` environment: rename neither. The site workflow then builds the tag's docs at
-   `/v/<version>/`, and at the root when it's the latest.
+6. **Merge.** Publish (KeyBump's actions, on every push to main) finds each release in `CHANGELOG.md` that has no tag,
+   runs every suite, then, from the commit that released it, builds and pushes its packages to nuget.org by Trusted
+   Publishing, which is bound to `publish.yml` and the `nuget` environment: rename neither. Only then does it tag
+   `v<version>` and make its GitHub release, so a tag is never ahead of its packages; a failed run is resumed by the next
+   push, or by re-running it. Nothing is tagged by hand. The site workflow then builds the tag's docs at `/v/<version>/`,
+   and at the root when it's the latest.
 7. **Trial the published release** from NuGet and the deployed site. What only it finds is the next fix release's.
