@@ -113,11 +113,12 @@ internal static class ReadCacheKeys
         string caller;
         try
         {
-            caller = cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}"
-                // What its credential limits it to, however it's kept (a job's from its enqueuer), in one order.
-                + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : "")
-                // Where a delivery holds it, so one held to a partition's own key isn't answered what one held to the partition read.
-                + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition })}" : "");
+            caller = (cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}"
+                    // What its credential limits it to, however it's kept (a job's from its enqueuer), in one order.
+                    + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : ""))
+                // Where a delivery holds it, a shared read's too: what an unbound caller's read reached (a nested read in no one's
+                // scope) isn't answered to one its binding would refuse it.
+                + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition, bound.Handed ? bound.HandedTo : null })}" : "");
         }
         catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
         {

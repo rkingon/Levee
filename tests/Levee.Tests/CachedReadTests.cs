@@ -224,6 +224,20 @@ public sealed class CachedReadTests
         Assert.Equal(2, held.Value.Run);
     }
 
+    [Fact]
+    public async Task A_shared_read_another_caller_filled_isnt_answered_to_a_delivery_its_binding_holds()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var bound = new Key("connection/acme", "acme");
+        Dispatcher.BindToDelivery(bound, InboundBinding.InPartition("ns", "acme"));
+
+        await dispatcher.SendAsync(new SharedBoard(tag), new Key("ada", "acme"), CancellationToken.None);
+        var held = await dispatcher.SendAsync(new SharedBoard(tag), bound, CancellationToken.None);
+
+        Assert.Equal(2, held.Value.Run);
+    }
+
     [Theory]
     [InlineData(Effects.Write, false, 60, "it writes")]
     [InlineData(Effects.Read, true, 60, "it reads every scope's rows")]

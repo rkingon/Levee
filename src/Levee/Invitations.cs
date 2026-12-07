@@ -96,8 +96,8 @@ public static class InvitationSender
 
 /// <summary>
 /// The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed,
-/// never one given and not proved. Levee.Identity's, registered by <c>AddLeveeIdentity</c>; an app on another provider registers
-/// its own. Levee alone asks, for the calling person.
+/// or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by
+/// <c>AddLeveeIdentity</c>; an app on another provider registers its own. Levee alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses
 {

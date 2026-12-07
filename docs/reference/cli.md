@@ -225,7 +225,15 @@ What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs rol
 dotnet levee db drain <role> [--schema S]
 ```
 
-What the product-event drains' own role needs: the audit, every scope's, and their cursors.
+What the product-event drains' own role needs: the audit, every scope's, their cursors, and the replay of what they rejected.
+
+## db replay
+
+```sh
+dotnet levee db replay <drain> [--event ID]... [--schema S]
+```
+
+The events a drain rejected for good (levee_event_rejected), every one or each --event, asked for again: run by the owner, the drain's next run delivers each as it was kept, to the drain as it is now.
 
 ## version
 

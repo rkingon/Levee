@@ -187,7 +187,7 @@ public sealed class InboundUpgradeTests
 
             Assert.Contains("public's inbox is from before 0.0.1-alpha.6.9", before, StringComparison.Ordinal);
             Assert.Equal("", upgraded);
-            Assert.Equal("inbox_unrelated,levee_inbound_binding,levee_inbound_partition", await AsOwner(
+            Assert.Equal("inbox_unrelated,levee_inbound_binding,levee_inbound_handed,levee_inbound_partition", await AsOwner(
                 "select string_agg(conname, ',' order by conname) from pg_constraint where conrelid = 'levee_inbound'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%bound_%'"));
             Assert.Equal("1", await AsOwner("select count(*)::text from levee_inbound where event_key = 'k-old'"));
             Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => AsOwner(

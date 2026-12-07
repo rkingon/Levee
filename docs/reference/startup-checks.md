@@ -805,6 +805,12 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
+### Vouch unoffered
+
+```text wrap
+AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
+```
+
 ## Settings
 
 ### No configuration

@@ -340,6 +340,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string InboundBindingChanged = "inbound.binding_changed";
 
+    /// <summary>
+    /// A vendor's delivery bound to the platform, handed to a partition after it wrote at the platform's level, or to another
+    /// partition than an earlier attempt handed it to: a delivery is handed to one partition, once, so it ends refused.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string InboundHandedElsewhere = "inbound.handed_elsewhere";
+
     /// <summary>A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.</summary>
     [LeveeCode(ErrorKind.Unavailable)]
     public const string InboundAttemptsSpent = "inbound.attempts_spent";
@@ -387,7 +394,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded,
     };
 }
