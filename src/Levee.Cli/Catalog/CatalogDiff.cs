@@ -295,7 +295,7 @@ internal static class CatalogDiff
                     + "and an IProcess of it until no run of it is queued; a new input is a process of its own.");
                 continue;
             }
-            new Shapes(old.Types, current.Types, Exchange.OfProcess(step: false), Change).Compare(new NamedRef(old.Input, false), new NamedRef(current.Input, false), "input");
+            new Shapes(old.Types, current.Types, Exchange.OfProcess(step: false), Change).Compare(old.Input, current.Input, "input");
             var steps = current.Steps.ToList();
             foreach (var step in old.Steps)
             {

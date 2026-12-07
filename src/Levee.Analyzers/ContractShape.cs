@@ -69,8 +69,10 @@ internal sealed class ContractShape
             IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Opened(array.ElementType),
                     elementNullableAnnotation: array.ElementType.IsReferenceType ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)
                 .WithNullableAnnotation(type.NullableAnnotation),
+            // A parameter held to not-null (class, notnull) takes none whatever its argument, at every place it's used.
             INamedTypeSymbol { IsGenericType: true } named => named.ConstructedFrom.Construct(
-                [.. named.TypeArguments.Select(Opened)], [.. named.TypeArguments.Select(t => t.IsReferenceType ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)])
+                [.. named.TypeArguments.Select((t, i) => Refuses(named.TypeParameters[i]) ? Erased(t, compilation) : Opened(t))],
+                [.. named.TypeArguments.Select((t, i) => t.IsReferenceType && !Refuses(named.TypeParameters[i]) ? NullableAnnotation.Annotated : NullableAnnotation.NotAnnotated)])
                 .WithNullableAnnotation(type.NullableAnnotation),
             _ => type,
         };
@@ -257,11 +259,14 @@ internal sealed class ContractShape
         {
             return member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
         }
-        var refuses = parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
-            || parameter.HasNotNullConstraint;
         return member.OriginalDefinition.Type.NullableAnnotation == NullableAnnotation.Annotated
-            || !refuses && member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
+            || !Refuses(parameter) && member.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
     }
+
+    /// <summary>Whether a type parameter is held to not-null by its constraint (<c>class</c>, <c>notnull</c>), whatever its argument.</summary>
+    private static bool Refuses(ITypeParameterSymbol parameter) =>
+        parameter.HasReferenceTypeConstraint && parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated
+        || parameter.HasNotNullConstraint;
 
     /// <summary>A record's member as the wire names it: its <c>[JsonPropertyName]</c>, or its name camel cased.</summary>
     internal static string WireName(INamedTypeSymbol record, IParameterSymbol member)

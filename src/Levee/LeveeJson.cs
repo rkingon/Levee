@@ -367,6 +367,18 @@ public static class LeveeJson
             case JsonTypeInfoKind.Dictionary when info.ElementType is { } value:
                 Place(node, "additionalProperties", value, ContractNulls.ItemOf(type, nulls), options, depth);
                 break;
+            // A choice is a case for each of its records, each held as that record is.
+            case JsonTypeInfoKind.Object when info.PolymorphismOptions is { } choice && node["anyOf"] is JsonArray cases:
+                foreach (var each in cases.OfType<JsonObject>())
+                {
+                    if (each["properties"]?[choice.TypeDiscriminatorPropertyName] is JsonObject said
+                        && (said["const"] ?? said["enum"]?.AsArray().FirstOrDefault()) is JsonValue value
+                        && choice.DerivedTypes.FirstOrDefault(d => d.TypeDiscriminator?.ToString() == value.ToString()) is { DerivedType: { } derived })
+                    {
+                        HoldNulls(each, derived, ContractNulls.Of(derived, takesNull: false), options, depth + 1);
+                    }
+                }
+                break;
             case JsonTypeInfoKind.Object when info.PolymorphismOptions is null && node["properties"] is JsonObject members:
                 foreach (var member in info.Properties)
                 {

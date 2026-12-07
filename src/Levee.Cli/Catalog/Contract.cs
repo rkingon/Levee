@@ -330,7 +330,7 @@ internal sealed record ContractView(string Input, TypeRef Result, bool Replayabl
 internal sealed record EventContractView(string Type, IReadOnlyDictionary<string, TypeShape> Types);
 
 /// <summary>What the generator wrote of a process: its input's type, each step's name and result, and every type they reach.</summary>
-internal sealed record ProcessContractView(string Input, IReadOnlyList<CatalogCommand.StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
+internal sealed record ProcessContractView(TypeRef Input, IReadOnlyList<CatalogCommand.StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
 
 /// <summary>
 /// What an operation's product events are called where it isn't its catalog name (<c>[ProductEvent]</c> on it): another
@@ -470,7 +470,7 @@ internal static class CatalogFile
     private static IEnumerable<Contract> Contracts(CatalogCommand.CatalogView catalog) =>
         catalog.Operations.Select(o => new Contract(o.Name, o.Types, [new NamedRef(o.Type, false), o.Result]))
             .Concat(catalog.Events.Select(e => new Contract($"the event {e.Name}", e.Types, [new NamedRef(e.Type, false)])))
-            .Concat(catalog.Processes.Select(p => new Contract($"the process {p.Name}", p.Types, [new NamedRef(p.Input, false), .. p.Steps.Select(s => s.Result)])));
+            .Concat(catalog.Processes.Select(p => new Contract($"the process {p.Name}", p.Types, [p.Input, .. p.Steps.Select(s => s.Result)])));
 
     /// <summary>
     /// Where a type names two of its parts as the wire reads one, which the contract language refuses, so no build writes it,

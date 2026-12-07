@@ -10,6 +10,14 @@ public sealed record ListNames(IReadOnlyList<string> Of, IReadOnlyList<string?> 
 [Operation("probe.maybe_names", "member", Platform = true, Summary = "Lists names, any of them null.")]
 public sealed record ListMaybeNames : IOperation<IReadOnlyList<string?>>;
 
+[Operation("probe.boxed_choice", "member", Platform = true, Summary = "Takes a choice whose case boxes a name.")]
+public sealed record BoxedChoice(NullsTests.Shape Shape) : IOperation<Unit>;
+
+internal sealed class BoxedChoiceHandler : IOperationHandler<BoxedChoice, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(BoxedChoice operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
 internal sealed class ListNamesHandler : IOperationHandler<ListNames, IReadOnlyList<string>>
 {
     public Task<Result<IReadOnlyList<string>>> HandleAsync(ListNames operation, OperationContext context, CancellationToken ct) =>
@@ -34,6 +42,11 @@ public sealed class NullsTests
         where T : class;
 
     public sealed record Page<T>(IReadOnlyList<T> Items);
+
+    [System.Text.Json.Serialization.JsonDerivedType(typeof(Boxed), "boxed")]
+    public abstract record Shape;
+
+    public sealed record Boxed(Box<string> Box) : Shape;
 
     private static OperationDescriptor Names => LeveeComposition.Catalog.Find(typeof(ListNames))!;
 
@@ -106,5 +119,16 @@ public sealed class NullsTests
         Assert.Equal("\"string\"", Of(input["paged"]!["properties"]!["items"]!["items"]!));
         Assert.Equal("[\"string\",\"null\"]", Of(LeveeJson.AnswerSchema(typeof(IReadOnlyList<string?>), LeveeJson.Options,
             LeveeComposition.Catalog.Find(typeof(ListMaybeNames))!.ResultNulls)["items"]!));
+    }
+
+    /// <summary>A choice's case is held as its record is, in the wire and in its schema.</summary>
+    [Fact]
+    public void A_choices_case_takes_null_where_its_record_does()
+    {
+        var boxed = LeveeComposition.Catalog.Find(typeof(BoxedChoice))!;
+
+        Assert.False(ContractWire.ReadInput(boxed, JsonDocument.Parse("""{"shape":{"$type":"boxed","box":{"item":null}}}""").RootElement).IsSuccess);
+        var schema = LeveeJson.Schema(typeof(BoxedChoice), LeveeJson.Options)["properties"]!["shape"]!.ToJsonString();
+        Assert.Contains("\"item\":{\"type\":\"string\"}", schema, StringComparison.Ordinal);
     }
 }

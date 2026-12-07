@@ -151,10 +151,10 @@ internal static partial class CatalogCommand
 
     /// <summary>A process's job, as what it keeps across a deploy: its input, and each step's recorded result.</summary>
     /// <param name="Name">What a queued job names it by: its input's type and assembly, as the worker resolves it.</param>
-    /// <param name="Input">Its input's type: a type in <paramref name="Types"/>, read strictly on every run.</param>
+    /// <param name="Input">Its input's type, read strictly on every run: a named one is in <paramref name="Types"/>.</param>
     /// <param name="Steps">Each step its code records, by name (a template with <c>{}</c> where it's built, null where it's computed), read tolerantly.</param>
     /// <param name="Types">Every named type they reach, by name.</param>
-    internal sealed record ProcessView(string Name, string Input, IReadOnlyList<StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
+    internal sealed record ProcessView(string Name, TypeRef Input, IReadOnlyList<StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
 
     /// <param name="Name">What it's recorded under: as written, a template where it's interpolated (<c>publish:{}</c>), null where it's computed.</param>
     /// <param name="Result">What it records.</param>

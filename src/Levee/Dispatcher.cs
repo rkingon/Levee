@@ -410,8 +410,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException(JobEndChecks.DiscardSendsWrite.Format(discarding.Descriptor.Name, descriptor.Name));
             }
-            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it.
-            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && run is not null && ProcessStep.Current is { } current
+            // A write the run sends in a step: kept under the step's key, of what it is, the caller's own key, if any, part of it. One a
+            // keyed write's handler sends is that write's child, kept by its place below, whoever it's sent as.
+            var parent = observed.SentBy?.Keyed;
+            if (refused is null && scoped.IsSuccess && !descriptor.ReadOnly && parent is null && run is not null && ProcessStep.Current is { } current
                 && ReferenceEquals(current.Run, run))
             {
                 step = current.KeyOf(descriptor.Name, scoped.Value, key, StepInput(descriptor, current, scoped.Value, operation, run.Seal));
@@ -423,7 +425,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // A write a keyed write's handler sent, which commits on its own: kept under a key of the parent's, by its place among
             // the parent's sends of it, so a retry of the parent after it rolled back is answered what this committed.
-            var child = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && key is null && step is null && observed.SentBy?.Keyed is { } parent
+            var child = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && key is null && parent is not null
                 ? parent.ChildOf(descriptor, principal, DeclaresSecret(descriptor))
                 : null;
             result = refused ?? (scoped.IsSuccess

@@ -58,7 +58,7 @@ public sealed class ProcessCatalogTests
         var catalog = Published(Digest());
 
         var process = Assert.Single(catalog.Processes);
-        Assert.Equal(("App.DigestDue, App.Application", "App.DigestDue"), (process.Name, process.Input));
+        Assert.Equal(("App.DigestDue, App.Application", "App.DigestDue"), (process.Name, process.Input.ToString()));
         // Read back by its runtime type alone, a step's own type's arguments take null, as the wire holds them.
         Assert.Equal([new("mail:{}", TypeRef.Parse("App.Sent")), new("read", TypeRef.Parse("list<string?>"))], process.Steps);
         Assert.Equal([new("tenant", TypeRef.Parse("string")), new("day", TypeRef.Parse("DateOnly"))], ((RecordShape)process.Types["App.DigestDue"]).Members);
@@ -156,5 +156,44 @@ public sealed class ProcessCatalogTests
         var entry = processes[(processes.IndexOf('[', StringComparison.Ordinal) + 1)..processes.LastIndexOf(']')].Trim();
         var twice = Assert.Throws<CliException>(() => CatalogFile.Parse(text.Replace(entry, entry + ",\n" + entry, StringComparison.Ordinal), CatalogFile.Name));
         Assert.Contains("the process App.DigestDue, App.Application is in it twice", twice.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A process's input may be any type of the contract language, a scalar or a list included, read back as the catalog names it.</summary>
+    [Fact]
+    public void A_scalar_or_a_lists_process_input_is_published_and_read_back()
+    {
+        var catalog = Published("""
+            public sealed class Counts : IProcess<int>
+            {
+                public Task RunAsync(int count, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
+            }
+            public sealed class Names : IProcess<IReadOnlyList<string>>
+            {
+                public Task RunAsync(IReadOnlyList<string> names, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
+            }
+            """);
+
+        Assert.Equal(["int", "list<string?>"], catalog.Processes.Select(p => p.Input.ToString()).Order(StringComparer.Ordinal));
+        var text = CatalogFile.Serialize(catalog);
+        Assert.Empty(CatalogDiff.Of(text, CatalogFile.Name, CatalogFile.Parse(text, CatalogFile.Name)));
+    }
+
+    /// <summary>A parameter held to not-null takes none at every place it's used, though the step's own arguments are lost at run time.</summary>
+    [Fact]
+    public void A_parameter_held_to_not_null_takes_none_in_a_steps_list_as_the_wire_holds_it()
+    {
+        var catalog = Published("""
+            public sealed record DigestDue(string Tenant);
+            public sealed record Page<T>(IReadOnlyList<T> Items) where T : class;
+            public sealed class SendDigest : IProcess<DigestDue>
+            {
+                public async Task RunAsync(DigestDue due, ProcessContext context, CancellationToken ct) =>
+                    await context.StepAsync("page", t => Task.FromResult<Result<Page<string>>>(new Page<string>([])), ct);
+            }
+            """);
+
+        var process = Assert.Single(catalog.Processes);
+        Assert.Equal("App.Page<string>", Assert.Single(process.Steps).Result.ToString());
+        Assert.Equal("list<string>", ((RecordShape)process.Types["App.Page<string>"]).Members.Single().Type.ToString());
     }
 }

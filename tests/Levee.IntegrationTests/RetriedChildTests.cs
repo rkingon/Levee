@@ -118,15 +118,18 @@ public sealed class RetriedChildTests(PostgresFixture postgres) : IClassFixture<
 
     /// <summary>A process step's write whose children committed and which rolled back is retried by the step: its children are answered what they committed, sealed as the process's results are, and released with its job.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_steps_write_retried_is_answered_its_childrens_kept_answers_which_go_with_its_job(bool seal)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_steps_write_retried_is_answered_its_childrens_kept_answers_which_go_with_its_job(bool seal, bool asCaller)
     {
         using var host = StepHosts.Build(postgres, seal);
         await host.StartAsync(Ct);
         var (tenant, ada) = StepHosts.NewTenant();
         var run = Guid.CreateVersion7().ToString("N");
-        KeyedParentHandler.Plans[run] = [[Child.Note("a")], [Child.Note("a")]];
+        // Sent as the run's own principal, the child is still its parent's, by place, not the step's by what it is.
+        var child = asCaller ? Child.AsCaller("a") : Child.Note("a");
+        KeyedParentHandler.Plans[run] = [[child], [child]];
 
         Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartChildStep(tenant, run), ada, Ct)).IsSuccess);
         await StepHosts.EventuallyAsync(() => Task.FromResult(ChildStepProcess.Answers.ContainsKey(run)));
@@ -161,6 +164,9 @@ public sealed record Child(string Kind, string Text, string? Key, string? Tenant
     public static Child Note(string text, string? key = null, string? tenant = null) => new("note", text, key, tenant);
 
     public static Child Recorded() => new("recorder", "", null, null);
+
+    /// <summary>A note sent as the parent's own caller: in a process's step, the run's principal, which the step's key would otherwise take.</summary>
+    public static Child AsCaller(string text) => new("caller", text, null, null);
 }
 
 /// <summary>A keyed write that sends, as the system, writes that commit on their own, and is refused on every attempt but its plan's last.</summary>
@@ -185,10 +191,11 @@ internal sealed class KeyedParentHandler(Dispatcher dispatcher) : IOperationHand
         List<string> said = [];
         foreach (var child in plan[Math.Min(attempt, plan.Length) - 1])
         {
-            if (child.Kind == "note")
+            if (child.Kind is "note" or "caller")
             {
                 var note = new CreateNote(context.NewId(), child.Tenant ?? operation.Tenant, child.Text);
-                var sent = child.Key is null ? await dispatcher.SendAsync(note, Recorder, ct) : await dispatcher.SendAsync(note, Recorder, child.Key, ct);
+                var by = child.Kind == "caller" ? context.Principal : Recorder;
+                var sent = child.Key is null ? await dispatcher.SendAsync(note, by, ct) : await dispatcher.SendAsync(note, by, child.Key, ct);
                 if (!sent.IsSuccess)
                 {
                     return sent.Error;

@@ -197,13 +197,20 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                             await sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t);
                             return true;
                         }, ct);
-                    if (!recorded.IsSuccess)
+                    if (recorded.IsSuccess)
                     {
-                        // Its steps are recorded: the next run returns at once, and records it then.
-                        return Run.Ending(recorded.Error);
+                        attempt.Outcome(JobEndRow.Succeeded);
+                        return null;
                     }
-                    attempt.Outcome(JobEndRow.Succeeded);
-                    return null;
+                    // For now: a snooze, which spends no attempt, so the next run resumes past its recorded steps and records it then,
+                    // its last attempt included.
+                    if (recorded.Error!.Transient)
+                    {
+                        return new JobSnoozeException(recorded.Error.RetryAfter ?? Wait);
+                    }
+                    // For good (its caller can't open its scope now): the end is decided refused, as its discard would be.
+                    ended = new JobDiscarded(JobEnd.Refused, recorded.Error.Code, recorded.Error.Kind, attempt.Number, MayHaveReached: false);
+                    return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, ct);
                 }
                 if (failed is JobSnoozeException or JobAttemptSupersededException || (failed is not JobCancelException && attempt.Number < ending.Attempts))
                 {
