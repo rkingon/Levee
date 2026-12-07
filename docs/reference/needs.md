@@ -55,6 +55,7 @@ read the code it's compiled from before inventing:
 - [A vendor taking an idempotency key in the query or the body, not a header](#a-vendor-taking-an-idempotency-key-in-the-query-or-the-body-not-a-header) → `[ProviderAction(..., Acts.ByKey, KeyQuery = "...")]` or `KeyMember = "..."`
 - [A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused](#a-vendor-token-the-app-exchanges-itself-per-connection-not-one-registrations-client-credentials-had-again-when-refused) → `WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a tenant's URL: `TenantEndpoint`, sent through `AddLeveeEndpointProvider`; a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
+- [A vendor's answer read as it arrives (a model's tokens)](#a-vendors-answer-read-as-it-arrives-a-models-tokens) → `StreamAsync<TEvent>(request, ct)`
 - [A vendor's callback answered with an operation's result (a synchronous webhook)](#a-vendors-callback-answered-with-an-operations-result-a-synchronous-webhook) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`
 - [A vendor's deliveries kept, processed as the connection with each write once, polled, replayed](#a-vendors-deliveries-kept-processed-as-the-connection-with-each-write-once-polled-replayed) → `IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler; `o.PolledBy<TPoll>(every)`; `AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
@@ -252,6 +253,10 @@ read the code it's compiled from before inventing:
 - `TenantEndpoint`: A TenantEndpoint on the connection aggregate, TenantEndpoint.Of(url) taken [property: Secret], its signing secret sealed on the row; the client, registered AddLeveeEndpointProvider&lt;YourClient>(), sends ProviderRequest.Post(endpoint, body).WithCredential(ProviderCredential.Signed([c.SecretA, c.SecretB], s => s.Secret)), a write Acts.ByKey; a test adds AddLeveeEndpointResolver().Resolves(host, address) beside the faked wire. Never a URL string through a port. ([A tenant's vendor connection: A tenant's endpoint](../connections.md#a-tenants-endpoint))
 - `[Provider]`: In its adapter, a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient. ([Vendor calls: The typed client](../providers.md#the-typed-client))
 - `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` (or `idempotently`; `bykey` and `once` keyed on the port's `[SendId]`) writes the adapter over a typed provider client, its registration and selection, and a test over a faked wire, red until the answer is mapped; previewed until `--write`, never over an edit. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
+
+### A vendor's answer read as it arrives (a model's tokens)
+
+- `ProviderStream<TEvent>`: The action sends StreamAsync&lt;TEvent>(request, ct), or reads events by name with reply.Events(e => ...); the port answers Task&lt;Result&lt;IAsyncEnumerable&lt;T>>>. ([Vendor calls: A streamed answer](../providers.md#a-streamed-answer))
 
 ### A vendor's callback answered with an operation's result (a synchronous webhook)
 
