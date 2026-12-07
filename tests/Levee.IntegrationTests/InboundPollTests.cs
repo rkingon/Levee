@@ -120,7 +120,7 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
             builder.Services.AddLeveeInbound<PolledModeHooks, HookBody>("modes", o =>
             {
                 o.PollFrom<ModeLine>(where: l => l.Enabled);
-                o.PolledBy<HookPoll>(TimeSpan.FromSeconds(1));
+                o.PolledBy<ModePoll>(TimeSpan.FromSeconds(1));
             });
         }
         else
@@ -594,10 +594,38 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal("processed", await SettledAsync(db, "m1"));
         Assert.Equal("t1:modes:m1:polled m1", await HooksAsync(db));
         Assert.Equal("m1:poll", await ReceiptsAsync(db, "modes"));
-        Assert.Equal("t1", vendor.Scopes.First());
+        Assert.Equal("t1:live", vendor.Scopes.First());
         // No webhook reaches it.
         Assert.Contains("is mapped as a webhook, but its source takes none",
             Assert.Throws<InvalidOperationException>(() => host.App.MapLeveeWebhook<PolledModeHooks>("/webhooks/modes/{connection}")).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A partition's connection polled: read in a scope of its partition, kept bound to the partition under the namespace its
+    /// owner's scope always named, each event processed in the subscope it names; a read or a write in another partition refused.
+    /// </summary>
+    [Fact]
+    public async Task A_partitions_connection_is_polled_and_processed_in_any_scope_of_its_partition_and_no_other()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false, keyless: true);
+        var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        var (astray, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1:test", "p1");
+        VendorIn(line, "t2:live", "p2");
+        FakeVendor.Of(astray).ReadIn = "t2:live";
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        Assert.Equal(PollEnd.Refused, await host.PollAsync(astray));
+
+        Assert.Equal("t1:live", Assert.Single(FakeVendor.Of(line).Scopes));
+        Assert.Equal(0, FakeVendor.Of(astray).Reads);
+        Assert.Equal($"t1|{line:D}@scope:t1", (string?)await OwnerAsync(db.Owner,
+            "select string_agg(distinct bound_partition || '|' || split_part(namespace, '/', 2), ',') from levee_inbound where source = 'modes' and bound_scope is null"));
+        await using var working = await StartAsync(db, keyless: true);
+        Assert.Equal("processed", await SettledAsync(db, "p1"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "p2"));
+        Assert.Equal("t1:test:modes:p1:polled p1", await HooksAsync(db));
     }
 
     /// <summary>
