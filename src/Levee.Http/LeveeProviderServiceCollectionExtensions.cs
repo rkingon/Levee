@@ -35,8 +35,8 @@ public static class LeveeProviderServiceCollectionExtensions
     /// IPv4); no redirect is followed, no proxy connects for it, and nothing of the platform's goes with it (no handler of the
     /// app's, no cookie, no client certificate): a send is authenticated by a credential sealed on the endpoint's own row, or
     /// signed by one (<see cref="ProviderCredential.Signed{TCredential}"/>). <paramref name="localhost"/> lets an endpoint
-    /// resolve to loopback, in Development alone: the Host doesn't start with it anywhere else. Its actions aren't billed: a
-    /// tenant's endpoint isn't a vendor the platform pays.
+    /// resolve to loopback, in Development alone: the Host doesn't start with it anywhere else. A billed action's record
+    /// names the endpoint's origin (<see cref="BilledSend.Origin"/>), so each tenant's endpoint reconciles apart.
     /// </summary>
     public static IHttpClientBuilder AddLeveeEndpointProvider<TClient>(this IServiceCollection services, Action<ProviderOptions>? options = null, bool localhost = false)
         where TClient : class
@@ -45,10 +45,6 @@ public static class LeveeProviderServiceCollectionExtensions
         var configured = new ProviderOptions();
         options?.Invoke(configured);
         var provider = ProviderRegistration.Of<TClient>(configured) with { Endpoint = true, Localhost = localhost };
-        if (ProviderActions<TClient>.Billed() is [var billed, ..])
-        {
-            throw new InvalidOperationException(ProviderChecks.BilledToEndpoint.Format(typeof(TClient).Name, billed));
-        }
         services.TryAddSingleton<IEndpointResolver, DnsEndpointResolver>();
         services.TryAddSingleton<EndpointGuard>();
         StartChecks.Add(services, EndpointsAtStart.Instance);
