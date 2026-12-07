@@ -731,29 +731,6 @@ public sealed partial class ProviderTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>Every span of Levee's that stops while it's listening.</summary>
-    private sealed class Heard : IDisposable
-    {
-        private readonly ActivityListener _listener;
-
-        public Heard()
-        {
-            _listener = new ActivityListener
-            {
-                ShouldListenTo = s => s.Name == "Levee",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-                ActivityStopped = Stopped.Enqueue,
-            };
-            ActivitySource.AddActivityListener(_listener);
-        }
-
-        public ConcurrentQueue<Activity> Stopped { get; } = new();
-
-        public void Dispose() => _listener.Dispose();
-    }
-
-    private static Heard Spans() => new();
-
     /// <param name="ledger">Whether billed sends are recorded, as a test's recorder does unless <paramref name="more"/> registers another.</param>
     private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
         bool ledger = true)

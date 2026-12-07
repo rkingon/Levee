@@ -262,19 +262,19 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_streamed_answer_its_reader_stops_reading_ends_its_call_once_and_its_billed_send_is_the_vendors_answer()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var ledger = new Ledger(_transport);
         var body = new Gated();
         body.Write("one chunk");
         _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = body }));
 
         var answer = (await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).BilledEventsAsync(Ct))).Value;
-        Assert.DoesNotContain(spans.Stopped, s => s.DisplayName == "vendor events.billed");
+        Assert.DoesNotContain(traced.Spans, s => s.DisplayName == "vendor events.billed");
         Assert.True(await answer.Body.ReadAsync(new byte[64], Ct) > 0);
         answer.Dispose();
         answer.Dispose();
 
-        var span = Assert.Single(spans.Stopped, s => s.DisplayName == "vendor events.billed");
+        var span = Assert.Single(traced.Spans, s => s.DisplayName == "vendor events.billed");
         Assert.Null(span.GetTagItem("levee.error.code"));
         Assert.True(body.Disposed);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
@@ -283,7 +283,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_streamed_answer_read_past_its_cap_fails_its_reader_and_its_call_as_one_not_read()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         body.Write(new string('x', 900));
         _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = body }));
@@ -293,7 +293,7 @@ public sealed partial class ProviderTests
         body.End();
         await Assert.ThrowsAsync<AnswerTooLargeException>(() => new StreamReader(answer.Body).ReadToEndAsync(Ct));
 
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor events").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, Assert.Single(traced.Spans, s => s.DisplayName == "vendor events").GetTagItem("levee.error.code"));
     }
 
     [Fact]
@@ -318,7 +318,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_streamed_answer_its_caller_stops_waiting_on_ends_cancelled_and_one_its_holder_times_out_ends_unavailable()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var cancelled = new Gated();
         cancelled.Write("a");
         var idle = new Gated();
@@ -340,7 +340,7 @@ public sealed partial class ProviderTests
         }
 
         Assert.Equal([LeveeErrors.Cancelled, LeveeErrors.ProviderUnavailable],
-            spans.Stopped.Where(s => s.DisplayName == "vendor events").Select(s => (string?)s.GetTagItem("levee.error.code")));
+            traced.Spans.Where(s => s.DisplayName == "vendor events").Select(s => (string?)s.GetTagItem("levee.error.code")));
         Assert.True(cancelled.Disposed && idle.Disposed);
         Assert.Equal(2, _transport.Sent.Count);
     }
@@ -348,7 +348,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_streamed_answer_whose_holder_lets_go_of_its_response_alone_ends_its_call_once()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         body.Write("a");
         _transport.Then((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = body }));
@@ -357,20 +357,20 @@ public sealed partial class ProviderTests
         response.Dispose();
         response.Dispose();
 
-        Assert.Single(spans.Stopped, s => s.DisplayName == "vendor events");
+        Assert.Single(traced.Spans, s => s.DisplayName == "vendor events");
         Assert.True(body.Disposed);
     }
 
     [Fact]
     public async Task A_streamed_calls_answer_it_doesnt_open_is_read_whole_as_any_is()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         _transport.Then(HttpStatusCode.NotFound, """{"message":"none"}""");
 
         var missing = await Vendor().EventsAsync(1024, Ct);
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, missing.Error?.Code);
-        Assert.Single(spans.Stopped, s => s.DisplayName == "vendor events");
+        Assert.Single(traced.Spans, s => s.DisplayName == "vendor events");
     }
 
     [Fact]
@@ -517,26 +517,41 @@ public sealed partial class ProviderTests
 
     private static Stopping Stops() => new();
 
-    /// <summary>Each of Levee's spans as it stops, its name and its error code as they were then.</summary>
+    /// <summary>
+    /// Each of Levee's spans of the test's own trace as it stops, its name and its error code as they were then: tests run at
+    /// once, as <see cref="Traced"/> has it.
+    /// </summary>
     private sealed class Stopping : IDisposable
     {
         private readonly ConcurrentQueue<(string Name, string? Code)> _stopped = new();
+        private readonly Activity _root = new Activity("test").SetIdFormat(ActivityIdFormat.W3C).Start();
         private readonly ActivityListener _listener;
 
         public Stopping()
         {
+            var trace = _root.TraceId;
             _listener = new ActivityListener
             {
-                ShouldListenTo = s => s.Name == "Levee",
+                ShouldListenTo = s => s.Name == LeveeTelemetry.ActivitySourceName,
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-                ActivityStopped = a => _stopped.Enqueue((a.DisplayName, (string?)a.GetTagItem("levee.error.code"))),
+                ActivityStopped = a =>
+                {
+                    if (a.TraceId == trace)
+                    {
+                        _stopped.Enqueue((a.DisplayName, (string?)a.GetTagItem("levee.error.code")));
+                    }
+                },
             };
             ActivitySource.AddActivityListener(_listener);
         }
 
         public IEnumerable<(string Name, string? Code)> Of(string name) => _stopped.Where(s => s.Name == name);
 
-        public void Dispose() => _listener.Dispose();
+        public void Dispose()
+        {
+            _root.Stop();
+            _listener.Dispose();
+        }
     }
 
     /// <summary>A handler of the app's that reads every answer whole before handing it back.</summary>

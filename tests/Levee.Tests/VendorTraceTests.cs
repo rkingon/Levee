@@ -142,7 +142,7 @@ public sealed class VendorTraceTests
         if (instrumented)
         {
             // The call is still traced, by Levee's span, in the caller's trace.
-            Assert.Equal(CallerTrace, Assert.Single(spans, s => s.DisplayName == "vendor lookup").TraceId);
+            Assert.Single(spans, s => s.DisplayName == "vendor lookup" && s.TraceId == CallerTrace);
         }
     }
 
