@@ -1,5 +1,6 @@
 using Examples.Composition;
 using Examples.Contracts;
+using Examples.Tests.Declared;
 using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Testing;
@@ -158,6 +159,34 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Assert.Contains("\"to\":\"eve-", pipeline.Mail.Sent.Single(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true
             && s.Key != $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}").Body, StringComparison.Ordinal);
         Assert.Contains(pipeline.Mail.Sent, s => s.Key == $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}");
+    }
+
+    [Fact]
+    public async Task An_organizations_owner_grants_a_member_who_reaches_every_project_under_it()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var project = $"{organization}-help";
+        var (ada, bo, cy) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"), new Person($"cy-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"insert into levee_scope_parent (partition, parent) values ('{project}', '{organization}')", Ct);
+
+        var created = await Dispatcher.SendAsync(new CreateOrganization(organization, ada.Subject), new SystemPrincipal("signup"), Ct);
+        var again = await Dispatcher.SendAsync(new CreateOrganization(organization, cy.Subject), new SystemPrincipal("signup"), Ct);
+        var granted = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, bo.Subject, MemberRole.Member), ada, Ct);
+        var members = await Dispatcher.SendAsync(new OrganizationMembers(organization), bo, Ct);
+        var byMember = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, cy.Subject, MemberRole.Owner), bo, Ct);
+        // In the project, bo's role is the organization's: it reaches it, and doesn't grant an owner's write there.
+        var inProject = await Dispatcher.SendAsync(new GrantMember(project, cy.Subject, MemberRole.Owner), bo, Ct);
+        var stranger = await Dispatcher.SendAsync(new OrganizationMembers(organization), cy, Ct);
+        var uninvited = await Dispatcher.SendAsync(new AcceptOrganizationInvitation(organization), cy, Ct);
+
+        Assert.True(created.IsSuccess, created.Error?.Message);
+        Outcomes.Failed(again, ErrorKind.Conflict, LeveeErrors.Taken);
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        Assert.Equal([new OrganizationMember(ada.Subject, "owner"), new OrganizationMember(bo.Subject, "member")], members.Value.OrderBy(m => m.Role, StringComparer.Ordinal).Reverse());
+        Outcomes.Failed(byMember, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
+        Outcomes.Failed(inProject, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
+        Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Outcomes.Failed(uninvited, ErrorKind.Forbidden, LeveeErrors.Uninvited);
     }
 
     [Fact]
