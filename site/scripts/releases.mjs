@@ -38,16 +38,19 @@ export function compare(a, b) {
 }
 
 /**
- * The tags whose packages are on NuGet, newest first: a tag is a release once Publish succeeded on its commit, so one whose
- * Publish failed or hasn't finished never takes the root, whatever deploy runs next.
+ * The tags whose packages are on NuGet, newest first, so one whose Publish failed or hasn't finished never takes the root,
+ * whatever deploy runs next. Through 0.9.0 a pushed tag ran Publish, and a tag is a release once that succeeded on its
+ * commit; since, Publish (KeyBump) pushes the packages first and only then makes the tag with its GitHub release, on the
+ * release's commit, so a published (not draft) GitHub release made on the tag's own commit is one.
  */
-export function releases(tags, runs) {
+export function releases(tags, runs, githubReleases = []) {
 	const published = new Set(runs.filter((r) => r.conclusion === 'success').map((r) => `${r.head_branch} ${r.head_sha}`));
+	const released = new Set(githubReleases.filter((r) => !r.draft).map((r) => `${r.tag_name} ${r.target_commitish}`));
 	const named = new Map();
 	for (const { tag, sha } of tags) {
 		const version = parse(tag.slice(1));
 		if (!version) throw new Error(`${tag} is a release tag (publish.yml publishes v*) but no SemVer version.`);
-		if (!published.has(`${tag} ${sha}`)) continue;
+		if (!published.has(`${tag} ${sha}`) && !released.has(`${tag} ${sha}`)) continue;
 		if (named.has(version.name)) throw new Error(`${tag} and ${named.get(version.name).tag} are both ${version.name}.`);
 		named.set(version.name, { tag, sha, version });
 	}
@@ -55,17 +58,23 @@ export function releases(tags, runs) {
 }
 
 /** Publish's successful runs, from GitHub's API: unauthenticated for a public repository, the workflow's token in CI. */
-export async function publishRuns({ repository = process.env.GITHUB_REPOSITORY ?? 'rkingon/Levee', token = process.env.GITHUB_TOKEN } = {}) {
-	const runs = [];
+export const publishRuns = (options) =>
+	pages('actions/workflows/publish.yml/runs?status=success', "Publish's runs", (body) => body.workflow_runs, options);
+
+/** The repository's GitHub releases, which Publish makes only once a release's packages are pushed. */
+export const githubReleases = (options) => pages('releases?', 'the GitHub releases', (body) => body, options);
+
+async function pages(query, what, items, { repository = process.env.GITHUB_REPOSITORY ?? 'rkingon/Levee', token = process.env.GITHUB_TOKEN } = {}) {
+	const all = [];
 	for (let page = 1; ; page++) {
-		const url = `https://api.github.com/repos/${repository}/actions/workflows/publish.yml/runs?status=success&per_page=100&page=${page}`;
+		const url = `https://api.github.com/repos/${repository}/${query}&per_page=100&page=${page}`;
 		const response = await fetch(url, {
 			headers: { accept: 'application/vnd.github+json', 'user-agent': 'levee-docs-build', ...(token && { authorization: `Bearer ${token}` }) },
 		});
-		if (!response.ok) throw new Error(`GitHub answered ${response.status} for Publish's runs, so which tags published is unknown: ${await response.text()}`);
-		const { workflow_runs: batch } = await response.json();
-		runs.push(...batch);
-		if (batch.length < 100) return runs;
+		if (!response.ok) throw new Error(`GitHub answered ${response.status} for ${what}, so which tags published is unknown: ${await response.text()}`);
+		const batch = items(await response.json());
+		all.push(...batch);
+		if (batch.length < 100) return all;
 	}
 }
 
