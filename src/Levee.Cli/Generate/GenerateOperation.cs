@@ -74,8 +74,8 @@ internal static partial class GenerateOperation
         }
         var result = args.Option("result")
             ?? (subscription ? throw new CliException("A subscription says what it streams, each item: --result NoteView.") : "Unit");
-        var named = TypeNames(result)
-            ?? throw new CliException($"'{result}' isn't a type: a name (NoteView), or a generic of names (IReadOnlyList<NoteView>).");
+        var named = ResultNames(result)
+            ?? throw new CliException($"'{result}' isn't a type: a name (NoteView), a scalar's keyword (int, string?), or a generic of them (IReadOnlyList<NoteView>).");
         if (subscription && named[0] is "IReadOnlyList" or "IReadOnlyCollection" or "IEnumerable" or "List")
         {
             throw new CliException($"A subscription streams its items one by one, so its result is the item, not {result}. Fix: --result {named[^1]}.");
@@ -376,9 +376,19 @@ internal static partial class GenerateOperation
         "IDictionary", "Dictionary", "ISet", "HashSet", "ImmutableArray", "ImmutableList",
     };
 
+    /// <summary>The contract language's scalars C# names by a keyword (<c>int</c>, <c>string</c>): the only lowercase names a result holds.</summary>
+    private static readonly HashSet<string> Keyworded = new(ContractLanguage.ScalarNames.Values.Where(n => char.IsLower(n[0])), StringComparer.Ordinal);
+
     /// <summary>
-    /// The names a result's type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and
-    /// NoteView), or null when it isn't a name or a generic of names.
+    /// The names <c>--result</c> is made of (<see cref="TypeNames"/>), or null when one is neither PascalCase nor a scalar's
+    /// keyword: what it would write as a type of the app's, or leave undeclared, wouldn't compile.
+    /// </summary>
+    internal static IReadOnlyList<string>? ResultNames(string type) =>
+        TypeNames(type) is { } names && names.All(n => char.IsUpper(n[0]) || Keyworded.Contains(n)) ? names : null;
+
+    /// <summary>
+    /// The names a type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and NoteView), or
+    /// null when it isn't a name or a generic of names, each nullable at most once; a scalar's keyword takes no arguments.
     /// </summary>
     internal static IReadOnlyList<string>? TypeNames(string type)
     {
@@ -387,22 +397,26 @@ internal static partial class GenerateOperation
         var names = new List<string>();
         var depth = 0;
         var expectName = true;
+        var nullable = false;
         foreach (Match token in TypeToken().Matches(type))
         {
             var text = token.Value;
             switch (text)
             {
-                case "<" when !expectName:
+                case "<" when !expectName && !nullable && !Keyworded.Contains(names[^1]):
                     depth++;
                     expectName = true;
                     break;
                 case "," when !expectName && depth > 0:
                     expectName = true;
+                    nullable = false;
                     break;
                 case ">" when !expectName && depth > 0:
                     depth--;
+                    nullable = false;
                     break;
-                case "?" when !expectName:
+                case "?" when !expectName && !nullable:
+                    nullable = true;
                     break;
                 default:
                     if (!expectName || !char.IsLetter(text[0]))
@@ -415,7 +429,7 @@ internal static partial class GenerateOperation
             }
         }
         var whole = string.Concat(TypeToken().Matches(type).Select(m => m.Value));
-        return names.Count > 0 && depth == 0 && !expectName && whole == type && char.IsUpper(names[0][0]) ? names : null;
+        return names.Count > 0 && depth == 0 && !expectName && whole == type ? names : null;
     }
 
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*|[<>,?]")]

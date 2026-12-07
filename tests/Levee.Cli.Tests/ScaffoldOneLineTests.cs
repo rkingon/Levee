@@ -18,13 +18,13 @@ public sealed class ScaffoldOneLineTests : IDisposable
     private const string Configuration = "Release";
 #endif
 
-    internal const int Timeout = 120 * 60_000;
+    internal const int Timeout = 125 * 60_000;
 
     // Generous for a cold runner, which restores what the machine's cache lacks.
     internal static Steps Plan() => new(Timeout, [
         ("pack", TimeSpan.FromMinutes(4)), ("pack the tool", TimeSpan.FromMinutes(5)),
         ("every flag reaches new", TimeSpan.FromMinutes(3)), ("--jobs and --no-jobs", TimeSpan.FromMinutes(1)), ("--ask and --defaults", TimeSpan.FromMinutes(1)),
-        ("pinned", TimeSpan.FromMinutes(10)),
+        ("pinned", TimeSpan.FromMinutes(12)),
         .. Quickstart.Commands(RepoRoot()).Where(c => c[0] != "cd").Select(c => (Quickstart.Line(c), Quickstart.Limit(c))),
         ("brief", TimeSpan.FromMinutes(2)), ("diff", TimeSpan.FromMinutes(2)), ("pipeline test", TimeSpan.FromMinutes(4)),
     ]);
@@ -95,8 +95,14 @@ public sealed class ScaffoldOneLineTests : IDisposable
 
         // Pinned, with every choice of shape the default leaves out.
         var pinned = await Processes.DotnetAsync(work, ["tool", "exec", $"Levee.Cli@{version}", "--add-source", feed,
-            "new", "Acme.Shaped", "--surface", "both", "--no-jobs", "--composition", "--tool", "--package-source", feed], _steps.Next("pinned"), Ct, environment);
+            "new", "Acme.Shaped", "--surface", "both", "--no-jobs", "--composition", "--tool", "--web", "Portal", "--package-source", feed], _steps.Next("pinned"), Ct, environment);
         Assert.True(pinned.Code == 0, pinned.Output);
+        // Its web's packages installed before its first build, where Node.js and pnpm are, so that build holds its scripts to the rules.
+        if (Dev.NodeProblem(Dev.NodeVersion()) is null && (Web.Vite.PackageManager.Runs("pnpm") || Web.Vite.PackageManager.Runs("corepack")))
+        {
+            Assert.True(File.Exists(Path.Combine(work, "Acme.Shaped", "pnpm-lock.yaml")), pinned.Output);
+            Assert.DoesNotContain("LeveeWebScripts", pinned.Output, StringComparison.Ordinal);
+        }
 
         // The quickstart, line by line as the page has it. Its first line is dnx's newest prerelease, run from the feed alone
         // (so no release outranks it) and given the feed for the app it writes; every other line runs as written.
@@ -147,6 +153,6 @@ public sealed class ScaffoldOneLineTests : IDisposable
             "-class", "Acme.Shaped.Tests.Health.PingTests", "-class", "Acme.Shaped.Tests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // The policy's own tests, where the Composition project holds it.
-        Assert.Equal(Enumerable.Repeat("Pass", 6), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
+        Assert.Equal(Enumerable.Repeat("Pass", 7), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
     }
 }

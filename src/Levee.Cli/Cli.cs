@@ -64,7 +64,7 @@ internal static class Cli
             (a, call) => GenerateForm.RunAsync(a, call.Directory, call.Output)),
         new(["dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)",
              "                                [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]"],
-            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView) or a generic of types (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
+            "The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList<NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription<TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.",
             Done((a, dir, output) => GenerateOperation.Write(a, dir, output))),
         new(["dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts reads|idempotently|bykey|once [--billed] [--write]",
              "                              [--project ADAPTERS] [--tests TESTS] [--no-build]"],

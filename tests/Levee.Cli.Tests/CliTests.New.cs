@@ -61,6 +61,43 @@ public sealed partial class CliTests
         Assert.Equal("health.ping", Assert.Single(CatalogFile.Parse(Read("Acme.Billing", "src", "Acme.Billing.Host", "catalog.json"), "catalog.json").Operations).Name);
     }
 
+    [Theory]
+    [InlineData()]
+    [InlineData("--web", "Portal")]
+    public async Task New_names_dev_as_the_way_to_run_the_app_with_a_web_or_without(params string[] webs)
+    {
+        var (code, output, error) = await Run(_dir, ["new", "Acme.Billing", "--no-build", .. webs]);
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("  dotnet levee dev  ", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet run", output, StringComparison.Ordinal);
+        Assert.Equal(webs.Length == 0, output.Contains("dotnet levee generate web Site", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task New_installs_the_webs_packages_before_its_build_where_node_and_pnpm_are_there()
+    {
+        await Run(_dir, "new", "Acme.Billing", "--no-build", "--web", "Portal");
+        await Run(_dir, "new", "Acme.Plain", "--no-build");
+        var app = Path.Combine(_dir, "Acme.Billing");
+        static string? Node() => "v22.17.0";
+        static string[] Said(IReadOnlyList<(string Step, System.Diagnostics.ProcessStartInfo Start)> steps) => [.. steps.Select(s => s.Step)];
+
+        var steps = NewApp.Steps(app, file => file == "pnpm", Node);
+
+        Assert.Equal(["dotnet tool restore", "pnpm install", "dotnet build"], Said(steps));
+        Assert.Equal(app, steps[1].Start.WorkingDirectory);
+        Assert.Equal(["dotnet tool restore", "corepack pnpm install", "dotnet build"], Said(NewApp.Steps(app, file => file == "corepack", Node)));
+        // Without pnpm or corepack, or a Node.js Vite runs on, the build's own warning says what to install.
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => false, Node)));
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => true, () => null)));
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(Path.Combine(_dir, "Acme.Plain"), _ => true, Node)));
+        // A lockfile the directory already had names its own manager, installed only where it runs.
+        await File.WriteAllTextAsync(Path.Combine(app, "yarn.lock"), "", TestContext.Current.CancellationToken);
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, file => file == "pnpm", Node)));
+        Assert.Equal(["dotnet tool restore", "yarn install", "dotnet build"], Said(NewApp.Steps(app, file => file == "yarn", Node)));
+    }
+
     [Fact]
     public async Task New_refuses_a_bad_name_and_a_directory_whose_files_collide_naming_each()
     {

@@ -12,6 +12,8 @@ export const versions = `${site}/Levee/v/`;
 
 // A page's link to the site reads its own tree, as its relative links do: a release's docs never send a reader to another's.
 export const ownTree = (line, to) => line.replace(/https:\/\/rkingon\.github\.io\/Levee\/(?!v\/)/g, to);
+// Its link to main's files on GitHub reads the tree it's built from, which main moves on from.
+export const ownRef = (line, ref) => line.replace(/https:\/\/github\.com\/rkingon\/Levee\/(blob|tree)\/main\//g, `${repo}/$1/${ref}/`);
 export const description =
 	"The .NET framework that keeps your AI in check: it makes an app's architecture decisions, holds them in the build and the database, and leaves each choice that's the app's own (who may do what, who the caller is, which adapter serves a port, its public API) to one hook.";
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
