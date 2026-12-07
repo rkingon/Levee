@@ -73,8 +73,8 @@ public sealed partial class IdentityHostTests
     };
 
     /// <summary>A Host that takes third-party clients, its MCP server a resource marked for the tenant's reads and its keys.</summary>
-    private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true) =>
-        HostAsync(db, identity: o =>
+    private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null) =>
+        HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(Origin);
                 if (thirdParty)
@@ -538,5 +538,34 @@ public sealed partial class IdentityHostTests
         await UserAsync(app, "ivy@example.test", "Correct-horse-9");
         var theirs = (await SignInAsync(Client(app), "ivy@example.test", "Correct-horse-9")).GetProperty("access_token").GetString();
         Assert.False((await SendAsync(http, "identity.consents_revoke", new { id }, theirs)).Body.GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_third_party_client_neither_starts_a_guest_nor_carries_one()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Guests(m.Passwords()));
+        using var http = Connector(app);
+
+        // Asking for a guest as a web does starts none: the stranger is sent to sign in.
+        using var asked = await http.GetAsync(Start().Authorize + "&levee_guest=1", Ct);
+        Assert.Equal(HttpStatusCode.Redirect, asked.StatusCode);
+        Assert.Contains("/Identity/Account/Login", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
+        // Nor does the native app's guest grant start one for it.
+        var granted = await TokenAsync(http, ("grant_type", "urn:levee:params:oauth:grant-type:guest"), ("client_id", ClientId), ("scope", "offline_access"));
+        Assert.False(granted.TryGetProperty("access_token", out _), granted.ToString());
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var count = new NpgsqlCommand("select count(*) from identity.levee_guests", owner);
+            Assert.Equal(0L, await count.ExecuteScalarAsync(Ct));
+        }
+        // A browser that's a guest (a web started it) is asked to sign in, never asked to consent as the guest.
+        using (var started = await http.GetAsync(Authorize + "&levee_guest=1", Ct))
+        {
+            Assert.StartsWith(Web, started.Headers.Location!.ToString(), StringComparison.Ordinal);
+        }
+        using var carried = await http.GetAsync(Start().Authorize, Ct);
+        Assert.Contains("/Identity/Account/Login", carried.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 }

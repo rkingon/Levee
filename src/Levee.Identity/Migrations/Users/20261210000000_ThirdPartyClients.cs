@@ -10,7 +10,7 @@ namespace Levee.Identity.Migrations.Users
     /// limit and kept while it's used; and a consent asked for, one use, holding the authorization request it answers.
     /// </summary>
     [DbContext(typeof(LeveeUsersDb))]
-    [Migration("20261209000000_ThirdPartyClients")]
+    [Migration("20261210000000_ThirdPartyClients")]
     internal sealed class ThirdPartyClients : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
