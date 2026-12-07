@@ -17,7 +17,10 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    /// <summary>A provider that answers at once, as whoever the browser's <c>X-Test-Login</c> names (<c>key|name</c>).</summary>
+    /// <summary>
+    /// A provider that answers at once, as whoever the browser's <c>X-Test-Login</c> names (<c>key|name</c>), with what its
+    /// <c>X-Test-Claims</c> adds.
+    /// </summary>
     private sealed class TestProvider(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
@@ -27,6 +30,11 @@ public sealed partial class IdentityHostTests
         {
             var (key, name) = Request.Headers["X-Test-Login"].ToString().Split('|') is [var k, var n] ? (k, n) : ("nobody", "Nobody");
             var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, key), new(ClaimTypes.Name, name)], Scheme.Name);
+            // What else the provider says of them (X-Test-Claims: type=value;type=value), as a hosted domain or a group would be.
+            foreach (var said in Request.Headers["X-Test-Claims"].ToString().Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                identity.AddClaim(new(said[..said.IndexOf('=', StringComparison.Ordinal)], said[(said.IndexOf('=', StringComparison.Ordinal) + 1)..]));
+            }
             await Context.SignInAsync(IdentityConstants.ExternalScheme, new ClaimsPrincipal(identity), properties);
             Response.Redirect(properties.RedirectUri!);
         }
