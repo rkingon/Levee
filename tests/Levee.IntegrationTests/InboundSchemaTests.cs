@@ -161,6 +161,42 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
+    public async Task A_sockets_claim_is_taken_only_in_a_transaction_Levee_marked_its_own_as_the_platform()
+    {
+        const string take = "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute')::text";
+
+        var unmarked = await RefusedAsync(() => AsAppAsync(new Settings(Own: false, Platform: true), (c, t) => ScalarAsync(c, t, take, $"ns{Guid.NewGuid():N}")));
+        var tenants = await RefusedAsync(() => AsAppAsync(new Settings(Scope: "t1", Subject: "connection/c1"), (c, t) => ScalarAsync(c, t, take, $"ns{Guid.NewGuid():N}")));
+        var taken = await AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t, take, $"ns{Guid.NewGuid():N}"));
+
+        Assert.Equal(("42501", "42501"), (unmarked.SqlState, tenants.SqlState));
+        Assert.Contains("\"claim\"", taken, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_apps_role_reaches_a_sockets_claims_through_their_functions_alone()
+    {
+        var read = await RefusedAsync(() => AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t, "select count(*) from public.levee_inbound_socket")));
+        var guard = await RefusedAsync(() => AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t, "select public.levee_inbound_socket_guard()::text")));
+
+        Assert.Equal(("42501", "42501"), (read.SqlState, guard.SqlState));
+    }
+
+    [Fact]
+    public async Task A_sockets_envelope_is_named_by_the_vendors_id()
+    {
+        var ns = $"ns{Guid.NewGuid():N}";
+        var claim = await AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute') ->> 'claim'", ns));
+
+        var unnamed = await RefusedAsync(() => AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_socket_accept($1::regclass, 'acme', $2, $3::uuid, null, null, $4, '', 'sealed', 'c1', 'connection/c1', 't1', null, null, 'default', 5)::text",
+            Jobs, ns, claim, Guid.CreateVersion7())));
+
+        Assert.Equal("22023", unnamed.SqlState);
+    }
+
+    [Fact]
     public async Task The_same_key_in_another_namespace_is_another_delivery()
     {
         var ns = $"ns{Guid.NewGuid():N}";

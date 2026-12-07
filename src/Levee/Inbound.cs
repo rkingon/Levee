@@ -523,6 +523,7 @@ public static class LeveeInboundServiceCollectionExtensions
         }
         services.AddSingleton(InboundSource.Of<TSource, TRecord>(name, options));
         services.TryAddSingleton<InboundAcceptor>();
+        services.TryAddSingleton<InboundSocketHolder>();
         StartChecks.Add(services, InboundAtStart.Instance);
         return services;
     }

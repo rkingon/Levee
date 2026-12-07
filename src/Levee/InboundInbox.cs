@@ -150,15 +150,15 @@ internal interface IInboundQueue
     ResultSeal? Seal { get; }
 }
 
-/// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c> or <c>poll</c>.</summary>
+/// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c>, <c>poll</c> or <c>socket</c>.</summary>
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
     string? Scope, string? Parent, string? Partition, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
 {
     /// <summary>Where a platform's delivery was handed, as <see cref="InboundBinding.HandedTo"/>: what each attempt starts from.</summary>
     public string? HandedTo { get; init; }
 
-    /// <summary>A webhook's connection still needs a key to be its connection; a poll's needs only its root and <c>where</c>.</summary>
-    public bool Keyed => Via != "poll";
+    /// <summary>A webhook's connection still needs a key to be its connection; a poll's or a socket's needs only its root and <c>where</c>.</summary>
+    public bool Keyed => Via == "webhook";
 
     /// <summary>The binding it was accepted under: what its processing is held to, whatever its connection binds now.</summary>
     public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition);
@@ -236,6 +236,26 @@ internal interface IInbox
 
     /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection.</summary>
     Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct);
+
+    /// <summary>
+    /// A connection's socket claimed for its next holder when no one holds it, or when the claim held is <paramref name="over"/>;
+    /// null otherwise. Called in the transaction that holds the connection's root.
+    /// </summary>
+    Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>The claim kept live another <paramref name="lease"/>; null once it isn't the one held, or lapsed.</summary>
+    Task<DateTimeOffset?> SocketRenewAsync(string source, string @namespace, Guid claim, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>
+    /// An envelope kept as a webhook's delivery is, while <paramref name="claim"/> is the one held and live and, when it carries
+    /// <paramref name="next"/>, the cursor kept is <paramref name="from"/>; not held, keeping nothing, otherwise.
+    /// </summary>
+    Task<(bool Held, bool Duplicate, bool Reopened)> SocketAcceptAsync(string jobs, string source, InboundBinding binding, Guid claim, string? from, string? next, Guid id,
+        string key, string payload, string connection, string subject, string queue, int maxAttempts, CancellationToken ct);
+
+    Task SocketReleaseAsync(string source, string @namespace, Guid claim, CancellationToken ct);
+
+    Task<IReadOnlyList<SocketHolder>> SocketHoldersAsync(string source, CancellationToken ct);
 }
 
 /// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
