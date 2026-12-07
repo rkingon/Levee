@@ -107,14 +107,14 @@ public sealed partial class ScaffoldDevTests
             """, Ct);
 
         // As Docker Desktop's delete leaves it: the volume of the same name is no container.
-        var removed = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo("docker", ["rm", "--force", DevDatabase.For(_name).Container]), steps.Next("container removed"), Ct);
+        var removed = await Processes.RunAsync(new System.Diagnostics.ProcessStartInfo("docker", ["rm", "--force", Database.Container]), steps.Next("container removed"), Ct);
         Assert.True(removed.Code == 0, removed.Output);
 
         var again = await DevUntilListening(app, steps.Next("dev again"));
         Assert.Matches(@", made, migrated \(Oxbow's tables up to date, 1 migration applied, app and jobs granted\)", again);
         Assert.DoesNotContain("no policy", again, StringComparison.Ordinal);
         var port = int.Parse(Regex.Match(again, @"on 127\.0\.0\.1:(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-        await using var owner = new NpgsqlConnection(DevDatabase.Connection(DevDatabase.For(_name), port));
+        await using var owner = new NpgsqlConnection(DevDatabase.Connection(Database, port));
         await owner.OpenAsync(Ct);
         await using var read = new NpgsqlCommand("""
             select (select string_agg("MigrationId", ',') from "__EFMigrationsHistory")

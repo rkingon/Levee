@@ -12,7 +12,7 @@ public sealed class DevToolTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk");
+    private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk", "/work/acme-desk", "this-machine");
 
     [Fact]
     public void What_follows_its_dashes_is_the_Tools_as_given_and_no_other_commands_dashes_are_split()
@@ -70,32 +70,39 @@ public sealed class DevToolTests : IDisposable
                 start.Environment["Postgres__Logins__app__Username"], start.Environment["Postgres__Logins__jobs__Username"], start.Environment["DOTNET_ENVIRONMENT"]));
     }
 
-    private sealed class Docker(Dictionary<string, (int Code, string Said)> answers) : DevDatabase.IDocker
+    [Fact]
+    public async Task By_hand_the_Tool_is_given_each_webs_url_where_dev_last_ran_it_over_its_launch_settings()
     {
-        public List<string> Ran { get; } = [];
+        Assert.Equal(0, await Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], new StringWriter(), new StringWriter(), _dir, ct: Ct));
+        var root = Path.Combine(_dir, "Acme.Billing");
+        var settings = Directory.GetFiles(root, "launchSettings.json", SearchOption.AllDirectories).Single(f => f.Contains("Acme.Billing.Site", StringComparison.Ordinal));
+        File.WriteAllText(settings, File.ReadAllText(settings).Replace("http://127.0.0.1:0", "http://127.0.0.1:5101", StringComparison.Ordinal));
+        var all = Dev.Find(root);
 
-        public Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
-        {
-            Ran.Add(string.Join(' ', args));
-            return Task.FromResult(answers.GetValueOrDefault(args[0] switch { "container" => args[1], _ => args[0] }, (0, "")));
-        }
+        Assert.Equal("http://localhost:5101", DevTool.Webs(root, all)[Dev.WebVariable("Site")]);
+        // Run last with --port Site=5300: a verb registering its redirects matches the web dev still runs.
+        var site = all.Single(r => r.Web);
+        DevPorts.Remember(root, [new DevPorts.Assigned(site, 5300, DevPorts.Source.Flag)]);
+        var start = DevDatabase.ToolStart("/app/src/Acme.Billing.Tool/Acme.Billing.Tool.csproj", DevDatabase.Connection(Names, 5433), new DevDatabase.Roles("app", "jobs"), [],
+            build: false, DevTool.Webs(root, all));
+
+        Assert.Equal("http://localhost:5300", start.Environment["Levee__Webs__Site"]);
     }
-
-    private static string Inspect(bool running, int port) =>
-        $$"""[{ "State": { "Running": {{(running ? "true" : "false")}} }, "HostConfig": { "PortBindings": { "5432/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "{{port}}" }] } } }]""";
 
     [Fact]
     public async Task A_database_dev_hasnt_made_is_refused_never_made_and_a_stopped_one_is_started()
     {
-        var none = new Docker(new() { ["inspect"] = (1, "Error: No such container") });
-        var stopped = new Docker(new() { ["inspect"] = (0, Inspect(running: false, 5440)) });
+        var none = new FakeDocker();
+        var stopped = new FakeDocker();
+        await DevDatabase.StartAsync(stopped, Names, DevDatabase.DefaultImage, reset: false, _ => 5440, Ct);
+        stopped.Containers[Names.Container].Running = false;
 
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.StartKeptAsync(none, Names, _ => 5433, Ct));
-        var started = await DevDatabase.StartKeptAsync(stopped, Names, _ => 5433, Ct);
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.StartKeptAsync(none, Names, DevDatabase.DefaultImage, _ => 5433, Ct));
+        var started = await DevDatabase.StartKeptAsync(stopped, Names, DevDatabase.DefaultImage, _ => 5433, Ct);
 
-        Assert.Equal("There's no levee-acme-desk-dev: dotnet levee dev hasn't made the app's database yet. Fix: run dotnet levee dev first, which makes it and runs the Tool's owner setup.",
+        Assert.Equal($"There's no {Names.Container}: dotnet levee dev hasn't made this checkout's database yet. Fix: run dotnet levee dev first, which makes it and runs the Tool's owner setup.",
             refused.Message);
-        Assert.DoesNotContain(none.Ran, r => r.StartsWith("run ", StringComparison.Ordinal));
+        Assert.DoesNotContain(none.Ran, r => r.StartsWith("run ", StringComparison.Ordinal) || r.StartsWith("volume create", StringComparison.Ordinal));
         Assert.Equal(new DevDatabase.Started(5440, "started"), started);
     }
 
@@ -125,7 +132,7 @@ public sealed class DevToolTests : IDisposable
         var refusedElsewhere = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(elsewhere), Custom, Names, Ct));
         await DevDatabase.KeptAsync(new Owner(ready), Custom, Names, Ct);
 
-        Assert.Equal("levee-acme-desk-dev isn't set up for the roles the Hosts name (desk_app, desk_jobs): Levee's schema isn't there. "
+        Assert.Equal($"{Names.Container} isn't set up for the roles the Hosts name (desk_app, desk_jobs): Levee's schema isn't there. "
             + "Fix: run dotnet levee dev first, which sets it up as the owner and grants them.", refusedEmpty.Message);
         Assert.Contains(": they aren't granted it. Fix: run dotnet levee dev first", refusedUngranted.Message, StringComparison.Ordinal);
         Assert.StartsWith("The database dev keeps is granted to app as the app's role and jobs as the jobs role", refusedElsewhere.Message, StringComparison.Ordinal);

@@ -255,9 +255,32 @@ rerun, or an owner that revoked it itself) there's nothing to revoke, and making
 `dotnet levee dev` runs the setup above for a Host it starts in Development with no `Postgres:Host` of its own, by the steps `Levee.Testing` runs for a test, so development, the pipeline test and production's owner set a
 database up one way:
 
-- **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
-  name, published on `127.0.0.1` alone, on a port from 5433 up remembered in `.levee/dev-ports.json` beside the webs'.
-  It's kept running between runs; `dotnet levee dev --reset-database` removes it and its volume first, so it starts empty.
+- **The container:** Postgres in Docker, the checkout's own: `levee-acme-billing-dev-<checkout>`, the hash of the app
+  root's real path, so two worktrees of one app run side by side, each on its own data, and the same checkout always
+  finds its own. Its data is in a volume of that name, published on `127.0.0.1` alone, on a port from 5433 up remembered
+  in the checkout's `.levee/dev-ports.json` beside the webs' (one another checkout's Postgres took first moves it on).
+  It's kept running between runs; `dotnet levee dev down` stops it, its data kept, and `dotnet levee dev --reset-database`
+  removes it and its volume first, so it starts empty.
+- **The image is the app's.** `postgres:17-alpine`, as `Levee.Testing` runs, unless the Hosts name another as the MSBuild
+  property `LeveeDevPostgresImage`, read as each Host evaluates it, so the app's `Directory.Build.props` names it once:
+
+  ```xml
+  <LeveeDevPostgresImage>pgvector/pgvector:pg17</LeveeDevPostgresImage>
+  ```
+
+  Hosts that name different ones refuse the run. The volume records the image that wrote it, and one another image
+  wrote is refused rather than opened, with `--reset-database` as the fix. Its data is at `PGDATA`, the volume's mount,
+  for an image of any version; a Postgres 18 image also mounts an empty volume of its own at `/var/lib/postgresql`, which
+  dev removes with the container (one removed by hand without `--volumes` leaves it, unmarked: `docker inspect` the
+  container first to find it). The pipeline test that needs the same extension gives `LeveePostgresOptions.Image` the
+  same image ([testing](testing.md#your-choice)).
+- **Whose it is.** The container and its volume carry labels: dev's, the app's, the checkout's path and this machine's
+  (an id made once per user). One of their name without this checkout's labels is refused, never used or removed.
+  `dotnet levee dev prune` removes the app's containers and volumes whose checkout is gone (its directory confirmed not
+  there; one that can't be read is kept), made on this machine, each read whole by its labels, never by its name; every
+  checkout that's still there keeps its own, stopped or running. The app-wide `levee-acme-billing-dev` dev made before a
+  checkout had its own is never used or removed: a checkout on an earlier Levee still uses it, so dev names it with how
+  to retire it ([the decision](decisions/dev-makes-a-database-per-checkout.md)).
 - **As its owner, every run:** the app's role and, with jobs, the jobs role, as `LeveeSchema.Roles` makes them (no superuser,
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
