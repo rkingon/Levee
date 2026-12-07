@@ -328,19 +328,81 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         Assert.True(Assert.Single(_wire.Sent).Carries("Authorization", $"Bearer {Secret}"));
     }
 
-    [Fact]
-    public async Task A_default_header_of_its_client_never_goes_to_a_tenants_host()
+    [Theory]
+    [InlineData("Authorization", HookSigning.BySecret)]
+    [InlineData("webhook-signature", HookSigning.Bare)]
+    [InlineData("webhook-timestamp", HookSigning.Bare)]
+    public async Task A_default_header_of_its_client_never_goes_to_a_tenants_host(string header, HookSigning signing)
     {
         var (host, dispatcher, tenant, ada) = await StartAsync(more: s => s.AddHttpClient($"Levee.Http:{typeof(HookApi).FullName}")
-            .ConfigureHttpClient(http => http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer the-platforms-own")));
+            .ConfigureHttpClient(http => http.DefaultRequestHeaders.TryAddWithoutValidation(header, "the-platforms-own")));
         using var _ = host;
         var id = await ConnectedAsync(dispatcher, tenant, ada);
 
-        var refused = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-16"), ada, Ct);
+        var refused = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-16", signing), ada, Ct);
 
         Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
         Refused("which its action didn't send");
         Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_credential_that_names_a_Host_never_moves_a_send_to_another_site_on_the_tenants_host()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+
+        var refused = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-18", HookSigning.HostHeader), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Refused("a Host its credential names");
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_signed_actions_key_in_a_header_its_signature_takes_is_refused()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+
+        var refused = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-19", HookSigning.Stamped), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Refused("a header its signature takes");
+        Assert.Empty(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_signed_sends_id_changed_by_a_handler_is_refused_before_the_wire()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync(more: s => s.AddHttpClient($"Levee.Http:{typeof(HookVendorApi).FullName}")
+            .AddHttpMessageHandler(() => new RewritesWebhookId()));
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada, url: null);
+
+        var refused = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-20", HookSigning.VendorSigned), ada, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
+        Refused("webhook-id was changed by a handler");
+        Assert.Empty(_vendor.Sent);
+    }
+
+    [Fact]
+    public async Task A_vendor_send_signed_with_no_secret_is_unreadable_whoever_hands_it_over()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada, url: null);
+        _vendor.Answers(HttpStatusCode.NoContent);
+
+        var signed = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-21", HookSigning.VendorSigned), ada, Ct);
+        var unset = await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-22", HookSigning.VendorExchangeUnset), ada, Ct);
+
+        Assert.True(signed.IsSuccess);
+        Assert.True(Assert.Single(_vendor.Sent).SignedWith(Secret));
+        Assert.Equal(LeveeErrors.ProviderCredentialUnreadable, unset.Error?.Code);
     }
 
     [Fact]

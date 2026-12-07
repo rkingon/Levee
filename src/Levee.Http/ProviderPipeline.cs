@@ -283,6 +283,10 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new InvalidOperationException(ClientCredentialsChecks.TokenChanged.Format(call.Provider.Name, call.Action.Name));
         }
+        if (!call.Request.SignedIdHeld(request))
+        {
+            throw new InvalidOperationException(ProviderChecks.SignedIdChanged.Format(call.Provider.Name, call.Action.Name));
+        }
         if (call.Request.HeaderAdded(request) is { } added)
         {
             throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, added));
@@ -308,6 +312,12 @@ internal sealed class TransportEdge : DelegatingHandler
             request.Headers.Remove(field);
         }
         await call.Request.PlaceAsync(request, call.Now, cancellationToken);
+        // Held again with what went on only now: a credential's header can't name another site on the tenant's host.
+        if (!call.Request.HostHeld(request))
+        {
+            call.Request.Unplace(request);
+            throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, "a Host its credential names"));
+        }
         call.Leaving();
         HttpResponseMessage response;
         try

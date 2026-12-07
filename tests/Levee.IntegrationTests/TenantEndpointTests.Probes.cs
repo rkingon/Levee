@@ -94,6 +94,10 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
         return hooks.SendAsync<Unit>(credential is null ? request : request.WithCredential(credential), ct);
     }
 
+    [ProviderAction("deliver.stamped", Acts.ByKey, KeyHeader = "webhook-timestamp")]
+    public Task<Result<Unit>> DeliverStampedAsync(TenantEndpoint endpoint, string key, ProviderCredential credential, CancellationToken ct) =>
+        hooks.SendAsync<Unit>(ProviderRequest.Post(endpoint, new HookEvent("stamped")).WithIdempotencyKey(key).WithCredential(credential), ct);
+
     [ProviderAction("ping", Acts.Reads)]
     public Task<Result<Unit>> PingAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
@@ -106,6 +110,14 @@ internal sealed class HookVendorApi(ProviderClient<HookVendorApi> vendor)
     [ProviderAction("look", Acts.Reads)]
     public Task<Result<Unit>> LookAsync(ProviderCredential credential, CancellationToken ct) =>
         vendor.SendAsync<Unit>(ProviderRequest.Get("look").WithCredential(credential), ct);
+
+    [ProviderAction("notify", Acts.ByKey)]
+    public Task<Result<Unit>> NotifyAsync(string key, ProviderCredential credential, CancellationToken ct) =>
+        vendor.SendAsync<Unit>(ProviderRequest.Post("notify").WithIdempotencyKey(key).WithCredential(credential), ct);
+
+    [ProviderAction("look.exchanged", Acts.Reads)]
+    public Task<Result<Unit>> LookExchangedAsync(ProviderCredentialExchange exchange, CancellationToken ct) =>
+        vendor.SendAsync<Unit>(ProviderRequest.Get("look").WithCredential(exchange), ct);
 }
 
 [Operation("probe.hook_connect", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -164,6 +176,10 @@ public enum HookSigning
     OtherRow,
     Untracked,
     ToVendor,
+    HostHeader,
+    Stamped,
+    VendorSigned,
+    VendorExchangeUnset,
 }
 
 [Operation("probe.hook_deliver", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -178,6 +194,16 @@ internal sealed class DeliverHookHandler(IHookConnections connections, HookApi h
     public async Task<Result<Unit>> HandleAsync(DeliverHook operation, OperationContext context, CancellationToken ct)
     {
         var connection = (await connections.FindAsync(operation.Id, tracked: operation.Signing != HookSigning.Untracked, ct))!;
+        switch (operation.Signing)
+        {
+            case HookSigning.VendorSigned:
+                return await vendor.NotifyAsync(operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+            case HookSigning.VendorExchangeUnset:
+                return await vendor.LookExchangedAsync((_, _) =>
+                    Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Signed(new Sealed<HookSecret>?[] { null }, s => s.Secret))), ct);
+            case HookSigning.Stamped:
+                return await hooks.DeliverStampedAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+        }
         var endpoint = connection.Endpoint!;
         var signed = ProviderCredential.Signed([connection.SecretA, connection.SecretB], s => s.Secret);
         var credential = operation.Signing switch
@@ -185,6 +211,7 @@ internal sealed class DeliverHookHandler(IHookConnections connections, HookApi h
             HookSigning.BySecret or HookSigning.Untracked => signed,
             HookSigning.Bare => null,
             HookSigning.Bearer => ProviderCredential.Bearer(connection.SecretA!, s => s.Secret),
+            HookSigning.HostHeader => ProviderCredential.Headers(connection.SecretA!, ("Host", s => s.Secret), ("X-Hook-Key", s => s.Secret)),
             HookSigning.Text => ProviderCredential.Bearer(operation.Id.ToString(), "a token of the platform's"),
             HookSigning.OtherRow => ProviderCredential.Signed([(await connections.FindAsync(operation.Other!.Value, tracked: true, ct))!.SecretA], s => s.Secret),
             _ => null,
@@ -209,5 +236,16 @@ internal sealed class PingHookHandler(IHookConnections connections, HookApi hook
     {
         var connection = (await connections.FindAsync(operation.Id, tracked: false, ct))!;
         return await hooks.PingAsync(connection.Endpoint!, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+    }
+}
+
+/// <summary>A handler of a vendor's that rewrites a signed send's id, which the tenant would take as another delivery.</summary>
+internal sealed class RewritesWebhookId : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Remove("webhook-id");
+        request.Headers.TryAddWithoutValidation("webhook-id", "another");
+        return base.SendAsync(request, cancellationToken);
     }
 }

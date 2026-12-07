@@ -324,6 +324,10 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionClientFromAnExchange.Format(_provider.Name, action.Name));
         }
+        if (credential is { Place: CredentialPlace.Signed, Sources.Count: 0 })
+        {
+            return credential.Unset(_provider.Name, action.Name);
+        }
         if (credential.Source is null)
         {
             return new Had(credential, credential);

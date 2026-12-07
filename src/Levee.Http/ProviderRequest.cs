@@ -347,6 +347,14 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ProviderChecks.SignedHeaderByHand.Format(provider, action.Name, byHand));
         }
+        if (key is { At.Place: KeyPlace.Header, At.Name: var keyHeader } && Signing.Reserved(keyHeader) && !Signing.IsId(keyHeader))
+        {
+            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(provider, action.Name, "idempotency key", keyHeader));
+        }
+        if (action.SendIdHeader is { } sendId && Signing.Reserved(sendId))
+        {
+            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(provider, action.Name, "send id", sendId));
+        }
         var id = action.Acts switch
         {
             Acts.ByKey => key!.Value,

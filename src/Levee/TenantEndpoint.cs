@@ -113,9 +113,11 @@ public sealed class TenantEndpoint
     internal static TenantEndpoint Read(string stored)
     {
         var at = stored.IndexOf(Separator, StringComparison.Ordinal);
-        var origin = at > 0 ? stored[..at] : "(unreadable)";
+        // Only a canonical origin is shown as one: text before the separator that carries a path or a query isn't, and is never echoed.
+        var canonical = at > 0 && Refuses(stored[..at], out var parsed) is null && parsed!.PathAndQuery == "/" && OriginOf(parsed) == stored[..at];
+        var origin = canonical ? stored[..at] : Unreadable;
         byte[]? ciphertext = null;
-        if (at > 0)
+        if (canonical)
         {
             try
             {
@@ -144,6 +146,9 @@ public sealed class TenantEndpoint
     internal string[] Purposes(SealedSlot slot) => [Purpose, slot.Database, slot.Schema, slot.Table, slot.Column, slot.Key.ToString("D"), Origin];
 
     internal const string Purpose = "Levee.Endpoint.v1";
+
+    /// <summary>The origin a stored endpoint that isn't one reads as: it matches no endpoint, so nothing held to it opens.</summary>
+    internal const string Unreadable = "(unreadable)";
 
     public override string ToString() => Origin;
 }

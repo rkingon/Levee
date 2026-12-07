@@ -69,18 +69,15 @@ internal sealed class DestinationRefusedException(string host, string why)
 /// </summary>
 internal static class EndpointTransport
 {
-    private static readonly ConditionalWeakTable<SocketsHttpHandler, ProviderRegistration> Made = [];
+    private static readonly ConditionalWeakTable<SocketsHttpHandler, Made> Handlers = [];
+
+    /// <summary>What Levee made a handler for, and the callback it vets each connection with.</summary>
+    private sealed record Made(ProviderRegistration Provider, Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> Connect);
 
     public static SocketsHttpHandler Make(IServiceProvider services, ProviderRegistration provider)
     {
         var guard = services.GetRequiredService<EndpointGuard>();
-        var handler = new SocketsHttpHandler
-        {
-            UseProxy = false,
-            UseCookies = false,
-            AllowAutoRedirect = false,
-            ActivityHeadersPropagator = null,
-            ConnectCallback = async (context, ct) =>
+        Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> connect = async (context, ct) =>
             {
                 var addresses = await guard.VetAsync(context.DnsEndPoint.Host, provider.Localhost, ct);
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -94,9 +91,16 @@ internal static class EndpointTransport
                     socket.Dispose();
                     throw;
                 }
-            },
+            };
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            ActivityHeadersPropagator = null,
+            ConnectCallback = connect,
         };
-        Made.AddOrUpdate(handler, provider);
+        Handlers.AddOrUpdate(handler, new Made(provider, connect));
         return handler;
     }
 
@@ -107,9 +111,13 @@ internal static class EndpointTransport
     /// </summary>
     public static string? Unheld(HttpMessageHandler transport, ProviderRegistration provider)
     {
-        if (transport is not SocketsHttpHandler sockets || !Made.TryGetValue(sockets, out var madeFor) || !ReferenceEquals(madeFor, provider))
+        if (transport is not SocketsHttpHandler sockets || !Handlers.TryGetValue(sockets, out var made) || !ReferenceEquals(made.Provider, provider))
         {
             return $"its transport is {transport.GetType().Name}, not the one Levee makes for it";
+        }
+        if (!ReferenceEquals(sockets.ConnectCallback, made.Connect))
+        {
+            return "its connections are made past the callback that vets each address";
         }
         var ssl = sockets.SslOptions;
         return sockets.UseProxy || sockets.Proxy is not null || sockets.DefaultProxyCredentials is not null ? "it's sent through a proxy"

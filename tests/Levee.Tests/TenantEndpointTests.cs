@@ -90,13 +90,27 @@ public sealed class TenantEndpointTests
         Assert.Equal(origin, endpoint.ToString());
     }
 
-    [Fact]
-    public void Text_that_isnt_a_stored_endpoint_reads_as_one_that_wont_open_and_keeps_no_origin_it_could_name()
+    [Theory]
+    [InlineData("https://hooks.example.com/in?token=abc")]
+    [InlineData("https://hooks.example.com/in?token=abc#AAAA")]
+    [InlineData("https://hooks.example.com/#AAAA")]
+    [InlineData("HTTPS://Hooks.Example.com#AAAA")]
+    [InlineData("https://10.0.0.7#AAAA")]
+    public void Text_that_isnt_a_stored_endpoint_reads_as_one_that_wont_open_and_keeps_no_origin_it_could_name(string stored)
     {
-        var read = TenantEndpoint.Read("https://hooks.example.com/in?token=abc");
+        var read = TenantEndpoint.Read(stored);
 
         Assert.Null(read.Ciphertext);
-        Assert.DoesNotContain("token", read.Origin, StringComparison.Ordinal);
+        Assert.Equal(TenantEndpoint.Unreadable, read.Origin);
+    }
+
+    [Fact]
+    public void A_stored_endpoint_shows_its_canonical_origin()
+    {
+        var read = TenantEndpoint.Read("https://hooks.example.com:8443#AAAA");
+
+        Assert.Equal("https://hooks.example.com:8443", read.Origin);
+        Assert.NotNull(read.Ciphertext);
     }
 
     [Fact]
@@ -188,6 +202,8 @@ public sealed class TenantEndpointTests
             (h => h.AllowAutoRedirect = true, "redirects"),
             (h => h.PlaintextStreamFilter = (context, _) => ValueTask.FromResult(context.PlaintextStream), "filter"),
             (h => h.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => null!, "client certificate"),
+            (h => h.ConnectCallback = null, "past the callback"),
+            (h => h.ConnectCallback = (_, _) => ValueTask.FromException<Stream>(new IOException()), "past the callback"),
             (h => h.SslOptions.RemoteCertificateValidationCallback = (_, _, _, errors) => errors == System.Net.Security.SslPolicyErrors.None, "its own way"),
         })
         {
@@ -216,19 +232,18 @@ public sealed class TenantEndpointTests
     }
 
     [Fact]
-    public void A_billed_action_a_token_or_a_header_a_signature_takes_is_refused_as_its_endpoint_client_is_registered()
+    public void A_billed_action_or_a_token_is_refused_as_its_endpoint_client_is_registered()
     {
         var billed = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeEndpointProvider<BilledHooks>());
         var tokened = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeEndpointProvider<Hooks>()
             .AddLeveeClientCredentials<object>(_ => new ClientCredentials(new Uri("https://auth.test/token"), "id", "secret")));
-        var stamped = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<StampedHooks>(http => http.BaseAddress = new Uri("https://v.test/")));
-        var sendId = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddLeveeProvider<IdHooks>(http => http.BaseAddress = new Uri("https://v.test/")));
 
         Assert.Contains("isn't a vendor the platform pays", billed.Message, StringComparison.Ordinal);
         Assert.Contains("client credentials", tokened.Message, StringComparison.Ordinal);
-        Assert.Contains("Webhook-Timestamp", stamped.Message, StringComparison.Ordinal);
-        Assert.Contains("webhook-id", sendId.Message, StringComparison.Ordinal);
         _ = new ServiceCollection().AddLeveeEndpointProvider<Hooks>();
+        // A vendor's own header of these names is its contract: refused only on a send that's signed.
+        _ = new ServiceCollection().AddLeveeProvider<StampedHooks>(http => http.BaseAddress = new Uri("https://v.test/"));
+        _ = new ServiceCollection().AddLeveeProvider<IdHooks>(http => http.BaseAddress = new Uri("https://v.test/"));
     }
 
     // standardwebhooks.com's published vector, signed as Levee signs a send, under it and a second slot of a rotation.

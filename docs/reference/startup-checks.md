@@ -775,7 +775,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Billed to endpoint
 
 ```text wrap
-….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(...).
+….… is billed, and … sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint isn't a vendor the platform pays. Fix: take Billed off ….…; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).
 ```
 
 ### Clients of both kinds
@@ -836,12 +836,6 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … billed, and the runtime role may write … past its writers (insert, update, delete or truncate), so a send's record could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
-```
-
-### Reserved for signing
-
-```text wrap
-….… sends its … in …, a header a signed send's signature takes. Fix: name another header the vendor reads it from, or, for a signed action's idempotency key, KeyHeader = "webhook-id", which carries both.
 ```
 
 ### Resource unregistered

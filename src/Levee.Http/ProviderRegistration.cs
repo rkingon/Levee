@@ -122,16 +122,21 @@ internal static class ProviderChecks
 
     public static readonly StartupCheck BilledToEndpoint = new("Vendor calls",
         "{0}.{1} is billed, and {0} sends to tenants' endpoints: a billed send is one a vendor charges the platform for, and a tenant's endpoint "
-        + "isn't a vendor the platform pays. Fix: take Billed off {0}.{1}; a vendor that bills is a provider of its own, AddLeveeProvider<<YourVendorApi>>(...).");
+        + "isn't a vendor the platform pays. Fix: take Billed off {0}.{1}; a vendor that bills is a provider of its own, "
+        + "AddLeveeProvider<<YourVendorApi>>(http => http.BaseAddress = <yourVendorAddress>).");
 
     public static readonly StartupCheck EndpointTokened = new("Vendor calls",
         "{0} sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and "
         + "hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off {0}; a send to a tenant's "
         + "endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).");
 
-    public static readonly StartupCheck ReservedForSigning = new("Vendor calls",
-        "{0}.{1} sends its {2} in {3}, a header a signed send's signature takes. Fix: name another header the vendor reads it from, "
+    public static readonly RunTimeCheck ReservedForSigning = new("Vendor calls",
+        "{0} {1} is signed, and sends its {2} in {3}, a header its signature takes. Fix: name another header the vendor reads it from, "
         + "or, for a signed action's idempotency key, KeyHeader = \"webhook-id\", which carries both.");
+
+    public static readonly RunTimeCheck SignedIdChanged = new("Vendor calls",
+        "{0} {1}'s webhook-id was changed by a handler of the provider's before it was sent: the tenant deduplicates on it, so each attempt would "
+        + "be another delivery. Fix: leave webhook-id as Levee sets it; a handler of the provider's never touches a signed send's headers.");
 
     public static readonly RunTimeCheck SendIdHeaderSetByHand = new("Vendor calls",
         "{0} {1} sends its send id in {2}, and was sent with that header set by WithHeader: the id is the one its record is kept under. "
@@ -330,14 +335,6 @@ internal static class ProviderActions<TClient>
         if (places.Count > 1)
         {
             throw new InvalidOperationException(ProviderChecks.KeyPlacedTwice.Format(typeof(TClient).Name, method, string.Join(" and ", places.Select(p => p.Property))));
-        }
-        if (places.FirstOrDefault(p => p.Place == KeyPlace.Header && Signing.Reserved(p.Name!) && !Signing.IsId(p.Name!)) is { Name: { } taken })
-        {
-            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(typeof(TClient).Name, method, "idempotency key", taken));
-        }
-        if (declared.SendIdHeader is { } reserved && Signing.Reserved(reserved))
-        {
-            throw new InvalidOperationException(ProviderChecks.ReservedForSigning.Format(typeof(TClient).Name, method, "send id", reserved));
         }
         if (declared.SendIdHeader is { } sendId)
         {

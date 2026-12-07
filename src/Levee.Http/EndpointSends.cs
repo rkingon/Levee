@@ -27,11 +27,11 @@ internal static class EndpointChecks
 
     public static readonly RunTimeCheck EndpointUnsaved = new(Area,
         "{0} {1} was sent to a tenant's endpoint that hasn't been saved, so it names no row. Fix: send it from a job the operation that sets it "
-        + "enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.");
+        + "enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.");
 
     public static readonly RunTimeCheck EndpointFromNoRow = new(Area,
         "{0} {1} was sent to a tenant's endpoint read from no row (a query that selected the column alone). Fix: load the connection that keeps "
-        + "it (await connections.FindAsync(id, ct)) and send to its endpoint.");
+        + "it (await <yourConnections>.FindAsync(<yourConnectionId>, ct)) and send to its endpoint.");
 
     public static readonly RunTimeCheck EndpointOutsideItsOperation = new(Area,
         "{0} {1} was sent to {2}'s endpoint outside the operation that loaded it (kept past its operation, carried into another). Fix: load the "
@@ -39,7 +39,7 @@ internal static class EndpointChecks
 
     public static readonly RunTimeCheck EndpointWhereItWasSet = new(Area,
         "{0} {1} was sent to {2}'s endpoint in the operation that set it, which may still roll back. Fix: send it from a job the operation "
-        + "enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.");
+        + "enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.");
 
     public static readonly RunTimeCheck EndpointCredentialUnheld = new(Area,
         "{0} {1} was sent to {2}'s endpoint with {3}, which isn't held to it: a tenant who changed where the endpoint points would be handed "

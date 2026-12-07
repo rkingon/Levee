@@ -130,6 +130,16 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         return (await content.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
     }
 
+    /// <summary>A signed send's <c>webhook-id</c> as it was taken: its key, or the id minted for the call.</summary>
+    private string? SignedId => credential is { Place: CredentialPlace.Signed }
+        ? headers.Where(h => Signing.IsId(h.Key)).Select(h => h.Value).FirstOrDefault() ?? key?.Value
+        : null;
+
+    /// <summary>Whether <paramref name="request"/> carries a signed send's <c>webhook-id</c> as it was taken, alone: the id its signature covers.</summary>
+    public bool SignedIdHeld(HttpRequestMessage request) =>
+        SignedId is not { } id
+        || (request.Headers.TryGetValues(Signing.Id, out var sent) && sent.ToArray() is [var only] && string.Equals(only, id, StringComparison.Ordinal));
+
     /// <summary>Whether <paramref name="request"/> carries the send id as it was taken, alone, as its record names it.</summary>
     public bool SendIdHeld(HttpRequestMessage request) =>
         sendId is not { } id
@@ -173,7 +183,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             request.Headers.Remove(Signing.Timestamp);
             request.Headers.Remove(Signing.Signature);
-            var id = request.Headers.TryGetValues(Signing.Id, out var ids) ? ids.Single() : key!.Value;
+            var id = SignedId!;
             var timestamp = now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
             byte[] sent = [];
             if (request.Content is { } content)
@@ -216,7 +226,9 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         var expected = prepared.Headers.SelectMany(h => h.Value.Select(v => (Name: h.Key.ToLowerInvariant(), Value: v))).ToList();
         foreach (var (name, values) in request.Headers.NonValidated)
         {
-            if (name.Equals(Signing.Timestamp, StringComparison.OrdinalIgnoreCase) || name.Equals(Signing.Signature, StringComparison.OrdinalIgnoreCase))
+            // A signed send's are set again as it leaves; an unsigned one's are the platform's, held as any other.
+            if (credential is { Place: CredentialPlace.Signed }
+                && (name.Equals(Signing.Timestamp, StringComparison.OrdinalIgnoreCase) || name.Equals(Signing.Signature, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }

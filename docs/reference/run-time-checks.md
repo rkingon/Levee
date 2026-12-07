@@ -926,7 +926,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Endpoint from no row
 
 ```text wrap
-… … was sent to a tenant's endpoint read from no row (a query that selected the column alone). Fix: load the connection that keeps it (await connections.FindAsync(id, ct)) and send to its endpoint.
+… … was sent to a tenant's endpoint read from no row (a query that selected the column alone). Fix: load the connection that keeps it (await <yourConnections>.FindAsync(<yourConnectionId>, ct)) and send to its endpoint.
 ```
 
 ### Endpoint header added
@@ -968,13 +968,13 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Endpoint unsaved
 
 ```text wrap
-… … was sent to a tenant's endpoint that hasn't been saved, so it names no row. Fix: send it from a job the operation that sets it enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.
+… … was sent to a tenant's endpoint that hasn't been saved, so it names no row. Fix: send it from a job the operation that sets it enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.
 ```
 
 ### Endpoint where it was set
 
 ```text wrap
-… … was sent to …'s endpoint in the operation that set it, which may still roll back. Fix: send it from a job the operation enqueues (jobs.EnqueueAsync(new <YourFirstSend>(connection.Id), null, ct)), which loads the connection once it has committed.
+… … was sent to …'s endpoint in the operation that set it, which may still roll back. Fix: send it from a job the operation enqueues (<yourJobs>.EnqueueAsync(new <YourFirstSend>(<yourConnection>.Id), null, ct)), which loads the connection once it has committed.
 ```
 
 ### Exchange had none
@@ -1037,6 +1037,12 @@ A billed send's record would be written somewhere else than the operation's own 
 IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
+### Reserved for signing
+
+```text wrap
+… … is signed, and sends its … in …, a header its signature takes. Fix: name another header the vendor reads it from, or, for a signed action's idempotency key, KeyHeader = "webhook-id", which carries both.
+```
+
 ### Resource moved
 
 ```text wrap
@@ -1065,6 +1071,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … … is signed, and was sent with … set by WithHeader: Levee sets each of a signed send's webhook-id, webhook-timestamp and webhook-signature. Fix: take the WithHeader off; a write's webhook-id is its key, WithIdempotencyKey(<yourSendId>).
+```
+
+### Signed id changed
+
+```text wrap
+… …'s webhook-id was changed by a handler of the provider's before it was sent: the tenant deduplicates on it, so each attempt would be another delivery. Fix: leave webhook-id as Levee sets it; a handler of the provider's never touches a signed send's headers.
 ```
 
 ### Signed unkeyed write
