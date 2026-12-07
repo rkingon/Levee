@@ -705,15 +705,16 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential alone: one
-    /// the call chose (a connection's, its exchange's, its own client's, a header that authenticates set by hand) or a tenant's
-    /// endpoint is refused under it, however many sends up, before anything is opened, had or sent.
+    /// What a read kept across scopes answers is every tenant's, so it's sent with the provider's own credential, or one sealed
+    /// on a connection the platform holds: one the call chose otherwise (a tenant's connection's, its exchange's, a header that
+    /// authenticates set by hand) or a tenant's endpoint is refused under it, however many sends up, before anything is
+    /// opened, had or sent. An exchange is refused whatever it would hand back: what it has isn't known until it's had.
     /// </summary>
     private void HoldToSharedFill(ProviderRequest request, ProviderAction action)
     {
         var tenants = request.Endpoint is not null ? "a tenant's endpoint"
             : request.Exchange is not null ? "a credential the app's exchange has"
-            : request.Credential is { } credential ? $"{credential.Connection}'s credential"
+            : request.Credential is { Platform: false } credential ? $"{credential.Connection}'s credential, not all of it sealed on a table only the platform writes"
             : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
             : null;
         if (tenants is not null && (AmbientOperation.Current as OperationContext)?.AcrossScopesFill is { } fill)

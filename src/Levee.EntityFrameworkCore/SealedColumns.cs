@@ -12,11 +12,24 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// What a unit of work seals a credential with, and where: the app's key ring, its transaction's database, and the schema each
-/// table that keeps one resolves to there, which the slot's encryption context names.
+/// The tables that keep a sealed credential, as a target resolves them: the schema each resolves to, which a slot's encryption
+/// context names; and the tables whose sealed columns a fill's transaction may prove the platform's.
 /// </summary>
-internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, IReadOnlyDictionary<IEntityType, string> Schemas, object Work,
-    IsolationTarget Target);
+internal sealed record SealedTables(IReadOnlyDictionary<IEntityType, string> Schemas, IReadOnlyList<SealedCandidate> Candidates);
+
+/// <summary>
+/// A table whose sealed columns are the platform's where it's proven <c>ShareAcrossScopes</c>: named as the model maps it, which
+/// is what its rows are read by, the schema its slots were sealed under, and the columns each concrete entity maps in it.
+/// </summary>
+internal sealed record SealedCandidate(string Mapped, string Schema, string Table, IReadOnlyList<(IEntityType Type, IProperty Column)> Columns);
+
+/// <summary>
+/// What a unit of work seals a credential with, and where: the app's key ring, its transaction's database, the schema each table
+/// that keeps one resolves to there, and the sealed columns its own transaction proved the platform's: none outside a fill,
+/// where nothing reads the mark, nor for a credential sealed here, which this unit never sends.
+/// </summary>
+internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, IReadOnlyDictionary<IEntityType, string> Schemas,
+    IReadOnlySet<(IEntityType Type, IProperty Column)> Platform, object Work, IsolationTarget Target);
 
 /// <summary>
 /// The <see cref="Sealed{TCredential}"/> columns of a model: each a <c>bytea</c> of ciphertext, sealed as the unit of work saves
@@ -137,7 +150,7 @@ internal static class SealedColumns
                 {
                     var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
                     property.CurrentValue = value.Bind(protection.CreateProtector(slot.PurposesHeldTo(origin)).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType,
-                        origin);
+                        origin, platform: false);
                     SealedHere.Remember(sealing.Work, slot);
                 }
                 else if (value.Slot is not { } from)
@@ -206,7 +219,8 @@ internal static class SealedColumns
         {
             if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } sealedOne)
             {
-                Set(column, entity, sealedOne.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType, origin));
+                Set(column, entity, sealedOne.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType, origin,
+                    sealing.Platform.Contains((type, column))));
             }
         }
     }
