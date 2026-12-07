@@ -1,0 +1,68 @@
+using System.Text.Json;
+using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// A person's consents, as the consents page and <see cref="IConsents"/> read and revoke them: each a permanent authorization
+/// of theirs for a third-party client, a partition and a resource.
+/// </summary>
+internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations, IOpenIddictApplicationManager applications, Delegates delegates)
+{
+    public async Task<IReadOnlyList<Consent>> OfAsync(string subject, CancellationToken ct)
+    {
+        List<Consent> consents = [];
+        await foreach (var authorization in authorizations.FindBySubjectAsync(subject, ct))
+        {
+            if (await Read(authorization, ct) is { } consent)
+            {
+                consents.Add(consent);
+            }
+        }
+        return [.. consents.OrderByDescending(c => c.GrantedAt)];
+    }
+
+    /// <summary>Revokes <paramref name="subject"/>'s consent <paramref name="id"/> and its tokens: false when it isn't theirs, live.</summary>
+    public async Task<bool> RevokeAsync(string subject, Guid id, CancellationToken ct)
+    {
+        if (await authorizations.FindByIdAsync(id.ToString(), ct) is not { } authorization
+            || await authorizations.GetSubjectAsync(authorization, ct) != subject || await Read(authorization, ct) is null)
+        {
+            return false;
+        }
+        await delegates.RevokeAsync(authorization, ct);
+        return true;
+    }
+
+    private async Task<Consent?> Read(object authorization, CancellationToken ct)
+    {
+        if (!await authorizations.HasStatusAsync(authorization, Statuses.Valid, ct) || !await authorizations.HasTypeAsync(authorization, AuthorizationTypes.Permanent, ct)
+            || await authorizations.GetApplicationIdAsync(authorization, ct) is not { } applicationId
+            || await applications.FindByIdAsync(applicationId, ct) is not { } application
+            || ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is null)
+        {
+            return null;
+        }
+        var properties = await authorizations.GetPropertiesAsync(authorization, ct);
+        return Guid.TryParse(await authorizations.GetIdAsync(authorization, ct), out var id)
+            && properties.TryGetValue(ThirdParty.ScopeProperty, out var scope) && properties.TryGetValue(ThirdParty.ResourceProperty, out var resource)
+            ? new Consent(id, (await applications.GetClientIdAsync(application, ct))!, await applications.GetDisplayNameAsync(application, ct) ?? "",
+                scope.GetString()!, resource.GetString()!, [.. (await authorizations.GetScopesAsync(authorization, ct)).Order(StringComparer.Ordinal)],
+                await authorizations.GetCreationDateAsync(authorization, ct) ?? default)
+            : null;
+    }
+}
+
+/// <summary>The person's own consents, from their own unscoped operations: read and revoked as the consents page does.</summary>
+internal sealed class IdentityConsents(ConsentList consents, CurrentOperation current) : IConsents
+{
+    public Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct) =>
+        consents.OfAsync(ConsentChecks.Caller(Running(), "list its consents", write: false).Principal.Subject, ct);
+
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) =>
+        consents.RevokeAsync(ConsentChecks.Caller(Running(), "revoke a consent", write: true).Principal.Subject, id, ct);
+
+    private OperationContext? Running() =>
+        AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context) ? running : null;
+}

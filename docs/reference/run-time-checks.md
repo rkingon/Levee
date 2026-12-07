@@ -725,6 +725,12 @@ The drain … filters by type, and … is neither an operation in the catalog no
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
 ```
 
+### Cached
+
+```text wrap
+… lists IConsents from a [Cached] read, and a consent revoked on the sign-in pages moves no generation of the app's, so a kept answer would outlive it. Fix: take [Cached] off the read.
+```
+
 ### Changed by join
 
 ```text wrap
@@ -759,6 +765,12 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 
 ```text wrap
 … asked IMemberships to found the parent … as …, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.
+```
+
+### From read
+
+```text wrap
+… revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
 ```
 
 ### Invitation by join
@@ -833,6 +845,18 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 … needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
 ```
 
+### Not a person
+
+```text wrap
+… asked IConsents to … as …, which isn't a person signed in: a delegate, a key or a client manages no consents. Fix: send it as the member the Host made from a person's own token, [Operation(..., Unscoped = true)].
+```
+
+### Outside handler
+
+```text wrap
+IConsents was asked to … outside an operation's handler, where no caller is known. Fix: ask it from the handler of the person's own unscoped operation, awaited before it returns.
+```
+
 ### Outside handler
 
 ```text wrap
@@ -873,6 +897,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
+```
+
+### Scoped
+
+```text wrap
+… asked IConsents to … from a scope: a person's consents are theirs across every partition. Fix: declare the operation [Operation(..., Unscoped = true)], with no scope key.
 ```
 
 ### Undeclared

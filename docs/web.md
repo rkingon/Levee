@@ -315,7 +315,7 @@ web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends 
 in that tenant, on that database. It says what it did to the database in one line:
 
 ```text
-Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
+Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
 ```
 
 `dotnet watch` on one web is the development command too. In Development the host runs the web's Vite (installing when its

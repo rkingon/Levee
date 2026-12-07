@@ -1,0 +1,199 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// A resource a third-party client a member consents to may be issued a token for (an MCP server), marked where it's mapped:
+/// its metadata (RFC 9728) is served, a request without a credential it takes is answered 401 with where that metadata is,
+/// and a token issued for it is taken there and nowhere else.
+/// </summary>
+public static class LeveeResourceExtensions
+{
+    /// <summary>
+    /// Marks the endpoints <paramref name="builder"/> maps as the resource <paramref name="name"/>, which a third-party client
+    /// may be consented to for <paramref name="access"/> (operations' access words; its <c>scopes_supported</c>, and what a client
+    /// that asks for none is asked for). Its URL is the issuer's origin and the endpoint's path. Needs
+    /// <c>o.ThirdPartyClients()</c> on <c>AddLeveeIdentity</c>.
+    /// </summary>
+    public static TBuilder LeveeResource<TBuilder>(this TBuilder builder, string name, params string[] access) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(access);
+        if (access.Length == 0 || access.FirstOrDefault(a => !ThirdParty.ScopeToken(a ?? "")) is { } wrong || access.Any(a => a is null))
+        {
+            throw new ArgumentException("A resource is marked for one access word or more, each an OAuth scope (no spaces, quotes or backslashes) "
+                + $"and none of {string.Join(", ", ThirdParty.Reserved)}.", nameof(access));
+        }
+        var mark = new ResourceMark(name, [.. access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+        builder.Add(endpoint => endpoint.Metadata.Add(mark));
+        // After the endpoint's own delegate is made, so what it's wrapped in runs first.
+        builder.Finally(endpoint =>
+        {
+            if (endpoint.RequestDelegate is { } next)
+            {
+                endpoint.RequestDelegate = http => ResourceGate.InvokeAsync(http, mark, next);
+            }
+        });
+        return builder;
+    }
+}
+
+/// <summary>A resource as it was marked: its name and the access words a client may be consented to for it.</summary>
+internal sealed record ResourceMark(string Name, string[] Access);
+
+/// <summary>A marked resource, where it is: its path on the Host and its URL, the issuer's origin and that path.</summary>
+internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri)
+{
+    /// <summary>Its URL as OAuth compares it (RFC 8707's resource, a token's audience).</summary>
+    public string Id => Uri.AbsoluteUri;
+
+    public string Metadata(Uri issuer) => new Uri(issuer, ThirdParty.ProtectedResource + Path).AbsoluteUri;
+}
+
+/// <summary>The resources the Host marked, found among its endpoints once they're mapped.</summary>
+internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIdentityOptions options)
+{
+    private IReadOnlyList<Resource>? _all;
+
+    public Uri Issuer => options.Issuer ?? throw new InvalidOperationException(ThirdPartyChecks.IssuerUnset.Format());
+
+    // Kept once there are any: before the Host's pipeline is built its routes hold none of its endpoints.
+    public IReadOnlyList<Resource> All => _all ?? (Find() is { Count: > 0 } found ? _all = found : []);
+
+    public Resource? Of(ResourceMark mark) => All.FirstOrDefault(r => ReferenceEquals(r.Mark, mark));
+
+    public Resource? Find(string id) => All.FirstOrDefault(r => r.Id == id);
+
+    public Resource? AtPath(string path) => All.FirstOrDefault(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase));
+
+    public IEnumerable<string> Words => All.SelectMany(r => r.Mark.Access).Distinct(StringComparer.Ordinal);
+
+    // One mark covers every endpoint its builder maps (an MCP server's POST, GET and DELETE, a legacy stream): the resource is
+    // the shortest of their paths.
+    private List<Resource> Find()
+    {
+        var origin = new Uri(Issuer.GetLeftPart(UriPartial.Authority) + "/");
+        return [.. endpoints.Endpoints.OfType<RouteEndpoint>()
+            .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
+            .Where(e => e.Mark is not null)
+            .GroupBy(e => e.Mark!)
+            .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First()))
+            .Select(r => new Resource(r.Mark, r.Path, new Uri(origin, r.Path.TrimStart('/'))))];
+    }
+}
+
+/// <summary>
+/// What a marked resource's endpoints run first: a request whose credential the Host's scheme didn't take is answered 401 with
+/// where the resource's metadata is; a delegate calling an MCP tool its member didn't consent to, 403 naming the word it needs.
+/// The dispatcher still decides every call; this only says so in HTTP's terms, as the MCP authorization specification asks.
+/// </summary>
+internal static class ResourceGate
+{
+    private const int Largest = 1 << 20;
+
+    public static async Task InvokeAsync(HttpContext http, ResourceMark mark, RequestDelegate next)
+    {
+        var resources = http.RequestServices.GetService<ThirdPartyResources>();
+        if (resources?.Of(mark) is not { } resource)
+        {
+            await next(http);
+            return;
+        }
+        // A token goes in the Authorization header alone: one in the address is in every log it passes through.
+        if (http.Request.Query.ContainsKey("access_token") || http.Request.HasFormContentType && (await http.Request.ReadFormAsync(http.RequestAborted)).ContainsKey("access_token"))
+        {
+            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Mark.Access);
+            return;
+        }
+        var authenticated = await http.AuthenticateAsync();
+        if (!authenticated.Succeeded || authenticated.Principal is not { } user)
+        {
+            Challenge(http, resources, resource, status: StatusCodes.Status401Unauthorized,
+                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Mark.Access);
+            return;
+        }
+        if (user.FindFirstValue(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate) && await NeededAsync(http, user) is { } needed)
+        {
+            Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
+            return;
+        }
+        await next(http);
+    }
+
+    private static void Challenge(HttpContext http, ThirdPartyResources resources, Resource resource, int status, string? error, IEnumerable<string> scope)
+    {
+        http.Response.StatusCode = status;
+        var parts = new List<string>();
+        if (error is not null)
+        {
+            parts.Add($"error=\"{error}\"");
+        }
+        parts.Add($"scope=\"{string.Join(' ', scope)}\"");
+        parts.Add($"resource_metadata=\"{resource.Metadata(resources.Issuer)}\"");
+        http.Response.Headers.WWWAuthenticate = "Bearer " + string.Join(", ", parts);
+    }
+
+    // The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
+    // consented to it; null for anything else, which goes on to MCP as it came.
+    private static async Task<string?> NeededAsync(HttpContext http, ClaimsPrincipal user)
+    {
+        if (!HttpMethods.IsPost(http.Request.Method) || http.Request.ContentLength > Largest
+            || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
+        {
+            return null;
+        }
+        http.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: Largest);
+        string? tool = null;
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
+            if (body.RootElement is { ValueKind: JsonValueKind.Object } call
+                && call.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String && method.GetString() == "tools/call"
+                && call.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object
+                && parameters.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
+            {
+                tool = name.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        finally
+        {
+            http.Request.Body.Position = 0;
+        }
+        var operation = tool is null ? null : projections.Select(p => p.Find(tool)).FirstOrDefault(o => o is not null);
+        return operation is not null && !user.HasClaim(LeveeClaims.Access, operation.Access) ? operation.Access : null;
+    }
+}
+
+/// <summary>The protected resources' metadata (RFC 9728), every URL in it the issuer's.</summary>
+internal static class ResourceMetadata
+{
+    private static readonly string[] Header = ["header"];
+
+    public static void Map(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet(ThirdParty.ProtectedResource + "/{**path}", (string path, ThirdPartyResources resources) =>
+            resources.AtPath("/" + path.Trim('/')) is { } resource ? Answer(resource, resources) : Results.NotFound()).AllowAnonymous();
+        // A client that tries the root first finds the one resource there, when there's one.
+        endpoints.MapGet(ThirdParty.ProtectedResource, (ThirdPartyResources resources) =>
+            resources.All is [var only] ? Answer(only, resources) : Results.NotFound()).AllowAnonymous();
+    }
+
+    private static IResult Answer(Resource resource, ThirdPartyResources resources) => Results.Json(new Dictionary<string, object>
+    {
+        ["resource"] = resource.Id,
+        ["authorization_servers"] = new[] { resources.Issuer.AbsoluteUri },
+        ["scopes_supported"] = resource.Mark.Access,
+        ["bearer_methods_supported"] = Header,
+        ["resource_name"] = resource.Mark.Name,
+    });
+}

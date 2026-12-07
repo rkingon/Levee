@@ -3,18 +3,17 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Levee.Cli;
 
 /// <summary>
-/// The port each process <c>dotnet levee dev</c> runs listens on, where it listens, chosen in order: <c>--port Name=NNNN</c>; the port its
-/// launchSettings.json's <c>applicationUrl</c> names (0, as the scaffold writes it, names none); the one it had last time,
+/// The port each process <c>dotnet levee dev</c> runs listens on, where it listens, chosen in order: <c>--port Name=NNNN</c>; the URLs its
+/// launchSettings.json's <c>applicationUrl</c> names, https as given (a port 0, as the scaffold writes it, names none); the one it had last time,
 /// remembered in the app's <c>.levee/dev-ports.json</c>, while it's free; else a free one, then remembered. A port chosen
 /// on purpose (the flag, its settings) that's taken refuses the run, never moves; a remembered one that's taken moves, and
 /// says so.
 /// </summary>
-internal static partial class DevPorts
+internal static class DevPorts
 {
     internal enum Source
     {
@@ -27,7 +26,24 @@ internal static partial class DevPorts
     /// <param name="Moved">The remembered port it couldn't have, when it moved.</param>
     internal sealed record Assigned(Dev.Runnable Runnable, int Port, Source Source, int? Moved = null)
     {
-        public string Url => $"http://localhost:{Port.ToString(CultureInfo.InvariantCulture)}";
+        public string Scheme { get; init; } = Uri.UriSchemeHttp;
+
+        /// <summary>What else its launch profile has it listen on (its https beside its http).</summary>
+        public IReadOnlyList<Launched> Also { get; init; } = [];
+
+        /// <summary>Where it's reached: what a web is given as its Host's URL.</summary>
+        public string Url => new Launched(Scheme, Port).Url;
+
+        public IReadOnlyList<string> Urls => [Url, .. Also.Select(a => a.Url)];
+
+        /// <summary>The URLs dev chose a port for where the launch profile pinned others (a port 0 beside them).</summary>
+        public IReadOnlyList<Launched> Picked { get; init; } = [];
+    }
+
+    /// <summary>A URL a launch profile names, on localhost, as dev listens.</summary>
+    internal sealed record Launched(string Scheme, int Port)
+    {
+        public string Url => $"{Scheme}://localhost:{Port.ToString(CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>Where a port is looked for first: past what macOS holds (AirPlay's 5000 and 7000), beside the webs' Vite.</summary>
@@ -64,8 +80,12 @@ internal static partial class DevPorts
         return flags;
     }
 
-    /// <summary>The port a project's launchSettings.json names for <c>dotnet run</c> (its first http applicationUrl), or null for none or 0.</summary>
-    internal static int? Settings(string project)
+    /// <summary>
+    /// The URLs a project's launchSettings.json names for the profile <c>dotnet watch</c> runs (its <c>Project</c> one), http and
+    /// https, its http one first, where a web is sent; null for none, or where every port is 0. A port 0 beside a pinned one is
+    /// dev's to choose.
+    /// </summary>
+    internal static IReadOnlyList<Launched>? Settings(string project)
     {
         var settings = Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json");
         if (!System.IO.File.Exists(settings))
@@ -79,13 +99,15 @@ internal static partial class DevPorts
             {
                 return null;
             }
-            foreach (var profile in profiles.EnumerateObject())
+            if (profiles.ValueKind == JsonValueKind.Object
+                && profiles.EnumerateObject().FirstOrDefault(p => p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("commandName", out var c) && c.GetString() == "Project")
+                    is { Value.ValueKind: JsonValueKind.Object } profile
+                && profile.Value.TryGetProperty("applicationUrl", out var url) && url.ValueKind == JsonValueKind.String)
             {
-                if (profile.Value.TryGetProperty("applicationUrl", out var url) && url.GetString() is { } urls
-                    && HttpPort().Match(urls) is { Success: true } port && int.Parse(port.Groups[1].Value, CultureInfo.InvariantCulture) is var number)
-                {
-                    return number == 0 ? null : number;
-                }
+                List<Launched> launched = [.. url.GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https" ? new Launched(parsed.Scheme, parsed.Port) : null)
+                    .OfType<Launched>().Distinct().OrderBy(l => l.Scheme == Uri.UriSchemeHttp ? 0 : 1)];
+                return launched.All(l => l.Port == 0) ? null : launched;
             }
         }
         catch (JsonException)
@@ -150,33 +172,62 @@ internal static partial class DevPorts
     /// Each listening process's port, Hosts first, in the order above; refuses a port chosen on purpose that's taken. A Host
     /// that doesn't listen has none, and none is remembered for it.
     /// </summary>
-    internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int> flags, Func<string, int?> settings,
+    internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int> flags, Func<string, IReadOnlyList<Launched>?> settings,
         IReadOnlyDictionary<string, int> remembered, Func<int, bool> free, Func<int, string?> holder)
     {
         chosen = [.. chosen.Where(r => r.Listens)];
         var taken = new HashSet<int>();
         var assigned = new Dictionary<Dev.Runnable, Assigned>();
+        List<(Dev.Runnable Runnable, IReadOnlyList<Launched> Launched, Source Source)> pinned = [];
         foreach (var runnable in chosen)
         {
-            var (port, source) = flags.TryGetValue(runnable.Project, out var flag) ? (flag, Source.Flag)
-                : settings(runnable.Project) is { } set ? (set, Source.Settings) : (0, Source.Chosen);
-            if (source == Source.Chosen)
+            var launched = flags.TryGetValue(runnable.Project, out var flag) ? [new Launched(Uri.UriSchemeHttp, flag)] : settings(runnable.Project);
+            if (launched is null || launched.All(l => l.Port == 0))
             {
                 continue;
             }
+            var source = flags.ContainsKey(runnable.Project) ? Source.Flag : Source.Settings;
+            foreach (var port in launched.Select(l => l.Port).Where(p => p != 0))
+            {
+                Hold(runnable, port, source);
+            }
+            pinned.Add((runnable, launched, source));
+            assigned[runnable] = new Assigned(runnable, launched[0].Port, source) { Scheme = launched[0].Scheme, Also = [.. launched.Skip(1)] };
+        }
+
+        // A port named on purpose is the process's, or the run is refused: it never moves.
+        void Hold(Dev.Runnable runnable, int port, Source source)
+        {
             if (taken.Contains(port) || !free(port))
             {
-                var who = taken.Contains(port) ? $"by {assigned.Values.First(a => a.Port == port).Runnable.Name}, which dev runs too"
+                var who = taken.Contains(port) ? $"by {assigned.Values.FirstOrDefault(a => a.Port == port || a.Also.Any(l => l.Port == port))?.Runnable.Name ?? runnable.Name}, which dev runs too"
                     : holder(port) is { } holds ? $"by {holds}" : "by another process";
                 var how = source == Source.Flag ? $"--port {runnable.Name}={port}" : $"its launchSettings.json's applicationUrl";
                 throw new CliException($"{runnable.Name} is to listen on port {port} ({how}), which is taken {who}. Fix: stop what holds it, "
                     + $"or give {runnable.Name} another: dotnet levee dev --port {runnable.Name}=NNNN, or http://127.0.0.1:0 in its launchSettings.json, which lets dev choose.");
             }
             taken.Add(port);
-            assigned[runnable] = new Assigned(runnable, port, source);
         }
+
         // What other projects remember stays theirs, so each keeps its port from one run to the next.
         var others = remembered.Where(r => !chosen.Any(c => Path.GetFileNameWithoutExtension(c.Project) == r.Key)).Select(r => r.Value).ToHashSet();
+        int Next(int? moved = null)
+        {
+            var port = Enumerable.Range(First, Last - First + 1).FirstOrDefault(p => !taken.Contains(p) && !others.Contains(p) && p != moved && free(p));
+            port = port == 0 ? Ephemeral() : port;
+            taken.Add(port);
+            return port;
+        }
+
+        // A port 0 beside pinned ones is dev's to choose, as a port none pins is.
+        foreach (var (runnable, launched, source) in pinned.Where(p => p.Launched.Any(l => l.Port == 0)))
+        {
+            List<Launched> ports = [.. launched.Select(l => l.Port == 0 ? l with { Port = Next() } : l)];
+            assigned[runnable] = new Assigned(runnable, ports[0].Port, source)
+            {
+                Scheme = ports[0].Scheme, Also = [.. ports.Skip(1)], Picked = [.. ports.Where(l => !launched.Contains(l))],
+            };
+        }
         foreach (var runnable in chosen.Where(r => !assigned.ContainsKey(r)))
         {
             int? moved = null;
@@ -190,16 +241,21 @@ internal static partial class DevPorts
                 }
                 moved = last;
             }
-            var port = Enumerable.Range(First, Last - First + 1).FirstOrDefault(p => !taken.Contains(p) && !others.Contains(p) && p != moved && free(p));
-            if (port == 0)
-            {
-                port = Ephemeral();
-            }
-            taken.Add(port);
-            assigned[runnable] = new Assigned(runnable, port, Source.Chosen, moved);
+            assigned[runnable] = new Assigned(runnable, Next(moved), Source.Chosen, moved);
         }
         return [.. chosen.Select(r => assigned[r])];
     }
+
+    /// <summary>Every port the processes will listen on, which the app's Postgres mustn't take.</summary>
+    internal static IReadOnlyList<int> Reserved(IReadOnlyList<Assigned> assigned) => [.. assigned.SelectMany(a => a.Also.Select(l => l.Port).Prepend(a.Port))];
+
+    /// <summary>Each port dev chose, said as it's chosen: where the process will be, and how to pin another.</summary>
+    internal static IEnumerable<string> Chose(IReadOnlyList<Assigned> assigned) => assigned
+        .Where(a => a.Source == Source.Chosen || a.Picked.Count > 0)
+        .Select(a => a.Source == Source.Chosen
+            ? $"{a.Runnable.Name}: dev chose {a.Url}, free now, and keeps it for next time (.levee/dev-ports.json). "
+                + "Its launchSettings.json's applicationUrl pins one instead, https as given (https://localhost:<your-port>)."
+            : $"{a.Runnable.Name}: dev chose {string.Join(", ", a.Picked.Select(l => l.Url))}, free now, for its launchSettings.json's port 0; pin it there to keep it.");
 
     /// <summary>
     /// Whether nothing listens on <paramref name="port"/>: bound on every address, since a process listening on all of them
@@ -265,6 +321,4 @@ internal static partial class DevPorts
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    [GeneratedRegex(@"http://[^;:/]+:(\d+)")]
-    private static partial Regex HttpPort();
 }

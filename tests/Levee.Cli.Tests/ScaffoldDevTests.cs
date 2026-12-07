@@ -116,7 +116,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
         try
         {
             await UntilListening(running, said, _steps.Next("dev"));
-            Assert.Matches($@"Postgres: {Database.Container} on 127\.0\.0\.1:\d+, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
+            Assert.Matches($@"Postgres: {Database.Container} on 127\.0\.0\.1:\d+, database {Database.Database}, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
             var host = HostUrl().Match(said.Text).Groups[1].Value;
 
             using var http = new HttpClient { BaseAddress = new Uri(host), Timeout = _steps.Next("operation") };

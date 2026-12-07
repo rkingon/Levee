@@ -70,13 +70,17 @@ public sealed class SignInTests(PipelineFixture pipeline)
         }
 
         var answers = new List<SignInAs>();
-        foreach (var (subject, client, guest) in new[] { (operator_, "admin", false), (member, "admin", false), (member, "portal", false), (operator_, "portal", false), (member, "portal", true), (member, "admin", true) })
+        foreach (var (subject, client, guest, thirdParty) in new[]
         {
-            answers.Add((await Dispatcher.SendAsync(new DecideSignIn(subject, client, guest), SignIn, Ct)).Value);
+            (operator_, "admin", false, false), (member, "admin", false, false), (member, "portal", false, false), (operator_, "portal", false, false),
+            (member, "portal", true, false), (member, "admin", true, false), (member, "https://connector.example/client", false, true),
+        })
+        {
+            answers.Add((await Dispatcher.SendAsync(new DecideSignIn(subject, client, guest, thirdParty), SignIn, Ct)).Value);
         }
-        var byPerson = await Dispatcher.SendAsync(new DecideSignIn(member, "admin", false), new Person(member), Ct);
+        var byPerson = await Dispatcher.SendAsync(new DecideSignIn(member, "admin", false, false), new Person(member), Ct);
 
-        Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused], answers);
+        Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused, SignInAs.Person], answers);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
 }

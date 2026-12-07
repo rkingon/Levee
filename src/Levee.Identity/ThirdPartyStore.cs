@@ -1,0 +1,207 @@
+using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Levee.Identity;
+
+/// <summary>A consent asked for, as it waits for the member's answer: the authorization request it answers, and where it may act.</summary>
+internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, IReadOnlyDictionary<string, string> Request, string[] Partitions);
+
+/// <summary>
+/// Third-party clients' rows and consents asked for, in the identity schema on the identity role: a client counted towards its
+/// hour's limit as it's made, kept while it's used; a consent asked for answered once.
+/// </summary>
+internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time)
+{
+    /// <summary>How long a consent asked for waits for its answer.</summary>
+    public static readonly TimeSpan ConsentLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Records a new client of <paramref name="kind"/>, unless its hour's limit is spent (per client address for a registration,
+    /// across the Host for a metadata document): false then, and nothing is recorded.
+    /// </summary>
+    public async Task<bool> StartAsync(string clientId, string kind, string? address, int perHour, DateTimeOffset? freshUntil, CancellationToken ct)
+    {
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var now = time.GetUtcNow();
+        var counted = kind == ThirdParty.Registered ? address ?? "" : "";
+        await using (var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended('levee_third_party_clients:' || $1 || ':' || $2, 0))", connection, transaction))
+        {
+            turn.Parameters.Add(new() { Value = kind });
+            turn.Parameters.Add(new() { Value = counted });
+            await turn.ExecuteNonQueryAsync(ct);
+        }
+        await using (var count = new NpgsqlCommand(
+            "select count(*) from identity.levee_third_party_clients where kind = $1 and created_at > $2 and ($3 = '' or address = $3)", connection, transaction))
+        {
+            count.Parameters.Add(new() { Value = kind });
+            count.Parameters.Add(new() { Value = now.AddHours(-1) });
+            count.Parameters.Add(new() { Value = counted });
+            if ((long)(await count.ExecuteScalarAsync(ct))! >= perHour)
+            {
+                return false;
+            }
+        }
+        await using (var insert = new NpgsqlCommand("""
+            insert into identity.levee_third_party_clients (client_id, kind, address, created_at, fresh_until) values ($1, $2, $3, $4, $5)
+            on conflict (client_id) do nothing
+            """, connection, transaction))
+        {
+            insert.Parameters.Add(new() { Value = clientId });
+            insert.Parameters.Add(new() { Value = kind });
+            insert.Parameters.Add(new() { Value = (object?)address ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+            insert.Parameters.Add(new() { Value = now });
+            insert.Parameters.Add(new() { Value = (object?)freshUntil ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.TimestampTz });
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>Until when a metadata client's document stands, or null when the provider has none, or none fresh.</summary>
+    public async Task<DateTimeOffset?> FreshUntilAsync(string clientId, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("select fresh_until from identity.levee_third_party_clients where client_id = $1 and kind = 'metadata'");
+        command.Parameters.Add(new() { Value = clientId });
+        return await command.ExecuteScalarAsync(ct) is DateTime until ? new DateTimeOffset(until, TimeSpan.Zero) : null;
+    }
+
+    public async Task FetchedAsync(string clientId, DateTimeOffset freshUntil, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("update identity.levee_third_party_clients set fresh_until = $2 where client_id = $1");
+        command.Parameters.Add(new() { Value = clientId });
+        command.Parameters.Add(new() { Value = freshUntil });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>A client used (a consent, a token): kept another lifetime from now.</summary>
+    public async Task UsedAsync(string clientId, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("update identity.levee_third_party_clients set used_at = $2 where client_id = $1");
+        command.Parameters.Add(new() { Value = clientId });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task ForgetAsync(string clientId, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("delete from identity.levee_third_party_clients where client_id = $1");
+        command.Parameters.Add(new() { Value = clientId });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Clients no one has used for <paramref name="lifetime"/>.</summary>
+    public async Task<IReadOnlyList<string>> UnusedAsync(TimeSpan lifetime, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand(
+            "select client_id from identity.levee_third_party_clients where coalesce(used_at, created_at) < $1 limit 500");
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - lifetime });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        List<string> unused = [];
+        while (await reader.ReadAsync(ct))
+        {
+            unused.Add(reader.GetString(0));
+        }
+        return unused;
+    }
+
+    /// <summary>Keeps a consent asked for, as the request it answers and the partitions it may act in, for its page.</summary>
+    public async Task<Guid> AskAsync(string subject, string clientId, IReadOnlyDictionary<string, string> request, string[] partitions, CancellationToken ct)
+    {
+        var id = Guid.CreateVersion7();
+        await using var command = identity.CreateCommand("""
+            insert into identity.levee_consent_requests (id, subject, client_id, request, partitions, created_at) values ($1, $2, $3, $4, $5, $6)
+            """);
+        command.Parameters.Add(new() { Value = id });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = clientId });
+        command.Parameters.Add(new() { Value = JsonSerializer.Serialize(request), NpgsqlDbType = NpgsqlDbType.Jsonb });
+        command.Parameters.Add(new() { Value = partitions });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        await command.ExecuteNonQueryAsync(ct);
+        return id;
+    }
+
+    /// <summary>A consent asked of <paramref name="subject"/> and not yet answered, for its page; null otherwise.</summary>
+    public async Task<ConsentRequest?> AskedAsync(Guid id, string subject, CancellationToken ct) =>
+        await ReadAsync("""
+            select id, subject, client_id, request::text, partitions from identity.levee_consent_requests
+            where id = $1 and subject = $2 and consumed_at is null and created_at > $3
+            """, id, subject, ct);
+
+    /// <summary>The consent asked of <paramref name="subject"/>, answered now and never again; null when it isn't one waiting.</summary>
+    public async Task<ConsentRequest?> AnswerAsync(Guid id, string subject, CancellationToken ct) =>
+        await ReadAsync("""
+            update identity.levee_consent_requests set consumed_at = now()
+            where id = $1 and subject = $2 and consumed_at is null and created_at > $3
+            returning id, subject, client_id, request::text, partitions
+            """, id, subject, ct);
+
+    private async Task<ConsentRequest?> ReadAsync(string sql, Guid id, string subject, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand(sql);
+        command.Parameters.Add(new() { Value = id });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - ConsentLifetime });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+                JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(3))!, reader.GetFieldValue<string[]>(4))
+            : null;
+    }
+
+    public async Task SweepAsync(CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("delete from identity.levee_consent_requests where created_at < $1");
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - TimeSpan.FromDays(1) });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// Whether the authorization <paramref name="id"/> is still valid, read from its row: never OpenIddict's entity cache, which
+    /// another replica's revocation doesn't reach.
+    /// </summary>
+    public async Task<bool> ValidAsync(string id, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = $1""");
+        command.Parameters.Add(new() { Value = id });
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    /// <summary>
+    /// Holds the consents of one member, client, partition and resource to one change at a time, on every replica, until the
+    /// returned lock is disposed.
+    /// </summary>
+    public async Task<IAsyncDisposable> TurnAsync(string key, CancellationToken ct)
+    {
+        var connection = await identity.OpenConnectionAsync(ct);
+        try
+        {
+            await using var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection);
+            take.Parameters.Add(new() { Value = key });
+            await take.ExecuteNonQueryAsync(ct);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+        return new Turn(connection, key);
+    }
+
+    private sealed class Turn(NpgsqlConnection connection, string key) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await using (connection)
+            {
+                await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_consents:' || $1, 0))", connection);
+                release.Parameters.Add(new() { Value = key });
+                await release.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+        }
+    }
+}
