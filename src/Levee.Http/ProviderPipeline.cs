@@ -457,21 +457,20 @@ internal sealed class CappedContent : HttpContent
             catch (Exception e)
             {
                 // Told after what arrived before it, which a pipe completed with it would drop.
-                copied.Failure = e;
+                copied.Fail(e);
             }
             await pipe.Writer.CompleteAsync();
         }, CancellationToken.None);
-        var body = copied;
         try
         {
             var first = new byte[16 * 1024];
-            var length = await body.ReadAsync(first, ct);
-            return length > cap ? throw new AnswerTooLargeException(cap) : new CappedContent(read, body, first.AsMemory(0, length), cap, stop) { _counted = length };
+            var length = await copied.ReadAsync(first, ct);
+            return length > cap ? throw new AnswerTooLargeException(cap) : new CappedContent(read, copied, first.AsMemory(0, length), cap, stop) { _counted = length };
         }
         catch
         {
             await stop.CancelAsync();
-            await body.DisposeAsync();
+            await copied.DisposeAsync();
             stop.Dispose();
             throw;
         }
@@ -553,7 +552,7 @@ internal sealed class CappedContent : HttpContent
     {
         private volatile Exception? _failure;
 
-        public Exception? Failure { set => _failure = value; }
+        public void Fail(Exception failure) => _failure = failure;
 
         public override bool CanRead => true;
         public override bool CanSeek => false;

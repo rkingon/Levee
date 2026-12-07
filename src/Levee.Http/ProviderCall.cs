@@ -40,7 +40,6 @@ internal sealed partial class ProviderCall
         _log = log;
         _time = time;
         Id = id ?? activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
-        Answer = AnswerRead.Whole(provider.Options.MaxAnswerBytes);
         activity?.SetTag("levee.provider", provider.Name);
         activity?.SetTag("levee.provider.action", action.Name);
         activity?.SetTag("levee.provider.call", Id);
@@ -63,8 +62,8 @@ internal sealed partial class ProviderCall
     public Activity? Activity { get; }
     public int Attempts => Volatile.Read(ref _attempts);
 
-    /// <summary>How its answer is held, and so where each attempt ends: read whole within it, to the provider's <see cref="ProviderOptions.MaxAnswerBytes"/>, unless its maker says.</summary>
-    public AnswerRead Answer { get; init; }
+    /// <summary>How its answer is held, and so where each attempt ends: read whole within it, or streamed.</summary>
+    public required AnswerRead Answer { get; init; }
 
     /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
     public DateTimeOffset? Deadline { get; init; }
