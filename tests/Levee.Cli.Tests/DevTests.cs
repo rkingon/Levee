@@ -203,7 +203,7 @@ public sealed class DevTests : IDisposable
     public void Each_Host_listening_or_not_is_given_every_webs_url_by_its_name_and_no_web_is()
     {
         var ports = Assign([Host, Worker, Site, Admin], remembered: new Dictionary<string, int> { ["Acme.Site"] = 5300, ["Acme.Admin"] = 5301 });
-        var webs = Dev.WebUrls([Host, Worker, Site, Admin], ports, new Dictionary<string, int>(), _ => null);
+        var webs = Dev.WebUrls([Host, Worker, Site, Admin], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null);
 
         var commands = Dev.Commands([Host, Worker, Site, Admin], ports, "/app", _ => null, webs: webs);
 
@@ -222,7 +222,7 @@ public sealed class DevTests : IDisposable
     {
         var ports = Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Site"] = 5300 }, taken: [5300]);
 
-        var webs = Dev.WebUrls([Host, Site], ports, new Dictionary<string, int> { ["Acme.Site"] = 5300 }, _ => null);
+        var webs = Dev.WebUrls([Host, Site], ports, new Dictionary<string, int> { ["Acme.Site"] = 5300 }, Urls(("Acme.Site", "http", 5300)), _ => null);
 
         Assert.Equal(ports.Single(p => p.Runnable == Site).Url, webs["Levee__Webs__Site"]);
         Assert.NotEqual("http://localhost:5300", webs["Levee__Webs__Site"]);
@@ -235,11 +235,42 @@ public sealed class DevTests : IDisposable
 
         // Site last ran on 5300 (its --port then), over the 5101 its launchSettings.json names: a dev running it still listens there.
         // Admin's profile pins https alone (a port 0 for http): it's reached at its https.
-        var webs = Dev.WebUrls([Host, Site, Admin, docs], Assign([Host]), new Dictionary<string, int> { ["Acme.Site"] = 5300 },
+        var webs = Dev.WebUrls([Host, Site, Admin, docs], Assign([Host]), new Dictionary<string, int> { ["Acme.Site"] = 5300 }, Urls(("Acme.Site", "http", 5300)),
             project => project == Site.Project ? [new DevPorts.Launched("http", 5101)]
                 : project == Admin.Project ? [new DevPorts.Launched("http", 0), new DevPorts.Launched("https", 7400)] : null);
 
         Assert.Equal(new Dictionary<string, string> { ["Levee__Webs__Site"] = "http://localhost:5300", ["Levee__Webs__Admin"] = "https://localhost:7400" }, webs);
+    }
+
+    private static Dictionary<string, IReadOnlyList<DevPorts.Launched>> Urls(params (string Project, string Scheme, int Port)[] given) =>
+        given.ToDictionary(g => g.Project, g => (IReadOnlyList<DevPorts.Launched>)[new DevPorts.Launched(g.Scheme, g.Port)]);
+
+    [Fact]
+    public void A_web_given_http_over_its_https_pin_is_given_as_http_by_hand_too()
+    {
+        IReadOnlyList<DevPorts.Launched>? Https(string project) => project == Site.Project ? [new DevPorts.Launched("https", 7101)] : null;
+        // dev Host Site --port Site=7101: the flag's http over the profile's https.
+        var ports = DevPorts.Assign([Host, Site], new Dictionary<string, int> { [Site.Project] = 7101 }, Https, new Dictionary<string, int>(), _ => true, _ => null);
+        DevPorts.Remember(_dir, ports);
+
+        var run = Dev.WebUrls([Host, Site], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
+        var byHand = Dev.WebUrls([Host, Site], [], DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
+
+        Assert.Equal("http://localhost:7101", run["Levee__Webs__Site"]);
+        Assert.Equal(run, byHand);
+    }
+
+    [Fact]
+    public void A_port_a_Host_listens_on_beside_its_own_is_no_unrun_webs_by_hand_either()
+    {
+        IReadOnlyList<DevPorts.Launched>? Pinned(string project) => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)]
+            : project == Site.Project ? [new DevPorts.Launched("https", 5443)] : null;
+        var ports = DevPorts.Assign([Host], new Dictionary<string, int>(), Pinned, new Dictionary<string, int>(), _ => true, _ => null);
+        DevPorts.Remember(_dir, ports);
+
+        Assert.Empty(Dev.WebUrls([Host, Site], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Pinned));
+        Assert.Empty(Dev.WebUrls([Host, Site], [], DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Pinned));
+        Assert.Equal(["http://localhost:5180", "https://localhost:5443"], DevPorts.RememberedUrls(_dir)["Acme.Host"].Select(l => l.Url));
     }
 
     [Fact]
@@ -249,8 +280,8 @@ public sealed class DevTests : IDisposable
         var ports = DevPorts.Assign([Host, Site], new Dictionary<string, int>(), Https, new Dictionary<string, int>(), _ => true, _ => null);
         DevPorts.Remember(_dir, ports);
 
-        var run = Dev.WebUrls([Host, Site], ports, DevPorts.Remembered(_dir), Https);
-        var byHand = Dev.WebUrls([Host, Site], [], DevPorts.Remembered(_dir), Https);
+        var run = Dev.WebUrls([Host, Site], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
+        var byHand = Dev.WebUrls([Host, Site], [], DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
 
         Assert.Equal("https://localhost:7101", run["Levee__Webs__Site"]);
         Assert.Equal(run, byHand);
@@ -266,9 +297,9 @@ public sealed class DevTests : IDisposable
         IReadOnlyList<DevPorts.Launched>? Pinned(string project) =>
             project == Site.Project ? [new DevPorts.Launched("http", 5100)] : project == Admin.Project ? [new DevPorts.Launched("http", 5433)] : null;
 
-        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), Pinned);
+        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Pinned);
         // dev tool, while that Host runs: nothing assigned, only what's remembered.
-        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), Pinned);
+        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Pinned);
 
         Assert.Equal(5100, ports.Single().Port);
         Assert.Empty(run);
@@ -283,8 +314,8 @@ public sealed class DevTests : IDisposable
         var ports = Assign([Host, Site], flags: new Dictionary<string, int> { [Site.Project] = 5200 }, remembered: DevPorts.Remembered(_dir));
         DevPorts.Remember(_dir, ports);
 
-        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), _ => null);
-        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), _ => null);
+        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), _ => null);
+        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), _ => null);
 
         Assert.DoesNotContain("Acme.Admin", DevPorts.Remembered(_dir).Keys);
         Assert.Equal(new Dictionary<string, string> { ["Levee__Webs__Site"] = "http://localhost:5200" }, run);

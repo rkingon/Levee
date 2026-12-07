@@ -81,7 +81,8 @@ public sealed class DevToolTests : IDisposable
 
         Assert.Equal("http://localhost:5101", DevTool.Webs(root, all)[Dev.WebVariable("Site")]);
         // Run last with --port Site=5300: a verb registering its redirects matches the web dev still runs.
-        DevPorts.Remember(root, "Acme.Billing.Site", 5300);
+        var site = all.Single(r => r.Web);
+        DevPorts.Remember(root, [new DevPorts.Assigned(site, 5300, DevPorts.Source.Flag)]);
         var start = DevDatabase.ToolStart("/app/src/Acme.Billing.Tool/Acme.Billing.Tool.csproj", DevDatabase.Connection(Names, 5433), new DevDatabase.Roles("app", "jobs"), [],
             build: false, DevTool.Webs(root, all));
 

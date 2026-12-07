@@ -67,7 +67,7 @@ internal static partial class Dev
             DevPorts.Remember(root, names.Container, database.Port);
         }
         // Once the database has its port, which no web's URL may name.
-        var webs = WebUrls(all, ports, DevPorts.Remembered(root), DevPorts.Settings);
+        var webs = WebUrls(all, ports, DevPorts.Remembered(root), DevPorts.RememberedUrls(root), DevPorts.Settings);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var signals = Signals(stop, output);
@@ -266,33 +266,33 @@ internal static partial class Dev
     }
 
     /// <summary>
-    /// Each of the app's webs' URLs, by its variable: where it's reached this run; for one dev doesn't run, the port dev last
-    /// gave it (where a dev still running it listens), else the first its launchSettings.json pins, its scheme the one the
-    /// launch profile gives that port, unless dev has given the port to anything else (a process of this run, another
-    /// project, the database). None for a web with neither.
+    /// Each of the app's webs' URLs, by its variable: where it's reached this run; for one dev doesn't run, the URL dev last
+    /// gave it (where a dev still running it listens), else the first its launchSettings.json pins, unless dev has given that
+    /// port to anything else (a process of this run, another project, the database). None for a web with neither.
     /// </summary>
+    /// <param name="remembered">Each port dev last gave, by what it gave it to (<see cref="DevPorts.Remembered"/>).</param>
+    /// <param name="urls">Each URL dev last gave a project (<see cref="DevPorts.RememberedUrls"/>), its scheme and the ports beside its one.</param>
     internal static IReadOnlyDictionary<string, string> WebUrls(IReadOnlyList<Runnable> all, IReadOnlyList<DevPorts.Assigned> ports,
-        IReadOnlyDictionary<string, int> remembered, Func<string, IReadOnlyList<DevPorts.Launched>?> settings)
+        IReadOnlyDictionary<string, int> remembered, IReadOnlyDictionary<string, IReadOnlyList<DevPorts.Launched>> urls, Func<string, IReadOnlyList<DevPorts.Launched>?> settings)
     {
         var held = DevPorts.Reserved(ports);
-        var urls = new Dictionary<string, string>(StringComparer.Ordinal);
+        var given = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var web in all.Where(r => r.Web))
         {
             if (ports.FirstOrDefault(p => p.Runnable == web) is { } assigned)
             {
-                urls[WebVariable(web.Name)] = assigned.Url;
+                given[WebVariable(web.Name)] = assigned.Url;
                 continue;
             }
             var key = Path.GetFileNameWithoutExtension(web.Project);
-            var pinned = settings(web.Project)?.Where(l => l.Port != 0).ToList() ?? [];
-            var at = remembered.TryGetValue(key, out var last) ? pinned.FirstOrDefault(l => l.Port == last) ?? new DevPorts.Launched(Uri.UriSchemeHttp, last)
-                : pinned.FirstOrDefault();
-            if (at is not null && !held.Contains(at.Port) && !remembered.Any(r => r.Key != key && r.Value == at.Port))
+            var at = urls.GetValueOrDefault(key) is [var last, ..] ? last : settings(web.Project)?.FirstOrDefault(l => l.Port != 0);
+            if (at is not null && !held.Contains(at.Port) && !remembered.Any(r => r.Key != key && r.Value == at.Port)
+                && !urls.Any(u => u.Key != key && u.Value.Any(l => l.Port == at.Port)))
             {
-                urls[WebVariable(web.Name)] = at.Url;
+                given[WebVariable(web.Name)] = at.Url;
             }
         }
-        return urls;
+        return given;
     }
 
     /// <summary>Where each process listens, once they're all up: the list a developer opens them from.</summary>

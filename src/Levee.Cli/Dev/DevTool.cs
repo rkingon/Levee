@@ -69,7 +69,7 @@ internal static class DevTool
 
     /// <summary>Each web's URL, none of them run here: where dev last gave it, which a verb registering its redirects must match.</summary>
     internal static IReadOnlyDictionary<string, string> Webs(string root, IReadOnlyList<Dev.Runnable> all) =>
-        Dev.WebUrls(all, [], DevPorts.Remembered(root), DevPorts.Settings);
+        Dev.WebUrls(all, [], DevPorts.Remembered(root), DevPorts.RememberedUrls(root), DevPorts.Settings);
 
     private static void Say(TextWriter writer, string line)
     {

@@ -333,7 +333,7 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
 variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
 at sign-in, its links, its CORS), and once every process listens, `dev` lists where to open each. A web `dev` doesn't
-run this time has the port `dev` last gave it, else the one its `launchSettings.json` names, unless `dev` has given that
+run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the one its `launchSettings.json` names, unless `dev` has given that
 port to something else; with neither, `dev` sets none, and what the Host's own settings say stands
 ([the decision](decisions/dev-gives-each-host-every-webs-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
