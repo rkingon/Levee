@@ -108,6 +108,11 @@ public sealed class ProviderSdkTests
                 public HttpClient Client() => acme.Transport();
             }
 
+            public sealed class AcmeHttpExplicit(ProviderClient<AcmeApi> acme) : IAcmeHttp
+            {
+                HttpClient IAcmeHttp.Client() => acme.Transport();
+            }
+
             public sealed class AcmeMade(ProviderClient<AcmeApi> acme)
             {
                 public AcmeClient Client() => new AcmeClient(acme.Transport());

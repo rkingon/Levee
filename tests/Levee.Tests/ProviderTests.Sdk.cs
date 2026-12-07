@@ -151,6 +151,42 @@ internal sealed class PayApi(ProviderClient<PayApi> pay, PaySdk sdk)
     [ProviderAction("charges.read", Acts.Reads)]
     public Task<Result<string>> ReadAsync(HttpContent? content, CancellationToken ct) =>
         pay.SendAsync<string>(async t => await sdk.ChargeAsync("read", t, content), ct);
+
+    /// <summary>The SDK's request started in the action, its upload still being read as the action returns.</summary>
+    [ProviderAction("charges.read.later", Acts.Reads)]
+    public Task<Result<Task<string>>> ReadLaterAsync(HttpContent content, CancellationToken ct) =>
+        pay.SendAsync<Task<string>>(t => Task.FromResult(Result<Task<string>>.Success(sdk.ChargeAsync("read", t, content))), ct);
+
+    [ProviderAction("charges.read.both", Acts.Reads)]
+    public Task<Result<string[]>> ReadBothAsync(CancellationToken ct) =>
+        pay.SendAsync<string[]>(async t => await Task.WhenAll(sdk.ChargeAsync("a", t), sdk.ChargeAsync("b", t)), ct);
+
+    /// <summary>An action's SDK call that calls another action first: each request is its own action's.</summary>
+    [ProviderAction("charges.read.nested", Acts.Reads)]
+    public Task<Result<string>> ReadNestedAsync(CancellationToken ct) =>
+        pay.SendAsync<string>(async t =>
+        {
+            await ReadAsync(null, t);
+            return await sdk.ChargeAsync("nested", t);
+        }, ct);
+}
+
+/// <summary>An upload whose bytes are written only once its gate opens, or never.</summary>
+internal sealed class HeldUpload(Task gate) : HttpContent
+{
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => SerializeToStreamAsync(stream, context, default);
+
+    protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes("{\"amount\":1}"), cancellationToken);
+    }
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
 }
 
 /// <summary>A body that fails the test if it's ever read.</summary>
@@ -394,6 +430,41 @@ public sealed partial class ProviderTests
         Assert.StartsWith("pay charges.read's SDK sent a second request in one call of the action", afterRefusal.Message, StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.ProviderUnavailable, afterFailure.Error?.Code);
         Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task An_sdk_upload_that_stalls_is_the_calls_failure_and_one_read_past_its_actions_end_is_never_sent()
+    {
+        _transport.Then(HttpStatusCode.OK, PayCharged);
+        var stalled = await Pay(options: o => (o.TotalTimeout, o.AttemptTimeout) = (TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(200))).ReadAsync(new HeldUpload(new TaskCompletionSource().Task), Ct);
+        var gate = new TaskCompletionSource();
+        var later = await Pay().ReadLaterAsync(new HeldUpload(gate.Task), Ct);
+        gate.SetResult();
+        var closed = await Assert.ThrowsAsync<InvalidOperationException>(() => later.Value);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, stalled.Error?.Code);
+        Assert.StartsWith("pay's SDK sent a POST request outside", closed.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task Two_requests_in_one_call_send_one_and_an_action_called_in_another_sends_as_its_own()
+    {
+        _transport.Then(async (_, ct) =>
+        {
+            await Task.Delay(50, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(PayCharged, Encoding.UTF8, "application/json") };
+        });
+        var pay = Pay();
+
+        var both = await Assert.ThrowsAsync<InvalidOperationException>(() => pay.ReadBothAsync(Ct));
+        using var traced = Traced.Start();
+        var nested = await pay.ReadNestedAsync(Ct);
+
+        Assert.StartsWith("pay charges.read.both's SDK sent a second request in one call of the action", both.Message, StringComparison.Ordinal);
+        Assert.True(nested.IsSuccess, nested.IsSuccess ? null : nested.Error.Message);
+        Assert.Equal(["pay charges.read", "pay charges.read.nested"], traced.Spans.Select(s => s.DisplayName).Order());
+        Assert.Equal(3, _transport.Sent.Count);
     }
 
     [Fact]

@@ -74,14 +74,33 @@ internal sealed class SdkTransport(ProviderRegistration provider) : HttpMessageH
         {
             throw new InvalidOperationException(SdkChecks.SentAgain.Format(provider.Name, call.Action.Name));
         }
-        var taken = await ProviderRequest.TakenAsync(request, cancellationToken);
-        var answered = await call.SendAsync(call.Key is { } key ? taken.WithIdempotencyKey(key) : taken, Handed, cancellationToken);
-        if (answered.IsSuccess)
+        ProviderRequest taken;
+        // The SDK's upload is read within the call's one deadline: a stream that stalls is the call's failure, not a hang.
+        using (var captured = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            return answered.Value;
+            captured.CancelAfter(provider.Options.TotalTimeout);
+            try
+            {
+                taken = await ProviderRequest.TakenAsync(request, captured.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw Answered(call, Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{provider.Name} {call.Action.Name}'s SDK didn't hand over its request in time."));
+            }
         }
-        call.Answer(answered.Error);
-        throw new ProviderAnsweredException(answered.Error);
+        // Its action's call may have ended while the upload was read: what's sent is still only what an open call made.
+        if (call.Closed)
+        {
+            throw new InvalidOperationException(SdkChecks.Undeclared.Format(provider.Name, request.Method));
+        }
+        var answered = await call.SendAsync(call.Key is { } key ? taken.WithIdempotencyKey(key) : taken, Handed, cancellationToken);
+        return answered.IsSuccess ? answered.Value : throw Answered(call, answered.Error);
+    }
+
+    private static ProviderAnsweredException Answered(SdkCall call, Error error)
+    {
+        call.Answer(error);
+        return new ProviderAnsweredException(error);
     }
 
     /// <summary>

@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Examples.Adapters;
 
 // begin-snippet: provider-sdk
-// S3 through AWS's own SDK, on the provider's pipeline: each SDK call made in an action, its one request sent as it.
+// Each SDK call made in an action, so what its request does at S3 is declared where it's made.
 [Provider("aws_s3")]
 internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
 {

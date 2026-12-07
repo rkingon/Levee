@@ -621,7 +621,7 @@ failures, records and logs, as that action ([its decision](decisions/a-vendors-s
 
 <!-- snippet: provider-sdk -->
 ```csharp
-// S3 through AWS's own SDK, on the provider's pipeline: each SDK call made in an action, its one request sent as it.
+// Each SDK call made in an action, so what its request does at S3 is declared where it's made.
 [Provider("aws_s3")]
 internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
 {
@@ -721,7 +721,8 @@ SDK's call.
 What the SDK sends is never sent undeclared: a request made outside any of its typed client's actions (an SDK call in the
 adapter, a paginator enumerated after its action returned, a task the SDK left running) is refused before its body is
 read, and so is a second request in one action's call (the SDK's own retry, an operation it sends in several requests,
-which is one action per request).
+which is one action per request). A body is read within the call's `TotalTimeout`, a stalled one `provider.unavailable`,
+and one whose action has ended by then isn't sent.
 
 ## Authentication
 

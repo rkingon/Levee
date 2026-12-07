@@ -885,7 +885,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         /// <summary>Whether a member returns exactly an <c>HttpClient</c> for a vendor's member it overrides or implements.</summary>
         private bool ReturnsToVendor(IMethodSymbol method)
         {
-            if (method.MethodKind != MethodKind.Ordinary || !IsClient(method.ReturnType))
+            if (method.MethodKind is not (MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation) || !IsClient(method.ReturnType))
             {
                 return false;
             }
