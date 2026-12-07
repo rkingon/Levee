@@ -140,9 +140,8 @@ internal static partial class Brief
     public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model)
     {
         var text = new StringBuilder();
-        text.Append(CultureInfo.InvariantCulture, $"""
-            # Levee {Cli.Version}: an agent's brief
-
+        text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: an agent's brief\n\n");
+        text.Append(OneLine($"""
             Read this before designing anything: every need an app meets with Levee's shape for it, how an app holds together,
             each need's entry and the section that documents it, then every rule the build holds, with its fix, as of this version.
 
@@ -152,10 +151,8 @@ internal static partial class Brief
             {Unlisted}
 
             {Idiomatic(Source, "`dotnet levee docs api`")}
-
-            ## Index
-
-            """);
+            """));
+        text.Append("\n\n## Index\n");
         var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         // One line each, so an agent reading only the brief's head (`head -100`) still sees every need.
         text.Append('\n');
@@ -195,6 +192,12 @@ internal static partial class Brief
         }
         return Files.Lf(text.ToString());
     }
+
+    /// <summary>
+    /// Each paragraph on one line: the lines above the index are lines of it an agent reading <c>head -100</c> never sees.
+    /// </summary>
+    private static string OneLine(string paragraphs) =>
+        string.Join("\n\n", paragraphs.ReplaceLineEndings("\n").Split("\n\n").Select(p => p.Replace('\n', ' ')));
 
     /// <summary>A need's index row's labels, in the order its entry lists its shapes.</summary>
     public static IEnumerable<string> Index(IEnumerable<Shape> need) => need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index);
