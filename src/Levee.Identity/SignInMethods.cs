@@ -1,3 +1,5 @@
+using System.Security.Claims;
+
 namespace Levee.Identity;
 
 /// <summary>
@@ -28,6 +30,11 @@ public sealed class SignInMethods
     internal SignInDecider? Decider { get; private set; }
 
     internal ClientAdmitter? ClientAdmission { get; private set; }
+
+    private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
+
+    /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
+    internal IReadOnlyDictionary<string, Func<ClaimsPrincipal, string?>> Vouches => _vouches;
 
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
@@ -71,6 +78,24 @@ public sealed class SignInMethods
     public SignInMethods ExternalLogins()
     {
         ExternalDeclared = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Trusts the external login <paramref name="scheme"/> to vouch for an email an invitation matches (<c>IVerifiedAddresses</c>),
+    /// and nothing else: the address never finds, signs into or links an account, since only a code confirms one.
+    /// <paramref name="email"/> reads the provider's last answer for a login (its claims, as its handler made them) and answers
+    /// the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed
+    /// holds at once, and what the provider says is learned at each sign-in with the login.
+    /// </summary>
+    public SignInMethods EmailVouchedBy(string scheme, Func<ClaimsPrincipal, string?> email)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
+        ArgumentNullException.ThrowIfNull(email);
+        if (!_vouches.TryAdd(scheme, email))
+        {
+            throw new ArgumentException($"{scheme} already vouches for an email: one delegate per scheme.", nameof(scheme));
+        }
         return this;
     }
 
