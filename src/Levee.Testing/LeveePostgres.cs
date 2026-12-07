@@ -63,7 +63,8 @@ public sealed record LeveePostgresOptions
 
     /// <summary>
     /// For an app that drains product events (<c>AddLeveeEvents</c>): a role of its own for the drains, granted
-    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>.
+    /// <c>LeveeSchema.DrainGrants</c>, whose connection string is <see cref="LeveePostgres.Drain"/>. Made with the other roles
+    /// before <see cref="Migrate"/>, so a migration may name it; granted after Levee's grants.
     /// </summary>
     public string? DrainRole { get; init; }
 }
@@ -141,7 +142,7 @@ public sealed class LeveePostgres : IAsyncDisposable
             var jobsRole = options.Jobs ? options.JobsRole : null;
             // Its roles' password is the test's alone: the container lives as long as the run.
             await ExecuteAsync(owner, $"""
-                {OwnerSetup.Roles([role, .. jobsRole is null ? Array.Empty<string>() : [jobsRole]])}
+                {OwnerSetup.Roles([role, .. new[] { jobsRole, options.DrainRole }.OfType<string>()])}
                 {(options.LeveeSchema ? OwnerSetup.LeveeSchema(options.Schema) : "")}
                 {(options.Jobs && options.JobsSchema ? OwnerSetup.JobsSchema() : "")}
                 """, ct).ConfigureAwait(false);
@@ -160,10 +161,8 @@ public sealed class LeveePostgres : IAsyncDisposable
             string? drain = null;
             if (options.DrainRole is { } drainRole)
             {
-                await ExecuteAsync(owner, $"""
-                    {OwnerSetup.Roles(drainRole)}
-                    {EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema)}
-                    """, ct).ConfigureAwait(false);
+                // After Levee's grants, which name the runtime role the drains' grants refuse to be.
+                await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.DrainGrants(drainRole, options.Schema), ct).ConfigureAwait(false);
                 drain = OwnerSetup.As(owner, drainRole);
             }
             claim?.Set();
