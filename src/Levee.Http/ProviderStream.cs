@@ -90,7 +90,7 @@ public sealed class ProviderEvent
     Index = "`StreamAsync<TEvent>(request, ct)`",
     Doc = "docs/providers.md#A streamed answer")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1711", Justification = "A stream is what it is: a vendor's answer as it arrives, not a System.IO.Stream.")]
-public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDisposable
+public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDisposable, IHoldsAnswer
 {
     private const int Waiting = 0;
     private const int Reading = 1;
@@ -120,7 +120,6 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
         _read = read;
         _endsWithEvent = endsWithEvent;
         _idleAfter = call.Provider.Options.StreamIdleTimeout;
-        answer.Holds = HandedOn;
         answer.Holder = this;
     }
 
@@ -148,7 +147,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
     /// The call's end, handed over as the send hands the answer on: what the content tells of its own end (its last byte, a
     /// read's failure, its disposal) is only kept, since a stream whose last byte arrived may still refuse its last event.
     /// </summary>
-    private Action<AnswerEnd> HandedOn(Action<AnswerEnd> ending)
+    Action<AnswerEnd> IHoldsAnswer.HandedOn(Action<AnswerEnd> ending)
     {
         _ending = ending;
         _call.Streamed = () => (Interlocked.Read(ref _events), _answer.Read);

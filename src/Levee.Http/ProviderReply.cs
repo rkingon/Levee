@@ -161,6 +161,15 @@ public sealed class ProviderReply
 }
 
 /// <summary>
+/// What holds an answer handed on and judges how it ended (a stream of events, whose last event may be refused after its last
+/// byte): handed the call's end, it answers what the content's own ends are told to instead.
+/// </summary>
+internal interface IHoldsAnswer
+{
+    Action<AnswerEnd> HandedOn(Action<AnswerEnd> ending);
+}
+
+/// <summary>
 /// A vendor's answer handed on while it still arrives (a stream read as it comes, an SDK's response): its status, its
 /// headers, and its body, capped as it's read. Disposing it, or its <see cref="Response"/>, ends its call.
 /// </summary>
@@ -170,14 +179,8 @@ internal sealed class OpenAnswer(HttpResponseMessage response) : IDisposable
 
     public HttpStatusCode Status => response.StatusCode;
 
-    /// <summary>
-    /// Set by a holder that judges how the answer ended (a stream of events, whose last event may be refused after its last
-    /// byte): handed the call's end as the answer is handed on, it answers what the content's own ends are told to instead.
-    /// </summary>
-    public Func<Action<AnswerEnd>, Action<AnswerEnd>>? Holds { get; set; }
-
     /// <summary>What holds it, where that's no <see cref="OpenAnswer"/> itself: handed on only as what the read answers.</summary>
-    public object? Holder { get; set; }
+    public IHoldsAnswer? Holder { get; set; }
 
     /// <summary>The response itself, for a holder that hands one on: disposing it ends the call as disposing this does.</summary>
     public HttpResponseMessage Response => response;

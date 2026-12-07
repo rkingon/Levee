@@ -835,7 +835,7 @@ public sealed class ProviderClient<TClient>
                 if (answered.IsSuccess && reply.Opened is { } handed && (handed.Holder is null || ReferenceEquals(handed.Holder, answered.Value)))
                 {
                     opened = handed;
-                    content.HandedOn(handed.Holds?.Invoke(ending) ?? ending);
+                    content.HandedOn(handed.Holder?.HandedOn(ending) ?? ending);
                 }
                 return (answered, false, opened);
             }
