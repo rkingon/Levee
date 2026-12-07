@@ -32,7 +32,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, IAuthenticationSchemeProvider schemes)
+    LeveeUsersDb db, IAuthenticationSchemeProvider schemes, LoginEvidence evidence)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -320,6 +320,22 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return false;
         }
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>
+    /// <paramref name="login"/> added to <paramref name="user"/> with the provider's <paramref name="answer"/> it came with,
+    /// both or neither; false when the login is another account's.
+    /// </summary>
+    public async Task<bool> AttachAsync(IdentityUser user, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!(await users.AddLoginAsync(user, login)).Succeeded)
+        {
+            return false;
+        }
+        await evidence.AttachedAsync(user.Id, login, answer, ct);
         await transaction.CommitAsync(ct);
         return true;
     }

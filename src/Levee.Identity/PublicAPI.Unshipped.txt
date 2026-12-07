@@ -92,6 +92,7 @@ Levee.Identity.SignInAttempt.SignInAttempt(string! Subject, string! Client, stri
 Levee.Identity.SignInAttempt.Subject.get -> string!
 Levee.Identity.SignInAttempt.Subject.init -> void
 Levee.Identity.SignInMethods.Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!
 override Levee.Identity.ExternalSignIn.Equals(object? obj) -> bool
 override Levee.Identity.ExternalSignIn.GetHashCode() -> int
 override Levee.Identity.ExternalSignIn.ToString() -> string!
