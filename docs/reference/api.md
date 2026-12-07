@@ -1817,6 +1817,7 @@ there to write it with.
 **`Levee.Testing.LeveePostgres`**: Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 
 - `App { get; } -> string!`: The app's connection string, as the role it runs as.
+- `BilledSendsAsync(string! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed vendor sends recorded under `scope` (a tenant's key; `""` for an unscoped operation's), oldest first: what a pipeline test asserts of the sends its operations made, read as the app's role, held to that scope by row-level security as `IBilledSends` is in a handler, never as the owner past it.
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`: A shared start's database dropped, its server left to the run; a fixture's own container stopped.
 - `Drain { get; } -> string?`: The drains' connection string, as `LeveePostgresOptions.DrainRole`; null without one.
 - `ExecuteAsync(string! sql, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!`: Runs `sql` as the owner.

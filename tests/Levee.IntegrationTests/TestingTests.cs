@@ -346,6 +346,83 @@ public sealed class TestingTests
         Assert.StartsWith("Shared gives each start a database of its own, named by Levee.Testing, and Database names it \"billing\". Fix:", failed.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_scopes_billed_sends_are_read_as_the_apps_role_held_to_that_scope()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
+            LeveeSchema = false,
+            Schema = "billing",
+            Migrate = Installs("create schema billing;" + Levee.EntityFrameworkCore.LeveeSchema.Create("billing")),
+        }, Ct);
+        var (live, test) = (WorkScope.Partitioned("acme", "live"), WorkScope.Partitioned("acme", "test"));
+        var at = new DateTimeOffset(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
+        var (old, refused, resent, unreached, hidden) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var (tieFirst, tieSecond) = (new Guid("00000000-0000-7000-8000-000000000001"), new Guid("00000000-0000-7000-8000-000000000002"));
+        var (sibling, unscoped, platform) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        string Row(Guid id, TimeSpan after, string? scope, string operation, string provider, string action, string? connection = null, Guid? retryOf = null,
+            string? origin = null, string? outcome = null, int? status = null, string? failure = null, bool? reached = null, TimeSpan? elapsed = null) =>
+            $"('{id}', '{at + after:O}', {Text(scope)}, 'ada', '{operation}', '{provider}', '{action}', {Text(connection)}, {Text(retryOf?.ToString())}, {Text(origin)}, "
+            + $"{Text(outcome)}, {status?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null"}, {Text(failure)}, {reached?.ToString() ?? "null"}, "
+            + $"{(outcome is null ? "null" : "1")}, {(elapsed is { } e ? $"'{at + after + e:O}'" : "null")})";
+        static string Text(string? value) => value is null ? "null" : $"'{value}'";
+        // As the writers leave them: one from before 0.10.0 with no origin or outcome, two endpoints of one provider, a send whose
+        // credential was refused and its resend, one that never reached the wire, two recorded at one instant; a sibling subscope's,
+        // an unscoped operation's and the platform's.
+        await postgres.ExecuteAsync($"""
+            insert into billing.levee_billed_send (id, at, scope, subject, operation, provider, action, connection, retry_of, origin, outcome, status, failure,
+              may_have_reached, attempts, ended_at)
+            values {Row(old, TimeSpan.Zero, live, "meter.read", "meter", "reading")},
+              {Row(refused, TimeSpan.FromMinutes(1), live, "areas.find", "hooks", "areas.find", "conn-a", null, "https://a.example", "answered", 401,
+                LeveeErrors.ProviderCredentialRefused, true, TimeSpan.FromMilliseconds(250))},
+              {Row(resent, TimeSpan.FromMinutes(2), live, "areas.find", "hooks", "areas.find", "conn-b", refused, "https://b.example:8443", "answered", 200, null, true,
+                TimeSpan.FromSeconds(1))},
+              {Row(unreached, TimeSpan.FromMinutes(3), live, "meter.read", "meter", "reading", null, null, null, "failed", null, "provider.unavailable", false,
+                TimeSpan.FromMilliseconds(40))},
+              {Row(tieSecond, TimeSpan.FromMinutes(4), live, "meter.read", "meter", "reading")},
+              {Row(tieFirst, TimeSpan.FromMinutes(4), live, "meter.read", "meter", "reading")},
+              {Row(hidden, TimeSpan.FromMinutes(5), live, "meter.read", "meter", "reading")},
+              {Row(sibling, TimeSpan.Zero, test, "meter.read", "meter", "reading")},
+              {Row(unscoped, TimeSpan.Zero, "", "meter.read_unscoped", "meter", "reading")},
+              {Row(platform, TimeSpan.Zero, null, "meter.read_across", "meter", "reading")};
+            -- A policy of the test's own, holding the app's role out of one of the scope's rows (what the read returns, the policies
+            -- decide), and out of all of them outside a read-only transaction.
+            create policy hides_one on billing.levee_billed_send as restrictive for select
+              using (id <> '{hidden}' and current_setting('transaction_read_only') = 'on');
+            -- Defaults of the role's that, left as they are, would read another scope's sends or none.
+            do $$ begin
+              execute format('alter role app in database %I set levee.membered = %L', current_database(), 'on');
+              execute format('alter role app in database %I set levee.parent = %L', current_database(), '=org');
+            end $$;
+            """, Ct);
+
+        var sends = await postgres.BilledSendsAsync(live, Ct);
+
+        BilledSend Send(Guid id, TimeSpan after, string operation, string provider, string action, BilledOutcome outcome = BilledOutcome.Unknown, int? status = null,
+            string? failure = null, bool reached = true, TimeSpan? elapsed = null) => new(id, at + after, provider, action, operation, "ada", outcome, status, failure, reached, elapsed);
+        Assert.Equal(
+            [
+                Send(old, TimeSpan.Zero, "meter.read", "meter", "reading"),
+                Send(refused, TimeSpan.FromMinutes(1), "areas.find", "hooks", "areas.find", BilledOutcome.Answered, 401, LeveeErrors.ProviderCredentialRefused, true,
+                    TimeSpan.FromMilliseconds(250)) with { Connection = "conn-a", Origin = "https://a.example" },
+                Send(resent, TimeSpan.FromMinutes(2), "areas.find", "hooks", "areas.find", BilledOutcome.Answered, 200, null, true, TimeSpan.FromSeconds(1))
+                    with { Connection = "conn-b", RetryOf = refused, Origin = "https://b.example:8443" },
+                Send(unreached, TimeSpan.FromMinutes(3), "meter.read", "meter", "reading", BilledOutcome.Failed, null, "provider.unavailable", false, TimeSpan.FromMilliseconds(40)),
+                Send(tieFirst, TimeSpan.FromMinutes(4), "meter.read", "meter", "reading"),
+                Send(tieSecond, TimeSpan.FromMinutes(4), "meter.read", "meter", "reading"),
+            ],
+            sends);
+        Assert.Equal([sibling], (await postgres.BilledSendsAsync(test, Ct)).Select(s => s.Id));
+        Assert.Equal([unscoped], (await postgres.BilledSendsAsync("", Ct)).Select(s => s.Id));
+
+        // The app's role, not the owner: what it isn't granted, it doesn't read.
+        await postgres.ExecuteAsync("revoke select on billing.levee_billed_send from app", Ct);
+        var revoked = await Assert.ThrowsAsync<PostgresException>(() => postgres.BilledSendsAsync(live, Ct));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, revoked.SqlState);
+    }
+
     // Oxbow's migrations and Levee's guard after them, as the app's own migrations install them.
     private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard();
 
