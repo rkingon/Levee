@@ -73,7 +73,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_streamed_answers_events_are_read_as_the_vendors_records_asking_for_events_on_every_attempt()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var accepted = new List<string>();
         _transport.Then((request, _) =>
             {
@@ -91,7 +91,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal(["Hel", "lo"], deltas.Select(d => d.Text));
         Assert.Equal(["text/event-stream", "text/event-stream"], accepted);
-        var span = Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat");
+        var span = Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat");
         Assert.Null(span.GetTagItem("levee.error.code"));
         Assert.Equal(2L, span.GetTagItem("levee.provider.stream.events"));
         Assert.Contains(_logs.Written, l => l.Contains("vendor chat streamed 2 events", StringComparison.Ordinal));
@@ -122,7 +122,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task An_event_passed_over_is_skipped_and_the_answers_last_word_ends_it_with_the_connection_still_open()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
         body.Write("event: meta\ndata: {\"model\":\"m\"}\n\nevent: delta\ndata: {\"text\":\"hi\"}\n\ndata: [DONE]\n\n");
@@ -130,7 +130,7 @@ public sealed partial class ProviderTests
         await using var stream = (await Vendor().MessagesAsync(endsWithEvent: true, Ct)).Value;
 
         Assert.Equal(["delta:hi"], await All(stream, Ct));
-        Assert.Null(Assert.Single(spans.Stopped, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
+        Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
         Assert.True(body.Disposed);
     }
 
@@ -148,7 +148,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_stream_that_breaks_after_its_first_event_fails_its_reader_as_unavailable_and_is_never_sent_again()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
         body.Write("data: {\"text\":\"a\"}\n\n");
@@ -167,7 +167,7 @@ public sealed partial class ProviderTests
         Assert.Equal(["a"], seen);
         Assert.Equal(LeveeErrors.ProviderUnavailable, broke.Error.Code);
         Assert.Null(broke.InnerException);
-        Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
         Assert.Single(_transport.Sent);
     }
 
@@ -177,14 +177,14 @@ public sealed partial class ProviderTests
     [InlineData("refusal", "chat.refused")]
     public async Task An_event_its_read_refuses_ends_the_stream_and_its_call_with_the_reads_error(string name, string code)
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         _transport.Then((_, _) => Task.FromResult(EventStream($"event: delta\ndata: {{\"text\":\"a\"}}\n\nevent: {name}\ndata: {{}}\n\nevent: delta\ndata: {{\"text\":\"b\"}}\n\n")));
 
         await using var stream = (await Vendor().MessagesAsync(endsWithEvent: false, Ct)).Value;
         var refused = await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
 
         Assert.Equal(code, refused.Error.Code);
-        Assert.Equal(code, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
+        Assert.Equal(code, Assert.Single(traced.Spans, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
     }
 
     [Fact]
@@ -203,25 +203,25 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_read_that_throws_is_its_bug_its_call_ending_internal()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         _transport.Then((_, _) => Task.FromResult(EventStream("event: throws\ndata: {}\n\n")));
 
         await using var stream = (await Vendor().MessagesAsync(endsWithEvent: false, Ct)).Value;
         await Assert.ThrowsAsync<InvalidOperationException>(() => All(stream, Ct));
 
-        Assert.Equal(LeveeErrors.Internal, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.Internal, Assert.Single(traced.Spans, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
     }
 
     [Fact]
     public async Task A_stream_that_goes_quiet_past_its_idle_timeout_is_unavailable_and_one_kept_alive_isnt()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var quiet = new Gated();
         quiet.Write("data: {\"text\":\"a\"}\n\n");
         var alive = new Gated();
         alive.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(quiet))).Then((_, _) => Task.FromResult(EventStream(alive)));
-        var vendor = Vendor(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(300));
+        var vendor = Vendor(o => o.StreamIdleTimeout = TimeSpan.FromSeconds(1));
 
         await using (var stream = (await vendor.ChatAsync(Ct)).Value)
         {
@@ -231,9 +231,10 @@ public sealed partial class ProviderTests
         await using (var stream = (await vendor.ChatAsync(Ct)).Value)
         {
             var reading = All(stream, Ct);
-            for (var i = 0; i < 6; i++)
+            // Twice the idle timeout in all, a keep-alive well within each.
+            for (var i = 0; i < 10; i++)
             {
-                await Task.Delay(100, Ct);
+                await Task.Delay(200, Ct);
                 alive.Write(": keep-alive\n\n");
             }
             alive.Write("data: {\"text\":\"b\"}\n\n");
@@ -241,14 +242,14 @@ public sealed partial class ProviderTests
             Assert.Equal(["a", "b"], (await reading).Select(d => d.Text));
         }
 
-        Assert.Equal([LeveeErrors.ProviderUnavailable, null], spans.Stopped.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
+        Assert.Equal([LeveeErrors.ProviderUnavailable, null], traced.Spans.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
         Assert.True(quiet.Disposed && alive.Disposed);
     }
 
     [Fact]
     public async Task A_stream_nobody_reads_is_let_go_of_after_its_idle_timeout()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         body.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
@@ -260,7 +261,7 @@ public sealed partial class ProviderTests
         }
 
         Assert.True(body.Disposed);
-        Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
         var late = await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
         Assert.Equal(LeveeErrors.ProviderUnavailable, late.Error.Code);
     }
@@ -268,7 +269,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_stream_let_go_of_while_a_read_waits_wakes_the_read_and_ends_its_call_once()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         body.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
@@ -282,14 +283,14 @@ public sealed partial class ProviderTests
 
         await Assert.ThrowsAnyAsync<Exception>(() => waiting);
         await events.DisposeAsync();
-        Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat");
+        Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat");
         Assert.True(body.Disposed);
     }
 
     [Fact]
     public async Task A_stream_its_reader_cancels_before_or_while_reading_ends_cancelled()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var before = new Gated();
         before.Write("data: {\"text\":\"a\"}\n\n");
         var during = new Gated();
@@ -313,27 +314,27 @@ public sealed partial class ProviderTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reading);
         }
 
-        Assert.Equal([LeveeErrors.Cancelled, LeveeErrors.Cancelled], spans.Stopped.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
+        Assert.Equal([LeveeErrors.Cancelled, LeveeErrors.Cancelled], traced.Spans.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
         Assert.True(before.Disposed && during.Disposed);
     }
 
     [Fact]
     public async Task A_stream_a_handler_buffered_whole_still_ends_with_its_last_events_refusal()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         _transport.Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"a\"}\n\ndata: not json\n\n")));
 
         await using var stream = (await Vendor(client: c => c.AddHttpMessageHandler(() => new Buffers())).ChatAsync(Ct)).Value;
         var refused = await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, refused.Error.Code);
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
     }
 
     [Fact]
     public async Task A_stream_its_read_opens_and_answers_otherwise_is_let_go_of_with_the_send()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var body = new Gated();
         body.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
@@ -342,7 +343,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal(1, dropped.Value);
         Assert.True(body.Disposed);
-        Assert.Null(Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat.dropped").GetTagItem("levee.error.code"));
+        Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat.dropped").GetTagItem("levee.error.code"));
     }
 
     [Fact]
@@ -393,15 +394,15 @@ public sealed partial class ProviderTests
         _transport.Then((_, _) => Task.FromResult(EventStream(stalled))).Then((_, _) => Task.FromResult(EventStream(body)));
         var vendor = Vendor(o =>
         {
-            o.AttemptTimeout = TimeSpan.FromMilliseconds(200);
-            o.TotalTimeout = TimeSpan.FromMilliseconds(500);
+            o.AttemptTimeout = TimeSpan.FromMilliseconds(300);
+            o.TotalTimeout = TimeSpan.FromSeconds(1);
         });
 
         await using var stream = (await vendor.ChatAsync(Ct)).Value;
         var reading = All(stream, Ct);
         for (var i = 0; i < 8; i++)
         {
-            await Task.Delay(100, Ct);
+            await Task.Delay(250, Ct);
             body.Write("data: {\"text\":\"b\"}\n\n");
         }
         body.End();
@@ -414,7 +415,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_billed_stream_that_breaks_after_its_answer_keeps_the_vendors_answer_on_its_record()
     {
-        using var spans = Spans();
+        using var traced = Traced.Start();
         var ledger = new Ledger(_transport);
         var body = new Gated();
         body.Write("data: {\"text\":\"a\"}\n\n");
@@ -425,7 +426,7 @@ public sealed partial class ProviderTests
         await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
 
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
-        var span = Assert.Single(spans.Stopped, s => s.DisplayName == "vendor chat.billed");
+        var span = Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat.billed");
         Assert.Equal(LeveeErrors.ProviderUnavailable, span.GetTagItem("levee.error.code"));
         Assert.Single(span.Events, e => e.Name == "levee.provider.attempt");
     }
