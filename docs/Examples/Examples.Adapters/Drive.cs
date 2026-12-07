@@ -1,0 +1,70 @@
+using System.Text.Json.Serialization;
+using Examples.Application;
+using Examples.Domain;
+using Levee;
+using Levee.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Adapters;
+
+internal static class DriveModel
+{
+    public const string DriveTable = "drive_connections";
+
+    // Keyed by the id the app picks, which the grant's tokens are kept under, with the grant's own id beside it.
+    public static void MapDrive(this ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<DriveConnection>(e =>
+        {
+            e.ToTable(DriveTable);
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever();
+        });
+}
+
+internal sealed class EfDriveConnections(AppDbContext db) : IDriveConnections
+{
+    public void Add(DriveConnection connection) => db.Set<DriveConnection>().Add(connection);
+
+    public Task<DriveConnection?> FindAsync(Guid id, CancellationToken ct) => db.Set<DriveConnection>().SingleOrDefaultAsync(c => c.Id == id, ct);
+}
+
+// begin-snippet: consent-client
+// Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+{
+    [ProviderAction("files.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
+        drive.SendAsync<AcmeFiles>(ProviderRequest.Get("files").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal sealed record AcmeFiles(int Count);
+// end-snippet
+
+// begin-snippet: consent-adapter
+// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+// end-snippet
+
+// begin-snippet: consent-setup
+// The vendor's addresses and the app's client there: Levee exchanges each member's code, keeps and refreshes the grant.
+[Settings("AcmeDrive")]
+internal sealed partial record AcmeDriveSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
+
+internal static class AcmeDriveSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeDrive(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeDriveApi, AcmeDriveSettings>(settings => settings.Url)
+            .AddLeveeAuthorizationCode<AcmeDriveSettings>(settings => new AuthorizationCodeClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl));
+}
+// end-snippet

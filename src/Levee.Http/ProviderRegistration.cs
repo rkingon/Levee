@@ -20,6 +20,12 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// <summary>A tenant's endpoint may resolve to loopback: Development's alone.</summary>
     public bool Localhost { get; init; }
 
+    /// <summary>
+    /// A token endpoint Levee exchanges a user's consent at (<c>AddLeveeAuthorizationCode</c>): its pipeline Levee's own, built
+    /// apart from the factory, so its answer is the wire's and a connection never made is known as one.
+    /// </summary>
+    public bool Grant { get; init; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {

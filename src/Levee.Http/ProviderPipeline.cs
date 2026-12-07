@@ -37,11 +37,11 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         {
             throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(provider.Client.Name, $"a handler of the app's, {added.GetType().Name}, would see each send"));
         }
-        builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options)));
+        builder.AdditionalHandlers.Insert(0, new ProviderRetries(Resilience(provider.Options, time)));
         builder.AdditionalHandlers.Add(new ProviderWire());
     };
 
-    private ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options)
+    public static ResiliencePipeline<HttpResponseMessage> Resilience(ProviderOptions options, TimeProvider time)
     {
         var pipeline = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = time }.AddTimeout(options.TotalTimeout);
         if (options.Retries > 0)
@@ -206,6 +206,10 @@ internal sealed class ProviderWire : DelegatingHandler
             }
             // The factory gives every pipeline its primary handler.
             var transport = edge.InnerHandler!;
+            if (call.Provider.Grant && !GrantTransport.Is(transport) && transport is not IFakedEndpointWire)
+            {
+                throw new InvalidOperationException(AuthorizationCodeChecks.TransportUnheld.Format(call.Provider.Name, transport.GetType().Name));
+            }
             if (call.Provider.Endpoint)
             {
                 // Nothing of anyone's between the last handler and Levee's own transport: no wrapper of its primary handler sees a send.
@@ -356,6 +360,10 @@ internal sealed class TransportEdge : DelegatingHandler
         }
         catch (Exception failure)
         {
+            if (call.Provider.Grant && GrantTransport.NeverConnected(failure))
+            {
+                call.NeverConnected();
+            }
             call.WireFailed(failure);
             throw;
         }

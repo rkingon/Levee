@@ -799,9 +799,9 @@ handler that points a request away from its provider's origin, or changes its ke
 
 ### OAuth 2.0 client credentials
 
-Levee makes one OAuth 2.0 grant: client credentials (RFC 6749 §4.4), the app's own client id and secret exchanged for a
-short-lived bearer token, the shape of most server-to-server APIs. No refresh tokens, and no authorization-code or consent
-flow: a vendor that acts for each of the app's users, by their consent, isn't this, and [is held](decisions/oauth-authorization-code-and-refresh-token-grants.md).
+Client credentials (RFC 6749 §4.4) are the app's own client id and secret exchanged for a short-lived bearer token, the
+shape of most server-to-server APIs. A vendor that acts for each of the app's users, by their consent, is
+[a user's consent](connections.md#a-users-consent): an authorization code exchanged for a refresh token, kept per connection.
 
 A provider whose API takes such a token is registered with `AddLeveeClientCredentials<TSettings>` in place of an
 authentication handler: the app's client (its token endpoint, its id and its secret) as `ClientCredentials` made from the
@@ -928,8 +928,9 @@ member a converter writes has no field to be, and LEVEE023 refuses it, as the cl
 ([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret is a body, so
 it's held as an `Authorization` header is: no log, span or record of Levee's holds it ([below](#logs-and-events)). The
 token such an exchange answers is the adapter's to cache, and Levee's to have again when the vendor refuses it
-([below](#a-token-the-app-exchanges-itself)). So is a refresh token or an authorization code, until Levee makes those
-grants ([held](decisions/oauth-authorization-code-and-refresh-token-grants.md)).
+([below](#a-token-the-app-exchanges-itself)). A refresh token and an authorization code are Levee's to exchange
+([a user's consent](connections.md#a-users-consent)): a form of the app's that sends either is refused
+([LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee), [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)).
 
 ### A token the app exchanges itself
 
@@ -1143,8 +1144,8 @@ the port at the vendor's adapter, fake its wire with `AddLeveeVendorWire`, and r
 pipeline test, the tenant's sends as production keeps them, `LeveePostgres.BilledSendsAsync(tenant)` (read as the
 app's role, held to that scope); in a test of the adapter alone, `AddLeveeBilledSendRecorder()`'s `Sends`.
 
-A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials`, faked the same
-way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
+A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials` (with a user's
+consent, `<provider>_authorization_code`), faked the same way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
 configuration. An `Authorization` is only compared, whoever set it, and a token exchange's `Body` has its client secret
 written `[secret]`, so no assertion's message holds either.
 
@@ -1234,5 +1235,3 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
-- [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
-  (a user's consent, a connection's grant kept and refreshed): the adapter's, its token sent per call.

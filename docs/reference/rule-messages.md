@@ -876,3 +876,15 @@ Long step … calls …, a repository, whose aggregates are loaded and saved in 
 ```text wrap
 Long step … answers …, which carries a secret (…), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
 ```
+
+## LEVEE150: A user's refresh token is exchanged by Levee
+
+```text wrap
+… sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes
+```
+
+## LEVEE151: A user's authorization code is exchanged by Levee
+
+```text wrap
+… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+```

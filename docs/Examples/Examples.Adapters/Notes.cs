@@ -31,6 +31,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
+        modelBuilder.MapDrive();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));

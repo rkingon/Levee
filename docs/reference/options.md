@@ -132,6 +132,15 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 
 ## Levee.Http
 
+### AuthorizationCodeOptions
+
+How a provider's users' grants are exchanged, as the app's code decides it.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
+| `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place. |
+
 ### ClientCredentialsOptions
 
 How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's code decides it: the scope, how the client authenticates at the token endpoint, and how long before a token expires it's had again.

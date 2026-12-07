@@ -60,16 +60,19 @@ public static partial class LeveeSchema
                 end if;
                 return p_scope;
               end $$;
-            -- A grant as a send reads it: never its refresh token. A claim whose lease ran out reads as spent, its access token with it.
-            create or replace function {{schema}}.levee_oauth_grant_read(p_scope text, p_provider text, p_connection text)
-              returns table (generation bigint, issuance bigint, state text, access_token bytea, access_for interval)
+            -- A grant as a send reads it: never its refresh token, only whether one is kept. A claim whose lease ran out reads as
+            -- spent, its access token with it.
+            drop function if exists {{schema}}.levee_oauth_grant_read(text, text, text);
+            create function {{schema}}.levee_oauth_grant_read(p_scope text, p_provider text, p_connection text)
+              returns table (generation bigint, issuance bigint, state text, access_token bytea, access_for interval, refreshable boolean)
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_scope text := {{schema}}.levee_oauth_grant_scope(p_scope);
               begin
                 return query select g.generation, g.issuance, s.state,
                     case when s.state in ('connected', 'refreshing') then g.access_token end,
-                    case when s.state in ('connected', 'refreshing') and g.access_token is not null then g.access_until - clock_timestamp() end
+                    case when s.state in ('connected', 'refreshing') and g.access_token is not null then g.access_until - clock_timestamp() end,
+                    s.state in ('connected', 'refreshing') and g.refresh_token is not null
                   from {{schema}}.{{OAuthGrantTable}} g
                   cross join lateral (select case when g.state = 'refreshing' and g.claimed_until <= clock_timestamp() then 'spent' else g.state end as state) s
                   where g.scope = v_scope and g.provider = p_provider and g.connection = p_connection;
@@ -119,8 +122,10 @@ public static partial class LeveeSchema
               end $$;
             -- A refresh of the issuance the caller read, claimed and committed before the exchange; or how it was found. A newer
             -- issuance is handed back only while its access token is usable; one that's ended is refreshed as the caller's would be.
+            -- p_refused: the vendor answered 401 to the caller's issuance at the wire.
+            drop function if exists {{schema}}.levee_oauth_refresh_begin(text, text, text, bigint, bigint, interval);
             create or replace function {{schema}}.levee_oauth_refresh_begin(p_scope text, p_provider text, p_connection text, p_generation bigint,
-              p_issuance bigint, p_lease interval)
+              p_issuance bigint, p_lease interval, p_refused boolean)
               returns table (found text, claim uuid, refresh_token bytea, generation bigint, issuance bigint, access_token bytea, access_for interval)
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -158,8 +163,17 @@ public static partial class LeveeSchema
                     g.access_until - clock_timestamp();
                   return;
                 end if;
-                -- Consented with no refresh token: only a new consent connects it again.
+                -- Consented with no refresh token: sent while it lives, by the store's clock; refused or ended, retired, so no node
+                -- sends it again and only a new consent connects it.
+                if g.refresh_token is null and not p_refused and g.access_token is not null
+                    and (g.access_until is null or g.access_until > clock_timestamp()) then
+                  return query select 'newer'::text, null::uuid, null::bytea, g.generation, g.issuance, g.access_token,
+                    g.access_until - clock_timestamp();
+                  return;
+                end if;
                 if g.refresh_token is null then
+                  update {{schema}}.{{OAuthGrantTable}} r set state = 'spent', access_token = null, access_until = null, updated_at = clock_timestamp()
+                    where r.scope = v_scope and r.provider = p_provider and r.connection = p_connection;
                   return query select 'spent'::text, null::uuid, null::bytea, g.generation, g.issuance, null::bytea, null::interval;
                   return;
                 end if;
@@ -231,7 +245,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_oauth_grant_read(text, text, text)",
         $"{schema}.levee_oauth_consent_begin(text, text, text, bytea)",
         $"{schema}.levee_oauth_consent_end(text, text, text, bigint, bytea, interval, bytea)",
-        $"{schema}.levee_oauth_refresh_begin(text, text, text, bigint, bigint, interval)",
+        $"{schema}.levee_oauth_refresh_begin(text, text, text, bigint, bigint, interval, boolean)",
         $"{schema}.levee_oauth_refresh_end(text, text, text, uuid, text, bytea, interval, bytea)",
         $"{schema}.levee_oauth_disconnect(text, text, text)",
     ];

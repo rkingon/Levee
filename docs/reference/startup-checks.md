@@ -879,6 +879,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Endpoint cleartext
 
 ```text wrap
+…'s token endpoint is …, and the client's secret and every user's refresh token are sent to it: it's an absolute https address. Fix: set the setting the AuthorizationCodeClient's token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
+```
+
+### Endpoint cleartext
+
+```text wrap
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
 ```
 
@@ -886,6 +892,18 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off …; a send to a tenant's endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).
+```
+
+### Grant twice
+
+```text wrap
+… keeps two OAuth grants, … and …, and a row's grant at a provider is one. Fix: one OAuthGrant on the connection, public OAuthGrant Grant { get; private set; }, consented to once for each provider that sends with it.
+```
+
+### Grants beside
+
+```text wrap
+… is registered with both its users' grants (AddLeveeAuthorizationCode) and client credentials, so a send couldn't be told which token it carries. Fix: one per provider; a second typed client, a provider of its own, for the vendor's calls made as the app.
 ```
 
 ### Key header propagated
@@ -975,6 +993,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Resource unregistered
 
 ```text wrap
+… authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+```
+
+### Resource unregistered
+
+```text wrap
 … authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
 ```
 
@@ -1000,6 +1024,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
+```
+
+### Unmade
+
+```text wrap
+…'s authorization-code client couldn't be made from its settings: …. Fix: set the token endpoint, client id, secret and redirect URI in the settings AddLeveeAuthorizationCode reads them from, new AuthorizationCodeClient(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret, <yourSettings>.RedirectUrl).
 ```
 
 ### Unmade

@@ -38,4 +38,4 @@ consent.
   refused and never acknowledged ([its decision](decisions/a-vendors-held-connection.md)).
 - **OAuth's authorization-code and refresh-token grants.** A user's consent exchanged and its grant kept and refreshed
   between nodes, to what [the first build's reviews](decisions/oauth-authorization-code-and-refresh-token-grants.md)
-  found it must hold.
+  found it must hold ([its decision](decisions/a-users-consent-exchanged-and-its-grant-kept.md)).

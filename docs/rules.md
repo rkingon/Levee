@@ -3248,3 +3248,78 @@ Right: the machine's id, its access token the adapter's own.
 ```csharp
 public sealed record Machine(string Id);
 ```
+
+## LEVEE150: A user's refresh token is exchanged by Levee
+
+A refresh token is spent as it's sent: rotated by the vendor, and sent again (a retry after the wire, a job's next run,
+another node refreshing at the same moment) a reuse the vendor may answer by revoking the user's grant (RFC 9700 §4.14.2).
+Levee exchanges it once across nodes, its claim committed before the form leaves, and never sends one that may have
+reached the vendor without an answer it could keep ([A user's consent](connections.md#a-users-consent)). A form of the
+app's that sends `grant_type=refresh_token` has none of that, and keeps the token wherever the app keeps it.
+
+The rule reads a form made where it's sent: its `grant_type` member (by `[JsonPropertyName]`, or the member's own name)
+given the constant `refresh_token`. A grant Levee doesn't make (an assertion, a vendor's own) is the app's form
+([A grant Levee doesn't make](providers.md#a-grant-levee-doesnt-make)).
+
+Wrong: the member's refresh token sent by the adapter's own form.
+
+<!-- snippet: levee150-wrong -->
+```csharp
+// The member's refresh token, exchanged by hand: a retry, a job's next run or another node sends it again, and the vendor
+// may revoke the grant for the reuse.
+[ProviderAction("token.refresh", Acts.Reads)]
+public Task<Result<DriveToken>> RefreshAsync(string refreshToken, CancellationToken ct) =>
+    auth.SendAsync<DriveToken>(ProviderRequest.PostForm("oauth/token", new DriveRefresh("refresh_token", refreshToken)), ct);
+```
+<!-- end-snippet -->
+
+Right: the provider registered with the users' grants, and the action sending the connection's grant.
+
+<!-- snippet: consent-client -->
+```csharp
+// Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+{
+    [ProviderAction("files.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
+        drive.SendAsync<AcmeFiles>(ProviderRequest.Get("files").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal sealed record AcmeFiles(int Count);
+```
+<!-- end-snippet -->
+
+## LEVEE151: A user's authorization code is exchanged by Levee
+
+A consent's code is spent once: Levee records it before it leaves, so a callback delivered twice exchanges it once, and
+keeps what it's exchanged for only while no newer consent or disconnect came. A form of the app's that sends
+`grant_type=authorization_code` exchanges the code as often as the callback arrives, and keeps the refresh token it got
+wherever the app keeps it. The rule reads the form as LEVEE150 does, for `authorization_code`.
+
+Wrong: the member's code exchanged by the adapter's own form.
+
+<!-- snippet: levee151-wrong -->
+```csharp
+// The member's code, exchanged by hand: a callback delivered twice exchanges it twice, and the tokens are the app's to keep.
+[ProviderAction("token.code", Acts.Reads)]
+public Task<Result<DriveToken>> ExchangeAsync(string code, CancellationToken ct) =>
+    auth.SendAsync<DriveToken>(ProviderRequest.PostForm("oauth/token", new DriveCode("authorization_code", code, "https://app.example/drive/callback")), ct);
+```
+<!-- end-snippet -->
+
+Right: the adapter consents through `AuthorizationCode<TClient>`.
+
+<!-- snippet: consent-adapter -->
+```csharp
+// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->

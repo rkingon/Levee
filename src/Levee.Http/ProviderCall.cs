@@ -85,8 +85,8 @@ internal sealed partial class ProviderCall
     /// <summary>The job's mark that its run handed this send over, committed at the edge before each attempt leaves; null where none is kept.</summary>
     public Func<CancellationToken, Task>? Reach { get; init; }
 
-    /// <summary>Whether any attempt of it was handed to the wire.</summary>
-    public bool EverReached => Volatile.Read(ref _everReached) == 1;
+    /// <summary>Whether any attempt of it was handed to the wire, but one whose connection was never made.</summary>
+    public bool EverReached => Volatile.Read(ref _everReached) > 0;
 
     /// <summary>Whether its deadline has passed: the attempt goes no further than the transport's edge.</summary>
     public bool PastDeadline() => Deadline is { } due && _time.GetUtcNow() > due;
@@ -132,7 +132,17 @@ internal sealed partial class ProviderCall
     public void Leaving()
     {
         Volatile.Write(ref _reached, 1);
-        Volatile.Write(ref _everReached, 1);
+        Interlocked.Increment(ref _everReached);
+    }
+
+    /// <summary>
+    /// The attempt's connection was never made (its name unresolved, refused, its TLS handshake failed), by a transport that
+    /// reuses no connection, so nothing of it was written: it reached no one, and may be sent again.
+    /// </summary>
+    public void NeverConnected()
+    {
+        Volatile.Write(ref _reached, 0);
+        Interlocked.Decrement(ref _everReached);
     }
 
     /// <summary>
