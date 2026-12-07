@@ -355,7 +355,8 @@ public static partial class LeveeSchema
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), its place in it (<c>levee_event_cursor</c>) and what it rejected
-    /// for good (<c>levee_event_rejected</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
+    /// for good (<c>levee_event_rejected</c>), with what the owner asked of those again taken and settled through two functions
+    /// (<c>levee_event_replay_take</c>, <c>levee_event_replay_settle</c>), and nothing else. Like <see cref="Grants(string, string)"/>, it resets the role to that list
     /// (whatever it held from before, in any schema, is revoked), and refuses one that would still reach more, so it's run
     /// again on a role reused from an earlier setup. A role of its own, never the app's runtime role, which reads one scope at a
     /// time, nor the jobs role, which reaches none of the app's tables: a drain reads every scope's audit. It writes nothing of
@@ -392,6 +393,10 @@ public static partial class LeveeSchema
               execute 'grant select on {schema}.{AuditTable}, {schema}.{AuditAggregateTable} to {role}';
               execute 'grant select, insert, update on {schema}.{EventCursorTable} to {role}';
               execute 'grant select, insert on {schema}.{EventRejectedTable} to {role}';
+              -- The replay's requests are the owner's: the role takes and settles them through these, and reaches the table not at all.
+              if to_regprocedure('{EventReplayFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", EventReplayFunctions(schema))} to {role}';
+              end if;
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditTable}';
               execute 'create policy levee_drain_{role} on {schema}.{AuditTable} for select to {role} using (true)';
               execute 'drop policy if exists levee_drain_{role} on {schema}.{AuditAggregateTable}';

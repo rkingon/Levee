@@ -104,6 +104,9 @@ internal static partial class OwnerSetup
                 select distinct r.rolname,
                   to_regclass('{cursor}') is not null and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'select')
                     and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'insert') and pg_catalog.has_table_privilege(r.oid, '{cursor}', 'update')
+                    -- The replay's functions, where the schema has them (0.10.0): null where it doesn't.
+                    and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_take(text, text, integer)'), 'execute'), true)
+                    and coalesce(pg_catalog.has_function_privilege(r.oid, to_regprocedure('{Identifier(schema)}.levee_event_replay_settle(text, text[], text)'), 'execute'), true)
                 from pg_catalog.pg_policy p join pg_catalog.pg_roles r on r.oid = any(p.polroles)
                 -- Its name as Postgres keeps it: cut to 63 bytes, for a role named near the limit.
                 where p.polrelid = to_regclass('{audit}') and p.polname = left('levee_drain_' || r.rolname, 63)

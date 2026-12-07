@@ -296,7 +296,8 @@ of the audit still moves its cursor.
   so a typo can't compile. An operation is found by its catalog name and a declared event by its declared name, the one the
   catalog holds steady, so its record may move namespace or be renamed. A record a type-filtered drain can't place (an
   operation no longer in the catalog, an event the app no longer declares) is recorded in `levee_event_rejected` and
-  counted, never left out unseen. Several widen the selection to each.
+  counted, never left out unseen, and [replayed](#replaying-what-a-drain-rejected) once its name is back. Several widen
+  the selection to each.
 - `Committed()` or `Observed()`: by source. A committed-only drain has no buffer at all.
 - `Outcomes(ProductEventOutcome.Ok, ...)`.
 - `WithoutSubjects(SubjectKind.Operator)`: not what the platform's own operators did (the company's staff, acting in a
@@ -330,6 +331,32 @@ one) until the batch is taken, and a transient failure never skips anything. A d
 payload its receiver refuses whatever it's sent) throws `ProductEventsRejectedException(eventIds, reason)`: those are
 recorded in `levee_event_rejected` (the drain, the event as it was built, the reason), counted on
 `levee.events.rejected`, and skipped, and the rest of the batch goes on.
+
+### Replaying what a drain rejected
+
+A rejection is kept until the owner asks for it again, once its cause is fixed (the receiver takes the payload now, the
+operation's name is back): every one the drain rejected, or each by its id, as the database's owner runs what this
+prints (`LeveeSchema.ReplayRejected(drain, ids)` in the app's Tool):
+
+```sh
+dotnet levee db replay warehouse                      # every event the drain rejected
+dotnet levee db replay warehouse --event 0193a7c4-...  # those named, an --event each
+```
+
+The drain's next run delivers each as it was kept (its id, its source and every member, observed ones included, which
+nothing else could send again) to the drain as it is now: what its filter no longer takes is let go, and what it still
+can't place is rejected again. A replay's batch is its own (`EventBatch.Id` is `{drain}.{source}.replay.{first}.{hash}`
+of every event it holds), never an ordinary batch's key, and is kept as in flight before it's delivered: a retry after a
+lost answer delivers exactly it again, whatever the batch size, the filter or what was asked since, so an object written
+per batch is overwritten with the same events. Delivered, an event is no longer rejected, so a rewound cursor sends it as
+any other; rejected again, it's back at rest with its new reason and counted again, until the owner asks again. A run
+replays before it reads past its cursor, unless a batch is in flight there, which it delivers first, skipping what that
+batch rejected, as it did. One run at a time holds the drain, so two never send a replay at once.
+
+The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
+functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor
+erase a rejection nobody asked about. An installation not yet upgraded, or a role not yet granted them
+(`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why.
 
 ## Lag
 
@@ -366,6 +393,7 @@ contract declares it.
   what committed; each record carries the transaction that wrote it, and a drain reads below the oldest still running.
   A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit, its cursor and its
   rejections and nothing else, and never the runtime role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
+  A replay is the owner's to ask: the drain's role settles what was asked and asks nothing.
 
 ## Your choice
 

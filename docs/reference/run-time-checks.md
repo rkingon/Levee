@@ -661,6 +661,12 @@ No drain named … is registered here: a job for it was enqueued by a process th
 An S3EventDrain's prefix is the folder its objects are keyed under, so it ends in '/' and doesn't start with one (or is empty, the bucket's root), and "…" doesn't. Fix: new S3EventDrain(<yourS3>, <yourBucket>, "…").
 ```
 
+### Replay not granted
+
+```text wrap
+The drain …'s role may not run levee_event_replay_take and levee_event_replay_settle, so what the owner asks of its rejected events again waits, and the rest is drained as before. Fix: as the database's owner, run what dotnet levee db drain <your-drain-role> prints (LeveeSchema.DrainGrants), after the schema's upgrade.
+```
+
 ### Tracked no event
 
 ```text wrap
@@ -670,7 +676,7 @@ An S3EventDrain's prefix is the folder its objects are keyed under, so it ends i
 ### Unplaceable
 
 ```text wrap
-The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; to deliver it, send it again from levee_event_rejected.
+The drain … filters by type, and … is neither an operation in the catalog nor an event the app declares (renamed or removed), so its filter can't place it: recorded in levee_event_rejected and counted, never left out unseen. Fix: keep the operation's name, or the event's [ProductEvent("...")] name, while its records may still be drained; once it's back, run what … prints as the database's owner, and the drain's next run delivers it.
 ```
 
 ## Security

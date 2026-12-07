@@ -440,6 +440,60 @@ internal static class DrainSql
     }
 
     /// <summary>
+    /// Whether the drain can replay what the owner asked: null where the installation has no replay yet (its owner hasn't
+    /// upgraded it), false where its role isn't granted it. Asked every run, since a grant can be revoked while it runs.
+    /// </summary>
+    public static async Task<bool?> ReplayableAsync(NpgsqlConnection connection, string schema, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select t is not null, coalesce(has_function_privilege(t, 'execute') and has_function_privilege(s, 'execute'), false)
+            from (select to_regprocedure('{schema}.levee_event_replay_take(text, text, integer)') t,
+                         to_regprocedure('{schema}.levee_event_replay_settle(text, text[], text)') s) f
+            """, connection);
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return reader.GetBoolean(0) ? reader.GetBoolean(1) : null;
+    }
+
+    /// <summary>Whether a batch read past the cursor is in flight: a replay waits until it's delivered, so it never settles what that retry still skips.</summary>
+    public static async Task<bool> InFlightAsync(NpgsqlConnection connection, string schema, string drain, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select exists (select 1 from {schema}.levee_event_cursor where drain = $1 and (pending_txid is not null or pending_at is not null))
+            """, connection);
+        read.Parameters.AddWithValue(drain);
+        return (bool)(await read.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>The replay's batch for the source: the one pending, exactly, or the next asked, marked pending (fresh).</summary>
+    public static async Task<List<(string Event, bool Fresh)>> TakeReplayAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema,
+        string drain, string source, int size, CancellationToken ct)
+    {
+        await using var take = new NpgsqlCommand($"select event::text, fresh from {schema}.levee_event_replay_take($1, $2, $3)", connection, transaction);
+        take.Parameters.AddWithValue(drain);
+        take.Parameters.AddWithValue(source);
+        take.Parameters.AddWithValue(size);
+        var taken = new List<(string, bool)>();
+        await using var reader = await take.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            taken.Add((reader.GetString(0), reader.GetBoolean(1)));
+        }
+        return taken;
+    }
+
+    /// <summary>What was asked, settled: delivered or no longer the drain's (no reason), or rejected again (its reason).</summary>
+    public static async Task SettleReplayAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string schema, string drain,
+        IEnumerable<ProductEvent> events, string? reason, CancellationToken ct)
+    {
+        await using var settle = new NpgsqlCommand($"select {schema}.levee_event_replay_settle($1, $2, $3)", connection, transaction);
+        settle.Parameters.AddWithValue(drain);
+        settle.Parameters.AddWithValue(events.Select(e => e.EventId).ToArray());
+        settle.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)reason ?? DBNull.Value });
+        await settle.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
     /// How far behind the drain is: the age of the next record past its cursor (zero when there's none), and whether it's held
     /// back by a transaction still running rather than waiting to be read. Sampled before each delivery, so a drain whose
     /// receiver fails shows the backlog it's failing on.
@@ -572,10 +626,16 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             return null;
         }
         var lag = Telemetry.Lag(name, log);
+        var replayed = false;
         try
         {
             while (true)
             {
+                if (!replayed && !await DrainSql.InFlightAsync(connection, schema, name, ct))
+                {
+                    replayed = true;
+                    delivered += await ReplayAsync(drain, connection, started, ct);
+                }
                 Cursor cursor;
                 List<AuditRow> rows;
                 await using (var reading = await connection.BeginTransactionAsync(ct))
@@ -634,7 +694,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         var unresolved = filter.Types.Count == 0 ? [] : all.Where(e => e.Kind == "custom" ? !drains.Declared.Contains(e.Event) : e.Declared is null).ToList();
         foreach (var each in unresolved)
         {
-            await RejectAsync(drain, connection, [each], EventChecks.Unplaceable.Format(drain.Name, each.Event), ct);
+            await RejectAsync(drain, connection, [each], Unplaceable(drain, each), ct);
         }
         var before = await DrainSql.RejectedAsync(connection, drain.Options.Schema, drain.Name, all.Select(e => e.EventId), ct);
         var events = all.Except(unresolved).Where(filter.Takes).Where(e => !before.Contains(e.EventId)).ToList();
@@ -655,6 +715,133 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         return 0;
     }
 
+    /// <summary>
+    /// What the owner asked of the drain's rejections again, delivered as the drain is now: each source's batches, the one
+    /// pending first, exactly, then the next asked. A fresh batch is decided on in the transaction that takes it (what can't be
+    /// placed rejected again, what the filter no longer takes let go), so a retry, whatever crashed, delivers what passed.
+    /// </summary>
+    private async Task<int> ReplayAsync(Drain drain, NpgsqlConnection connection, long started, CancellationToken ct)
+    {
+        var schema = drain.Options.Schema;
+        switch (await DrainSql.ReplayableAsync(connection, schema, ct))
+        {
+            case null:
+                return 0;
+            case false:
+                if (_ungranted.TryAdd(drain.Name, true))
+                {
+                    LogReplayNotGranted(log, EventChecks.ReplayNotGranted.Format(drain.Name));
+                }
+                return 0;
+        }
+        _ungranted.TryRemove(drain.Name, out _);
+        var delivered = 0;
+        foreach (var source in new[] { ProductEventSource.Committed, ProductEventSource.Observed })
+        {
+            while (time.GetElapsedTime(started) < drain.Options.RunFor)
+            {
+                List<ProductEvent> events;
+                List<string> unplaceable = [];
+                await using (var taking = await connection.BeginTransactionAsync(ct))
+                {
+                    var taken = await DrainSql.TakeReplayAsync(connection, taking, schema, drain.Name,
+                        source == ProductEventSource.Committed ? EventFacts.Committed : EventFacts.Observed, drain.Options.BatchSize, ct);
+                    if (taken.Count == 0)
+                    {
+                        await taking.CommitAsync(ct);
+                        break;
+                    }
+                    events = [.. taken.Select(t => Placed(t.Event))];
+                    if (taken[0].Fresh)
+                    {
+                        var filter = drain.Options.Filter;
+                        foreach (var each in filter.Types.Count == 0 ? [] : events.Where(Unresolved).ToList())
+                        {
+                            var reason = Unplaceable(drain, each);
+                            await DrainSql.SettleReplayAsync(connection, taking, schema, drain.Name, [each], reason, ct);
+                            unplaceable.Add(reason);
+                            events.Remove(each);
+                        }
+                        var left = events.Where(e => !filter.Takes(e)).ToList();
+                        if (left.Count > 0)
+                        {
+                            await DrainSql.SettleReplayAsync(connection, taking, schema, drain.Name, left, null, ct);
+                            LogReplayLetGo(log, drain.Name, left.Count);
+                            events = [.. events.Except(left)];
+                        }
+                    }
+                    await taking.CommitAsync(ct);
+                }
+                foreach (var reason in unplaceable)
+                {
+                    LogRejected(log, drain.Name, 1, reason);
+                    Telemetry.Rejected(drain.Name, 1, log);
+                }
+                while (events.Count > 0)
+                {
+                    try
+                    {
+                        await drain.Sink.DeliverAsync(new EventBatch(drain.Name, source, events) { Replay = true }, ct);
+                        await DrainSql.SettleReplayAsync(connection, null, schema, drain.Name, events, null, ct);
+                        delivered += events.Count;
+                        break;
+                    }
+                    catch (ProductEventsRejectedException rejected) when (events.Any(e => rejected.EventIds.Contains(e.EventId)))
+                    {
+                        var refused = events.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
+                        LogRejected(log, drain.Name, refused.Count, rejected.Message);
+                        await DrainSql.SettleReplayAsync(connection, null, schema, drain.Name, refused, rejected.Message, ct);
+                        Telemetry.Rejected(drain.Name, refused.Count, log);
+                        events = [.. events.Except(refused)];
+                    }
+                }
+            }
+        }
+        return delivered;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ungranted = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A rejected event as it was kept, placed in the catalog as it is now, as a record read from the audit is. Its input,
+    /// result and properties are the kept JSON itself, so one kept as JSON null stays null rather than absent.
+    /// </summary>
+    private ProductEvent Placed(string kept)
+    {
+        using var json = JsonDocument.Parse(kept);
+        JsonElement? Kept(string member) => json.RootElement.TryGetProperty(member, out var value) ? value.Clone() : null;
+        var each = json.RootElement.Deserialize<ProductEvent>(JsonLinesEventDrain.Options)!;
+        return each with
+        {
+            Input = Kept("input"),
+            Result = Kept("result"),
+            Properties = Kept("properties"),
+            Declared = each.Kind is "operation" or "subscription.open" or "subscription.close" && each.Operation is { } operation
+                ? drains.Catalog.Find(operation)?.InputType
+                : null,
+        };
+    }
+
+    /// <summary>An event a type-filtered drain can't place: an operation no longer in the catalog, or an event the app no longer declares.</summary>
+    private bool Unresolved(ProductEvent each) => each.Kind switch
+    {
+        "custom" => !drains.Declared.Contains(each.Event),
+        "operation" or "subscription.open" or "subscription.close" => each.Declared is null,
+        _ => false,
+    };
+
+    private static string Unplaceable(Drain drain, ProductEvent each) =>
+        EventChecks.Unplaceable.Format(drain.Name, each.Event, ReplayCommand(drain.Name, each.EventId, drain.Options.Schema));
+
+    /// <summary>The owner's command that asks for one rejected event again, each word as a shell takes it.</summary>
+    internal static string ReplayCommand(string drain, string eventId, string schema) =>
+        $"dotnet levee db replay {Word(drain)} --event {Word(eventId)}{(schema == "public" ? "" : $" --schema {schema}")}";
+
+    private static string Word(string text) =>
+        text.Length > 0 && text[0] != '-' && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or ':')
+            ? text
+            : "'" + text.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
     private async Task RejectAsync(Drain drain, NpgsqlConnection connection, List<ProductEvent> refused, string reason, CancellationToken ct)
     {
         LogRejected(log, drain.Name, refused.Count, reason);
@@ -664,6 +851,12 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} rejected {Count} events for good, recorded in levee_event_rejected: {Reason}")]
     private static partial void LogRejected(ILogger logger, string drain, int count, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The drain {Drain} no longer takes {Count} of the rejected events asked for again: let go")]
+    private static partial void LogReplayLetGo(ILogger logger, string drain, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Message}")]
+    private static partial void LogReplayNotGranted(ILogger logger, string message);
 }
 
 /// <summary>

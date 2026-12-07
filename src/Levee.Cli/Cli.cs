@@ -108,7 +108,8 @@ internal static class Cli
         new(["dotnet levee db platform <table> [--schema S]"], "A table only platform operations read and write.", DbRun),
         new(["dotnet levee db child <table> <key> <root> <root-key> <column> [--schema S]"], "A child table held to its root's scope.", DbRun),
         new(["dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]"], "What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).", DbRun),
-        new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, and their cursors.", DbRun),
+        new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, their cursors, and the replay of what they rejected.", DbRun),
+        new(["dotnet levee db replay <drain> [--event ID]... [--schema S]"], "The events a drain rejected for good (levee_event_rejected), every one or each --event, asked for again: run by the owner, the drain's next run delivers each as it was kept, to the drain as it is now.", DbRun),
         new(["dotnet levee version"], "The tool's version.", Done((_, _, output) => output.WriteLine(Version))),
     ];
 
@@ -258,6 +259,9 @@ internal sealed class Args
     public static bool IsFlag(string name) => Flags.Contains(name);
 
     public int Count => _positionals.Count;
+
+    /// <summary>Every <c>--name</c> given, an option's or a flag's.</summary>
+    public IEnumerable<string> Named => _options.Keys.Concat(_flags);
 
     public string Positional(int index, string what) =>
         index < _positionals.Count ? _positionals[index] : throw new CliException($"Missing {what}. See dotnet levee help.");
