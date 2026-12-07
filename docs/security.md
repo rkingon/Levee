@@ -74,6 +74,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
+            ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
@@ -91,7 +92,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
 }

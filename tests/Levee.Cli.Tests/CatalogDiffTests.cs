@@ -268,6 +268,18 @@ public sealed class CatalogDiffTests
         Assert.Contains(message, change.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A unit is held as its member's type is: gone from an answer nobody reads again, it strands no one.</summary>
+    [Fact]
+    public void A_unit_gone_from_an_answer_with_no_reader_strands_no_one()
+    {
+        var counted = Op() with { Internal = true, Replayable = false, Idempotency = Idempotency.None,
+            Types = With("App.Placed", Placed(m => Replace(m, "total", M("total", "int", @default: "0") with { Unit = "USD" }))) };
+
+        var change = Assert.Single(Between([counted], [counted with { Types = Shapes }]));
+
+        Assert.Equal(("result.total is no longer said to be counted in USD.", false), (change.Message, change.Breaking));
+    }
+
     [Fact]
     public void A_read_keeps_nothing_under_a_key_but_a_process_records_its_answer()
     {

@@ -103,8 +103,14 @@ public sealed partial class OperationGenerator
                                 + $"type {scalar.Name} itself, or write the value object as a string, [ValueObject(typeof(string))]")
                             : !(scalar is INamedTypeSymbol wired && MetadataName(wired) is { } wireName && ContractLanguage.ValueWires.Contains(wireName))
                                 ? (here, $"is a value object written as {scalar.ToDisplayString()}, which isn't one JSON value. Fix: [ValueObject(typeof(string))], or a number, bool, Guid or date")
-                                : null
+                                : Uncounted(named, scalar) is { } uncounted ? (here, uncounted) : null
                         : null;
+        }
+        if (ContractShape.UnitOf(named) is { } onRecord)
+        {
+            var unit = string.IsNullOrWhiteSpace(onRecord) ? "<YourUnit>" : onRecord;
+            return (here, $"carries [Unit(\"{onRecord}\")], but a record isn't a number: a unit says what a number is counted in. Fix: take the [Unit] off {named.Name}, "
+                + $"and say it on the member it counts, [property: Unit(\"{unit}\")]");
         }
         if (named.ContainingNamespace?.ToDisplayString() is "System" || named.ContainingNamespace?.ToDisplayString().StartsWith("System.", StringComparison.Ordinal) == true
             || !named.IsRecord || named.TypeKind != TypeKind.Class)
@@ -200,8 +206,9 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>
-    /// Why a member's <c>[Unit]</c> says nothing a reader can count by, or null: a unit with no name, or one on what isn't a
-    /// number (an integer, a decimal or a floating point, nullable or not).
+    /// Why a member's <c>[Unit]</c> says nothing a reader can count by, or null: a unit with no name, one on what isn't a number
+    /// (an integer, a decimal, a floating point or a value object written as one, nullable or not) or a list of them, or one
+    /// its value object's type contradicts.
     /// </summary>
     private static string? Unmeasured(INamedTypeSymbol record, IParameterSymbol member)
     {
@@ -213,13 +220,38 @@ public sealed partial class OperationGenerator
         {
             return "carries a [Unit] that names none, so a reader has nothing to read the value by. Fix: name what it's counted in, [property: Unit(\"<YourUnit>\")]";
         }
-        var type = member.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : member.Type;
-        return type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
-            or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
-            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal
+        if (ContractShape.Counted(member.Type) is not { } counted)
+        {
+            var type = ContractShape.Underlying(member.Type);
+            return $"carries [Unit(\"{unit}\")] but is a {type.ToDisplayString()}, not a number or a list of them: a unit says what a number is counted in. Fix: take the [Unit] off it, "
+                + "or carry the amount as a number (an integer, a decimal or a floating point), or a list of them, with the unit on it";
+        }
+        // One that agrees says nothing its type doesn't; the catalog publishes it once, on the type.
+        return ContractShape.UnitOf(counted) is { } own && !string.IsNullOrWhiteSpace(own) && own != unit
+            ? $"carries [Unit(\"{unit}\")], but its type {counted.Name} is counted in {own}, so a reader can't tell which it is. Fix: take the [Unit] off the member; "
+                + $"a value in another unit than {counted.Name}'s is a type of its own"
+            : null;
+    }
+
+    /// <summary>
+    /// Why a value object's own <c>[Unit]</c> says nothing a reader can count by, or null: one naming none, or on a value not
+    /// written as a number. A unit that varies from one value to the next (an amount and its currency) is data, not a type's.
+    /// </summary>
+    private static string? Uncounted(INamedTypeSymbol value, ITypeSymbol wire)
+    {
+        if (ContractShape.UnitOf(value) is not { } unit)
+        {
+            return null;
+        }
+        if (string.IsNullOrWhiteSpace(unit))
+        {
+            return $"carries a [Unit] that names none, so a reader has nothing to read it by. Fix: name what it's counted in, [Unit(\"<YourUnit>\")] on {value.Name}";
+        }
+        return ContractShape.Number(wire)
             ? null
-            : $"carries [Unit(\"{unit}\")] but is a {type.ToDisplayString()}, not a number: a unit says what a number is counted in. Fix: take the [Unit] off it, "
-                + "or carry the amount as a number (an integer, a decimal or a floating point) with the unit on it";
+            : $"is a value object written as {wire.ToDisplayString()} that carries [Unit(\"{unit}\")]: a unit says what a number is counted in. Fix: take the [Unit] off {value.Name}, "
+                + "or write it as a number, [ValueObject(typeof(decimal))]; a value whose unit varies from one to the next (an amount and its currency) is a record of both, "
+                + "record <YourAmount>(decimal Amount, string Currency)";
     }
 
     /// <summary>What a type of the app's is to the catalog, as <see cref="ContractShape"/> describes it.</summary>

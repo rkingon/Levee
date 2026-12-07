@@ -97,12 +97,13 @@ public sealed class InboundMaterial
 /// </summary>
 public sealed record InboundBinding
 {
-    private InboundBinding(string @namespace, string? scope, string? parent)
+    private InboundBinding(string @namespace, string? scope, string? parent, string? partition = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@namespace);
         Namespace = @namespace;
         Scope = scope;
         Parent = parent;
+        Partition = partition;
     }
 
     /// <summary>
@@ -111,14 +112,20 @@ public sealed record InboundBinding
     /// </summary>
     public string Namespace { get; }
 
-    /// <summary>The scope its writes run in; null when they run in partitions of <see cref="Parent"/>, or at the platform's level.</summary>
+    /// <summary>The scope its writes run in; null when they run in partitions of <see cref="Parent"/>, in a partition's scopes, or at the platform's level.</summary>
     public string? Scope { get; }
 
     /// <summary>The parent its writes run under (an organization's connection, its texts routed to a project); null otherwise.</summary>
     public string? Parent { get; }
 
+    /// <summary>
+    /// The partition its writes run in, any of its subscopes or the partition's own key, the hook naming which; null otherwise.
+    /// Levee's alone: a root its table isolates by partition (<c>EnableScopePartitionIsolation</c>) is every subscope's.
+    /// </summary>
+    internal string? Partition { get; }
+
     /// <summary>Bound to no tenant: <see cref="Platform"/>'s.</summary>
-    internal bool AtPlatform => Scope is null && Parent is null;
+    internal bool AtPlatform => Scope is null && Parent is null && Partition is null;
 
     /// <summary>Processed in <paramref name="scope"/>, as the caller its principal is.</summary>
     public static InboundBinding InScope(string @namespace, string scope)
@@ -140,6 +147,18 @@ public sealed record InboundBinding
     /// <c>Platform</c> or <c>Unscoped</c>.
     /// </summary>
     public static InboundBinding Platform(string @namespace) => new(@namespace, null, null);
+
+    /// <summary>Processed in any scope of <paramref name="partition"/>, as the caller its principal is.</summary>
+    internal static InboundBinding InPartition(string @namespace, string partition)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        return partition.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal)
+            ? throw new ArgumentException($"A partition holds no '{WorkScope.PartitionSeparator}': '{partition}'.", nameof(partition))
+            : new(@namespace, null, null, partition);
+    }
+
+    /// <summary>A binding as the inbox kept it.</summary>
+    internal static InboundBinding Kept(string @namespace, string? scope, string? parent, string? partition) => new(@namespace, scope, parent, partition);
 }
 
 /// <summary>
@@ -149,7 +168,15 @@ public sealed record InboundBinding
 public sealed record InboundConnection(Principal Caller, InboundBinding Binding, InboundMaterial Material);
 
 /// <summary>The delivery being processed: which, from where, and which attempt this is, from 1.</summary>
-public sealed record InboundDelivery(Guid Id, string Source, string Connection, string EventId, int Attempt, DateTimeOffset ReceivedAt);
+public sealed record InboundDelivery(Guid Id, string Source, string Connection, string EventId, int Attempt, DateTimeOffset ReceivedAt)
+{
+    /// <summary>
+    /// The partition its connection's root is bound to (a table <c>EnableScopePartitionIsolation</c> isolates): the hook sends
+    /// into whichever of its scopes it means, <c>WorkScope.Partitioned(delivery.Partition, "live")</c>, and no other partition.
+    /// Null for a connection bound otherwise.
+    /// </summary>
+    public string? Partition { get; init; }
+}
 
 /// <summary>A source's settings, where the app composes.</summary>
 public sealed class InboundOptions
