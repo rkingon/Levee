@@ -142,9 +142,17 @@ public sealed class MessageTests
     [Fact]
     public void A_check_that_acts_is_told_where_acting_belongs()
     {
-        var fix = Fix("LEVEE117", "and what it would send, enqueue or call");
+        var fix = Fix("LEVEE117", "and what it would send, enqueue, cancel or call");
 
-        Assert.Contains("from the handler of the operation that does it", fix, StringComparison.Ordinal);
+        Assert.Contains("send, enqueue, cancel jobs and call vendors from the handler of the operation that does it", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cancel_by_SQL_is_told_to_cancel_through_IJobs_from_the_write()
+    {
+        var fix = Fix("LEVEE022", "which IJobs.CancelAsync alone calls");
+
+        Assert.StartsWith("Fix: await jobs.CancelAsync(<yourJobId>, ct) in the handler of the write that makes the job pointless", fix, StringComparison.Ordinal);
     }
 
     [Fact]

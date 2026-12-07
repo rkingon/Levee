@@ -81,6 +81,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun
                 {
                     Deadline = job.Deadline,
+                    Target = JobTarget.Read(attempt.Metadata),
                     Link = link with { Attempted = attempt.AttemptedAt },
                     Open = (sent, t) => sent.GetRequiredService<IJobEnds>().HoldAsync(link, attempt.AttemptedAt, t),
                     Committing = (sent, t) => sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t),

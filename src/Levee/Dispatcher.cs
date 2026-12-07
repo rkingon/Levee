@@ -372,11 +372,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
         }
         var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
-        // A discard records its job's end where the job was authorized, never where its input now points.
+        // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
         if (scoped.IsSuccess && job?.Target is { } target
             && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped))
         {
-            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in.");
+            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
+                ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
+                : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.");
         }
         if (scoped.IsSuccess)
         {

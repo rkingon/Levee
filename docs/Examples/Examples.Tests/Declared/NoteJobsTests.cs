@@ -42,6 +42,21 @@ public sealed class NoteJobsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_reminder_called_off_is_cancelled_with_the_write()
+    {
+        var ada = NewMember();
+        var note = Guid.CreateVersion7();
+        Assert.True((await Dispatcher.SendAsync(new ScheduleReminder(note, ada.Tenant), ada, Ct)).IsSuccess);
+
+        var calledOff = await Dispatcher.SendAsync(new CallOffReminder(note, ada.Tenant), ada, Ct);
+        var again = await Dispatcher.SendAsync(new CallOffReminder(note, ada.Tenant), ada, Ct);
+
+        Assert.True(calledOff.IsSuccess && again.IsSuccess, calledOff.Error?.Message ?? again.Error?.Message);
+        Assert.Equal(1L, await Owner.RunAsync(pipeline,
+            $"select count(*) from oxbow_job j join reminders r on r.\"Job\" = j.id where r.\"Id\" = '{note}' and r.\"CalledOff\" and j.state = 'cancelled'", Ct));
+    }
+
+    [Fact]
     public async Task Followers_of_a_note_thats_gone_are_mailed_nothing()
     {
         var ada = NewMember();

@@ -2,3 +2,8 @@
 Levee.PortAttribute.RunsLong.get -> bool
 Levee.PortAttribute.RunsLong.set -> void
 Levee.ProcessContext.LongStepAsync<TPort, T>(string! name, System.Func<TPort!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! run, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
+Levee.IJobs.CancelAsync(long jobId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.JobCancelled>!
+Levee.JobCancelled
+Levee.JobCancelled.None = 0 -> Levee.JobCancelled
+Levee.JobCancelled.Running = 2 -> Levee.JobCancelled
+Levee.JobCancelled.Waiting = 1 -> Levee.JobCancelled

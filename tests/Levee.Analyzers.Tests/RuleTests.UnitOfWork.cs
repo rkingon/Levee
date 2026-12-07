@@ -465,6 +465,22 @@ public sealed partial class RuleTests
     }
 
     [Theory]
+    [InlineData("\"select public.levee_oxbow_cancel_job(42)\"", true)]
+    [InlineData("$\"SELECT levee_queue_cancel_job ( {job} )\"", true)]
+    [InlineData("\"with c as (select \" + \"levee_oxbow_cancel_job(1)) select * from c\"", true)]
+    [InlineData("$\"select public.levee_{Prefix}cancel_job({job})\"", true)]
+    [InlineData("\"values (public.levee_oxbow_cancel_job(42))\"", true)]
+    [InlineData("\"Cancel it with levee_oxbow_cancel_job(id), from IJobs\"", false)]
+    [InlineData("\"select id from oxbow_job where state = 'cancelled'\"", false)]
+    public async Task A_job_is_cancelled_through_IJobs_not_SQL(string sql, bool refused)
+    {
+        var output = await CompileNamedByRole("Adapter", $"public static class Stop {{ private static string Prefix => \"oxbow_\"; public static string Sql(long job) => {sql}; }}");
+
+        Assert.Equal(refused ? ["LEVEE022"] : [], output.Ids.Distinct());
+        Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("jobs.CancelAsync(<yourJobId>, ct)", StringComparison.Ordinal)));
+    }
+
+    [Theory]
     [InlineData("Adapter", "public sealed class Own : IUnitOfWorkFactory;")]
     [InlineData("Host", "public static class Bridge { public static Task Commit(IUnitOfWork unit) => unit.CommitAsync(CancellationToken.None); }")]
     [InlineData("Test", "public static class Bridge { public static Task<IUnitOfWork> Open(IUnitOfWorkFactory factory) => factory.BeginAsync(new WorkScope(null, false), CancellationToken.None); }")]

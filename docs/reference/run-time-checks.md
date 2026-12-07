@@ -349,6 +349,18 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 … is done once, and was done from …, which runs at its caller's parent's level: a marker is kept under a partition's scope, and this has none. Fix: do it from the partition's write the route hands the work to.
 ```
 
+### Cancel ungranted
+
+```text wrap
+… cancels job …, and the app's role can't call …: the installation's grants don't include it. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Cancelled without write
+
+```text wrap
+… cancels job … and declares no write, and a cancel commits with the write that makes the job pointless. Fix: cancel it from an operation that declares Effects.Write.
+```
+
 ### Discard null
 
 ```text wrap
@@ -377,6 +389,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 
 ```text wrap
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
+```
+
+### Forged target
+
+```text wrap
+Process … runs in …, but its row says it was started in …, so it isn't run. Fix: start it through IJobs.StartAsync, which keeps where it was started as its row is inserted; a job's row is never written by hand.
 ```
 
 ### From discard

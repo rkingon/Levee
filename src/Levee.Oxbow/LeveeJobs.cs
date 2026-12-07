@@ -285,7 +285,7 @@ internal static class EnqueuedBy
 }
 
 internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, CurrentOperation current, LeveeJobsOptions jobs,
-    IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow) : IJobs, IPlatformJobs
+    IServiceProvider services, Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow, JobTable table) : IJobs, IPlatformJobs
 {
     public async Task<Enqueued> StartAsync<TInput>(TInput input, JobOptions? options, CancellationToken ct)
         where TInput : notnull
@@ -353,6 +353,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             // A crash ends an attempt Levee didn't decide: the margin lets the next run decide the end, past the app's attempts.
             MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
+            Metadata = JobTarget.Of(context.Scope),
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
         var trace = EnqueuedBy.Current();
@@ -463,6 +464,9 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             // A crash ends an attempt Levee didn't decide: the margin lets the next run decide the end, past the app's attempts.
             MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
+            // Where it was authorized, which for an operation scoped by its input (or the platform's, enqueued from a tenant's
+            // write) isn't the scope of whoever enqueued it.
+            Metadata = JobTarget.Of(authorized.Value),
         };
         var trace = EnqueuedBy.Current();
         var result = secret is null
@@ -471,6 +475,44 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline,
                 ending, options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller)), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
+    }
+
+    public async Task<JobCancelled> CancelAsync(long jobId, CancellationToken ct)
+    {
+        var context = Running(current, "A job is cancelled");
+        // Committed with a write, or not at all: an operation that declares none has nothing to commit it with.
+        if (!context.Descriptor.Effects.HasFlag(Effects.Write))
+        {
+            throw new InvalidOperationException(JobChecks.CancelledWithoutWrite.Format(context.Descriptor.Name, jobId));
+        }
+        if (context.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(context.Descriptor.Name, $"cancels job {jobId}",
+                "cancel it from the write of the partition it was enqueued in, or from the platform's"));
+        }
+        if (services.GetService(typeof(IAmbientTransaction)) is not IAmbientTransaction { Current: ({ } connection, { } transaction) })
+        {
+            throw new InvalidOperationException(JobChecks.NotFromHandler.Format("A job is cancelled", "there's no operation's transaction to cancel it in"));
+        }
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"select {table.Cancel}(@job)";
+        command.Parameters.Add(new NpgsqlParameter<long>("job", jobId));
+        object? cancelled;
+        try
+        {
+            cancelled = await command.ExecuteScalarAsync(ct);
+        }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.InsufficientPrivilege)
+        {
+            throw new InvalidOperationException(JobChecks.CancelUngranted.Format(context.Descriptor.Name, jobId, table.Cancel), e);
+        }
+        return cancelled switch
+        {
+            "waiting" => JobCancelled.Waiting,
+            "running" => JobCancelled.Running,
+            _ => JobCancelled.None,
+        };
     }
 
     /// <summary>
@@ -630,9 +672,10 @@ internal sealed record Attempt(
 internal sealed record ProcessEnd(JobEnding? Ending, JobEndings Endings, JobAttempt Attempt);
 
 /// <summary>The table this configuration's jobs are in, schema-qualified: job ids are each table's own.</summary>
-internal sealed record JobTable(string Name, string Hold)
+internal sealed record JobTable(string Name, string Hold, string Cancel)
 {
-    public static JobTable Of(OxbowOptions options) => new($"{options.Schema}.{options.TablePrefix}job", $"public.levee_{options.TablePrefix}hold_attempt");
+    public static JobTable Of(OxbowOptions options) =>
+        new($"{options.Schema}.{options.TablePrefix}job", $"public.levee_{options.TablePrefix}hold_attempt", $"public.levee_{options.TablePrefix}cancel_job");
 }
 
 /// <summary>Removes, every so often, the keys processes kept for their steps' writes once their jobs have completed or are gone.</summary>
@@ -733,6 +776,16 @@ internal static class Run
         if (Forged(id, metadata, subject, system, scope, unscoped) is { } forged)
         {
             throw forged;
+        }
+        // A process runs where it was started, which is where its row says it may be cancelled from.
+        if (JobTarget.Read(metadata) is { } target && (target.Key != scope || target.Unscoped != unscoped))
+        {
+            throw new JobCancelException(JobsRoleChecks.ForgedTarget.Format(id, scope ?? (unscoped ? "no one's" : "the platform's"),
+                target.Key ?? (target.Unscoped ? "no one's" : "the platform's")));
+        }
+        if (JobTarget.Cancelled(metadata))
+        {
+            throw JobTarget.Unrun;
         }
         // A process started before stamps names its caller to Postgres from here, as its envelope (read here, sealed or not)
         // does, so its writes hold its attempt as any other's.
@@ -856,6 +909,10 @@ internal static class Run
         {
             return Task.FromException(forged);
         }
+        if (JobTarget.Cancelled(attempt.Metadata))
+        {
+            return Task.FromException(JobTarget.Unrun);
+        }
         var enqueuedBy = EnqueuedBy.Read(job.TraceParent);
         return DecideAsync(scopes, log, job.Operation, async services =>
         {
@@ -889,7 +946,8 @@ internal static class Run
             Dispatcher.Credit(principal, job.Credential);
             Dispatcher.RecordAs(principal, job.Kind);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
-            var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun { Deadline = job.Deadline }, ct);
+            var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy,
+                new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata) }, ct);
             return result.IsSuccess ? null : Ending(result.Error);
         });
     }

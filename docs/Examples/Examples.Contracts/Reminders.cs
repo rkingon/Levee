@@ -30,3 +30,10 @@ public sealed record RecordReminderFailed(Guid NoteId, string Tenant, JobEnd End
     string IScopedOperation.ScopeKey => Tenant;
 }
 // end-snippet
+
+[Operation("notes.call_off_reminder", "member", Summary = "Calls off a note's reminder, if it hasn't gone out.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record CallOffReminder(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

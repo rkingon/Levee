@@ -47,6 +47,8 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Feed("notes", "Id")}
                 create table subscriptions ("Id" uuid primary key, "Tenant" text not null, "Monthly" numeric not null, "PaidThrough" date not null);
                 {LeveeSchema.Isolation("subscriptions", "Tenant")}
+                create table reminders ("Id" uuid primary key, "Tenant" text not null, "Job" bigint not null, "CalledOff" boolean not null);
+                {LeveeSchema.Isolation("reminders", "Tenant")}
                 create table bills ("Id" uuid primary key, "Tenant" text not null, "DueAt" timestamptz not null, "IssuedAt" timestamptz);
                 {LeveeSchema.Isolation("bills", "Tenant")}
                 create table teams (id uuid primary key, tenant text not null, name text not null);

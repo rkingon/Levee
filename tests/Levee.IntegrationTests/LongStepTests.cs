@@ -220,6 +220,29 @@ public sealed class LongStepTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     [Fact]
+    public async Task A_write_on_another_node_cancels_a_process_blocked_in_its_long_step()
+    {
+        var (tenant, ada) = NewTenant();
+        using var worker = Build($"long-{tenant}");
+        using var writer = Build($"long-writer-{tenant}", works: false);
+        await worker.StartAsync(Ct);
+        await writer.StartAsync(Ct);
+        var run = LongRun.For(tenant);
+        var job = await StartAsync(writer, ada, LongMode.Blocks, TimeSpan.FromMinutes(5), maxAttempts: 3);
+        await run.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        var cancelled = await writer.Services.GetRequiredService<Dispatcher>().SendAsync(new CancelJobs(tenant, [job]), ada, Ct);
+
+        // Outside any transaction, the step holds no row: the write commits at once, and its port's token is signalled.
+        Assert.Equal(["Running"], cancelled.Value);
+        Assert.Equal("cancelled", await SettledAsync(job));
+        Assert.True(run.Cancelled, "The port's token was never signalled.");
+        Assert.Equal(1, run.Runs);
+        await writer.StopAsync(Ct);
+        await worker.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task The_runs_timeout_cancels_the_port_whatever_token_the_process_passes()
     {
         var (tenant, ada) = NewTenant();
