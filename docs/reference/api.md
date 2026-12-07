@@ -1800,7 +1800,7 @@ there to write it with.
 **`Levee.Testing.LeveePostgresOptions`**: What `LeveePostgres.StartAsync` sets up, beyond Levee's own schema and grants.
 
 - `Database { get; init; } -> string!`: The database, by the name the app's own owner SQL uses for it (`grant connect on database app`).
-- `DrainRole { get; init; } -> string?`: For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `LeveePostgres.Drain`.
+- `DrainRole { get; init; } -> string?`: For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `LeveePostgres.Drain`. Made with the other roles before `LeveePostgresOptions.Migrate`, so a migration may name it; granted after Levee's grants.
 - `Grants { get; init; } -> string?`: SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing.
 - `Image { get; init; } -> string!`: The image, as production runs it.
 - `Jobs { get; init; } -> bool`: For an app that registers `AddLeveeOxbow`: Oxbow's tables unless `LeveePostgresOptions.JobsSchema` is off, and the grants `dotnet levee db grants <role> --jobs-role <jobs_role>` prints: the app's role enqueues, and `LeveePostgresOptions.JobsRole`, a login of its own (`LeveePostgres.Jobs`), works the queue.

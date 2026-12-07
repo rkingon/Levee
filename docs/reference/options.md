@@ -191,4 +191,4 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Migrate` | `Func<string, CancellationToken, Task>?` |  | The app's schema, run as the owner after Levee's: its migrations (`Database.MigrateAsync`), given the owner's connection string. |
 | `Sql` | `string?` |  | SQL the owner runs after `Migrate`: each table's isolation policy, seed rows. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
-| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. |
+| `DrainRole` | `string?` |  | For an app that drains product events (`AddLeveeEvents`): a role of its own for the drains, granted `LeveeSchema.DrainGrants`, whose connection string is `Drain`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |

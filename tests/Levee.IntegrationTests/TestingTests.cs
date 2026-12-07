@@ -109,6 +109,22 @@ public sealed class TestingTests
     }
 
     [Fact]
+    public async Task A_migration_that_names_the_drains_role_finds_it_made()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            DrainRole = "drain",
+            Migrate = Installs("create table notes (id uuid primary key, tenant text not null); grant select on notes to drain;"),
+        }, Ct);
+
+        Assert.Equal(0L, await ScalarAsync<long>(postgres.Drain!, "select count(*) from levee_audit"));
+        // The drains' grants, after the migration, hold the role to their list.
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync<long>(postgres.Drain!, "select count(*) from notes"))).SqlState);
+    }
+
+    [Fact]
     public async Task A_host_started_after_the_fixture_migrated_runs_its_start_checks_on_that_database()
     {
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
