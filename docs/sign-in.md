@@ -181,8 +181,8 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
   or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
   the builder `AddLeveeIdentity` answers (`.AddGoogle(...)`). An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
-- **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web, client credentials for a
-  server, the device authorization grant for a CLI or a TV, ending a session, revoking a token and introspecting one.
+- **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
+  credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
   `connect/authorize`, `connect/token`, `connect/endsession`, `connect/revoke`, `connect/device` and `connect/introspect`
   are mapped by `MapLeveeIdentity`, with the sign-in pages and the device's approval page. Its certificates are the deployment's
   (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`); in Development, with none set, a
@@ -304,7 +304,7 @@ addresses that provider confirmed.
 
 The sign-in pages are Levee's own Razor Pages under `/Identity/Account`, each routed only where a declared method needs
 it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logins, Guest and
-GuestReturn (a guest's link, its script `GuestReturn.js` a file of its own), Logout, Lockout and AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
+GuestReturn (a guest's link, its script `GuestReturn.js` a file of its own), GuestHandoff (a native app's guest, by the same script), Logout, Lockout and AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
 `Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
 `Head` section; a page of the provider's own (a device's verification, a consent) takes it too.
 
@@ -338,6 +338,8 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
   ([below](#resource-servers)) and gets none of its own.
 - **A device:** `DeviceClientAsync(owner, id, displayName, ct)`, a public client with no secret, signed in as the person
   who approves it ([below](#a-device)).
+- **A native app:** `NativeClientAsync(owner, id, displayName, redirect, guests, ct)`, a public client with no secret, the
+  authorization code flow with PKCE through the system browser ([below](#a-native-app)).
 
 Each is made again on every run, its secret the one given, so rotating one is a deploy.
 
@@ -480,6 +482,69 @@ person's, with what the device asked for (`offline_access`, for a refresh token)
 A code answers once, and a person tries a few a minute: a code presented again after it's been answered revokes what it
 was answered with, as OpenIddict holds a token replayed.
 
+## A native app
+
+A phone's or a desktop's app signs a person in through the system browser (`ASWebAuthenticationSession` on iOS, a Custom
+Tab on Android), never a web view: the authorization code flow with PKCE, as a web's, sent back to an address the app owns,
+a claimed `https` link or a private-use scheme named for a domain it holds (RFC 8252). The Tool registers it, and refuses
+any other redirect:
+
+<!-- snippet: tool-native-client -->
+```csharp
+// A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.
+await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, ct);
+```
+<!-- end-snippet -->
+
+Its tokens are the app's to keep: the refresh token in the platform's secure store (the Keychain, the Android Keystore),
+spent by each refresh, which answers the next.
+
+**Its guest.** With `guests: true` and `Guests(...)` declared, a person builds something in the app before signing in. The
+app starts its guest at the token endpoint, no browser, and gets the guest's tokens: the same guest as a web's, its own
+partition, `GuestLifetime` unused, the same sweep and the same promotion.
+
+```http
+POST /connect/token
+grant_type=urn:levee:params:oauth:grant-type:guest&client_id=notes-app&scope=offline_access&levee_attestation=<optional>
+```
+
+When the person signs in, the app mints a proof with the guest's access token (`POST /connect/guest/proof`, answering
+`guest_proof`, honored five minutes, once, for this client and the session its token holds; a new one ends the last), and
+opens the system browser at `/Identity/Account/GuestHandoff?<its authorization request's query>#<the proof>`. The proof rides
+after the `#`, so no server, log or referrer sees it: the page posts it, signs the browser in as the guest for fifteen
+minutes at most, and goes on to the authorization request, where the sign-in pages promote it as they promote a web's guest
+(a new address or credential keeps its subject, an account it signs into takes it in) and send the code to the app. A
+browser a person is signed into is asked first, naming the app. The guest's tokens end with the promotion; the person's
+come from the code.
+
+**Abuse.** A guest grant is counted by its client address, `GuestsPerAddressPerHour`, as a web's guest is, and a carrier
+shares one address among many phones. An app that attests its devices (App Attest, Play Integrity) registers an
+`IGuestAttestation`, `services.AddScoped<IGuestAttestation, <YourAttestation>>()`, asked on every grant with what the app
+sent as `levee_attestation`: refused starts no guest (`invalid_grant`), a device it vouches for is counted on its own
+(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429. Any
+challenge the attestation signs is the app's own endpoint's.
+
+<!-- snippet: guest-attestation -->
+```csharp
+// A native app's guest, checked by the app's own vendor (App Attest, Play Integrity) before it's started: a device it vouches
+// for is counted on its own, a grant with no evidence is counted by its address, and evidence that doesn't hold starts none.
+internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttestation
+{
+    public async Task<GuestAttestation> AttestAsync(GuestAttempt attempt, CancellationToken ct)
+    {
+        if (attempt.Evidence is not { } evidence)
+        {
+            return GuestAttestation.Unattested;
+        }
+        return await verifier.DeviceAsync(attempt.ClientId, evidence, ct) is { } device ? GuestAttestation.Attested(device) : GuestAttestation.Refused;
+    }
+}
+```
+<!-- end-snippet -->
+
+A web's guest link (`levee_guest`) is a web's alone: a public client starts its guest by the grant, where its attestation
+is asked.
+
 ## Resource servers
 
 A service that receives Levee's tokens but isn't the Host (they're encrypted for the Host alone) checks each at
@@ -614,7 +679,7 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   than its own, is no one's (401); a credential presented that doesn't hold (a key unknown, revoked or expired, a token
   that doesn't verify, a guest's no longer one) is 401 on every route; a guest and its jobs reach no partition but its own
   (`scope.guest`); a password set where none is declared throws ([run-time checks](reference/run-time-checks.md#security)).
-- **The store:** a code, and a guest's link, kept as a keyed HMAC; a code spent once; a confirmed address held by one
+- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
@@ -631,7 +696,8 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
-  `GuestLifetime`.
+  `GuestsPerDevicePerHour`, `GuestLifetime`.
+- **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).

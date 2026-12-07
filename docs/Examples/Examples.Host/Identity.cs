@@ -1,3 +1,5 @@
+using Levee.Identity;
+
 namespace Examples.Host;
 
 internal static class Identity
@@ -15,4 +17,26 @@ internal static class Identity
         });
         // end-snippet
     }
+}
+
+// begin-snippet: guest-attestation
+// A native app's guest, checked by the app's own vendor (App Attest, Play Integrity) before it's started: a device it vouches
+// for is counted on its own, a grant with no evidence is counted by its address, and evidence that doesn't hold starts none.
+internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttestation
+{
+    public async Task<GuestAttestation> AttestAsync(GuestAttempt attempt, CancellationToken ct)
+    {
+        if (attempt.Evidence is not { } evidence)
+        {
+            return GuestAttestation.Unattested;
+        }
+        return await verifier.DeviceAsync(attempt.ClientId, evidence, ct) is { } device ? GuestAttestation.Attested(device) : GuestAttestation.Refused;
+    }
+}
+// end-snippet
+
+/// <summary>The app's client of its attestation vendor: the device's stable key when the evidence holds, null when it doesn't.</summary>
+internal interface IDeviceVerifier
+{
+    Task<string?> DeviceAsync(string clientId, string evidence, CancellationToken ct);
 }

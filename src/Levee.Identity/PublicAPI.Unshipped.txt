@@ -68,3 +68,28 @@ static Levee.Identity.GuestPromotion.operator !=(Levee.Identity.GuestPromotion? 
 static Levee.Identity.GuestPromotion.operator ==(Levee.Identity.GuestPromotion? left, Levee.Identity.GuestPromotion? right) -> bool
 static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
 static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+Levee.Identity.GuestAttempt
+Levee.Identity.GuestAttempt.<Clone>$() -> Levee.Identity.GuestAttempt!
+Levee.Identity.GuestAttempt.Address.get -> System.Net.IPAddress?
+Levee.Identity.GuestAttempt.Address.init -> void
+Levee.Identity.GuestAttempt.ClientId.get -> string!
+Levee.Identity.GuestAttempt.ClientId.init -> void
+Levee.Identity.GuestAttempt.Deconstruct(out string! ClientId, out string? Evidence, out System.Net.IPAddress? Address) -> void
+Levee.Identity.GuestAttempt.Equals(Levee.Identity.GuestAttempt? other) -> bool
+Levee.Identity.GuestAttempt.Evidence.get -> string?
+Levee.Identity.GuestAttempt.Evidence.init -> void
+Levee.Identity.GuestAttempt.GuestAttempt(string! ClientId, string? Evidence, System.Net.IPAddress? Address) -> void
+Levee.Identity.GuestAttestation
+Levee.Identity.IGuestAttestation
+Levee.Identity.IGuestAttestation.AttestAsync(Levee.Identity.GuestAttempt! attempt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Identity.GuestAttestation!>!
+Levee.Identity.SignInMethods.GuestsPerDevicePerHour.get -> int
+Levee.Identity.SignInMethods.GuestsPerDevicePerHour.set -> void
+override Levee.Identity.GuestAttempt.Equals(object? obj) -> bool
+override Levee.Identity.GuestAttempt.GetHashCode() -> int
+override Levee.Identity.GuestAttempt.ToString() -> string!
+static Levee.Identity.GuestAttempt.operator !=(Levee.Identity.GuestAttempt? left, Levee.Identity.GuestAttempt? right) -> bool
+static Levee.Identity.GuestAttempt.operator ==(Levee.Identity.GuestAttempt? left, Levee.Identity.GuestAttempt? right) -> bool
+static Levee.Identity.GuestAttestation.Attested(string! deviceKey) -> Levee.Identity.GuestAttestation!
+static Levee.Identity.GuestAttestation.Refused.get -> Levee.Identity.GuestAttestation!
+static Levee.Identity.GuestAttestation.Unattested.get -> Levee.Identity.GuestAttestation!
+static Levee.Identity.LeveeIdentitySetup.NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

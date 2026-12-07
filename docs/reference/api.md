@@ -1457,11 +1457,28 @@ there to write it with.
 
 ## Levee.Identity
 
+**`Levee.Identity.GuestAttempt`**: A guest grant to judge: the native client asking, the token request's `levee_attestation` as the app sent it (null when it sent none), and the client address the Host sees.
+
+- `Address { get; init; } -> System.Net.IPAddress?`
+- `ClientId { get; init; } -> string!`
+- `Evidence { get; init; } -> string?`
+- `GuestAttempt(string! ClientId, string? Evidence, System.Net.IPAddress? Address) -> void`
+
+**`Levee.Identity.GuestAttestation`**: What an attestation made of a guest grant: refused (no guest), unattested (counted per client address, as a web's guest is), or attested by a device, counted per device instead.
+
+- `static Attested(string! deviceKey) -> Levee.Identity.GuestAttestation!`: Attested by the device `deviceKey` names, a key the app derives from the attestation that stays the same for that device (App Attest's key id): counted against `SignInMethods.GuestsPerDevicePerHour`, kept only as a keyed hash.
+- `static Refused { get; } -> Levee.Identity.GuestAttestation!`: No guest: the grant answers `invalid_grant`.
+- `static Unattested { get; } -> Levee.Identity.GuestAttestation!`: Not attested, and allowed: counted against `SignInMethods.GuestsPerAddressPerHour`.
+
 **`Levee.Identity.GuestPromotion`**: A guest becoming a member: `GuestPromotion.Partition` is the guest's own (its subject), where the operation runs; `GuestPromotion.Member` the subject who now keeps what it made (the guest itself, promoted in place, or the account the verified address or credential already belonged to).
 
 - `GuestPromotion(string! Partition, string! Member) -> void`
 - `Member { get; init; } -> string!`
 - `Partition { get; init; } -> string!`
+
+**`Levee.Identity.IGuestAttestation`**: An app's check that a native app's guest is started by its own app on a real device (Apple's App Attest, Google's Play Integrity), asked on every guest grant when one is registered (`services.AddScoped<IGuestAttestation, ...>()`). Its vendor, its keys and any challenge the app hands out first are the app's; Levee counts what it answers.
+
+- `AttestAsync(Levee.Identity.GuestAttempt! attempt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Identity.GuestAttestation!>!`
 
 **`Levee.Identity.IdentityEndpoints`**: The Host's sign-in endpoints: Identity's pages, and OpenIddict's authorization, token and end-session endpoints, each issuing Levee's claims (`LeveeClaims`) and nothing of the app's, so the generated mapping reads every token the same way.
 
@@ -1486,6 +1503,7 @@ there to write it with.
 - `static DeviceClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A device that signs a person in by the device authorization grant (a CLI, a TV): a public client, no secret, whose user approves it at `/Identity/Account/Device`, signed in as the app signs people in. Its token is the person's, kept going by refresh tokens, each revocable. `displayName` is what the approval page names it. Made, or brought to these values.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the identity role may reach: the stores' tables and nothing else, never their migrations' history; reset to that list, so it's run every deploy, after `LeveeSchema.Roles` and the migrations. Refuses the app's role and the jobs role.
 - `static MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The tables Identity and OpenIddict keep, made or brought up to this release's, in the `identity` schema.
+- `static NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A native app (a phone's, a desktop's) that signs a person in through the system browser: a public client, no secret, the authorization code flow with PKCE and refresh tokens, sent back to `redirect`, which the app owns: a claimed `https` link, or a private-use scheme named for a domain it holds (`com.example.app:/signed-in`, RFC 8252). With `guests`, it may start a guest at the token endpoint with no browser, and carry that guest into its sign-in. `displayName` is what the provider's pages name it. Made, or brought to these values.
 - `static PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The platform's own server's client (a back-office service), limited to `access`: its token's caller is the app's `[SignedIn(Caller.Platform)]` principal, granted what the access policy grants it among those words. Made, or brought to these values.
 - `static ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A resource server that checks the tokens presented to it at the introspection endpoint (`connect/introspect`), any access token this Host issued; it gets no token of its own. Made, or brought to these values.
 - `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
@@ -1507,6 +1525,7 @@ there to write it with.
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
 - `Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!`
 - `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour.
+- `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
 - `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`

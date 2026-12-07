@@ -68,6 +68,28 @@ internal sealed class GuestTokens(GuestStore guests) : IOpenIddictValidationHand
     }
 }
 
+/// <summary>A guest grant past its hour's count is told so as HTTP says it: 429, as a quota is.</summary>
+internal sealed class GuestsTooMany : IOpenIddictServerHandler<OpenIddictServerEvents.ApplyTokenResponseContext>
+{
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ApplyTokenResponseContext>()
+        .UseSingletonHandler<GuestsTooMany>()
+        .SetOrder(OpenIddictServerAspNetCoreHandlers.AttachHttpResponseCode<OpenIddictServerEvents.ApplyTokenResponseContext>.Descriptor.Order + 500)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictServerEvents.ApplyTokenResponseContext context)
+    {
+        if (context.Error is Errors.TemporarilyUnavailable && context.Request?.GrantType == IdentityEndpoints.GuestGrant
+            && context.Transaction.GetHttpRequest()?.HttpContext.Response is { } response)
+        {
+            response.StatusCode = StatusCodes.Status429TooManyRequests;
+            response.Headers.RetryAfter = "60";
+        }
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>
 /// An end-session request's <c>id_token_hint</c>, once its signature and issuer hold, kept before OpenIddict checks its stored
 /// entry: a web revokes its session's refresh token before it ends the provider's session, which revokes the identity token's
