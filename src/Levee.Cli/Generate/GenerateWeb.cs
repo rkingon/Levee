@@ -741,8 +741,11 @@ internal static partial class GenerateWeb
                 public void Answer(string operation, string json) => _answers[operation] = (HttpStatusCode.OK, json);
 
                 /// <summary>What <paramref name="operation"/> is refused with from now on, as the platform writes its problem.</summary>
-                public void Refuse(string operation, Error error) =>
-                    _answers[operation] = ((HttpStatusCode)ProblemView.StatusOf(error.Kind), JsonSerializer.Serialize(ProblemView.From(error, "trace-1"), LeveeJson.Options));
+                public void Refuse(string operation, Error error)
+                {
+                    var problem = ProblemView.From(error, "trace-1");
+                    _answers[operation] = ((HttpStatusCode)problem.Status, JsonSerializer.Serialize(problem, LeveeJson.Options));
+                }
 
                 /// <summary>
                 /// What <paramref name="subscription"/> streams from now on, its server-sent events as the platform writes them

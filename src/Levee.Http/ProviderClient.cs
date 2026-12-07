@@ -36,14 +36,16 @@ public sealed class ProviderClient<TClient>
     private readonly ObservedEvents? _events;
     private readonly ProviderCaller? _caller;
     private readonly IOnceLedger? _once;
+    private readonly IJobReach? _reach;
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
-        ProviderCaller? caller = null, IOnceLedger? once = null)
+        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null)
     {
         _once = once;
+        _reach = reach;
         _told = told;
         _events = events;
         _caller = caller;
@@ -458,6 +460,10 @@ public sealed class ProviderClient<TClient>
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,
                 Once = once,
+                // A billed send and a once marker already say what they reached; a read reaches nothing that matters to an end.
+                Reach = !action.Billed && action.Acts is Acts.ByKey or Acts.Idempotently && context is { Job: { Attempted: not null } job } && _reach is { } reach
+                    ? t => reach.ReachAsync(context, job, t)
+                    : null,
             };
             if (retryOf is { } refusedSend)
             {

@@ -302,7 +302,9 @@ public Task<Result<Landing<AcmeLetter>>> FindAsync([SendId] string reference, Ca
     {
         HttpStatusCode.OK => reply.Read<AcmeLetter>().Map(letter => Landing.Of(letter)),
         HttpStatusCode.NotFound => Landing<AcmeLetter>.Absent,
-        _ => Landing<AcmeLetter>.Unknown,
+        // Acme says the letter is still being made: whether it landed can't be told yet.
+        HttpStatusCode.Accepted => Landing<AcmeLetter>.Unknown,
+        _ => reply.Unexpected(),
     }, ct);
 ```
 <!-- end-snippet -->
@@ -323,7 +325,9 @@ sends it again once the call's `TotalTimeout` has passed since the earlier attem
 reach the vendor, and the run answers `effect.in_flight`), and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
 discard](jobs.md#a-job-that-ends-unfinished) or an operator to settle ([An effect done
 once](jobs.md#an-effect-done-once)). Answer `Absent` only from a read the vendor documents as complete: one that can lag
-behind its writes says `Unknown` until it can't. The read runs held to reads: an action that acts, sent from it, is
+behind its writes says `Unknown` until it can't. The read never sees a 5xx or a timeout: Levee answers those itself
+(`provider.unavailable`, transient, so the run tries again later), so its `Unknown` is an answer the vendor documents as
+not telling yet (a 202 while it works). The read runs held to reads: an action that acts, sent from it, is
 thrown. A marker made with one connection or tenant endpoint isn't read through another (`effect.may_have_acted`).
 
 ### A send the vendor bills for

@@ -77,6 +77,18 @@ public sealed record InboundPolled<TRecord>(string EventId, TRecord Record)
     public TRecord Record { get; } = Record ?? throw new ArgumentNullException(nameof(Record));
 }
 
+/// <summary>
+/// A faked vendor's wire in this Host (Levee.Testing's), which holds the source's polls to what a test drives: a poll on the
+/// schedule would take answers the test queued for its own sends. Held while any wire is and none was told to poll in the
+/// background, read as the schedule is made and as each poll's job runs.
+/// </summary>
+internal sealed class InboundPollsHeld(Func<bool> held)
+{
+    public bool Held => held();
+
+    public static bool Holds(IEnumerable<InboundPollsHeld> wires) => wires.ToList() is { Count: > 0 } all && all.All(w => w.Held);
+}
+
 /// <summary>How a poll of a connection ended.</summary>
 internal enum PollEnd
 {
@@ -184,6 +196,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         }
         bool kept;
         int accepted, duplicates;
+        IReadOnlyList<string> reopened;
         try
         {
             var events = read.Value.Events.Select(e =>
@@ -191,11 +204,11 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                 var (kind, key) = InboxEntry.Key(e.EventId, e.Body, byBody: false);
                 return (Guid.CreateVersion7(), kind, key, InboxEntry.Payload(seal, e.Body));
             }).ToList();
-            (kept, accepted, duplicates) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
+            (kept, accepted, duplicates, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
             {
                 if (!await HeldAsync(unit, source, connection, polled, token))
                 {
-                    return (false, 0, 0);
+                    return (false, 0, 0, (IReadOnlyList<string>)[]);
                 }
                 var inbox = unit.GetRequiredService<IInbox>();
                 await inbox.OwnAsync(token);
@@ -218,6 +231,10 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         for (var i = 0; i < accepted; i++)
         {
             Telemetry.Delivery(source.Name, "accepted", log);
+        }
+        foreach (var key in reopened)
+        {
+            InboundLogs.Reopened(log, source.Name, key);
         }
         for (var i = 0; i < duplicates; i++)
         {

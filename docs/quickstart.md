@@ -20,7 +20,8 @@ dotnet tool exec levee.cli@<version> new Acme.Billing
 Either way, `new` pins the app's tool manifest and packages to the version that ran, then restores and builds, so from
 then on `dotnet levee` inside the app is the version it was made with. Just after a release, the newest can still
 resolve the one before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear`
-clears it.
+clears it. What each release changed, and what an app upgrading to it does, is its
+[changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md).
 
 What the app is made of beyond a project per role is a flag each:
 
@@ -31,7 +32,7 @@ What the app is made of beyond a project per role is a flag each:
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
 | `--tool` | A Tool project: the process that migrates as the database's owner. |
 | `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build. |
-| `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` gains the app's lines and its `nuget.config` the app's source, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
+| `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` gains the app's lines, its `nuget.config` the app's source and its tool manifest (`dotnet-tools.json` at the root, as `dotnet new tool-manifest` writes it, or in `.config`) the app's tools, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
 | `--no-build` | Write the app only; `dotnet tool restore && dotnet build` later. A restore or build that fails leaves the app in place and names the command to rerun. |
 | `--ask`, `--defaults` | On a terminal, `new` with no name asks each choice, naming its flag, then prints the command that says it all; `--ask` asks though the name was given. It never asks without a terminal (an agent, CI), or with `--defaults`. |

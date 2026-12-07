@@ -237,10 +237,12 @@ internal sealed class ProcessRun
     /// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
     /// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
     /// <param name="ends">Whether its end is recorded (its input declares a discard): its sends' billed records then name its job, which its end reads.</param>
-    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal, bool ends = false)
+    /// <param name="attempted">The attempt running it, which what its sends mark of its job is held to.</param>
+    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal, bool ends = false,
+        DateTimeOffset? attempted = null)
         : this($"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}", enlist, seal)
     {
-        Link = ends ? new JobLink(jobs, job) : null;
+        Link = ends ? new JobLink(jobs, job) { Attempted = attempted } : null;
     }
 
     /// <summary>Its job, as a billed send names it, where its end is recorded; null where it isn't.</summary>

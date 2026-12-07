@@ -378,9 +378,9 @@ public static class LeveeErrors
 
     /// <summary>
     /// The operation's <see cref="QuotaAttribute"/> is spent for this window: try again after the error's <see cref="Error.RetryAfter"/>,
-    /// when the window ends.
+    /// when the window ends. Answered 429 over HTTP: the caller's own rate, not the platform down.
     /// </summary>
-    [LeveeCode(ErrorKind.Unavailable)]
+    [LeveeCode(ErrorKind.Unavailable, Status = 429)]
     public const string QuotaExceeded = "quota.exceeded";
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
@@ -410,6 +410,9 @@ internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
     /// <see cref="LeveeErrors.All"/> as a web's own do.
     /// </summary>
     public bool Client { get; init; }
+
+    /// <summary>The HTTP status it's answered with where its kind's isn't the one a client reads it by (a 429); 0 for its kind's.</summary>
+    public int Status { get; init; }
 }
 
 public readonly record struct Unit

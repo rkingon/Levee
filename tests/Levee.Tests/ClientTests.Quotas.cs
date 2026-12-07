@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Levee.Tests;
 
 public sealed partial class ClientTests
@@ -13,6 +15,20 @@ public sealed partial class ClientTests
         Assert.Equal((LeveeErrors.QuotaExceeded, TimeSpan.FromHours(1)), (answered.Error!.Code, answered.Error.RetryAfter));
         Assert.Equal(1, SpentQuotaHandler.Calls(tag));
         Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>The caller's own rate, not the platform down: 429 with its wait, read back as its code.</summary>
+    [Fact]
+    public async Task A_quota_spent_is_answered_429_with_its_wait_and_read_back_as_its_code()
+    {
+        var tag = $"q{Guid.NewGuid():N}";
+        HttpResponseMessage? seen = null;
+        var watched = new Rewrite(answer => seen = answer);
+
+        var answered = await Client(retries: 0, between: watched).SendAsync(new SpentQuota(tag, TimeSpan.FromMinutes(2)), Ct);
+
+        Assert.Equal((HttpStatusCode.TooManyRequests, TimeSpan.FromMinutes(2)), (seen!.StatusCode, seen.Headers.RetryAfter?.Delta));
+        Assert.Equal((LeveeErrors.QuotaExceeded, ErrorKind.Unavailable, true), (answered.Error!.Code, answered.Error.Kind, answered.Error.Transient));
     }
 
     [Fact]

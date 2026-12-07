@@ -365,3 +365,5 @@ static Levee.Landing<T>.Absent.get -> Levee.Landing<T>!
 static Levee.Landing<T>.Unknown.get -> Levee.Landing<T>!
 static Levee.PendingEffect.operator !=(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
 static Levee.PendingEffect.operator ==(Levee.PendingEffect? left, Levee.PendingEffect? right) -> bool
+Levee.InboundDeliveryView.Reopened.get -> int
+Levee.InboundDeliveryView.Reopened.init -> void

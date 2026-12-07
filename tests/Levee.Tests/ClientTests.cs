@@ -304,6 +304,20 @@ public sealed partial class ClientTests : IAsyncDisposable
         Assert.Equal(LeveeErrors.Unreachable, read.Error!.Code);
     }
 
+    /// <summary>A code with a status of its own reads at it, or at its kind's as a platform from before answered it; nothing else does.</summary>
+    [Theory]
+    [InlineData(429, "quota.exceeded", "quota.exceeded")]
+    [InlineData(503, "quota.exceeded", "quota.exceeded")]
+    [InlineData(429, "probe.slow", "platform.unreachable")]
+    public async Task A_code_with_a_status_of_its_own_is_read_at_it_or_its_kinds(int status, string code, string read)
+    {
+        var problem = $$"""{"title":"x","status":{{status}},"detail":"x","code":"{{code}}","kind":"unavailable","transient":true,"trace":"t","errors":null}""";
+
+        var answered = await Client(retries: 0, between: Answering((HttpStatusCode)status, "application/problem+json", problem)).SendAsync(new Echo("hi"), Ct);
+
+        Assert.Equal(read, answered.Error!.Code);
+    }
+
     [Fact]
     public async Task Only_a_message_event_is_an_item()
     {

@@ -91,7 +91,7 @@ public static class LeveeProviderServiceCollectionExtensions
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
-                ObservedEvents.In(s), once: s.GetService<IOnceLedger>());
+                ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();

@@ -102,12 +102,19 @@ internal sealed class MeterApi(ProviderClient<MeterApi> meter)
             _ => reply.Unexpected(),
         }, ct);
 
+    /// <summary>A point pinned at the meter under the send's key: unbilled, and it changes the meter's state.</summary>
+    [ProviderAction("pin", Acts.ByKey)]
+    public Task<Result<MeterReading>> PinAsync(string point, [SendId] string sendId, CancellationToken ct) =>
+        meter.SendAsync<MeterReading>(ProviderRequest.Post($"pins/{Uri.EscapeDataString(point)}", new MeterPin(point)).WithIdempotencyKey(sendId), ct);
+
     [ProviderAction("echo", Acts.Reads)]
     public Task<Result<MeterReading>> EchoAsync(string point, CancellationToken ct) =>
         meter.SendAsync<MeterReading>(ProviderRequest.Get($"echo/{Uri.EscapeDataString(point)}"), ct);
 }
 
 internal sealed record MeterReading(string Point, decimal Value);
+
+internal sealed record MeterPin(string Point);
 
 /// <summary>The meter's wire, faked: each answer in turn, and the send id each request carried.</summary>
 internal sealed class MeterWire : HttpMessageHandler
@@ -161,6 +168,19 @@ public sealed record ReadMeterThenRefuse(string Tenant, string Point, Guid Note)
 public sealed record ReadMeterExchanged(string Tenant, string Point) : IOperation<decimal>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>Pins a point at the meter, unbilled, under the key the caller made: a process's step that changes a vendor.</summary>
+[Operation("probe.meter_pin", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record PinMeter(string Tenant, string Point, [SendId] string SendId) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class PinMeterHandler(MeterApi meter) : IOperationHandler<PinMeter, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(PinMeter operation, OperationContext context, CancellationToken ct) =>
+        (await meter.PinAsync(operation.Point, operation.SendId, ct)).Map(r => r.Value);
 }
 
 [Operation("probe.meter_echo", "member")]

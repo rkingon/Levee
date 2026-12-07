@@ -59,3 +59,10 @@ public sealed record ReviewYear(string Tenant, int Year) : IOperation<Unit>, ISc
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
+
+[Operation("digests.record_review_failed", "member", Summary = "Records that a tenant's review of its year didn't go out.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RecordReviewFailed(string Tenant, int Year, JobEnd End, string Code, bool MayHaveReached) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}

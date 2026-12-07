@@ -74,6 +74,9 @@ internal sealed partial class ProviderCall
     /// <summary>The call of an <see cref="Acts.Once"/> action it's a send of, whose claim is held as each attempt is handed over.</summary>
     public OnceRun? Once { get; init; }
 
+    /// <summary>The job's mark that its run handed this send over, committed at the edge before each attempt leaves; null where none is kept.</summary>
+    public Func<CancellationToken, Task>? Reach { get; init; }
+
     /// <summary>Whether any attempt of it was handed to the wire.</summary>
     public bool EverReached => Volatile.Read(ref _everReached) == 1;
 
@@ -248,6 +251,7 @@ internal sealed partial class ProviderCall
     {
         DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
         OnceClaimLostException => OnceAnswers.InFlight(Named),
+        ReachUnmarkedException => Unavailable(LeveeErrors.StoreUnavailable, $"{Named} wasn't sent: its job's mark that it may reach {Provider.Name} couldn't be kept.", null),
         AnswerTooLargeException e => TooLarge(e.Max),
         _ when DestinationRefusedException.In(exception) is { } refused => Error.Forbidden(LeveeErrors.ProviderDestinationRefused,
             $"{Named} wasn't sent: the tenant's endpoint, {Request.Endpoint?.Origin}, resolved to an address that's {refused.Why}, which the platform doesn't send to."),

@@ -717,7 +717,11 @@ public interface IInboundDeliveries
 /// would process it again (it didn't process, and its payload is still kept).
 /// </summary>
 public sealed record InboundDeliveryView(Guid Id, string Source, string Connection, string EventId, InboundState State, string? Code, int Attempts,
-    DateTimeOffset ReceivedAt, DateTimeOffset LastReceivedAt, DateTimeOffset? SettledAt, bool Replayable);
+    DateTimeOffset ReceivedAt, DateTimeOffset LastReceivedAt, DateTimeOffset? SettledAt, bool Replayable)
+{
+    /// <summary>How many times a later copy of it took its place after its record didn't read, each processed afresh.</summary>
+    public int Reopened { get; init; }
+}
 
 /// <summary>Where a delivery is.</summary>
 public enum InboundState

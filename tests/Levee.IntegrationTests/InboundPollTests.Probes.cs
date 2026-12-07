@@ -87,3 +87,15 @@ internal sealed class PolledModeHooks : IInboundHook<HookBody>
         return written.IsSuccess ? Unit.Value : written.Error;
     }
 }
+
+/// <summary>The projects' deliveries as the platform sees them: each its event and how many times a later copy took its place.</summary>
+[Operation("probe.project_deliveries", "root.setup", Platform = true)]
+public sealed record ListProjectDeliveries(DateTimeOffset Since) : IOperation<IReadOnlyList<ProjectDelivery>>;
+
+public sealed record ProjectDelivery(string EventId, int Reopened);
+
+internal sealed class ListProjectDeliveriesHandler(IInboundDeliveries deliveries) : IOperationHandler<ListProjectDeliveries, IReadOnlyList<ProjectDelivery>>
+{
+    public async Task<Result<IReadOnlyList<ProjectDelivery>>> HandleAsync(ListProjectDeliveries operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<ProjectDelivery>>.Success([.. (await deliveries.ListAsync("projects", operation.Since, 100, ct)).Select(d => new ProjectDelivery(d.EventId, d.Reopened))]);
+}

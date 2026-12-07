@@ -198,7 +198,9 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
   too) or its handler, and stays counted. A count that can't be taken refuses it, unless it declares
   `WhenUncounted = Uncounted.Allow`, which logs it and lets it through.
 - **Past the limit** the call is `quota.exceeded`, `Unavailable`, with `RetryAfter` the time until its window ends (the
-  `Retry-After` header): `LeveeClient` waits for it only within its retry window, and a job snoozes until it.
+  `Retry-After` header): `LeveeClient` waits for it only within its retry window, and a job snoozes until it. Over HTTP
+  it's 429, not the 503 of its kind: it's the caller's own rate, and a client, a gateway or a balancer reads a 503 as the
+  platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
 - A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
   which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
 

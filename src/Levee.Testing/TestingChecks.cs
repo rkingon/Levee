@@ -33,6 +33,14 @@ internal static class TestingChecks
         "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
         + "Fix: queue every other answer first, and EveryTime() on the last.");
 
+    internal static readonly RunTimeCheck WirePollUnstarted = new(Area,
+        "{1} was polled through {0}'s wire before the Host it's faked in started, so there's no Host to poll in. "
+        + "Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourWire>.PollAsync(\"{1}\", <yourConnection>, ct).");
+
+    internal static readonly RunTimeCheck WirePollUnknown = new(Area,
+        "No source named {0} is polled in this Host; those that are: {1}. "
+        + "Fix: name the source as its AddLeveeInbound<TSource, TRecord>(\"<your-source>\", ...) does, one with o.PolledBy<TPoll>(every) or o.PollFrom<TRoot>(...).");
+
     internal static readonly RunTimeCheck WireUnregistered = new(Area,
         "No typed provider client names '{0}', whose wire is faked; {1}. "
         + "Fix: fake the wire of the provider its [Provider(\"name\")] names, composed as the app composes it.");

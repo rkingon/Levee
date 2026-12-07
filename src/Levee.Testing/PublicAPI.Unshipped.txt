@@ -38,3 +38,14 @@ override Levee.Testing.OnceMark.ToString() -> string!
 static Levee.Testing.OnceMark.operator !=(Levee.Testing.OnceMark? left, Levee.Testing.OnceMark? right) -> bool
 static Levee.Testing.OnceMark.operator ==(Levee.Testing.OnceMark? left, Levee.Testing.OnceMark? right) -> bool
 static Levee.Testing.OnceRecorderServiceCollectionExtensions.AddLeveeOnceRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.OnceRecorder!
+static Levee.Testing.LeveeStandardWebhook.Delivery(string! path, string! secret, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!
+Levee.Testing.VendorWire.PollsInBackground() -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!
+Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Kept = 0 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Gone = 1 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Held = 2 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Lapsed = 3 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Failed = 4 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Refused = 5 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Lost = 6 -> Levee.Testing.InboundPollEnd

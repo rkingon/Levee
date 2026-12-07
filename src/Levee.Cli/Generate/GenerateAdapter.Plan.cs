@@ -58,59 +58,73 @@ internal static partial class GenerateAdapter
             section = inner;
         }
         return new(Choose(path, adapter), null);
-
-        static JsonObject? Parse(string text)
-        {
-            try
-            {
-                return JsonNode.Parse(text) as JsonObject;
-            }
-            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
-            {
-                return null;
-            }
-        }
-
-        // Every key configuration reads from the file, and the node it reads it from: a section, a value, a list's item.
-        static IEnumerable<(string Key, JsonNode? Value)> Keys(JsonNode? node, string prefix)
-        {
-            var children = node switch
-            {
-                JsonObject o => o.Select(p => (p.Key, p.Value)),
-                JsonArray a => a.Select((v, i) => (i.ToString(CultureInfo.InvariantCulture), v)),
-                _ => [],
-            };
-            foreach (var (key, child) in children)
-            {
-                var full = prefix.Length == 0 ? key : $"{prefix}:{key}";
-                yield return (full, child);
-                foreach (var nested in Keys(child, full))
-                {
-                    yield return nested;
-                }
-            }
-        }
-
-        // Each section on the path as the file already names it, the setting added under the last that's there.
-        static Func<string, string> Choose(string[] path, string adapter) => text =>
-        {
-            var document = Parse(text) ?? throw new CliException("The settings changed since this read them; nothing was written. Fix: run it again.");
-            var section = document;
-            foreach (var key in path[..^1])
-            {
-                if (section.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value is JsonObject inner)
-                {
-                    section = inner;
-                    continue;
-                }
-                JsonObject added = [];
-                section[key] = added;
-                section = added;
-            }
-            section[path[^1]] = adapter;
-            return document.ToJsonString(Settings) + "\n";
-        };
     }
+
+    /// <summary>
+    /// The vendor's address, <paramref name="url"/> at <c>{name}:Url</c>, in the one Host's settings, so the Host starts with only
+    /// its key to set: only where nothing of <paramref name="name"/> is there, in a file written as .NET writes it. Null otherwise.
+    /// </summary>
+    private static Func<string, string>? Address(string settings, string name, string url)
+    {
+        if (Plan.Utf8(settings) is not { } text || Parse(text) is not { } document || document.ToJsonString(Settings) + "\n" != text
+            || Keys(document, "").Any(k => string.Equals(k.Key, name, StringComparison.OrdinalIgnoreCase) || k.Key.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+        return Choose([name, "Url"], url);
+    }
+
+    private static JsonObject? Parse(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text) as JsonObject;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    // Every key configuration reads from the file, and the node it reads it from: a section, a value, a list's item.
+    private static IEnumerable<(string Key, JsonNode? Value)> Keys(JsonNode? node, string prefix)
+    {
+        var children = node switch
+        {
+            JsonObject o => o.Select(p => (p.Key, p.Value)),
+            JsonArray a => a.Select((v, i) => (i.ToString(CultureInfo.InvariantCulture), v)),
+            _ => [],
+        };
+        foreach (var (key, child) in children)
+        {
+            var full = prefix.Length == 0 ? key : $"{prefix}:{key}";
+            yield return (full, child);
+            foreach (var nested in Keys(child, full))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    // Each section on the path as the file already names it, the setting added under the last that's there.
+    private static Func<string, string> Choose(string[] path, string adapter) => text =>
+    {
+        var document = Parse(text) ?? throw new CliException("The settings changed since this read them; nothing was written. Fix: run it again.");
+        var section = document;
+        foreach (var key in path[..^1])
+        {
+            if (section.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value is JsonObject inner)
+            {
+                section = inner;
+                continue;
+            }
+            JsonObject added = [];
+            section[key] = added;
+            section = added;
+        }
+        section[path[^1]] = adapter;
+        return document.ToJsonString(Settings) + "\n";
+    };
 
     /// <summary>
     /// What the command would change: each file it creates, unless one is there (kept, whatever it holds), and each it

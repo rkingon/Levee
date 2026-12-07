@@ -46,6 +46,7 @@ public static class ExamplesComposition
         services.AddSingleton<IAccessPolicy, AccessPolicy>();       // required: the app's authorization
         // end-snippet
 
+        services.AddEventStorage(configuration); // the S3 drain's client, where a bucket is set
         services.AddAcmeStatementsInbox(); // a vendor with no webhook, polled
         services.AddRestoreLog(); // a record that outlives its operation's rollback
         services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps

@@ -150,14 +150,17 @@ internal static class JobEndChecksAtStart
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.JobEndTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
                 then 'missing'
-              when exists (select 1 from unnest({0}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
+              when exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
+                then 'unreached'
+              when exists (select 1 from unnest({0}::text[] || {1}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
-            """, new object[] { functions })).SingleAsync(ct);
+            """, new object[] { functions, LeveeSchema.JobReachFunctions(schema) })).SingleAsync(ct);
         var named = JobEndsUsed.Named(discarding, processes);
         return found switch
         {
             "missing" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),
+            "unreached" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema is from before 0.9.0, which marks a job whose run may have reached a vendor with an unbilled send"),
             "ungranted" => JobEndChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.JobEndTable}'s functions"),
             _ => null,
         };

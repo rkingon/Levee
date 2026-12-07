@@ -292,10 +292,12 @@ database up one way:
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
   `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
-  (`Postgres__Logins__app__Username` and `__Password`), never the owner. A Host with a `Postgres:Host` of its own (its
-  appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
-  nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
-  developer to set. Docker missing or not running fails the run with the fix.
+  (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
+  app whose solution registers a drain (`AddLeveeEvents`), each Host `drain`, made and granted the drains' reads
+  (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
+  with a `Postgres:Host` of its own (its appsettings, user secrets, launch profile or the environment) keeps its database,
+  and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
+  named for the developer to set. Docker missing or not running fails the run with the fix.
 - **One database for the Hosts it runs.** A Host is in Development only when every environment value set for it says
   so, so values that disagree provision nothing. A run that would give some Hosts this database while others name a
   `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the

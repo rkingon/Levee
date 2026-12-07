@@ -12,7 +12,7 @@ since) is checked by its first operation, which fails with the same message.
 ### Aggregate unheld
 
 ```text wrap
-An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.HoldAggregates<…>() in a new migration of the owner's, after the one that creates or changes those tables; an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.
+An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.HoldAggregates<…>() in the owner's migration that creates or changes those tables, after them, or in a new one; an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.
 ```
 
 ### Child complex

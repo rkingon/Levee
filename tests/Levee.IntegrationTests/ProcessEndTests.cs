@@ -26,20 +26,29 @@ public sealed class ProcessEndTests(PostgresFixture postgres) : IClassFixture<Po
 
     public void Dispose() => _wire.Dispose();
 
-    private IHost Build(bool seal = false)
+    /// <param name="members">People's memberships held by Levee: a member's process runs as them, held to their membership as it is now.</param>
+    private IHost Build(bool seal = false, bool members = false)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, members ? o => o.Membership(m => m.Role("writer", "member")) : null);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddDataProtection();
         builder.Services.AddLeveeOxbow(postgres.JobsSource, o => o.Queues["default"] = new QueueOptions { MaxWorkers = 4 })
             .AddLeveeJobs(sealSecrets: seal).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
-        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-        builder.Services.AddScoped<IJobPrincipals, RestoreOrRefuse>();
+        if (members)
+        {
+            builder.Services.AddSingleton<IAccessPolicy, PeopleAccess>();
+            builder.Services.AddScoped<IJobPrincipals, RestorePeople>();
+        }
+        else
+        {
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddScoped<IJobPrincipals, RestoreOrRefuse>();
+        }
         builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
         return builder.Build();
@@ -151,6 +160,58 @@ public sealed class ProcessEndTests(PostgresFixture postgres) : IClassFixture<Po
         await host.StopAsync(Ct);
     }
 
+    /// <summary>An unbilled keyed send a step handed over, its answer lost: the process's end says it may have reached its vendor.</summary>
+    [Fact]
+    public async Task A_process_whose_step_handed_an_unbilled_keyed_send_over_says_it_may_have_reached_it()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (_, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        for (var i = 0; i < 5; i++)
+        {
+            _wire.Then(_ => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "The answer was lost.")));
+        }
+
+        var job = await StartAsync(host, ada, id, GiveUp.PinsThenFails, maxAttempts: 1);
+
+        Assert.Equal("discarded", await EndedAsync(job));
+        Assert.Equal([(JobEnd.AttemptsSpent, "probe.vendor_down", 1, true)], GaveUp.Of(id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A member's run that returns after their membership was revoked: its success can't be recorded as them, since their
+    /// transaction no longer opens in the tenant, so its end is recorded once, refused with the unit's own code, and nothing
+    /// runs again or is sent as them.
+    /// </summary>
+    [Fact]
+    public async Task A_process_whose_caller_loses_their_membership_before_it_returns_records_its_end_refused_once()
+    {
+        using var host = Build(members: true);
+        await host.StartAsync(Ct);
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await using (var owner = new NpgsqlConnection(postgres.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var tx = await owner.BeginTransactionAsync(Ct);
+            await LeveeOwner.GrantMembershipAsync(tx, tenant, ada.Subject, "writer", Ct);
+            await tx.CommitAsync(Ct);
+        }
+        var id = Guid.CreateVersion7();
+        GaveUp.Revoking[id] = () => postgres.ExecuteAsync(
+            $"select set_config('levee.platform', 'on', false); delete from levee_membership where partition = '{tenant}' and subject = '{ada.Subject}'; select set_config('levee.platform', '', false);");
+        var started = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new StartGivingUp(id, tenant, GiveUp.RevokedThenReturns, 3), ada, Ct);
+        Assert.True(started.IsSuccess, started.Error?.Code);
+
+        Assert.Equal($"discard_refused|{LeveeErrors.NotAMember}", await EndedAsync(started.Value));
+        await StepHosts.EventuallyAsync(async () => await postgres.TextAsync("select state::text from oxbow_job where id = $1", started.Value) == "completed");
+        Assert.Equal(1, GaveUp.Ran[id]);
+        Assert.Empty(GaveUp.Of(id));
+        await host.StopAsync(Ct);
+    }
+
     /// <summary>A run queued with a discard its input no longer declares, and no end recorded yet: it runs as a process without one.</summary>
     [Fact]
     public async Task A_process_queued_with_a_discard_no_longer_declared_runs_as_one_without()
@@ -198,11 +259,16 @@ public enum GiveUp
     Returns,
     SnoozesThenReturns,
     BillsThenFails,
+    PinsThenFails,
+    RevokedThenReturns,
 }
 
 internal static class GaveUp
 {
     public static readonly ConcurrentDictionary<Guid, int> Ran = new();
+
+    /// <summary>Run by the process as its last step, before it returns: its caller's membership revoked, say.</summary>
+    public static readonly ConcurrentDictionary<Guid, Func<Task>> Revoking = new();
 
     public static readonly ConcurrentDictionary<Guid, ConcurrentQueue<(JobEnd End, string Code, int Attempts, bool MayHaveReached)>> Delivered = new();
 
@@ -257,6 +323,12 @@ internal sealed class GivingUpProcess : IProcess<GivingUp>
                 break;
             case GiveUp.SnoozesThenReturns:
                 return;
+            case GiveUp.RevokedThenReturns:
+                await GaveUp.Revoking[input.Id]();
+                return;
+            case GiveUp.PinsThenFails:
+                await context.SendAsync(new PinMeter(input.Tenant, "p-1", $"pin:{input.Id}"), ct);
+                break;
             case GiveUp.BillsThenFails:
                 var read = await context.SendAsync(new ReadMeter(input.Tenant, "p-1"), ct);
                 Assert.True(read.IsSuccess, read.Error?.Code);
@@ -264,4 +336,20 @@ internal sealed class GivingUpProcess : IProcess<GivingUp>
         }
         throw new InvalidOperationException("probe.vendor_down: The vendor is down.");
     }
+}
+
+/// <summary>People, by their memberships, and the tenant's own processes' callers otherwise.</summary>
+internal sealed class PeopleAccess : IAccessPolicy
+{
+    private static readonly TenantAccess Tenants = new();
+
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        request.Principal is Person ? ValueTask.FromResult<Error?>(null) : Tenants.AuthorizeAsync(request, ct);
+}
+
+/// <summary>A member's run as the person they are now, held to their membership.</summary>
+internal sealed class RestorePeople : IJobPrincipals
+{
+    public ValueTask<Principal> RestoreAsync(JobPrincipal job, CancellationToken ct) =>
+        ValueTask.FromResult<Principal>(job.Member ? new Person(job.Subject) : job);
 }

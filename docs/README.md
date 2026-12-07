@@ -7,4 +7,6 @@ The site, <https://rkingon.github.io/Levee/>, is built from these files; `sideba
 - [reference/](reference/): generated from the code, never edited by hand.
 - [decisions/](decisions/): one file per decision, built, held, declined or open; [roadmap.md](roadmap.md): what's next.
 - [Examples/](Examples/): the compiled code the pages show.
+- [../CHANGELOG.md](../CHANGELOG.md): what each release changed and what upgrading to it takes; earlier releases in
+  [changelog/](changelog/).
 - [principles.md](principles.md): what belongs in Levee. [contributing.md](contributing.md): how to write a page.

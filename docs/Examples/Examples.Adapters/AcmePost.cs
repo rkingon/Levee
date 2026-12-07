@@ -23,7 +23,9 @@ internal sealed class AcmePostApi(ProviderClient<AcmePostApi> acme)
         {
             HttpStatusCode.OK => reply.Read<AcmeLetter>().Map(letter => Landing.Of(letter)),
             HttpStatusCode.NotFound => Landing<AcmeLetter>.Absent,
-            _ => Landing<AcmeLetter>.Unknown,
+            // Acme says the letter is still being made: whether it landed can't be told yet.
+            HttpStatusCode.Accepted => Landing<AcmeLetter>.Unknown,
+            _ => reply.Unexpected(),
         }, ct);
     // end-snippet
 }

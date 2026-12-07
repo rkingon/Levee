@@ -231,6 +231,34 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void An_app_that_drains_gives_each_Host_the_drains_role_as_it_names_it()
+    {
+        var api = Host();
+        string? None(string _) => null;
+
+        Assert.Equal(["app", "jobs", "drain"], DevDatabase.Unset([api], jobs: true, None, drains: true)[api]);
+        Assert.Equal(new DevDatabase.Roles("app", "jobs", Drain: "drain"), DevDatabase.Named([api], jobs: true, None, drains: true));
+        Assert.Equal(new DevDatabase.Roles("app", null, Drain: "desk_drain"),
+            DevDatabase.Named([Host(development: """{ "Postgres": { "Logins": { "drain": { "Username": "desk_drain" } } } }""", name: "Desk")], jobs: false, None, drains: true));
+        Assert.Equal("drain", new DevDatabase.Roles("app", "jobs").Of(DevDatabase.DrainLogin));
+        // Made by dev once the app drains, so it's none for the developer to set; left to them where the app registers none.
+        var named = Host("""{ "Postgres": { "Logins": { "drain": { "Username": "" } } } }""", name: "Named");
+        Assert.Empty(DevDatabase.Others(named.Project, None, drains: true));
+        Assert.Equal(["drain"], DevDatabase.Others(named.Project, None));
+    }
+
+    [Fact]
+    public void The_drains_role_named_as_the_apps_is_refused()
+    {
+        var api = Host(development: """{ "Postgres": { "Logins": { "drain": { "Username": "app" } } } }""");
+
+        var refused = Assert.Throws<CliException>(() => DevDatabase.Named([api], jobs: true, _ => null, drains: true));
+
+        Assert.StartsWith("The Hosts name app as both the drains' role (Postgres:Logins:drain:Username) and the app's role", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Sign_ins_role_named_as_the_apps_is_refused()
     {
         var api = SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "app" } } } }""");
@@ -527,6 +555,55 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal("desk_app and desk_jobs granted", provisioned.Did[^1]);
         Assert.Equal(("desk_app", "levee"), (DevDatabase.Variables(["app"], roles, Names, 5433)["Postgres__Logins__app__Username"],
             DevDatabase.Variables(["app"], roles, Names, 5433)["Postgres__Logins__app__Password"]));
+    }
+
+    [Fact]
+    public async Task The_drains_role_is_made_granted_after_Levees_grants_and_given_to_the_Tool()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        ProcessStartInfo? tool = null;
+        var roles = new DevDatabase.Roles("app", "jobs", Drain: "drain");
+
+        var provisioned = await DevDatabase.ProvisionAsync(App(), roles, owner, Connection, "/app", (start, _, _) =>
+        {
+            tool = start;
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+
+        Assert.Contains(Levee.EntityFrameworkCore.LeveeSchema.Roles("app", "jobs", "drain"), owner.Ran[0], StringComparison.Ordinal);
+        Assert.Equal(Levee.EntityFrameworkCore.LeveeSchema.DrainGrants("drain", "public"), owner.Ran[^1]);
+        Assert.Equal(("drain", "levee"), (tool!.Environment["Postgres__Logins__drain__Username"], tool.Environment["Postgres__Logins__drain__Password"]));
+        Assert.Equal("drain granted the drains' reads", provisioned.Did[^1]);
+        Assert.Equal("drain", DevDatabase.Variables(["app", "drain"], roles, Names, 5433)["Postgres__Logins__drain__Username"]);
+
+        var byTool = new Owner(OwnerState.Empty);
+        await DevDatabase.ProvisionAsync(App() with { ToolGrantsDrains = true }, roles, byTool, Connection, "/app", (_, _, _) =>
+        {
+            byTool.State = byTool.State with { Drains = new HashSet<string>(["drain"]) };
+            return Task.FromResult((0, "Migrated."));
+        }, Ct);
+        Assert.DoesNotContain(byTool.Ran, sql => sql == Levee.EntityFrameworkCore.LeveeSchema.DrainGrants("drain", "public"));
+
+        // A Tool that says it grants the drains and leaves the role short of them is refused; a kept database another drain role reads is too.
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { ToolGrantsDrains = true }, roles, new Owner(OwnerState.Empty),
+            Connection, "/app", (_, _, _) => Task.FromResult((0, "Migrated.")), Ct));
+        Assert.Contains("drain couldn't read every scope's audit and move a drain's cursor", refused.Message, StringComparison.Ordinal);
+        var elsewhere = DevDatabase.GrantedElsewhere(OwnerState.Empty with { Drains = new HashSet<string>(["old_drain"]) }, roles);
+        Assert.StartsWith("The database dev keeps is granted to old_drain as the drains' role", elsewhere, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_app_drains_when_a_project_of_its_solution_registers_a_drain()
+    {
+        File.WriteAllText(Path.Combine(_dir, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Composition/Acme.Desk.Composition.csproj" /></Solution>""");
+        var composition = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Composition")).FullName;
+        File.WriteAllText(Path.Combine(composition, "Acme.Desk.Composition.csproj"), "<Project><PropertyGroup><LeveeRole>Composition</LeveeRole></PropertyGroup></Project>");
+
+        Assert.False(DevDatabase.Read(_dir).Drains);
+
+        File.WriteAllText(Path.Combine(composition, "Drains.cs"), "static class Drains { static void Add(IOxbowBuilder o) => o.AddLeveeEvents(\"warehouse\", EventsFrom.Now, _ => null!); }");
+
+        Assert.True(DevDatabase.Read(_dir).Drains);
     }
 
     [Fact]

@@ -99,7 +99,7 @@ internal static partial class GenerateAdapter
                 var cancellation = m.Parameters.FirstOrDefault(p => p.Cancellation)?.Name ?? $"{ct}.None";
                 var handed = Keyed ? $"{m.SendId!.Name}, {cancellation}" : cancellation;
                 return $$"""
-                        public async {{m.Returns}} {{m.Name}}({{string.Join(", ", m.Parameters.Select(p => $"{p.Type} {p.Name}"))}}) =>
+                        public async {{m.Returns}} {{m.Name}}({{string.Join(", ", m.Parameters.Select(p => $"{(p.SendId ? $"[{Q("Levee.SendIdAttribute")}] " : "")}{p.Type} {p.Name}"))}}) =>
                             (await {{Field}}.{{m.Name}}({{handed}})).Bind<{{m.Result}}>(answer =>
                                 {{Q("Levee.Error")}}.Unavailable({{Q("Levee.LeveeErrors")}}.NotImplemented, {{Unmapped(m)}}));
 
@@ -350,7 +350,8 @@ internal static partial class GenerateAdapter
                     break;
             }
             yield return $"{name}Key: how {name} authenticates, if not with a bearer key.";
-            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the key in the environment "
+            yield return $"{name}:Url and {name}:Key, {(port.SelectedBy is { } s && !port.Many ? $"wherever {s} is {AdapterName}" : "in each deployment")}: the address "
+                + $"{name}'s documentation gives{(port.SelectedBy is null ? $", for the placeholder written in the Host's appsettings.json (https://{AdapterName.Replace('_', '-')}.example/, which resolves nowhere)" : "")}; the key in the environment "
                 + $"({name}__Key) or the secret store the configuration reads, in Development with dotnet user-secrets, never a committed appsettings file (LEVEE037); "
                 + $"{name}:Calls tunes its timeouts and retries.";
             if (!billed)

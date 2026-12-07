@@ -1,0 +1,66 @@
+using Levee.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>What dev reads of a kept database's drains: the roles that hold, in effect, what the drains' grants give.</summary>
+public sealed class DrainStateTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_drain_role_is_one_while_it_reads_the_audit_and_moves_its_cursor()
+    {
+        var name = $"drains_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        var drain = $"drain_{Guid.NewGuid():N}"[..20];
+        await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(drain)}\n{LeveeSchema.DrainGrants(drain)}", Ct);
+
+        var granted = await OwnerSetup.StateAsync(owner, "public", Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"revoke update on public.levee_event_cursor from {drain}", Ct);
+        var revoked = await OwnerSetup.StateAsync(owner, "public", Ct);
+
+        Assert.Contains(drain, granted.Drains!);
+        Assert.DoesNotContain(drain, revoked.Drains!);
+    }
+}
+
+/// <summary>
+/// An installation from a 0.9.0 trial: its job ends recorded, but no mark that a run reached a vendor unbilled. Its grants still
+/// run; a Host whose jobs declare a discard says what's missing until the owner upgrades it, and the runtime role is granted the
+/// mark once grants run again.
+/// </summary>
+public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task An_installation_without_the_reach_mark_is_named_until_upgraded_and_granted()
+    {
+        var name = $"reach_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(owner, $"""
+            drop function public.levee_job_end_reach(regclass, bigint, timestamptz);
+            create or replace function public.levee_job_end_reached_of(p_jobs regclass, p_job bigint) returns boolean language sql stable as $$ select false $$;
+            drop table public.{LeveeSchema.JobReachedTable};
+            """, Ct);
+
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Grants("app"), Ct);
+        var before = await MissingAsync(app);
+        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app")}", Ct);
+        var after = await MissingAsync(app);
+
+        Assert.Contains("public's Levee schema is from before 0.9.0, which marks a job whose run may have reached a vendor", before, StringComparison.Ordinal);
+        Assert.Null(after);
+    }
+
+    private static async Task<string?> MissingAsync(string app)
+    {
+        await using var db = new Microsoft.EntityFrameworkCore.DbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder()
+            .UseNpgsql(app).Options);
+        return await JobEndChecksAtStart.MissingAsync(db, ["probe.send_message"], Ct);
+    }
+}

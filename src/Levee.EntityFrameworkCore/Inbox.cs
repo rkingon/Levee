@@ -18,14 +18,15 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.inbound', {0}, true) as \"Value\"", LeveeSchema.OwnInbound))
             .SingleAsync(ct);
 
-    public async Task<(Guid Id, bool Duplicate)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key,
+    public async Task<(Guid Id, bool Duplicate, bool Reopened)> AcceptAsync(string jobs, Guid id, string source, InboundBinding binding, string keyKind, string key,
         string connection, string subject, string payload, string queue, int maxAttempts, CancellationToken ct)
     {
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
             jobs, id, source, binding.Namespace, keyKind, key, connection, subject, Text(binding.Scope), Text(binding.Parent), payload, queue, maxAttempts)).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
-        return (document.RootElement.GetProperty("id").GetGuid(), document.RootElement.GetProperty("duplicate").GetBoolean());
+        var row = document.RootElement;
+        return (row.GetProperty("id").GetGuid(), row.GetProperty("duplicate").GetBoolean(), row.TryGetProperty("reopened", out var reopened) && reopened.GetBoolean());
     }
 
     public Task HoldAsync(Guid receipt, JobLink job, DateTimeOffset attempted, CancellationToken ct) =>
@@ -80,7 +81,7 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         return new PollClaim(row.GetProperty("claim").GetGuid(), row.GetProperty("cursor").ValueKind == JsonValueKind.String ? row.GetProperty("cursor").GetString() : null);
     }
 
-    public async Task<(bool Held, int Accepted, int Duplicates)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
+    public async Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
         IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject, string queue, int maxAttempts,
         CancellationToken ct)
     {
@@ -91,7 +92,8 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
             maxAttempts)).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
-        return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32());
+        return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32(),
+            [.. row.GetProperty("reopened").EnumerateArray().Select(k => k.GetString()!)]);
     }
 
     public Task<bool> PollRefusedAsync(string source, string @namespace, PollClaim claim, TimeSpan every, CancellationToken ct) =>
@@ -169,6 +171,8 @@ internal static class InboxChecksAtStart
                   and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
                 then 'stale'
               when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
+                or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
                 then 'unpolled'
               when exists (select 1 from unnest({0}::text[] || {1}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
@@ -179,7 +183,7 @@ internal static class InboxChecksAtStart
         {
             "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
-            "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it"),
+            "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,
         };
@@ -245,6 +249,9 @@ internal sealed class PostgresInboundDeliveries<TContext>(TContext db, CurrentOp
                 _ => InboundState.Pending,
             },
             Text("code"), row.GetProperty("attempts").GetInt32(), At("received_at")!.Value, At("last_received_at")!.Value, At("settled_at"),
-            row.GetProperty("replayable").GetBoolean());
+            row.GetProperty("replayable").GetBoolean())
+        {
+            Reopened = row.TryGetProperty(LeveeSchema.InboundReopenedColumn, out var reopened) ? reopened.GetInt32() : 0,
+        };
     }
 }

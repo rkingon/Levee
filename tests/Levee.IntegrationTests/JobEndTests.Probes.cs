@@ -18,6 +18,8 @@ public enum EndWork
     DiscardWaitsOnce,
     DiscardWaitsUntilReleased,
     DiscardElsewhere,
+    PinsThenRefuses,
+    EchoesThenRefuses,
 }
 
 /// <summary>What each job's handler and its discard did, by the job's input's id.</summary>
@@ -28,6 +30,9 @@ internal static class Ends
     public static readonly ConcurrentDictionary<Guid, ConcurrentQueue<(JobEnd End, string Code, bool MayHaveReached)>> Delivered = new();
 
     public static readonly ConcurrentDictionary<Guid, int> DiscardTried = new();
+
+    /// <summary>What an unbilled keyed send of the job's answered it: null once it succeeded.</summary>
+    public static readonly ConcurrentDictionary<Guid, string?> Pinned = new();
 
     /// <summary>Run in the job's handler, before it answers, with the job's id: a billed send's row an earlier run left, say.</summary>
     public static readonly ConcurrentDictionary<Guid, Func<long, Task>> InHandler = new();
@@ -42,7 +47,7 @@ internal static class Ends
 }
 
 /// <summary>A message to send, whose end, if it doesn't succeed, is recorded as the message failed.</summary>
-[Operation("probe.send_message", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["probe.refused"])]
+[Operation("probe.send_message", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["probe.refused"])]
 public sealed record SendMessage(Guid Id, string Tenant, EndWork Work) : IOperation<Unit>, IScopedOperation, IDiscardedAs<MarkMessageFailed>
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -107,6 +112,15 @@ internal sealed class SendMessageHandler(INotes notes, MeterApi meter) : IOperat
         if (Ends.InHandler.TryGetValue(operation.Id, out var act))
         {
             await act(context.Job!.Id);
+        }
+        if (operation.Work == EndWork.PinsThenRefuses)
+        {
+            // Whatever the meter made of it: the end says it may have reached it.
+            Ends.Pinned[operation.Id] = (await meter.PinAsync("p-1", $"pin:{operation.Id}", ct)).Error?.Code;
+        }
+        if (operation.Work == EndWork.EchoesThenRefuses)
+        {
+            await meter.EchoAsync("p-1", ct);
         }
         if (operation.Work == EndWork.ReadsMeterThenRefuses)
         {
