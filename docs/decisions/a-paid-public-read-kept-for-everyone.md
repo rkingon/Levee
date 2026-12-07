@@ -23,3 +23,6 @@ the cost it didn't pay shows where the cost does.
 
 **Costs:** what changes at the vendor shows only once the seconds pass, so they're chosen as its answer stays true; a
 shared fill that needs a tenant's credential is a bug, thrown, never answered from another tenant's.
+
+Since: a credential sealed on a connection the platform holds, its table `ShareAcrossScopes`, is sent under a fill:
+[built](a-platforms-connection-sent-under-a-read-kept-for-everyone.md).

@@ -58,17 +58,61 @@ public sealed class LedgerConnection : IAggregateRoot
     public void Rotate(LedgerClient client) => Client = Sealed.Of(client);
 }
 
+/// <summary>A meter account the platform holds, its key sealed on a row of a table only the platform writes.</summary>
+public sealed class PlatformMeterConnection : IAggregateRoot
+{
+    private PlatformMeterConnection(Guid id, Sealed<MeterKey> key)
+    {
+        Id = id;
+        Key = key;
+    }
+
+    public Guid Id { get; private set; }
+
+    public Sealed<MeterKey> Key { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static PlatformMeterConnection Connect(Guid id, MeterKey key) => new(id, Sealed.Of(key));
+}
+
+/// <summary>A meter account on a table only the platform reaches at all (EnablePlatformOnly): not yet sent under a fill kept for everyone.</summary>
+public sealed class LockedMeterConnection : IAggregateRoot
+{
+    private LockedMeterConnection(Guid id, Sealed<MeterKey> key)
+    {
+        Id = id;
+        Key = key;
+    }
+
+    public Guid Id { get; private set; }
+
+    public Sealed<MeterKey> Key { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static LockedMeterConnection Connect(Guid id, MeterKey key) => new(id, Sealed.Of(key));
+}
+
 internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> options) : DbContext(options)
 {
     public const string Table = "meter_connections";
 
     public const string LedgerTable = "ledger_connections";
 
+    public const string PlatformTable = "platform_meter_connections";
+
+    public const string LockedTable = "locked_meter_connections";
+
     public static string Sql { get; } = $"""
         create table {Table} (id uuid primary key, tenant text not null, key bytea not null);
         {LeveeSchema.Isolation(Table, "tenant")}
         create table {LedgerTable} (id uuid primary key, tenant text not null, client bytea not null);
         {LeveeSchema.Isolation(LedgerTable, "tenant")}
+        create table {PlatformTable} (id uuid primary key, key bytea not null);
+        {LeveeSchema.Shared(PlatformTable)}
+        create table {LockedTable} (id uuid primary key, key bytea not null);
+        {LeveeSchema.PlatformOnly(LockedTable)}
         """;
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -91,6 +135,20 @@ internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> op
             e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
             e.Property(c => c.Tenant).HasColumnName("tenant");
             e.Property(c => c.Client).HasColumnName("client");
+        });
+        modelBuilder.Entity<PlatformMeterConnection>(e =>
+        {
+            e.ToTable(PlatformTable);
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Key).HasColumnName("key");
+        });
+        modelBuilder.Entity<LockedMeterConnection>(e =>
+        {
+            e.ToTable(LockedTable);
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Key).HasColumnName("key");
         });
     }
 }
@@ -154,6 +212,10 @@ internal interface IConnections
 
     IQueryable<LedgerConnection> Ledgers { get; }
 
+    IQueryable<PlatformMeterConnection> PlatformMeters { get; }
+
+    IQueryable<LockedMeterConnection> LockedMeters { get; }
+
     void Add(object connection);
 
     void SetKey(MeterConnection connection, Sealed<MeterKey> key);
@@ -164,6 +226,10 @@ internal sealed class EfConnections(MeterConnectionsDb db) : IConnections
     public IQueryable<MeterConnection> Meters => db.Set<MeterConnection>();
 
     public IQueryable<LedgerConnection> Ledgers => db.Set<LedgerConnection>();
+
+    public IQueryable<PlatformMeterConnection> PlatformMeters => db.Set<PlatformMeterConnection>();
+
+    public IQueryable<LockedMeterConnection> LockedMeters => db.Set<LockedMeterConnection>();
 
     public void Add(object connection) => db.Add(connection);
 
