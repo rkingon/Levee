@@ -209,6 +209,21 @@ public sealed class CachedReadTests
         Assert.Equal(2, admin.Value);
     }
 
+    [Fact]
+    public async Task A_delivery_held_to_a_partition_and_one_held_to_its_key_are_answered_their_own()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var (whole, exact) = (new Key("connection/acme", "acme"), new Key("connection/acme", "acme"));
+        Dispatcher.BindToDelivery(whole, InboundBinding.InPartition("ns", "acme"));
+        Dispatcher.BindToDelivery(exact, InboundBinding.InScope("ns", "acme"));
+
+        await dispatcher.SendAsync(new Board(tag), whole, CancellationToken.None);
+        var held = await dispatcher.SendAsync(new Board(tag), exact, CancellationToken.None);
+
+        Assert.Equal(2, held.Value.Run);
+    }
+
     [Theory]
     [InlineData(Effects.Write, false, 60, "it writes")]
     [InlineData(Effects.Read, true, 60, "it reads every scope's rows")]

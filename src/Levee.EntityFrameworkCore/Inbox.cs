@@ -22,8 +22,9 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         string connection, string subject, string payload, string queue, int maxAttempts, CancellationToken ct)
     {
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
-            jobs, id, source, binding.Namespace, keyKind, key, connection, subject, Text(binding.Scope), Text(binding.Parent), payload, queue, maxAttempts)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}})::text as \"Value\"",
+            jobs, id, source, binding.Namespace, keyKind, key, connection, subject, Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), payload, queue,
+            maxAttempts)).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("id").GetGuid(), row.GetProperty("duplicate").GetBoolean(), row.TryGetProperty("reopened", out var reopened) && reopened.GetBoolean());
@@ -87,9 +88,9 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
     {
         var page = JsonSerializer.Serialize(events.Select(e => new { id = e.Id, kind = e.KeyKind, key = e.Key, payload = e.Payload }));
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}::jsonb, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
-            jobs, source, binding.Namespace, claim.Token, Text(claim.Cursor), Text(next), page, connection, subject, Text(binding.Scope), Text(binding.Parent), queue,
-            maxAttempts)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}::jsonb, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}})::text as \"Value\"",
+            jobs, source, binding.Namespace, claim.Token, Text(claim.Cursor), Text(next), page, connection, subject, Text(binding.Scope), Text(binding.Parent),
+            Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32(),
@@ -135,7 +136,7 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         var row = document.RootElement;
         string? Text(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         return new InboundReceipt(row.GetProperty("id").GetGuid(), Text("source")!, Text("namespace")!, Text("key_kind")!, Text("event_key")!,
-            Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("payload"), Text("state")!,
+            Text("connection")!, Text("subject")!, Text("bound_scope"), Text("bound_parent"), Text("bound_partition"), Text("payload"), Text("state")!,
             row.GetProperty("attempts").GetInt32(), row.GetProperty("max_attempts").GetInt32(), row.GetProperty("received_at").GetDateTimeOffset(),
             Text("via") ?? "webhook");
     }
@@ -163,13 +164,19 @@ internal static class InboxChecksAtStart
         string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
-              when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null or exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null)
-                then 'missing'
+              when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null then 'missing'
               when not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and c.conname = '{{LeveeSchema.InboundBindingCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundBindingCheckDefinition}}')
                 or exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') and c.contype = 'c'
                   and pg_get_constraintdef(c.oid) = '{{LeveeSchema.LegacyInboundBindingCheck}}')
                 then 'stale'
+              -- Its functions changed with it, so an inbox without it is named for what it lacks before they're looked for.
+              when not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and a.attname = '{{LeveeSchema.InboundPartitionColumn}}' and not a.attisdropped)
+                or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and c.conname = '{{LeveeSchema.InboundPartitionCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundPartitionCheckDefinition}}')
+                then 'unpartitioned'
+              when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
               when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
                 or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
@@ -183,6 +190,7 @@ internal static class InboxChecksAtStart
         {
             "missing" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.InboundTable} or its functions (an installation from before 0.0.1-alpha.6.7)"),
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
+            "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,

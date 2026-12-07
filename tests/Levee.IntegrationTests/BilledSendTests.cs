@@ -598,7 +598,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         }
         Assert.Equal("True", await postgres.TextAsync("select has_table_privilege('app', 'public.levee_billed_send', 'select')"));
         // Owned by an ordinary role, as production's are, so row-level security holds the writers too.
-        const string objects = "table public.levee_billed_send, function public.levee_billed_send_begin(uuid,text,text,text,text,text,text), "
+        const string objects = "table public.levee_billed_send, function public.levee_billed_send_begin(uuid,text,text,text,text,text,text,uuid,text), "
             + "function public.levee_billed_send_end(uuid,text,integer,text,boolean,integer), "
             // What the writers count each send in: one owner's, as the writers are.
             + "table public.levee_read_generation, function public.levee_read_generation_count(text)";
@@ -613,7 +613,7 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await using (var write = new NpgsqlCommand($"""
                 begin;
                 select set_config('levee.scope', '{tenant}', true);
-                select levee_billed_send_begin('{id}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading', null);
+                select levee_billed_send_begin('{id}', '{tenant}', 'ada', 'probe.meter_read', 'meter', 'reading', null, null, 'https://hooks.tenant.test');
                 select levee_billed_send_end('{id}', 'failed', null, 'provider.unavailable', false, 1);
                 select levee_billed_send_end('{id}', 'answered', 200, null, true, 1);
                 commit;
@@ -639,12 +639,13 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
             await using var stray = new NpgsqlCommand($"""
                 begin;
                 select set_config('levee.scope', '{tenant}', true);
-                select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading', null);
+                select levee_billed_send_begin(gen_random_uuid(), 'someone-else', 'ada', 'probe.meter_read', 'meter', 'reading', null, null, 'https://hooks.tenant.test');
                 """, app);
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => stray.ExecuteNonQueryAsync(Ct))).SqlState);
 
-            Assert.Equal("failed|false", await postgres.TextAsync("select outcome || '|' || may_have_reached from levee_billed_send where id = $1", id));
-            Assert.Equal("-", await postgres.TextAsync("select coalesce(outcome, '-') from levee_billed_send where id = $1", open));
+            Assert.Equal("failed|false|https://hooks.tenant.test", await postgres.TextAsync("select outcome || '|' || may_have_reached || '|' || origin from levee_billed_send where id = $1", id));
+            // An earlier release's writer, forwarding to this one's, names no origin.
+            Assert.Equal("-|-", await postgres.TextAsync("select coalesce(outcome, '-') || '|' || coalesce(origin, '-') from levee_billed_send where id = $1", open));
         }
         finally
         {
@@ -750,12 +751,15 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         var excessStart = await StartAsync();
         await AsOwner(PostgresFixture.Grants + "\ngrant update (outcome, status) on public.levee_billed_send to app;");
         var columnStart = await StartAsync();
+        await AsOwner(PostgresFixture.Grants + "\nrevoke execute on function public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text, regclass, bigint) from app;");
+        var jobWriterStart = await StartAsync();
         await AsOwner(PostgresFixture.Grants);
         var grantedStart = await StartAsync();
 
         Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", staleStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role may write public.levee_billed_send past its writers", excessStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role may write public.levee_billed_send past its writers", columnStart?.Message ?? "", StringComparison.Ordinal);
+        Assert.Contains("meter reading, meter reading.exchanged are billed, and the runtime role isn't granted public.levee_billed_send's read and its writers", jobWriterStart?.Message ?? "", StringComparison.Ordinal);
         Assert.Null(grantedStart);
     }
 
@@ -803,8 +807,13 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
             builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/")).ConfigurePrimaryHttpMessageHandler(() => wire);
             return builder.Build();
         }
-        const string refusal = "meter reading, meter reading.exchanged are billed, and public's Levee schema has no levee_billed_send or its writers as this release writes them (an installation from before 0.0.1-alpha.6.2)";
+        const string refusal = "meter reading, meter reading.exchanged are billed, and public's Levee schema has no levee_billed_send or its writers as this release writes them (an installation from before 0.10.0)";
         var ada = new Member("ada@acme", "acme");
+        if (release != "alpha.5")
+        {
+            // A send recorded before: its row is kept as it was, naming no origin.
+            await AsOwner("insert into levee_billed_send (id, at, scope, subject, operation, provider, action) values ('0190a1b2-0000-7000-8000-0000000000b0', now(), 'acme', 'ada', 'probe.meter_read', 'meter', 'reading')");
+        }
 
         using (var starting = Build())
         {
@@ -821,7 +830,10 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         {
             await upgraded.OpenAsync(ct);
             await using var writers = new NpgsqlCommand("""
-                select bool_and(has_function_privilege('app', to_regprocedure(w), 'execute')) from unnest(array[
+                select bool_and(coalesce(has_function_privilege('app', to_regprocedure(w), 'execute'), false)) from unnest(array[
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text, regclass, bigint)',
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint)',
+                  'public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)',
                   'public.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)',
                   'public.levee_billed_send_begin(uuid, text, text, text, text, text, text)',
                   'public.levee_billed_send_begin(uuid, text, text, text, text, text)',
@@ -875,5 +887,32 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await tx61.CommitAsync(ct);
         await using var kept61 = new NpgsqlCommand("select connection || '|' || coalesce(retry_of::text, 'none') from levee_billed_send where id = '0190a1b2-0000-7000-8000-000000000061'", owner);
         Assert.Equal("conn-61|none", await kept61.ExecuteScalarAsync(ct));
+
+        // An instance of 0.9.0 the same: its writers, which name no origin, one of them a job's; and this release's job writer.
+        await using var tx09 = await alpha6.BeginTransactionAsync(ct);
+        await using (var scoped = new NpgsqlCommand("select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true)", alpha6, tx09))
+        {
+            await scoped.ExecuteNonQueryAsync(ct);
+        }
+        await using (var begin = new NpgsqlCommand("""
+            select public.levee_billed_send_begin('0190a1b2-0000-7000-8000-000000000090', 'acme', 'ada', 'probe.meter_read', 'meter', 'reading', 'conn-9',
+              '0190a1b2-0000-7000-8000-000000000061');
+            select public.levee_billed_send_begin('0190a1b2-0000-7000-8000-000000000091', 'acme', 'ada', 'probe.meter_read', 'meter', 'reading', null, null,
+              'public.oxbow_job'::regclass, 91);
+            select public.levee_billed_send_begin('0190a1b2-0000-7000-8000-000000000100', 'acme', 'ada', 'probe.meter_read', 'meter', 'reading', null, null,
+              'https://hooks.tenant.test', 'public.oxbow_job'::regclass, 100)
+            """, alpha6, tx09))
+        {
+            await begin.ExecuteNonQueryAsync(ct);
+        }
+        await tx09.CommitAsync(ct);
+        await using var kept09 = new NpgsqlCommand("""
+            select string_agg(right(id::text, 3) || ':' || coalesce(origin, 'none') || ',' || coalesce(retry_of::text, 'none') || ',' || coalesce(job_id::text, 'none'), ' ' order by id)
+            from levee_billed_send where id in ('0190a1b2-0000-7000-8000-0000000000b0', '0190a1b2-0000-7000-8000-000000000090', '0190a1b2-0000-7000-8000-000000000091',
+              '0190a1b2-0000-7000-8000-000000000100')
+            """, owner);
+        var recordedBefore = release == "alpha.5" ? "" : "0b0:none,none,none ";
+        Assert.Equal($"090:none,0190a1b2-0000-7000-8000-000000000061,none 091:none,none,91 {recordedBefore}100:https://hooks.tenant.test,none,100",
+            await kept09.ExecuteScalarAsync(ct));
     }
 }

@@ -53,10 +53,10 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     }
 
     private Task<string?> AcceptAsync(Guid id, string ns, string key, string? scope = "t1", string? parent = null, string subject = "connection/c1",
-        int maxAttempts = 5) =>
+        int maxAttempts = 5, string? partition = null) =>
         AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', $4, 'c1', $5, $6, $7, 'sealed', 'default', $8)::text",
-            Jobs, id, ns, key, subject, scope, parent, maxAttempts));
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', $4, 'c1', $5, $6, $7, $8, 'sealed', 'default', $9)::text",
+            Jobs, id, ns, key, subject, scope, parent, partition, maxAttempts));
 
     private Task<string> OwnerAsync(string sql, params object[] parameters) => postgres.TextAsync(sql, parameters);
 
@@ -115,10 +115,10 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
 
         var hashed = Guid.CreateVersion7();
         await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, 'sealed', 'default', 5)::text", Jobs, hashed, ns));
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, null, 'sealed', 'default', 5)::text", Jobs, hashed, ns));
         await OwnerAsync("update levee_inbound set state = 'rejected' where id = $1 returning ''", hashed);
         var copy = await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, 'sealed', 'default', 5)::text", Jobs, Guid.CreateVersion7(), ns));
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'body_hash', 'h1', 'c1', 's', 't1', null, null, 'sealed', 'default', 5)::text", Jobs, Guid.CreateVersion7(), ns));
         Assert.Contains("\"duplicate\": true", copy, StringComparison.Ordinal);
     }
 
@@ -130,7 +130,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         var ns = $"ns{Guid.NewGuid():N}";
         await AcceptAsync(id, ns, "evt_1");
         await OwnerAsync("update levee_inbound set state = 'rejected', settled_at = clock_timestamp() where id = $1 returning ''", id);
-        const string Accept = "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', 'evt_1', 'c1', 'connection/c1', 't1', null, 'sealed', 'default', 5)::text";
+        const string Accept = "select public.levee_inbound_accept($1::regclass, $2, 'acme', $3, 'vendor', 'evt_1', 'c1', 'connection/c1', 't1', null, null, 'sealed', 'default', 5)::text";
 
         await using var first = new NpgsqlConnection(postgres.App);
         await first.OpenAsync(Ct);
@@ -154,7 +154,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     public async Task The_apps_role_reaches_no_keep_of_a_delivery_but_through_an_accept()
     {
         var refused = await RefusedAsync(() => AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5, 'webhook')::text",
+            "select public.levee_inbound_keep($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5, 'webhook')::text",
             Jobs, Guid.CreateVersion7())));
 
         Assert.Equal("42501", refused.SqlState);
@@ -175,7 +175,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     public async Task A_delivery_is_kept_only_in_a_transaction_Levee_marked_its_own()
     {
         var refused = await RefusedAsync(() => AsAppAsync(new Settings(Own: false), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_accept($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5)::text",
+            "select public.levee_inbound_accept($1::regclass, $2, 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, null, 'p', 'default', 5)::text",
             Jobs, Guid.CreateVersion7())));
 
         Assert.Equal("42501", refused.SqlState);
@@ -225,6 +225,57 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t2", Subject: "connection/c1"), attempted))).SqlState);
         Assert.Equal("42501", (await RefusedAsync(() => Hold(new Settings(Scope: "t1", Subject: "connection/c2"), attempted))).SqlState);
         Assert.Equal(OxbowSql.Superseded, (await RefusedAsync(() => Hold(new Settings(Scope: "t1", Subject: "connection/c1"), attempted.AddSeconds(-1)))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_partitions_delivery_writes_in_any_scope_of_its_partition_and_no_other()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, partition: "t1");
+        var (job, attempted) = await RunningAsync(id);
+
+        Task Hold(Settings settings) => AsAppAsync(settings with { Own = false, Subject = "connection/c1" }, (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_hold($1, $2::regclass, $3, $4)::text", id, Jobs, job, attempted));
+
+        await Hold(new Settings(Scope: "t1"));
+        await Hold(new Settings(Scope: "t1:live"));
+        await Hold(new Settings(Scope: "t1:test", Parent: "org1"));
+        foreach (var elsewhere in new[] { new Settings(Scope: "t2:live"), new Settings(Scope: "t10"), new Settings(), new Settings(Parent: "org1"),
+                     new Settings(Platform: true), new Settings(System: "on") })
+        {
+            Assert.Equal("42501", (await RefusedAsync(() => Hold(elsewhere))).SqlState);
+        }
+    }
+
+    [Fact]
+    public async Task A_partitions_delivery_is_seen_and_replayed_in_any_scope_of_its_partition_and_no_other()
+    {
+        var id = Guid.CreateVersion7();
+        await AcceptAsync(id, $"ns{Guid.NewGuid():N}", "evt_1", scope: null, partition: "t1");
+        var (job, attempted) = await RunningAsync(id);
+        await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_settle($1::regclass, $2, $3, 'failed', 'inbound.attempts_spent', null)::text", Jobs, job, attempted));
+
+        Task<string?> Seen(Settings settings) => AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t,
+            "select count(*)::text from public.levee_inbound_list('acme', '-infinity'::timestamptz, 1000000) r where r ->> 'id' = $1", id.ToString()));
+        Task<string?> Replay(Settings settings) => AsAppAsync(settings with { Own = false }, (c, t) => ScalarAsync(c, t,
+            "select public.levee_inbound_replay($1, $2::regclass, '{}'::jsonb)", id, Jobs));
+
+        Assert.Equal(("1", "1", "0", "0", "0"), (await Seen(new Settings(Scope: "t1")), await Seen(new Settings(Scope: "t1:test")), await Seen(new Settings(Scope: "t10")),
+            await Seen(new Settings(Scope: "t2:test")), await Seen(new Settings())));
+        Assert.Equal(("not_found", "not_found"), (await Replay(new Settings(Scope: "t2:live")), await Replay(new Settings())));
+        Assert.Equal("replayed", await Replay(new Settings(Scope: "t1:test")));
+    }
+
+    [Fact]
+    public async Task A_delivery_bound_to_a_partition_is_bound_to_nothing_else()
+    {
+        foreach (var (scope, parent) in new[] { ("t1", (string?)null), (null, "org1") })
+        {
+            var refused = await RefusedAsync(() => AcceptAsync(Guid.CreateVersion7(), $"ns{Guid.NewGuid():N}", "evt_1", scope: scope, parent: parent, partition: "t1"));
+
+            Assert.Equal("23514", refused.SqlState);
+        }
     }
 
     [Fact]
@@ -338,7 +389,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
         var source = $"s{Guid.NewGuid():N}";
         var id = Guid.CreateVersion7();
         await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_accept($1::regclass, $2, $3, 'ns', 'vendor', 'k', 'c1', 'connection/c1', 't1', null, 'sealed', 'default', 5)::text",
+            "select public.levee_inbound_accept($1::regclass, $2, $3, 'ns', 'vendor', 'k', 'c1', 'connection/c1', 't1', null, null, 'sealed', 'default', 5)::text",
             Jobs, id, source));
         var (job, attempted) = await RunningAsync(id);
         await AsAppAsync(new Settings(), (c, t) => ScalarAsync(c, t,

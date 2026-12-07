@@ -14,7 +14,8 @@ owner, or `Platform`), makes its caller (`ConnectionInScope`, `ConnectionUnderPa
 source and the row), and opens the keys there, as a delivery is accepted, only their bytes reaching the source's
 `Verify`. The namespace is the row and its owner, so moving the root changes it. A key the ring can't reach is 503; one that
 won't open under its own row, no key, a row `where` leaves out or no row is 401, nothing kept. LEVEE126 refuses a `Connect`
-that reaches Data Protection itself.
+that reaches Data Protection itself. A root isolated by partition binds the partition, any of its scopes, since 0.10.0:
+[a partition's connection writing into its subscopes](a-partitions-connection-writing-into-its-subscopes.md).
 
 **Why:** a consumer's CMS webhook (the platform's account) and its SMS vendors' (an organization's, a project's) each had
 a hand-written lookup of the connection's secret that bypassed the seal, beside the sealed API key on the same row. The

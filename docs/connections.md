@@ -383,9 +383,10 @@ refused then: loopback, private, link-local, CGNAT (`100.64/10`), `240/4`, multi
 platform's goes with it: no redirect followed, no proxy, cookie, client certificate, handler of the app's or default header
 of its client, and a credential's headers and the endpoint's path go on only at the wire. Records, logs and spans name the
 origin and the connection, never the path, and so does each attempt's product event, metered as any provider's is
-([Product events](events.md#a-vendors-sends)). Its actions aren't billed: a tenant's endpoint isn't a vendor the platform pays,
-so no billed send's record is kept for one. `localhost: true` lets an endpoint resolve to loopback, in Development alone: the
-Host doesn't start with it anywhere else, Testing included. A test answers the host itself:
+([Product events](events.md#a-vendors-sends)). An action the platform pays for is declared `Billed = true` as any
+vendor's is, and its record names the origin it went to, `BilledSend.Origin`, never the path ([A send the vendor bills
+for](providers.md#a-send-the-vendor-bills-for)). `localhost: true` lets an endpoint resolve to loopback, in Development
+alone: the Host doesn't start with it anywhere else, Testing included. A test answers the host itself:
 
 <!-- snippet: endpoint-test -->
 ```csharp
@@ -522,8 +523,8 @@ audited), then the old column dropped. No schema of Levee's changes.
   to a provider without a token endpoint for one, or sealed as another record ([run-time checks](reference/run-time-checks.md#connections)).
 - **A tenant's endpoint:** two on one entity refused at start; as it runs, one sent before it's saved, from no row, outside
   the operation that loaded it or in the one that set it, to a vendor's registration, with a credential not held to it, or
-  through a transport, handler or header of anyone else's; a credential held to an endpoint sent anywhere else; a billed
-  action or a token on its client, and loopback outside Development, refused at start
+  through a transport, handler or header of anyone else's; a credential held to an endpoint sent anywhere else; a token on
+  its client, and loopback outside Development, refused at start
   ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 - **The database:** the column holds ciphertext alone, under the table's row-level security, and the audit keeps
   `[secret]` for it, changed or not.
@@ -550,5 +551,3 @@ envelope it's sent as, and what's done with an endpoint that keeps failing.
   held; the adapter's, its token sent per call as a `ProviderCredential`.
 - [An organization's own connection](decisions/a-scope-at-the-parent-level.md): held; a parent's rows are the platform's,
   and a member's writes a partition's.
-- [A billed action on a tenant's endpoint](decisions/billed-actions-on-a-tenants-endpoint.md): held; a vendor that bills is
-  a provider of its own, and an endpoint's sends are metered by `provider.attempt`.

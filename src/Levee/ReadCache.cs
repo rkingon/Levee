@@ -115,7 +115,9 @@ internal static class ReadCacheKeys
         {
             caller = cached.Shared ? "" : $"{principal.GetType().FullName}:{JsonSerializer.Serialize(principal, principal.GetType())}"
                 // What its credential limits it to, however it's kept (a job's from its enqueuer), in one order.
-                + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : "");
+                + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : "")
+                // Where a delivery holds it, so one held to a partition's own key isn't answered what one held to the partition read.
+                + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition })}" : "");
         }
         catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
         {

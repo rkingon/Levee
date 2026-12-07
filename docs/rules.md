@@ -1835,8 +1835,11 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 
   A member's `[Description]` (System.ComponentModel's) is its description in every schema: the catalog's and each MCP
   tool's. A number's `[Unit]` (`[property: Unit("USD")]`: what it's counted in, the vocabulary the app's) is its unit in
-  the catalog, which `dotnet levee diff` holds as it holds its type; one that names nothing, or is on what isn't a number
-  (an integer, a decimal, a floating point), is refused, here and for a declared event (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
+  the catalog, which `dotnet levee diff` holds as it holds its type: on a member, the number's or each item's of a list of
+  numbers; on a value object written as a number (`[Unit("cent")]` on its type), wherever the type is carried. One that
+  names nothing, is on what isn't a number (an integer, a decimal, a floating point, a value object written as one) or a
+  list of them, is on a record's type, or disagrees with its value object's own is refused, here and for a declared event
+  (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
   numbers as numbers, so a value's JSON is its value object's own (on the type, where the build sees it) and a .NET
   type's is System.Text.Json's. A contract can't loosen it either: `[JsonNumberHandling]`,
   `[JsonUnmappedMemberHandling(Skip)]`, `[JsonExtensionData]` and `[JsonIgnore]` are refused, in the build and on the wire: a

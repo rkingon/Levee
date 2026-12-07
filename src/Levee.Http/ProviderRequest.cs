@@ -282,6 +282,18 @@ public sealed class ProviderRequest
             throw new InvalidOperationException(ProviderChecks.CredentialInActionsPlace.Format(provider, action.Name, credential.Connection, clash.Where, clash.What));
         }
         var headers = Signed(action, provider, key);
+        KeyValuePair<string, string>? sent = null;
+        if (action.SendIdHeader is { } named)
+        {
+            if (_headers.Any(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(ProviderChecks.SendIdHeaderSetByHand.Format(provider, action.Name, named));
+            }
+            if (sendId is { } id)
+            {
+                sent = new(named, id.ToString());
+            }
+        }
         if (_opened is { } aimed)
         {
             var added = _query.Length > 0 ? "WithQuery"
@@ -297,7 +309,7 @@ public sealed class ProviderRequest
             {
                 throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, inBody.At.Name, unheldKey));
             }
-            return new(_method, aimed.Target, baseAddress, headers, key, aimedBody, null, _credential, null, aimed.Shown, _connection ?? aimed.Slot.Connection, aimed);
+            return new(_method, aimed.Target, baseAddress, headers, key, aimedBody, sent, _credential, null, aimed.Shown, _connection ?? aimed.Slot.Connection, aimed);
         }
         var queried = new List<KeyValuePair<string, string>>(_query);
         if (key is { At.Place: KeyPlace.Query } inQueryKey)
@@ -315,18 +327,6 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(
                 $"An action's path leads away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: escape what's put into a path (Uri.EscapeDataString).");
-        }
-        KeyValuePair<string, string>? sent = null;
-        if (action.SendIdHeader is { } named)
-        {
-            if (_headers.Any(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new InvalidOperationException(ProviderChecks.SendIdHeaderSetByHand.Format(provider, action.Name, named));
-            }
-            if (sendId is { } id)
-            {
-                sent = new(named, id.ToString());
-            }
         }
         var body = written ?? Written(wire);
         if (key is { At.Place: KeyPlace.Member } member && Unheld(body, member) is { } unheld)

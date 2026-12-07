@@ -57,11 +57,39 @@ public sealed class ProductEventTests
     [Theory]
     [InlineData("[property: Unit(\"USD\")] decimal Amount", false)]
     [InlineData("[property: Unit(\"USD\")] string Amount", true)]
+    [InlineData("[property: Unit(\"USD\")] IReadOnlyList<decimal> Amounts", false)]
+    [InlineData("[property: Unit(\"USD\")] IReadOnlyList<string> Amounts", true)]
     public async Task A_declared_events_unit_is_on_a_number(string member, bool refused)
     {
         var output = await Compile("Contracts", $"namespace App;\n[ProductEvent] public sealed record Paid({member});");
 
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE119" && Message(e).Contains("not a number", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("decimal", "Money Total", null)]
+    [InlineData("string", "Money Total", "Total is a value object written as string that carries [Unit(\"USD\")]")]
+    [InlineData("decimal", "[property: Unit(\"EUR\")] Money Total", "Total carries [Unit(\"EUR\")], but its type Money is counted in USD")]
+    public async Task A_declared_events_value_object_is_counted_by_its_type(string wire, string member, string? refused)
+    {
+        var output = await Compile("Contracts", $$"""
+            namespace App;
+            [System.Text.Json.Serialization.JsonConverter(typeof(MoneyJson))][ValueObject(typeof({{wire}}))][Unit("USD")] public readonly record struct Money({{wire}} Value);
+            public sealed class MoneyJson : System.Text.Json.Serialization.JsonConverter<Money>
+            {
+                public override Money Read(ref System.Text.Json.Utf8JsonReader r, System.Type t, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+                public override void Write(System.Text.Json.Utf8JsonWriter w, Money v, System.Text.Json.JsonSerializerOptions o) => throw new System.NotSupportedException();
+            }
+            [ProductEvent] public sealed record Paid({{member}});
+            """);
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE119").Select(Message).ToList();
+        if (refused is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        Assert.Contains(refused, Assert.Single(found), StringComparison.Ordinal);
     }
 
     [Fact]

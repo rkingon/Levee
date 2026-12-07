@@ -80,6 +80,15 @@ internal sealed class KeepAcmeEventHandler(INotes notes) : IOperationHandler<Kee
     }
 }
 
+internal sealed class KeepAcmePaymentHandler(INotes notes) : IOperationHandler<KeepAcmePayment, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(KeepAcmePayment operation, OperationContext context, CancellationToken ct)
+    {
+        await notes.AddAsync(Note.Create(operation.Payment, context.Scope.Key!, $"Acme paid {operation.Amount}", context.Now), ct);
+        return Unit.Value;
+    }
+}
+
 /// <summary>Acme's feeds for a tenant's account, read page by page with its sealed credential, which only the adapter opens.</summary>
 [Port]
 public interface IAcmeFeeds
