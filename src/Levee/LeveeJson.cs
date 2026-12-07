@@ -314,7 +314,10 @@ public static class LeveeJson
     /// The schema of an answer: as <see cref="Schema(Type, JsonSerializerOptions?, bool)"/>, but a <see cref="SecretAttribute"/>
     /// member is shown, not write-only, since an answer is where a secret is handed over once (an issued token).
     /// </summary>
-    internal static JsonNode AnswerSchema(Type type, JsonSerializerOptions? options, bool nullable) => OrNullable(Exported(type, options, answer: true), nullable);
+    internal static JsonNode AnswerSchema(Type type, JsonSerializerOptions? options, bool nullable) => AnswerSchema(type, options, ContractNulls.Of(type, nullable));
+
+    /// <summary>As <see cref="AnswerSchema(Type, JsonSerializerOptions?, bool)"/>, null where <paramref name="nulls"/> takes it at every depth: an operation's result as its descriptor holds it.</summary>
+    internal static JsonNode AnswerSchema(Type type, JsonSerializerOptions? options, ContractNulls nulls) => OrNullable(Exported(type, options, answer: true, nulls), nulls.TakesNull);
 
     private static JsonNode OrNullable(JsonNode schema, bool nullable) =>
         schema is var node && nullable && !AllowsNull(node) && node is not JsonObject { Count: 0 }
@@ -334,9 +337,73 @@ public static class LeveeJson
         return node;
     }
 
-    internal static JsonNode Schema(Type type, JsonSerializerOptions? options = null) => Exported(type, options, answer: false);
+    internal static JsonNode Schema(Type type, JsonSerializerOptions? options = null) => Exported(type, options, answer: false, ContractWire.Root);
 
-    private static JsonNode Exported(Type type, JsonSerializerOptions? options, bool answer)
+    private static JsonNode Exported(Type type, JsonSerializerOptions? options, bool answer, ContractNulls nulls)
+    {
+        var schema = Exporting(type, options, answer);
+        HoldNulls(schema, type, nulls, options ?? Options, 0);
+        return schema;
+    }
+
+    /// <summary>
+    /// The exporter's schema says null by the type alone, below its own place: a list's items never, a generic record's member
+    /// as its parameter would. Each place says what the contract wire holds instead, as <see cref="ContractNulls"/> does. A
+    /// <c>$ref</c> (a type that holds itself) is left as it was first written.
+    /// </summary>
+    private static void HoldNulls(JsonNode? schema, Type type, ContractNulls nulls, JsonSerializerOptions options, int depth)
+    {
+        if (schema is not JsonObject node || depth > 32 || node.ContainsKey("$ref"))
+        {
+            return;
+        }
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        var info = options.GetTypeInfo(type);
+        switch (info.Kind)
+        {
+            case JsonTypeInfoKind.Enumerable when info.ElementType is { } item:
+                Place(node, "items", item, ContractNulls.ItemOf(type, nulls), options, depth);
+                break;
+            case JsonTypeInfoKind.Dictionary when info.ElementType is { } value:
+                Place(node, "additionalProperties", value, ContractNulls.ItemOf(type, nulls), options, depth);
+                break;
+            case JsonTypeInfoKind.Object when info.PolymorphismOptions is null && node["properties"] is JsonObject members:
+                foreach (var member in info.Properties)
+                {
+                    if (members.ContainsKey(member.Name))
+                    {
+                        Place(members, member.Name, member.PropertyType, ContractNulls.MemberNulls(type, member, nulls), options, depth);
+                    }
+                }
+                break;
+        }
+    }
+
+    private static void Place(JsonObject holder, string key, Type type, ContractNulls nulls, JsonSerializerOptions options, int depth)
+    {
+        if (holder[key] is not JsonObject place)
+        {
+            return;
+        }
+        if (!type.IsValueType)
+        {
+            if (nulls.TakesNull && place["type"] is JsonValue && !AllowsNull(place))
+            {
+                OrNull(place);
+            }
+            else if (!nulls.TakesNull && place["type"] is JsonArray types && types.Count == 2 && types.Any(t => t?.GetValue<string>() == "null"))
+            {
+                place["type"] = types.First(t => t?.GetValue<string>() != "null")!.GetValue<string>();
+                if (place["enum"] is JsonArray names)
+                {
+                    names.Remove(names.FirstOrDefault(n => n is null));
+                }
+            }
+        }
+        HoldNulls(place, type, nulls, options, depth + 1);
+    }
+
+    private static JsonNode Exporting(Type type, JsonSerializerOptions? options, bool answer)
     {
         var exporter = new JsonSchemaExporterOptions
         {

@@ -683,19 +683,26 @@ public sealed class JsonLinesEventDrain(string directory) : IEventDrain
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    /// <summary>The batch as its file holds it, UTF-8, so every drain of Levee's writes the same lines.</summary>
+    internal static byte[] Lines(EventBatch batch)
+    {
+        using var lines = new MemoryStream();
+        foreach (var each in batch.Events)
+        {
+            JsonSerializer.Serialize(lines, each, Options);
+            lines.WriteByte((byte)'\n');
+        }
+        return lines.ToArray();
+    }
+
     public async Task DeliverAsync(EventBatch batch, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(batch);
-        var lines = new System.Text.StringBuilder();
-        foreach (var each in batch.Events)
-        {
-            lines.Append(JsonSerializer.Serialize(each, Options)).Append('\n');
-        }
         Directory.CreateDirectory(directory);
         // Written aside and moved over: a reader never sees half a batch, and a retry replaces the whole of it.
         var path = Path.Combine(directory, batch.Id + ".jsonl");
         var writing = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        await File.WriteAllTextAsync(writing, lines.ToString(), ct);
+        await File.WriteAllBytesAsync(writing, Lines(batch), ct);
         File.Move(writing, path, overwrite: true);
     }
 }

@@ -51,7 +51,7 @@ public sealed class ContractShapeTests
         Assert.Equal(Compact("""
             {
               "input": "App.PlaceOrder",
-              "result": "App.Page<App.Line?>?",
+              "result": "App.Page<App.Line>?",
               "replayable": true,
               "types": {
                 "App.Card": { "kind": "record", "members": [{ "name": "last4", "type": "string" }] },
@@ -62,9 +62,9 @@ public sealed class ContractShapeTests
                 "App.Line": { "kind": "record", "members": [
                   { "name": "sku", "type": "int" },
                   { "name": "qty", "type": "int" }] },
-                "App.Page<App.Line?>": { "kind": "record", "members": [
-                  { "name": "items", "type": "list<App.Line?>" },
-                  { "name": "first", "type": "App.Line?" },
+                "App.Page<App.Line>": { "kind": "record", "members": [
+                  { "name": "items", "type": "list<App.Line>" },
+                  { "name": "first", "type": "App.Line" },
                   { "name": "total", "type": "int" }] },
                 "App.Pay": { "kind": "choice", "cases": [
                   { "discriminator": "card", "type": "App.Card" },
@@ -75,7 +75,7 @@ public sealed class ContractShapeTests
                   { "name": "zip", "type": "App.Zip?" },
                   { "name": "pay", "type": "App.Pay" },
                   { "name": "folder", "type": "App.Folder" },
-                  { "name": "lines", "type": "list<App.Line?>" },
+                  { "name": "lines", "type": "list<App.Line>" },
                   { "name": "counts", "type": "map<string, int?>" },
                   { "name": "tiers", "type": "list<App.Tier>" },
                   { "name": "note", "type": "string?", "default": null },

@@ -122,10 +122,19 @@ public static class LeveeEventsOxbowBuilderExtensions
             sp => sp.GetRequiredService<DrainSources>()[drain] is var source ? new HeldDatabase(source, source.ConnectionString) : null));
         services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
             sp.GetRequiredService<ILogger<ObservedDelivery>>()));
-        services.Configure<OxbowOptions>(o => o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(options.Interval), () => new DrainEvents(drain),
-            new InsertOptions { Queue = options.Queue, Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, true));
+        // A process that works no queue holds no jobs role, so it schedules nothing: its observed events still go out on the
+        // drain's own role, and the committed side is drained wherever a process works the queues.
+        if (Works(services))
+        {
+            services.Configure<OxbowOptions>(o => o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(options.Interval), () => new DrainEvents(drain),
+                new InsertOptions { Queue = options.Queue, Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, true));
+        }
         return oxbow;
     }
+
+    /// <summary>Whether this process works Oxbow's queues, as <c>AddLeveeOxbow</c> was told; Oxbow on its own always does.</summary>
+    private static bool Works(IServiceCollection services) =>
+        services.LastOrDefault(s => s.ServiceType == typeof(LeveeOxbowRoles))?.ImplementationInstance is not LeveeOxbowRoles { Works: false };
 }
 
 /// <summary>Every drain, made once, with its own connection to the audit: what the job and the observed side share.</summary>

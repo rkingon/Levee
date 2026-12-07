@@ -237,3 +237,11 @@ override Levee.TenantEndpoint.ToString() -> string!
 static Levee.TenantEndpoint.Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>
 Levee.InvitationSender
 const Levee.InvitationSender.Subject = "levee.invitations" -> string!
+Levee.UnitAttribute
+Levee.UnitAttribute.Name.get -> string!
+Levee.UnitAttribute.UnitAttribute(string! name) -> void
+Levee.OperationDescriptor.HoldingResult(string! nulls) -> Levee.OperationDescriptor!
+Levee.LeveeProcessAttribute
+Levee.LeveeProcessAttribute.Contract.get -> string!
+Levee.LeveeProcessAttribute.Input.get -> System.Type!
+Levee.LeveeProcessAttribute.LeveeProcessAttribute(System.Type! input, string! contract) -> void

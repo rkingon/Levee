@@ -138,9 +138,9 @@ internal static class JobEndChecksAtStart
         + "(LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
 
     /// <summary>What the runtime role, in its own transaction, finds of the job ends' functions: null when they're there and granted.</summary>
-    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> discarding, CancellationToken ct)
+    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> discarding, CancellationToken ct, IReadOnlyList<string>? processes = null)
     {
-        if (discarding.Count == 0)
+        if (discarding.Count == 0 && (processes ?? []).Count == 0)
         {
             return null;
         }
@@ -154,7 +154,7 @@ internal static class JobEndChecksAtStart
                 then 'ungranted'
               else 'ok' end as "Value"
             """, new object[] { functions })).SingleAsync(ct);
-        var named = JobEndsUsed.Named(discarding);
+        var named = JobEndsUsed.Named(discarding, processes);
         return found switch
         {
             "missing" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),

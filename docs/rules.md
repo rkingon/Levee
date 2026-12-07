@@ -1828,7 +1828,9 @@ public sealed record FindHomes([property: Description("The area's five-digit zip
 ```
 
   A member's `[Description]` (System.ComponentModel's) is its description in every schema: the catalog's and each MCP
-  tool's. The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
+  tool's. A number's `[Unit]` (`[property: Unit("USD")]`: what it's counted in, the vocabulary the app's) is its unit in
+  the catalog, which `dotnet levee diff` holds as it holds its type; one that names nothing, or is on what isn't a number
+  (an integer, a decimal, a floating point), is refused, here and for a declared event (LEVEE119). The contract wire is Levee's, one and unconfigurable (`LeveeJson.Options`): strict, with
   numbers as numbers, so a value's JSON is its value object's own (on the type, where the build sees it) and a .NET
   type's is System.Text.Json's. A contract can't loosen it either: `[JsonNumberHandling]`,
   `[JsonUnmappedMemberHandling(Skip)]`, `[JsonExtensionData]` and `[JsonIgnore]` are refused, in the build and on the wire: a
@@ -2522,7 +2524,10 @@ the shape that makes that true:
 - **The same scope kind** as its job (`IScopedOperation`, `CallerScoped`, `Unscoped`, `Platform`): the dispatcher compares
   the scope it runs in with the job's, and refuses one elsewhere.
 
-The catalog refuses the same as it's made, for an assembly the build didn't judge.
+A process declares its discard on its input, which its job stores, and is held to the same, its scope kind aside: a
+process runs in the scope it was started in, whatever that was, and its discard is held to that scope as it's sent.
+
+The catalog refuses the same as it's made, and a Host as it starts for a process's input, for an assembly the build didn't judge.
 
 Wrong: a discard any client could send.
 

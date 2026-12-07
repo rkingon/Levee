@@ -98,7 +98,7 @@ internal sealed class LeveeOperationTransformer : IOpenApiOperationTransformer
             Description = created ? "Created: what the operation answered." : "What the operation answered.",
             Content = new Dictionary<string, OpenApiMediaType>
             {
-                ["application/json"] = new() { Schema = Schema(LeveeJson.AnswerSchema(d.ResultType, LeveeJson.Options, d.ResultNullable), context.Document, $"{d.Name}.answer") },
+                ["application/json"] = new() { Schema = Schema(LeveeJson.AnswerSchema(d.ResultType, LeveeJson.Options, d.ResultNulls), context.Document, $"{d.Name}.answer") },
             },
         };
         if (created)

@@ -15,6 +15,27 @@ public sealed partial class GeneratorTests
             [Operation("audit.check", "member", Platform = true)] public sealed record Check({{members}}) : IOperation<int>;
             """, "App.Contracts", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
 
+    /// <summary>A unit says what a number is counted in: one naming nothing, or on what isn't a number, gives a reader nothing to count by.</summary>
+    [Theory]
+    [InlineData("decimal Amount", "\"USD\"", null)]
+    [InlineData("long? Months", "\"month\"", null)]
+    [InlineData("double Rate", "\"percent\"", null)]
+    [InlineData("decimal Amount", "\" \"", "Amount carries a [Unit] that names none")]
+    [InlineData("string Amount", "\"USD\"", "Amount carries [Unit(\"USD\")] but is a string, not a number")]
+    [InlineData("System.DateOnly Due", "\"day\"", "Due carries [Unit(\"day\")] but is a System.DateOnly, not a number")]
+    public async Task A_unit_is_named_and_on_a_number(string member, string unit, string? refused)
+    {
+        var output = await CompileCheck("", $"[property: Unit({unit})] {member}");
+
+        var found = output.Errors.Where(e => e.Id == "LEVEE104").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        if (refused is null)
+        {
+            Assert.Empty(found);
+            return;
+        }
+        Assert.Contains(refused, Assert.Single(found), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("public sealed record ListNotes : IOperation<int>;", false)]
     [InlineData("public record ListNotes : IOperation<int>;", true)]
@@ -310,7 +331,7 @@ public sealed partial class GeneratorTests
     [InlineData("", "int A = 0, int B = default, int? C = default, string? D = null, System.Guid? E = null, double F = 0.5")]
     [InlineData("public enum Plan { ProPlan, Free }", "Plan A = Plan.ProPlan, System.Collections.Generic.Dictionary<Plan, int> B")]
     [InlineData("public sealed record Line([property: System.Text.Json.Serialization.JsonPropertyName(\"code\")] int Sku, int Size);", "Line A")]
-    [InlineData("public sealed record Box<T>(T Item = default!);", "Box<string> A, string B = \"\\ud83d\\ude00\"")]
+    [InlineData("public sealed record Box<T>(T Item = default!);", "Box<string?> A, string B = \"\\ud83d\\ude00\"")]
     public async Task A_default_the_wire_writes_and_an_enum_whose_values_are_its_own_are_in_it(string types, string members) =>
         Assert.DoesNotContain("LEVEE104", (await CompileCheck(types, members)).Ids);
 

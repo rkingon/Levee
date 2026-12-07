@@ -154,8 +154,10 @@ internal sealed record RecordShape(IReadOnlyList<MemberShape> Members, [property
 /// <param name="Name">As the wire writes it: camel case, or its <c>[JsonPropertyName]</c>. Read whatever its case.</param>
 /// <param name="Default">What the wire reads it as when it's left out; none when it's required, so leaving it out is refused.</param>
 /// <param name="Description">Its own <c>[Description]</c>, or its wire name's term in its assembly's vocabulary; none when neither says one.</param>
+/// <param name="Unit">What a number is counted in, its <c>[Unit]</c>; none when it says none, so a catalog from before units reads the same.</param>
 internal sealed record MemberShape(string Name, TypeRef Type, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WireValue? Default = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null)
 {
     [JsonIgnore]
     public bool Required => Default is null;
@@ -327,6 +329,9 @@ internal sealed record ContractView(string Input, TypeRef Result, bool Replayabl
 /// <summary>What the generator writes into the build for each product event the app declares (<c>LeveeEventAttribute</c>).</summary>
 internal sealed record EventContractView(string Type, IReadOnlyDictionary<string, TypeShape> Types);
 
+/// <summary>What the generator wrote of a process: its input's type, each step's name and result, and every type they reach.</summary>
+internal sealed record ProcessContractView(string Input, IReadOnlyList<CatalogCommand.StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
+
 /// <summary>
 /// What an operation's product events are called where it isn't its catalog name (<c>[ProductEvent]</c> on it): another
 /// name, or none at all (<see cref="Name"/> null, <c>Ignore = true</c>), written <c>null</c>. Downstream reports are keyed by it.
@@ -425,6 +430,10 @@ internal static class CatalogFile
         {
             throw Unwritten(source, $"the event {eventTwice.Key} is in it twice");
         }
+        if (catalog.Processes.GroupBy(p => p.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } processTwice)
+        {
+            throw Unwritten(source, $"the process {processTwice.Key} is in it twice");
+        }
         var contracts = Contracts(catalog).ToList();
         if (contracts.Select(Twice).FirstOrDefault(t => t is not null) is { } named)
         {
@@ -460,7 +469,8 @@ internal static class CatalogFile
 
     private static IEnumerable<Contract> Contracts(CatalogCommand.CatalogView catalog) =>
         catalog.Operations.Select(o => new Contract(o.Name, o.Types, [new NamedRef(o.Type, false), o.Result]))
-            .Concat(catalog.Events.Select(e => new Contract($"the event {e.Name}", e.Types, [new NamedRef(e.Type, false)])));
+            .Concat(catalog.Events.Select(e => new Contract($"the event {e.Name}", e.Types, [new NamedRef(e.Type, false)])))
+            .Concat(catalog.Processes.Select(p => new Contract($"the process {p.Name}", p.Types, [new NamedRef(p.Input, false), .. p.Steps.Select(s => s.Result)])));
 
     /// <summary>
     /// Where a type names two of its parts as the wire reads one, which the contract language refuses, so no build writes it,
@@ -525,7 +535,18 @@ internal static class CatalogFile
                 return $"{operation.Name}: {hole}";
             }
         }
-        return catalog.Events.Select(e => Null(e.Types) is { } hole ? $"the event {e.Name}: {hole}" : null).FirstOrDefault(h => h is not null);
+        IReadOnlyList<CatalogCommand.ProcessView?> processes = catalog.Processes;
+        if (processes.Any(p => p is null))
+        {
+            return "a process is null";
+        }
+        if (catalog.Processes.FirstOrDefault(p => p.Steps is null || p.Steps.Any(s => s is null)) is { } stepless)
+        {
+            return $"the process {stepless.Name}: its steps hold null";
+        }
+        return catalog.Events.Select(e => Null(e.Types) is { } hole ? $"the event {e.Name}: {hole}" : null)
+            .Concat(catalog.Processes.Select(p => Null(p.Types) is { } hole ? $"the process {p.Name}: {hole}" : null))
+            .FirstOrDefault(h => h is not null);
     }
 
     private static string? Null(IReadOnlyDictionary<string, TypeShape> types) =>

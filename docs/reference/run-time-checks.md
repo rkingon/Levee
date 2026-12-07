@@ -349,6 +349,12 @@ A process of … is started with a deadline, and a process's steps are operation
 … declares only reads, and starting a process is an effect. Fix: start it from an operation that declares Effects.Write.
 ```
 
+### Step held null
+
+```text wrap
+Step … answered null at …, which its result's type doesn't take there: what's recorded is what every later run reads, and the catalog publishes it as taking none. Fix: answer a value there, or declare it nullable.
+```
+
 ### Step null
 
 ```text wrap
@@ -509,6 +515,12 @@ The drain … has no cursor row in levee_event_cursor, though its run placed one
 
 ```text wrap
 No drain named … is registered here: a job for it was enqueued by a process that registers it. Fix: register every drain in the composition every process shares (AddLeveeEvents).
+```
+
+### Prefix not a folder
+
+```text wrap
+An S3EventDrain's prefix is the folder its objects are keyed under, so it ends in '/' and doesn't start with one (or is empty, the bucket's root), and "…" doesn't. Fix: new S3EventDrain(<yourS3>, <yourBucket>, "…").
 ```
 
 ### Tracked no event

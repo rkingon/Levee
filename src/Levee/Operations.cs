@@ -329,3 +329,14 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;
+
+/// <summary>
+/// What a number is counted in (<c>USD</c>, <c>month</c>, <c>percent</c>), published with the catalog so a warehouse reads the
+/// value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
+/// Property-only, on a numeric member: <c>[property: Unit("USD")]</c> on a positional record. The vocabulary is the app's.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class UnitAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}

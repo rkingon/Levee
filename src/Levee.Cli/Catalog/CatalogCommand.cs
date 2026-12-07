@@ -76,6 +76,11 @@ internal static partial class CatalogCommand
             await output.WriteLineAsync();
             await TableAsync(output, ["EVENT", "TYPE"], [.. catalog.Events.Select(e => new[] { e.Name, e.Type })]);
         }
+        if (catalog.Processes.Count > 0)
+        {
+            await output.WriteLineAsync();
+            await TableAsync(output, ["PROCESS", "STEPS"], [.. catalog.Processes.Select(p => new[] { p.Name, string.Join(", ", p.Steps.Select(s => s.Name ?? $"({s.Result})")) })]);
+        }
     }
 
     private static async Task TableAsync(TextWriter output, string[] header, List<string[]> rows)
@@ -144,7 +149,18 @@ internal static partial class CatalogCommand
     /// <param name="Types">Every named type it reaches, by name.</param>
     internal sealed record EventView(string Name, string Type, IReadOnlyDictionary<string, TypeShape> Types);
 
-    /// <summary>What a target publishes: the operations it serves, the product events their contracts declare, and what the app's tests assert of them.</summary>
+    /// <summary>A process's job, as what it keeps across a deploy: its input, and each step's recorded result.</summary>
+    /// <param name="Name">What a queued job names it by: its input's type and assembly, as the worker resolves it.</param>
+    /// <param name="Input">Its input's type: a type in <paramref name="Types"/>, read strictly on every run.</param>
+    /// <param name="Steps">Each step its code records, by name (a template with <c>{}</c> where it's built, null where it's computed), read tolerantly.</param>
+    /// <param name="Types">Every named type they reach, by name.</param>
+    internal sealed record ProcessView(string Name, string Input, IReadOnlyList<StepView> Steps, IReadOnlyDictionary<string, TypeShape> Types);
+
+    /// <param name="Name">What it's recorded under: as written, a template where it's interpolated (<c>publish:{}</c>), null where it's computed.</param>
+    /// <param name="Result">What it records.</param>
+    internal sealed record StepView(string? Name, TypeRef Result);
+
+    /// <summary>What a target publishes: the operations it serves, the product events their contracts declare, what its processes keep, and what the app's tests assert of them.</summary>
     /// <param name="Tested">What the app's tests assert, read with a composition root's project; null for anything else (an assembly, a Contracts build).</param>
     [JsonConverter(typeof(CatalogJson))]
     internal sealed record CatalogView(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events, TestedView? Tested = null)
@@ -153,6 +169,9 @@ internal static partial class CatalogCommand
             : this(operations, [])
         {
         }
+
+        /// <summary>What each process's job keeps; none in a catalog from before they were published.</summary>
+        public IReadOnlyList<ProcessView> Processes { get; init; } = [];
 
         /// <summary>Each status a vendor action in the build reads its answer by: what a test may answer, never written.</summary>
         [JsonIgnore]
@@ -177,28 +196,32 @@ internal static partial class CatalogCommand
     /// <param name="Codes">The declared codes a test asserts it fails with, on its send's result.</param>
     internal sealed record OperationTested(bool Sent, IReadOnlyList<string> Codes);
 
-    /// <summary>A catalog with events or what's tested, as it's written; one with neither is the list of its operations alone.</summary>
+    /// <summary>A catalog with events, processes or what's tested, as it's written; one with none of them is the list of its operations alone.</summary>
     private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TestedView? Tested = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TestedView? Tested = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProcessView>? Processes = null);
 
     private sealed class CatalogJson : JsonConverter<CatalogView>
     {
         public override CatalogView Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
         {
             JsonTokenType.StartArray => new(JsonSerializer.Deserialize<IReadOnlyList<OperationView>>(ref reader, options)!),
-            JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events, read.Tested),
+            JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events, read.Tested)
+            {
+                Processes = read.Processes ?? [],
+            },
             _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
         };
 
         public override void Write(Utf8JsonWriter writer, CatalogView value, JsonSerializerOptions options)
         {
-            if (value.Events.Count == 0 && value.Tested is null)
+            if (value.Events.Count == 0 && value.Tested is null && value.Processes.Count == 0)
             {
                 JsonSerializer.Serialize(writer, value.Operations, options);
             }
             else
             {
-                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested), options);
+                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested, value.Processes.Count == 0 ? null : value.Processes), options);
             }
         }
     }
@@ -378,7 +401,35 @@ internal static partial class CatalogCommand
             .Select(a => a.GetName().Name!)
             .Order(StringComparer.Ordinal)
             .ToList();
-        return new(views, events) { Maps = maps, Unmapped = unmapped };
+        // What every process in reach keeps: a run of any of them may outlive the deploy.
+        var processes = generated
+            .Where(d => d.AttributeType.FullName == "Levee.LeveeProcessAttribute")
+            .Select(d => Process((Type)d.ConstructorArguments[0].Value!, (string)d.ConstructorArguments[1].Value!))
+            .GroupBy(p => p.Name, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(p => p.Name, StringComparer.Ordinal)
+            .ToList();
+        return new(views, events) { Maps = maps, Unmapped = unmapped, Processes = processes };
+    }
+
+    /// <summary>A process as the generator wrote what its job keeps, named as the worker resolves a queued job's: its input's type and assembly.</summary>
+    private static ProcessView Process(Type input, string written)
+    {
+        ProcessContractView? contract;
+        try
+        {
+            contract = JsonSerializer.Deserialize<ProcessContractView>(written, LeveeJson.Options);
+        }
+        catch (JsonException e)
+        {
+            throw new CliException($"{input.FullName}'s process shape in its build isn't one this version of Levee ({Cli.Version}) reads ({e.Message}). Fix: build it with the version the tool is.");
+        }
+        if (contract is null)
+        {
+            throw new CliException($"{input.FullName}'s process shape in its build is null. Fix: build it with this version of Levee ({Cli.Version}), which writes it.");
+        }
+        return new ProcessView($"{input.FullName}, {input.Assembly.GetName().Name}", contract.Input, contract.Steps,
+            contract.Types.OrderBy(t => t.Key, StringComparer.Ordinal).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal));
     }
 
     /// <summary>A declared event as the generator wrote its shape, named as the dispatcher names it: its attribute's name, or its type's.</summary>

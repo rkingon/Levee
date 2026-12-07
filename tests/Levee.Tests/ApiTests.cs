@@ -318,6 +318,22 @@ public sealed class ApiTests : IAsyncDisposable
         Assert.Single(outcomes.Seen);
     }
 
+    /// <summary>A body is held to its schema at every depth before its route runs, whatever of it reaches the operation the route sends.</summary>
+    [Fact]
+    public async Task A_bodys_null_where_its_schema_takes_none_is_refused_before_the_route_runs()
+    {
+        var (refused, problem, _) = await Send(HttpMethod.Post, "/v1/trees", """{"name":"ok","branches":[null]}""");
+        var (taken, _, _) = await Send(HttpMethod.Post, "/v1/trees", """{"name":"ok","branches":[]}""");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(LeveeErrors.InvalidInput, problem!["code"]!.GetValue<string>());
+        Assert.Contains("$.branches[0]", problem.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, taken);
+        var document = await Document();
+        var tree = Resolved(document, Operation(document, "/v1/trees", "post")["requestBody"]!["content"]!["application/json"]!["schema"])!;
+        Assert.DoesNotContain("null", tree["properties"]!["branches"]!["items"]!.ToJsonString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_route_of_the_hosts_own_keeps_its_own_json()
     {

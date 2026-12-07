@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Levee.S3/Levee.S3.csproj" />
+    <!-- Kestrel, as the store a real S3 client is pointed at: no AWS, no container. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>

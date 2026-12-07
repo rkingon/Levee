@@ -82,7 +82,9 @@ public static IMcpServerBuilder WithAgentTools(this IMcpServerBuilder mcp, IConf
 `SendAsync` writes the input on the contract's wire and refuses what the platform would refuse before sending it. It
 retries a transient failure (`Retries`, 2; from `RetryDelay`, 200 ms, doubling, or the wait the platform names) within
 `RetryWindow` (30 seconds) of the first send. By default (`IdempotencyKeys`) a write carries an idempotency key kept
-across its retries, so what it commits in its own transaction is written once; with keys off, a write is sent once,
+across its retries, so what it commits in its own transaction, and each write it sent that committed on its own
+([A record that outlives its operation's rollback](operations.md#a-record-that-outlives-its-operations-rollback)), is
+written once; with keys off, a write is sent once,
 never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
 an anonymous caller's key is `idempotency.invalid_key`. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
 client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
@@ -334,10 +336,11 @@ A type is named as the wire sees it:
   members (each with its wire name, its type, its `default`, the JSON it's read as when left out, a member with no
   `default` being required, and its `description`, [below](#field-descriptions)) and its `retired` names, an enum's values, a choice's cases by their `$type`, or a value object's
   scalar, format and pattern;
-- `?` where the wire takes null: a member and the result by their annotation; a list's items and a map's values of a
-  reference type always ([for 0.9.0](decisions/nullability-inside-result-collections.md)); a generic record's member typed by
-  its parameter unless the parameter is constrained `class` or `notnull` and the member isn't `T?`; a value type when it's
-  `Nullable`.
+- `?` where the wire takes null, by the contract's annotation at every depth: a member, the result, a list's items, a
+  map's values, a type's arguments; a generic record's member typed by its parameter as its argument says
+  (`Box<string>`'s takes none, `Box<string?>`'s does), always where it's `T?`, never where the parameter is constrained
+  `class` or `notnull`; a value type when it's `Nullable`. The wire holds each place to it: a caller's null where the
+  contract takes none is `invalid_input`, naming where (`$.lines[2]`), and a handler's is its bug.
 
 A default is a value the wire writes and reads back as itself, so LEVEE104 and the start check refuse one it can't (a
 struct's `= default`, `null!` where the member takes none, an enum value no member names, a number that isn't finite,
@@ -500,15 +503,20 @@ record nested in any of them, and a choice's case (retired on the case's record;
 choice itself). An input's member removed is breaking either way; retiring it keeps the name from coming back, not the
 platform from refusing it.
 
-A record only a process keeps (its input, a step's result) is held by LEVEE115 as it's declared, but the catalog doesn't
-publish it, so a retirement dropped there is a change nothing compares
-([for 0.9.0](decisions/retired-names-in-what-a-process-keeps.md)). Keep its retirements as an operation's are kept.
+What a process keeps is published too, under `processes`, by the name a queued job finds it by (its input's type and
+assembly): its input, and each step's result by its name (a template where it's built, `publish:{}`; a page of
+`EachPageAsync` is `<name>:{}`; null where it's computed). `diff` and `check` hold the input as a queued job's (read
+strictly by every run) and a step's result as a kept answer (read tolerantly by the run that resumes past it), so a
+retirement dropped there, a member gone or one added without a default, is breaking as it is in an operation. A process
+gone, or its input renamed, cancels every run still queued; a step gone leaves what it recorded unread, unless its name is
+computed, when it's held by its result. Read back by its type alone, a step's result or a process's input takes null in its
+own type's arguments (`list<string?>` for a step answering a `List<string>`), as the wire holds it.
 
 ### What it can't see
 
 The wire's shape, not what's done with it: a record's constructor or a value object's converter that refuses more than
 it did, a handler that behaves differently, an `[OperationMetadata]` attribute, and Levee's own error codes (which come
-with Levee's version). Nor a process's input: a queued process is found by its input's type, not an operation's name.
+with Levee's version).
 
 ## MCP
 

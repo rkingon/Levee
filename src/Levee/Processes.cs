@@ -112,6 +112,14 @@ public sealed class ProcessContext
                 // doesn't name), or null, is refused here rather than recorded for good, and answered on every run.
                 var wire = JsonSerializer.SerializeToUtf8Bytes(result.Value, LeveeJson.Options);
                 _ = Read<T>(name, wire);
+                // Held below what its type says, as the catalog publishes it: T's own arguments are lost at run time, the rest isn't.
+                using (var written = JsonDocument.Parse(wire))
+                {
+                    if (ContractNulls.Find(written.RootElement, typeof(T), ContractNulls.Of(typeof(T), takesNull: false)) is { } at)
+                    {
+                        throw new InvalidOperationException(ProcessChecks.StepHeldNull.Format(name, at));
+                    }
+                }
                 // Kept as the wire's bytes, not as JSON: Oxbow keeps a step's result as jsonb, which refuses some of what the wire
                 // writes (a \u0000 in a string).
                 return Convert.ToBase64String(wire);
@@ -228,10 +236,15 @@ internal sealed class ProcessRun
     /// <param name="job">Its job: the same on every run, so a rerun derives the keys its first run did, and no other process's.</param>
     /// <param name="enlist">Runs first in each write's transaction (the attempt's lock), and throws <see cref="AttemptSuperseded"/> once it's no longer the one running.</param>
     /// <param name="seal">How a kept result is sealed at rest, as the process's step results are; null where they aren't.</param>
-    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
+    /// <param name="ends">Whether its end is recorded (its input declares a discard): its sends' billed records then name its job, which its end reads.</param>
+    public ProcessRun(string jobs, long job, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal, bool ends = false)
         : this($"process{Separator}{jobs}{Separator}{job.ToString(System.Globalization.CultureInfo.InvariantCulture)}{Separator}", enlist, seal)
     {
+        Link = ends ? new JobLink(jobs, job) : null;
     }
+
+    /// <summary>Its job, as a billed send names it, where its end is recorded; null where it isn't.</summary>
+    public JobLink? Link { get; }
 
     private ProcessRun(string keyPrefix, Func<IServiceProvider, CancellationToken, Task> enlist, ResultSeal? seal)
     {

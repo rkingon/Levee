@@ -421,8 +421,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException(ProcessChecks.StepSentTwice.Format(step.Step.Name, descriptor.Name));
             }
+            // A write a keyed write's handler sent, which commits on its own: kept under a key of the parent's, by its place among
+            // the parent's sends of it, so a retry of the parent after it rolled back is answered what this committed.
+            var child = refused is null && scoped.IsSuccess && !descriptor.ReadOnly && key is null && step is null && observed.SentBy?.Keyed is { } parent
+                ? parent.ChildOf(descriptor, principal, DeclaresSecret(descriptor))
+                : null;
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job, child)
                 : scoped.Error);
         }
         catch (Exception e) when (e is AttemptSuperseded or DiscardSettled)
@@ -475,7 +480,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
         JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
-        CancellationToken ct, JobRun? job = null)
+        CancellationToken ct, JobRun? job = null, ChildKey? child = null)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -519,7 +524,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 SentBy = sender,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
-                Job = job is not null ? job.Link : sender?.Job,
+                Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
@@ -540,7 +545,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 await unit.CommitAsync(ct);
                 return answered;
             }
-            var seal = step?.Step.Run.Seal;
+            var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
             if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
             {
@@ -550,6 +555,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
+                : child is not null ? child.Claim
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -574,6 +580,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
+            }
+            // What its handler sends that commits on its own is kept under keys of this one's, so a retry finds each.
+            if (claimed is not null)
+            {
+                context.Keyed = new KeyedSend(claimed, scope, seal);
             }
             // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
             if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
@@ -802,6 +813,62 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 /// and the hash of the write's canonical input, which it's compared by.
 /// </summary>
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
+
+/// <summary>A send's key of its parent's, and the seal what it keeps is sealed with, as its parent's is.</summary>
+internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);
+
+/// <summary>
+/// A write claimed under a key (a caller's, a process step's, or its own parent's), as the writes its handler sends see it:
+/// each one commits on its own, so a retry of this one after it rolled back would send them again. Each is kept under a key
+/// of this one's instead, by what it is and its place among this one's sends of it (the second send of an operation is
+/// another child), never by its input, which a retry builds anew (an id, a time). Matched by place, not by intent: a retry
+/// whose sends branch differently is answered, in that place, what an earlier attempt's send committed.
+/// </summary>
+internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultSeal? seal)
+{
+    private readonly Dictionary<string, int> _sent = new(StringComparer.Ordinal);
+
+    public ResultSeal? Seal { get; } = seal;
+
+    /// <summary>
+    /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's
+    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran, the child and its place.
+    /// It holds a unit separator, which no caller's key may, so none can name it. Kept as long as the parent's is, sealed as
+    /// its are, and never refused for its input: the place is the identity.
+    /// </summary>
+    public ChildKey ChildOf(OperationDescriptor child, Principal principal, bool carriesSecret)
+    {
+        int place;
+        lock (_sent)
+        {
+            place = _sent[child.Name] = _sent.GetValueOrDefault(child.Name) + 1;
+        }
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var part in new[] { claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
+            child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(part);
+            // Each part's length first, so no two splits of the same bytes hash alike.
+            hash.AppendData(BitConverter.GetBytes(bytes.Length));
+            hash.AppendData(bytes);
+        }
+        var key = $"{Owner(claimed.Key)}child{ProcessRun.Separator}{Convert.ToHexStringLower(hash.GetHashAndReset())}";
+        return new ChildKey(new IdempotencyKey(principal.Subject, child.Name, key, System.Text.Encoding.UTF8.GetBytes(key), claimed.Lifetime,
+            Replayable: Seal is not null || Declared.KeptByKey(child.Effects, child.Streams, replayable: !carriesSecret)), Seal);
+    }
+
+    /// <summary>What a key begins with that a sweep releases it by: a process's (<c>process␟table␟job␟</c>) or a delivery's (<c>inbound␟receipt␟</c>); none for a caller's.</summary>
+    private static string Owner(string key)
+    {
+        var parts = key.Split(ProcessRun.Separator);
+        return parts switch
+        {
+            ["process", _, _, _, ..] => string.Join(ProcessRun.Separator, parts[..3]) + ProcessRun.Separator,
+            ["inbound", _, _, ..] => string.Join(ProcessRun.Separator, parts[..2]) + ProcessRun.Separator,
+            _ => "",
+        };
+    }
+}
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
 internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,

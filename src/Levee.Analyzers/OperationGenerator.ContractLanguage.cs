@@ -179,7 +179,7 @@ public sealed partial class OperationGenerator
         }
         foreach (var parameter in positional)
         {
-            if (Unwritable(parameter) is { } problem)
+            if ((Unwritable(parameter) ?? Unmeasured(named, parameter)) is { } problem)
             {
                 return (path.Length == 0 ? parameter.Name : $"{path}.{parameter.Name}", problem);
             }
@@ -197,6 +197,29 @@ public sealed partial class OperationGenerator
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Why a member's <c>[Unit]</c> says nothing a reader can count by, or null: a unit with no name, or one on what isn't a
+    /// number (an integer, a decimal or a floating point, nullable or not).
+    /// </summary>
+    private static string? Unmeasured(INamedTypeSymbol record, IParameterSymbol member)
+    {
+        if (ContractShape.UnitOf(record, member) is not { } unit)
+        {
+            return null;
+        }
+        if (string.IsNullOrWhiteSpace(unit))
+        {
+            return "carries a [Unit] that names none, so a reader has nothing to read the value by. Fix: name what it's counted in, [property: Unit(\"<YourUnit>\")]";
+        }
+        var type = member.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : member.Type;
+        return type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+            or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal
+            ? null
+            : $"carries [Unit(\"{unit}\")] but is a {type.ToDisplayString()}, not a number: a unit says what a number is counted in. Fix: take the [Unit] off it, "
+                + "or carry the amount as a number (an integer, a decimal or a floating point) with the unit on it";
     }
 
     /// <summary>What a type of the app's is to the catalog, as <see cref="ContractShape"/> describes it.</summary>
