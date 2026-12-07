@@ -1,6 +1,9 @@
 namespace Levee.Web;
 
-/// <summary>What a web refuses as it starts: Vite's build missing in production, or what running Vite needs in development.</summary>
+/// <summary>
+/// What a web refuses as it starts (Vite's build missing in production, or what running Vite needs in development), and as
+/// it renders (an image the build doesn't have).
+/// </summary>
 internal static class WebChecks
 {
     private const string Area = "Webs";
@@ -17,6 +20,18 @@ internal static class WebChecks
     public static readonly StartupCheck AssetMissing = new(Area,
         "The web's Vite manifest ({0}) links {1}, which isn't in {2}: a page would ask for it and get a 404. Fix: deploy "
         + "wwwroot/dist whole, as the publish that wrote the manifest built it.");
+
+    public static readonly StartupCheck ImageMissing = new(Area,
+        "A component this web renders shows {0}, an image beside it, which isn't in the web's built images ({1}): a page "
+        + "showing it would fail. Fix: publish the web again with dotnet publish, whose Vite build makes every component "
+        + "image of the web and the Web projects it references; a deploy that builds elsewhere builds from the same commit and "
+        + "copies wwwroot/dist whole, its .vite/images.json included.");
+
+    public static readonly RunTimeCheck ImageNotBuilt = new(Area,
+        "<Picture> is given {0}, which isn't in the web's built images ({1}), so it has no file to show. Fix: publish the web "
+        + "again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it "
+        + "references, and deploy wwwroot/dist whole; an image is named only by its component's generated member "
+        + "(<YourComponent>.Images.<YourImage>), never made by hand.");
 
     public static readonly StartupCheck UiMissing = new(Area,
         "This web runs in Development, where the host runs its Vite, but {0} has no package.json. Fix: the web's Vite project is "

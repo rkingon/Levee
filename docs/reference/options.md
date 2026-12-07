@@ -76,6 +76,20 @@ How one drain reads the audit and its share of what's observed.
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
 | `Filter` | `DrainFilter` | `new()` | What this drain takes: everything, unless narrowed. |
 
+## Levee.Identity
+
+### LeveeIdentityOptions
+
+What of sign-in is the app's to choose; the rest is composed the same way in every app (`AddLeveeIdentity`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `AccessTokenLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(15)` | How long an access token is honored: a web refreshes it before then with its refresh token. |
+| `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
+| `Issuer` | `Uri?` |  | The issuer tokens name; null takes the Host's own address, as each request reaches it. |
+| `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
+| `SignIn` | `SignInMethods` | `new()` | How people sign in: each method the app supports, declared; what isn't declared has no page and stores nothing. |
+
 ## Levee.Client
 
 ### LeveeClientOptions
@@ -89,6 +103,15 @@ How one drain reads the audit and its share of what's observed.
 | `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
 
 ## Levee.Web
+
+### LeveeSignInOptions
+
+What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. |
+| `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner. |
 
 ### LeveeWebOptions
 

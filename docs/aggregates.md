@@ -247,7 +247,7 @@ typed id over one: the audit names the aggregate by that key. A child is keyed b
 `long`, text, or a typed id over one.
 
 This page's code is the example app's (`docs/Examples`), built with Levee's analyzers, and line for line the sample app's
-(`tests/Sample`) and the job test's, which the integration tests run as the app's least-privilege role against Postgres
+(`tests/Fixtures/Sample`) and the job test's, which the integration tests run as the app's least-privilege role against Postgres
 16 and 17 (`ChildRowTests`, `SquadTests`, `RuleAcrossRowsTests`). `tests/Levee.Cli.Tests/AggregatesPageTests.cs` holds
 the page to them: the concurrency table's answers are the data those tests assert.
 
@@ -663,4 +663,5 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   the root.
 - [A child's changes read back](decisions/child-changes-read-back.md): `IAggregateHistory` for who and when; what
   changed on each child in `levee_audit_part`, read in SQL.
-- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): write aggregates through their roots.
+- [Raw SQL against a child table](decisions/raw-sql-against-a-child-table.md): open, for 0.9.0; until then write aggregates
+  through their roots.

@@ -88,11 +88,12 @@ public sealed partial class CodeRules
         var flat = Flat(text);
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
-            || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee." + Hole);
+            || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee.member") || flat.Contains("levee.joining")
+            || flat.Contains("levee." + Hole);
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" or "levee.job_end"
-                or "levee.inbound" && !ReadOnly(operation));
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
@@ -180,7 +181,10 @@ public sealed partial class CodeRules
     // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.
     // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+)\(",
+    // A membership is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise pin a member anywhere, or
+    // grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
+    // of the app's could otherwise accept one for an address its caller never verified.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|membership_[a-z_]+|invitation_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).

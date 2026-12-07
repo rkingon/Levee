@@ -915,6 +915,37 @@ public sealed class MessageTests
         Assert.Contains("never a flag of the app's own", fix, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_img_naming_a_components_image_is_told_the_picture_the_docs_web_compiles()
+    {
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(
+            ("obj/Debug/net10.0/levee-images.txt", "Components/Notes/empty-notebook.png|960|640\n"),
+            ("Components/Notes/NoNotes.razor", "<img src=\"empty-notebook.png\" alt=\"An empty notebook\" />")));
+
+        var message = Assert.Single(refused.Errors, d => d.Id == "LEVEE042").GetMessage(CultureInfo.InvariantCulture);
+        var pasted = Regex.Match(message, "Fix: (<Picture [^>]*) />").Groups[1].Value;
+        // What it pastes is what the docs' web, an SDK Razor project the solution builds, renders the same image with.
+        Assert.Equal("<Picture Image=\"@NoNotes.Images.EmptyNotebook\" Alt=\"An empty notebook\"", pasted);
+        Assert.Contains(pasted, File.ReadAllText(Path.Combine(Root(), "docs", "Examples", "Examples.Web", "Components", "Notes", "NoNotes.razor")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_outcome_no_test_asserts_is_told_the_send_the_assertion_or_the_answer_that_tests_it()
+    {
+        Assert.Contains("var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);", Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
+        Assert.Contains("Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
+            Fix("LEVEE127", "asserts it by its kind and code"), StringComparison.Ordinal);
+        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+            Fix("LEVEE127", "on {0}'s wire"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_code_asserted_on_no_send_is_told_to_assert_the_sends_own_result()
+    {
+        Assert.Contains("Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");", Fix("LEVEE128", "which no dispatcher's send here answered"), StringComparison.Ordinal);
+        Assert.Contains("Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");", Fix("LEVEE128", "isn't a constant"), StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

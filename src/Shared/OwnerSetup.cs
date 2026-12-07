@@ -7,7 +7,11 @@ namespace Levee;
 /// <param name="JobsVersion">Oxbow's schema version, 0 when its tables aren't there.</param>
 /// <param name="JobsGuard">Whether Oxbow's queue is held to who enqueues (<see cref="OxbowSql.Guard"/>).</param>
 /// <param name="Applied">The app's EF migrations applied, by id.</param>
-internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied)
+/// <param name="Runtime">The role Levee's grants name as the app's (<c>levee_runtime()</c>), where they've run.</param>
+/// <param name="Worker">The role Oxbow's grants name as the jobs role, where they've run.</param>
+/// <param name="Enqueues">Whether <paramref name="Runtime"/> holds Oxbow's grants now: Levee's reset of the role takes them back.</param>
+internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied, string? Runtime = null, string? Worker = null,
+    bool Enqueues = false)
 {
     public static OwnerState Empty { get; } = new(false, 0, false, new HashSet<string>(StringComparer.Ordinal));
 }
@@ -47,8 +51,11 @@ internal static partial class OwnerSetup
     /// Oxbow's as <c>LeveeJobsSchema.Grants</c> gives them.
     /// </summary>
     public static string Grants(string schema, string app, string? jobs) =>
-        (jobs is null ? "" : EntityFrameworkCore.LeveeSchema.DefaultJobTable(schema) + "\n")
+        (jobs is null ? "" : JobTable(schema) + "\n")
         + EntityFrameworkCore.LeveeSchema.Grants(Identifier(app), schema, jobs is null ? null : OxbowSql.Granted(app, jobs, schema));
+
+    /// <summary>Oxbow's job table named for processes' keys, where it's there, without the grants.</summary>
+    public static string JobTable(string schema) => EntityFrameworkCore.LeveeSchema.DefaultJobTable(schema);
 
     public static async Task<OwnerState> StateAsync(string owner, string schema, CancellationToken ct)
     {
@@ -58,13 +65,32 @@ internal static partial class OwnerSetup
             select to_regclass('{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.AuditTable}') is not null,
               to_regprocedure('public.levee_oxbow_enqueue()') is not null,
               to_regclass('public.oxbow_migration') is not null,
-              to_regclass('public."__EFMigrationsHistory"') is not null
+              to_regclass('public."__EFMigrationsHistory"') is not null,
+              to_regprocedure('{Identifier(schema)}.levee_runtime()') is not null,
+              (select min(r.rolname) from pg_catalog.pg_policy p join pg_catalog.pg_roles r on r.oid = any(p.polroles)
+                 where p.polname = 'levee_oxbow_worker' and p.polrelid = to_regclass('public.oxbow_job'))
             """, connection);
-        bool levee, guard, jobs, history;
+        bool levee, guard, jobs, history, granted;
+        string? worker;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             await reader.ReadAsync(ct).ConfigureAwait(false);
-            (levee, guard, jobs, history) = (reader.GetBoolean(0), reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3));
+            (levee, guard, jobs, history, granted) = (reader.GetBoolean(0), reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4));
+            worker = reader.IsDBNull(5) ? null : reader.GetString(5);
+        }
+        string? runtime = null;
+        var enqueues = false;
+        if (granted)
+        {
+            // Its own statement: a function that isn't there can't be named in one, even where it isn't called.
+            await using var read = new NpgsqlCommand($"""
+                select r.role, to_regclass('public.oxbow_job') is not null and exists (select from pg_catalog.pg_roles where rolname = r.role)
+                    and pg_catalog.has_table_privilege(r.role, 'public.oxbow_job', 'select')
+                from (select {Identifier(schema)}.levee_runtime() as role) r
+                """, connection);
+            await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            (runtime, enqueues) = (reader.GetString(0), reader.GetBoolean(1));
         }
         var version = 0;
         if (jobs)
@@ -82,7 +108,7 @@ internal static partial class OwnerSetup
                 applied.Add(reader.GetString(0));
             }
         }
-        return new(levee, version, guard, applied);
+        return new(levee, version, guard, applied, runtime, worker, enqueues);
     }
 
     public static async Task ExecuteAsync(string connectionString, string sql, CancellationToken ct)

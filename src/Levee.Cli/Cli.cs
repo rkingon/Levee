@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Levee.Cli;
 
@@ -8,7 +10,8 @@ internal static class Cli
     /// Every command: what <c>help</c> prints, what the CLI reference lists, and what runs. Its synopsis (a long one over
     /// several lines), what it does, and how it runs, handed the arguments after its first word.
     /// </summary>
-    internal sealed record Command(string[] Synopsis, string Summary, Func<Args, Call, Task<int>> Run)
+    /// <param name="Forwards">What follows its <c>--</c> is another program's, passed on as given (<see cref="Call.Forwarded"/>).</param>
+    internal sealed record Command(string[] Synopsis, string Summary, Func<Args, Call, Task<int>> Run, bool Forwards = false)
     {
         /// <summary>The words that name it: <c>generate operation</c>, <c>db schema</c>.</summary>
         public IReadOnlyList<string> Name { get; } = [.. Synopsis[0].Split(' ').Skip(2).TakeWhile(w => w.Length > 0 && char.IsLower(w[0]))];
@@ -18,7 +21,11 @@ internal static class Cli
     /// Where a command runs, what it writes to, what a person types (when there's one at a terminal), and what stops it: its
     /// processes are killed, and the cancellation names the one running.
     /// </summary>
-    internal sealed record Call(string Directory, TextWriter Output, TextWriter Error, TextReader? Terminal, CancellationToken Cancelled);
+    internal sealed record Call(string Directory, TextWriter Output, TextWriter Error, TextReader? Terminal, CancellationToken Cancelled)
+    {
+        /// <summary>For a command that forwards, the arguments after its <c>--</c>, as given.</summary>
+        public IReadOnlyList<string> Forwarded { get; init; } = [];
+    }
 
     private static Func<Args, Call, Task<int>> Done(Action<Args, string, TextWriter> run) => (a, call) =>
     {
@@ -78,8 +85,11 @@ internal static class Cli
             "The project's build (by default, the app's one Host) against the catalog.json beside it: fails on every change it doesn't record, naming each that strands a client or a queued job, with its fix.",
             Coded(Diff.RunAsync)),
         new(["dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build] [--no-database | --reset-database]"],
-            "Every Host and web of the app (or those named, as Site or Acme.Billing.Site) under dotnet watch, after one build of the solution, each watch started once the one before it has built (each builds what its project references first, so two started at once would build what they share together): each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each that listens (a web, or a Host on Microsoft.NET.Sdk.Web whose LeveeDevListens isn't false) does on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so; a Host that doesn't listen gets no port. Each web is given the URL of the one Host that listens as its Levee:Platform (the variable Levee__Platform: none dev sets is named as an MSBuild property, which every variable a build runs with is), and once every process is up (one that listens once it has, a Host that doesn't once its host logs Application started.), dev lists where, a Host that doesn't listen as running (no HTTP). Each runs in Development where nothing it inherits or its launch profile says otherwise: where neither ASPNETCORE_ENVIRONMENT nor DOTNET_ENVIRONMENT is set for one that listens, dev sets ASPNETCORE_ENVIRONMENT; where DOTNET_ENVIRONMENT, all a generic host reads, is unset for a Host that doesn't, dev sets it, to the ASPNETCORE_ENVIRONMENT given, else Development. A process that fails before it's up is reported at once, its last lines together: one whose app exited or whose build failed under its watch, which the watch starts again on the save that fixes it, while the rest go on; or one whose watch ended, which stops them all. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). A Host it runs in Development (every value set for its environment saying so) with no Postgres:Host of its own is given a database: a Postgres in Docker named for the app (levee-<app>-dev), its data in a volume of that name, kept between runs on a port remembered beside the others (from 5433 up); made as production's owner makes one, every run (the app's role app and the jobs role jobs, Levee's schema and Oxbow's tables unless the app's migrations make them, the app's migrations by its Tool, else by dotnet ef, as the owner, then the grants), each step safe to run again; and given the Postgres settings LeveeDataSource.Create reads (the server, SslMode Disable, and the logins app and, with jobs, jobs), as those roles; its Tool, the owner's. A table no policy holds is named, with the commands that print its policy. Docker not running fails the run with its fix; a database a Host names is its own, and a run that would give some Hosts dev's database while others name their own is refused, with its fix; a migration naming a role dev doesn't make is told which it makes; --no-database provisions none; --reset-database removes the container and its volume first. Its watches run until it's stopped.",
+            "Every Host and web of the app (each a project its solution lists; or those named, as Site or Acme.Billing.Site) under dotnet watch, after one build of the solution, each watch started once the one before it has built (each builds what its project references first, so two started at once would build what they share together): each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started. Each that listens (a web, or a Host on Microsoft.NET.Sdk.Web whose LeveeDevListens isn't false) does on its own port: --port's, else the one its launchSettings.json's applicationUrl names (http://127.0.0.1:0, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so; a Host that doesn't listen gets no port. Each web is given the URL of the one Host that listens as its Levee:Platform (the variable Levee__Platform: none dev sets is named as an MSBuild property, which every variable a build runs with is), and once every process is up (one that listens once it has, a Host that doesn't once its host logs Application started.), dev lists where, a Host that doesn't listen as running (no HTTP). Each runs in Development where nothing it inherits or its launch profile says otherwise: where neither ASPNETCORE_ENVIRONMENT nor DOTNET_ENVIRONMENT is set for one that listens, dev sets ASPNETCORE_ENVIRONMENT; where DOTNET_ENVIRONMENT, all a generic host reads, is unset for a Host that doesn't, dev sets it, to the ASPNETCORE_ENVIRONMENT given, else Development. A process that fails before it's up is reported at once, its last lines together: one whose app exited or whose build failed under its watch, which the watch starts again on the save that fixes it, while the rest go on; or one whose watch ended, which stops them all. Node.js is checked first when a web runs, and a web's packages missing are installed once, at the app's root (its pnpm workspace; pnpm, or corepack, to install them). A Host it runs in Development (every value set for its environment saying so) with no Postgres:Host of its own is given a database: a Postgres in Docker named for the app (levee-<app>-dev), its data in a volume of that name, kept between runs on a port remembered beside the others (from 5433 up); made as production's owner makes one, every run (the app's role and the jobs role the Hosts name as Postgres:Logins:app:Username and Postgres:Logins:jobs:Username, app and jobs where none does, Levee's schema and Oxbow's tables unless the app's migrations make them, the app's migrations by its Tool, else by dotnet ef, as the owner, then the grants, unless its Tool grants them), each step safe to run again; and given the Postgres settings LeveeDataSource.Create reads (the server, SslMode Disable, and the logins app and, with jobs, jobs), as those roles; its Tool, the owner's and the same logins, run from its own directory, so its own appsettings.Development.json is read, each line it writes shown (dev tool runs it the same way, by hand). Hosts that name different roles refuse the run, as does a kept database granted to others (--reset-database starts it afresh). A table no policy holds is named, with the commands that print its policy. Docker not running fails the run with its fix; a database a Host names is its own, and a run that would give some Hosts dev's database while others name their own is refused, with its fix; a migration naming a role dev doesn't make is told which it makes; --no-database provisions none; --reset-database removes the container and its volume first. Its watches run until it's stopped.",
             (a, call) => Dev.RunAsync(a, call.Directory, call.Output, call.Error, call.Cancelled)),
+        new(["dotnet levee dev tool [-- ARG...]"],
+            "The app's Tool, run as dev runs it: against the database dev made (levee-<app>-dev), as its owner (postgres, password levee) with the logins dev gives the Hosts, in Development, from its own directory, where its appsettings.json and appsettings.Development.json are read, built first; each ARG after -- is passed to it as given (dotnet levee dev tool -- <your-verb> <your-arg>). What it writes is shown as it writes it, and its exit code is the command's. Refuses an app whose solution lists no Tool or several, and a database dev hasn't made, set up or granted to the roles the Hosts name, with the fix: dotnet levee dev first.",
+            (a, call) => DevTool.RunAsync(a, call.Forwarded, call.Directory, call.Output, call.Error, call.Cancelled), Forwards: true),
         new(["dotnet levee token <NAME=VALUE>..."],
             "A Development token carrying each claim, in order, the first who signed in, as a web's Development sign-in makes one: send it as Authorization: Bearer <token> from curl, an MCP client or anything else with no web to sign in through, and the Host's AddLeveeDevelopment() makes each a claim of its name, its principal made by the delegate production's token goes through (dotnet levee token sub=ada tenant=acme). Unsigned, so honored only in Development; a test makes one with Levee.Testing's LeveeDevelopmentToken.For.",
             Done((a, _, output) => Token.Run(a, output))),
@@ -105,11 +115,16 @@ internal static class Cli
     public static Command Find(string[] args)
     {
         var named = Commands.Where(c => c.Name[0] == args[0]).ToList();
-        return named.FirstOrDefault(c => c.Name.Count == 1 || (args.Length > 1 && args[1] == c.Name[1]))
+        return Named(args)
             ?? throw new CliException(named.Count == 0
                 ? $"There's no command {args[0]}."
                 : $"dotnet levee {args[0]} is one of: {string.Join(", ", named.Select(c => string.Join(' ', c.Name)))}.");
     }
+
+    // Two words before one: dev tool is dev's verb, never a Host of the app's named Tool.
+    private static Command? Named(string[] args) =>
+        Commands.FirstOrDefault(c => c.Name[0] == args[0] && c.Name.Count > 1 && args.Length > 1 && args[1] == c.Name[1])
+        ?? Commands.FirstOrDefault(c => c.Name[0] == args[0] && c.Name.Count == 1);
 
     public static string Usage { get; } = "Usage:\n" + string.Concat(Commands.Select(Described));
 
@@ -129,8 +144,19 @@ internal static class Cli
         }
         var words = args.Take(asked).TakeWhile(a => !a.StartsWith('-')).ToList();
         var named = Commands.Where(c => c.Name[0] == words[0]).ToList();
-        var chosen = named.Where(c => c.Name.Count == 1 || (words.Count > 1 && words[1] == c.Name[1])).ToList();
+        var chosen = named.Where(c => c.Name.Count > 1 && words.Count > 1 && words[1] == c.Name[1]).ToList() is { Count: > 0 } exact ? exact
+            : named.Where(c => c.Name.Count == 1).ToList();
         return named.Count == 0 ? null : "Usage:\n" + string.Concat((chosen.Count > 0 ? chosen : named).Select(Described));
+    }
+
+    /// <summary>
+    /// The arguments that are the tool's, and those after the first <c>--</c> that a forwarding command passes on as given,
+    /// --help among them. Any other command's <c>--</c> is its own to read (a summary of <c>--</c>).
+    /// </summary>
+    internal static (string[] Own, string[] Forwarded) Forwarding(string[] args)
+    {
+        var split = Array.IndexOf(args, "--");
+        return split > 0 && Named(args[..split]) is { Forwards: true } ? (args[..split], args[(split + 1)..]) : (args, []);
     }
 
     private static IEnumerable<string> Wrap(string text, int width)
@@ -166,14 +192,15 @@ internal static class Cli
             await output.WriteLineAsync(Usage);
             return args.Length == 0 ? 2 : 0;
         }
-        if (Help(args) is { } help)
+        var (own, forwarded) = Forwarding(args);
+        if (Help(own) is { } help)
         {
             await output.WriteLineAsync(help);
             return 0;
         }
         try
         {
-            return await Find(args).Run(Args.Parse(args.Skip(1)), new Call(workingDirectory, output, error, terminal, ct));
+            return await Find(own).Run(Args.Parse(own.Skip(1)), new Call(workingDirectory, output, error, terminal, ct) { Forwarded = forwarded });
         }
         catch (CliException e)
         {
@@ -248,9 +275,9 @@ internal sealed class Args
     public bool Flag(string name) => _flags.Contains(name);
 }
 
-internal static class Files
+internal static partial class Files
 {
-    /// <summary>The nearest directory at or above <paramref name="start"/> holding a solution.</summary>
+    /// <summary>The nearest directory at or above <paramref name="start"/> holding a solution: the app's root.</summary>
     public static string AppRoot(string start)
     {
         for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
@@ -263,22 +290,65 @@ internal static class Files
         throw new CliException($"No solution at or above {start}. Fix: run this inside a Levee app, where its .slnx is.");
     }
 
-    /// <summary>The app's projects of <paramref name="role"/>, by their <c>LeveeRole</c>.</summary>
+    /// <summary>
+    /// The app's solution, at its root: its .slnx, else its .sln. Two of a kind are refused, since the app is the projects
+    /// one of them lists.
+    /// </summary>
+    public static string Solution(string root)
+    {
+        foreach (var kind in new[] { ".slnx", ".sln" })
+        {
+            switch (Directory.GetFiles(root, $"*{kind}").Where(f => f.EndsWith(kind, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal).ToArray())
+            {
+                case [var only]:
+                    return only;
+                case { Length: > 1 } several:
+                    throw new CliException($"{root} has {several.Length} {kind} files ({string.Join(", ", several.Select(Path.GetFileName))}), and the app is the "
+                        + $"projects one solution lists. Fix: keep the app's one {kind} there, and move the others aside.");
+            }
+        }
+        throw new CliException($"No solution in {root}. Fix: run this inside a Levee app, where its .slnx is.");
+    }
+
+    /// <summary>
+    /// The projects <paramref name="solution"/> lists, that exist, by full path: the app's. A project beside them that it
+    /// doesn't list (a vendored sample, docs' examples, a submodule) isn't.
+    /// </summary>
+    public static IReadOnlyList<string> SolutionProjects(string solution)
+    {
+        var dir = Path.GetDirectoryName(solution)!;
+        var text = File.ReadAllText(solution);
+        var paths = solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
+            ? XDocument.Parse(text).Descendants("Project").Select(p => (string?)p.Attribute("Path"))
+            : SlnProject().Matches(text).Select(m => (string?)m.Groups["path"].Value);
+        return [.. paths.OfType<string>()
+            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            .Select(p => Path.GetFullPath(Path.Combine(dir, p.Replace('\\', Path.DirectorySeparatorChar))))
+            .Where(File.Exists)
+            .Distinct()];
+    }
+
+    [GeneratedRegex(@"^Project\(""[^""]*""\)\s*=\s*""[^""]*"",\s*""(?<path>[^""]+)""", RegexOptions.Multiline)]
+    private static partial Regex SlnProject();
+
+    /// <summary>The app's projects of <paramref name="role"/>, by their <c>LeveeRole</c>, among those its solution lists.</summary>
     public static IReadOnlyList<string> ProjectsOf(string root, string role) =>
-        [.. Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
-            .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        [.. SolutionProjects(Solution(root))
             .Where(p => File.ReadAllText(p).Contains($"<LeveeRole>{role}</LeveeRole>", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal)];
 
-    public static string OneProjectOf(string root, string role)
+    /// <param name="named">How the command names one instead, for its Fix when there are several.</param>
+    public static string OneProjectOf(string root, string role, string? named = null)
     {
         var found = ProjectsOf(root, role);
+        var solution = Path.GetFileName(Solution(root));
         return found.Count switch
         {
             1 => found[0],
-            0 => throw new CliException($"The app has no {role} project (<LeveeRole>{role}</LeveeRole>)."),
-            _ => throw new CliException($"The app has {found.Count} {role} projects ({string.Join(", ", found.Select(Path.GetFileName))}); this needs exactly one."),
+            0 => throw new CliException($"{solution} lists no {role} project (<LeveeRole>{role}</LeveeRole>), and the app's projects are the ones its solution lists. "
+                + $"Fix: add it to the solution: dotnet sln {solution} add <path to its .csproj>."),
+            _ => throw new CliException($"{solution} lists {found.Count} {role} projects ({string.Join(", ", found.Select(Path.GetFileName))}); this needs exactly one."
+                + (named is null ? "" : $" Fix: {named}.")),
         };
     }
 

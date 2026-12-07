@@ -19,7 +19,7 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape,
-            Descriptors.LoadBeforeRender);
+            Descriptors.LoadBeforeRender, Descriptors.ImageMadeByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -194,5 +194,16 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
                 : "<YourRouteValues>";
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.FragmentUrlByHand, invocation.Syntax.GetLocation(), "FragmentUrl.FromRoute", component, route, values));
         }
+        else if (invocation.TargetMethod is { Name: "FromBuild", ContainingType: { Name: "ComponentImage", ContainingAssembly.Name: "Levee.Web" } }
+            && !Known.IsLeveeGenerated(invocation.Syntax.SyntaxTree))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.ImageMadeByHand, invocation.Syntax.GetLocation(), Where(invocation)));
+        }
     }
+
+    /// <summary>The member a call is in, as a message names it: <c>TicketCard.OnInitialized</c>.</summary>
+    private static string Where(IInvocationOperation invocation) =>
+        invocation.SemanticModel?.GetEnclosingSymbol(invocation.Syntax.SpanStart) is { } at
+            ? $"{at.ContainingType?.Name}.{at.Name}".TrimStart('.')
+            : Path.GetFileName(invocation.Syntax.SyntaxTree.FilePath);
 }

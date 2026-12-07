@@ -1,0 +1,230 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Levee.Analyzers;
+
+public sealed partial class OperationGenerator
+{
+    private const string SignedInAttribute = "Levee.SignedInAttribute";
+
+    /// <summary>The claims Levee's identity provider issues (<c>LeveeClaims</c>), read by the mapping alone.</summary>
+    private const string SubjectClaim = "sub";
+    private const string CallerClaim = "levee_caller";
+    private const string ScopeClaim = "levee_scope";
+    private const string AccessClaim = "levee_access";
+    private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
+
+    /// <summary>
+    /// Each kind of caller, as its claim writes it, the parameters its record's constructor takes, the interfaces it is, and its
+    /// shape, its visibility <c>{1}</c>. A credential's kinds carry the access words it was issued, in the record's own positional
+    /// Access; a guest is no credential's, so it carries none.
+    /// </summary>
+    private static readonly (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string Shape)[] Callers =
+    [
+        (0, "Person", "person", ["Subject"], ["Levee.IMemberPrincipal"], "{1} sealed record {0}(string Subject) : Principal(Subject), IMemberPrincipal;"),
+        (1, "Client", "client", ["Subject", "ScopeKey", "Access"], ["Levee.IScopedPrincipal", AccessLimited],
+            "{1} sealed record {0}(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;"),
+        (2, "Platform", "platform", ["Subject", "Access"], [AccessLimited],
+            "internal sealed record {0}(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;"),
+        (3, "Guest", "guest", ["Subject", "ScopeKey"], ["Levee.IGuestPrincipal"],
+            "{1} sealed record {0}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;"),
+    ];
+
+    /// <summary>
+    /// LEVEE044, and the mapping from a token's claims to the app's principal records marked <c>[SignedIn]</c>:
+    /// <c>LeveeSignIn.Principal(user)</c>, where the app composes. One record per kind, of its kind's shape; a token of a kind
+    /// with no record, or whose claims don't make one, is no one's (null, answered 401).
+    /// </summary>
+    private static void SignIn(SourceProductionContext context, Compilation compilation, Role role, List<INamedTypeSymbol> own)
+    {
+        var marked = own.Select(t => (Type: t, Attribute: t.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SignedInAttribute)))
+            .Where(m => m.Attribute is { ConstructorArguments.Length: 1 })
+            .Select(m => (m.Type, Kind: m.Attribute!.ConstructorArguments[0].Value is int k ? k : -1, Location: m.Type.Locations.FirstOrDefault() ?? Location.None))
+            .ToList();
+        if (marked.Count == 0)
+        {
+            return;
+        }
+        // A test that composes a Host of its own (no Composition referenced) maps its own, as that Host would.
+        var composes = role is Role.Composition or Role.Host
+            || (role == Role.Test && !compilation.SourceModule.ReferencedAssemblySymbols.Any(a => Roles.Of(a) == Role.Composition));
+        if (!composes)
+        {
+            foreach (var (type, kind, location) in marked)
+            {
+                Report(context, location, type, kind, $"it's in a {role} project, and a token is made the app's principal only where the app composes",
+                    "declare it in Composition, or in the Host where the app has none");
+            }
+            return;
+        }
+        // One assembly holds them, so one mapping knows every kind: a Host beside a Composition that has some keeps none.
+        if (role == Role.Host && compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(a => Roles.Of(a) == Role.Composition
+                && a.GetTypeByMetadataName("Levee.Generated.LeveeSignIn") is not null) is { } composition)
+        {
+            foreach (var (type, kind, location) in marked)
+            {
+                Report(context, location, type, kind, $"{composition.Name} marks the app's signed-in records already, and one mapping reads every token",
+                    $"move it to {composition.Name}, beside the others");
+            }
+            return;
+        }
+        var mapped = new List<(INamedTypeSymbol Type, int Kind)>();
+        foreach (var group in marked.GroupBy(m => m.Kind))
+        {
+            if (Callers.FirstOrDefault(c => c.Kind == group.Key) is not { Name: not null } caller)
+            {
+                continue;
+            }
+            var all = group.ToList();
+            if (all.Count > 1)
+            {
+                foreach (var (type, kind, location) in all)
+                {
+                    Report(context, location, type, kind, $"so {(all.Count == 2 ? "is" : "are")} {string.Join(" and ", all.Where(a => !SymbolEqualityComparer.Default.Equals(a.Type, type)).Select(a => a.Type.Name))}, and a token is made one principal of each kind",
+                        $"mark one record [SignedIn(Caller.{caller.Name})]");
+                }
+                continue;
+            }
+            var (only, _, at) = all[0];
+            if (Unfit(only, caller.Parameters, caller.Interfaces) is { } why)
+            {
+                Report(context, at, only, group.Key, why, string.Format(System.Globalization.CultureInfo.InvariantCulture, caller.Shape, only.Name,
+                    // Composition exposes only its registration (LEVEE014); the Host's are public for its tests, which see none of its internals.
+                    role == Role.Composition ? "internal" : "public"));
+                continue;
+            }
+            mapped.Add((only, group.Key));
+        }
+        if (mapped.Count == 0)
+        {
+            return;
+        }
+        var source = new StringBuilder()
+            .AppendLine("// <auto-generated/>")
+            .AppendLine("#nullable enable")
+            .Append(OwnNamespace(compilation, role, out var ownNamespace))
+            .AppendLine($"namespace {ownNamespace}")
+            .AppendLine("{")
+            .AppendLine("    /// <summary>The app's principal, made from a token Levee's identity provider issued, by the records marked [SignedIn].</summary>")
+            .AppendLine("    [global::System.CodeDom.Compiler.GeneratedCode(\"Levee\", \"0.0.1\")]")
+            .AppendLine($"    {(role == Role.Composition ? "public" : "internal")} static class LeveeSignIn")
+            .AppendLine("    {")
+            .AppendLine("        /// <summary>")
+            .AppendLine("        /// Who <paramref name=\"user\"/> is: no one signed in is anonymous; a token of a kind the app marks a record for, its claims")
+            .AppendLine("        /// each present once, is that record; anything else is null, answered 401.")
+            .AppendLine("        /// </summary>")
+            .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
+            .AppendLine("        {")
+            .AppendLine("            if (user.Identity?.IsAuthenticated != true)")
+            .AppendLine("            {")
+            .AppendLine("                return new global::Levee.AnonymousPrincipal();")
+            .AppendLine("            }")
+            .AppendLine($"            if (Single(user, \"{SubjectClaim}\") is not {{ }} subject)")
+            .AppendLine("            {")
+            .AppendLine("                return null;")
+            .AppendLine("            }")
+            .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
+            .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
+            .AppendLine("            {");
+        foreach (var (type, kind) in mapped.OrderBy(m => m.Kind))
+        {
+            var caller = Callers.First(c => c.Kind == kind);
+            var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var made = string.Join(", ", caller.Parameters.Select(p => p switch { "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", _ => "Access: access" }));
+            // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
+            var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
+                : caller.Parameters.Contains("ScopeKey")
+                ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
+                : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
+            held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
+            source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
+        }
+        source.AppendLine("                _ => null,")
+            .AppendLine("            };")
+            .AppendLine("        }")
+            .AppendLine()
+            .AppendLine("        // A claim present once, not blank: one present twice is refused, never one of them chosen.")
+            .AppendLine("        private static string? Single(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
+            .AppendLine("            !Several(user, type) && user.FindFirst(type)?.Value is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;")
+            .AppendLine()
+            .AppendLine("        // A credential's access words, immutable and in one order; none is no one's: a credential is issued for something.")
+            .AppendLine("        private static global::System.Collections.Generic.IReadOnlySet<string>? Access(global::System.Security.Claims.ClaimsPrincipal user)")
+            .AppendLine("        {")
+            .AppendLine($"            var words = global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(user.FindAll(\"{AccessClaim}\"), c => c.Value));")
+            .AppendLine("            return words.Length == 0 || global::System.Linq.Enumerable.Any(words, string.IsNullOrWhiteSpace)")
+            .AppendLine("                ? null")
+            .AppendLine("                : global::System.Collections.Immutable.ImmutableSortedSet.Create(global::System.StringComparer.Ordinal, words);")
+            .AppendLine("        }")
+            .AppendLine()
+            .AppendLine("        private static bool Several(global::System.Security.Claims.ClaimsPrincipal user, string type) =>")
+            .AppendLine("            global::System.Linq.Enumerable.Count(user.FindAll(type)) > 1;")
+            .AppendLine("    }")
+            .AppendLine("}");
+        context.AddSource("Levee.SignIn.g.cs", source.ToString());
+    }
+
+    /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
+    private static string? Unfit(INamedTypeSymbol type, string[] parameters, string[] interfaces)
+    {
+        if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
+        {
+            return "it isn't a principal the mapping can make: a sealed record deriving from Principal";
+        }
+        if (interfaces.FirstOrDefault(i => !type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } missing)
+        {
+            return $"it isn't an {missing.Substring("Levee.".Length)}";
+        }
+        // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
+        var made = type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+            && c.Parameters.Length == parameters.Length
+            && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
+        if (!made)
+        {
+            return $"it has no constructor taking {Taking(parameters)}";
+        }
+        return parameters.Contains("Access") ? HeldAccess(type) : null;
+    }
+
+    private static string Taking(string[] parameters) => parameters.Length switch
+    {
+        1 => "the subject alone, (string Subject)",
+        2 => "the subject and the access words, (string Subject, IReadOnlySet<string> Access)",
+        _ => "the subject, the scope key and the access words, (string Subject, string ScopeKey, IReadOnlySet<string> Access)",
+    };
+
+    private static bool IsAccessSet(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "IReadOnlySet", TypeArguments.Length: 1 } set && set.TypeArguments[0].SpecialType == SpecialType.System_String
+        && set.ContainingNamespace.ToDisplayString() == "System.Collections.Generic";
+
+    /// <summary>
+    /// Why the record's access might not be the one the credential carried: it's the positional parameter's own property, and
+    /// that property is what the dispatcher reads, or the record could hold its caller to anything.
+    /// </summary>
+    private static string? HeldAccess(INamedTypeSymbol type)
+    {
+        var property = type.GetMembers("Access").OfType<IPropertySymbol>().FirstOrDefault();
+        var positional = property is { DeclaringSyntaxReferences.Length: 1 } && property.DeclaringSyntaxReferences[0].GetSyntax() is ParameterSyntax { Parent.Parent: RecordDeclarationSyntax };
+        var contract = type.AllInterfaces.FirstOrDefault(i => i.ToDisplayString() == AccessLimited)?.GetMembers("Access").FirstOrDefault();
+        var implemented = contract is not null && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(contract), property);
+        return positional && implemented && property!.SetMethod is null or { IsInitOnly: true }
+            ? null
+            : "its Access isn't the positional parameter's own property, so it could hold the caller to other words than its credential carried";
+    }
+
+    private static bool Derives(INamedTypeSymbol type, string name)
+    {
+        for (var t = type.BaseType; t is not null; t = t.BaseType)
+        {
+            if (t.ToDisplayString() == name)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void Report(SourceProductionContext context, Location location, INamedTypeSymbol type, int kind, string why, string fix) =>
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.SignedInShape, location, type.Name,
+            Callers.FirstOrDefault(c => c.Kind == kind).Name ?? kind.ToString(System.Globalization.CultureInfo.InvariantCulture), why, fix));
+}

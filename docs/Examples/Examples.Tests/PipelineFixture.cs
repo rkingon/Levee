@@ -1,6 +1,9 @@
 using Examples.Adapters;
+using Examples.Composition;
 using Examples.Host;
 using Levee;
+using Levee.EntityFrameworkCore;
+using Levee.Identity;
 using Levee.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -8,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Oxbow;
 
 namespace Examples.Tests;
@@ -45,8 +49,20 @@ public sealed class PipelineFixture : IAsyncLifetime
             // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
             Jobs = true,
         }, TestContext.Current.CancellationToken);
+        // Sign-in's store, as the Tool sets it up every deploy: its role, its tables, its grants.
+        await using (var owner = NpgsqlDataSource.Create(_postgres.Owner))
+        {
+            await using (var role = owner.CreateCommand($"{LeveeSchema.Roles("identity")}\nalter role identity password 'identity';"))
+            {
+                await role.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);
+            await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
+            await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
         Host = _app.WithWebHostBuilder(host =>
         {
+            host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)
             {
@@ -65,7 +81,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             });
         });
         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
-        // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.
+        // Set on the options Composition registered, since its AddLeveeOperations takes none a test can reach.
         Host.Services.GetRequiredService<LeveeOptions>().RefuseUndeclaredErrors = true;
     }
 

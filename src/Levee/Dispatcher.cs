@@ -14,7 +14,7 @@ namespace Levee;
 /// methods, which refuse them.
 /// </summary>
 [Brief("A record that outlives the operation's rollback (an attempt kept when what it tried fails)",
-    Shape = "An internal operation of its own, sent through the Dispatcher by a Composition class that implements an interface of Application's the handler takes, as a SystemPrincipal it makes there, with who caused it (context.Principal.Subject) a field of the record's input: it commits in a unit of work of its own, whether or not the operation that called it does. A billed vendor send's record is Levee's (Billed = true), never this.",
+    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal it makes there, who caused it (context.Principal.Subject) a field of its input: it commits in its own unit of work, whether or not its caller does. A billed vendor send's record is Levee's (Billed = true), never this.",
     Index = "an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes",
     Doc = "docs/operations.md#A record that outlives its operation's rollback")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,
@@ -273,7 +273,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// row is gone: Oxbow may run a job again in any state it keeps, completed included. Never from a run. Across every scope,
     /// where a platform process's writes may be. Oxbow's table is read by the owner of Levee's functions, only one the owner
     /// named (<c>LeveeSchema.ProcessJobTable</c>), and the sweep is refused, deleting nothing, where row-level security
-    /// would hide a job from it: the runtime role reads none of the table.
+    /// would hide a job from it: the runtime role reads none of the table. Every key past its lifetime goes with them, once
+    /// the owner has upgraded Levee's schema.
     /// </summary>
     internal async Task SweepProcessKeysAsync(string jobs, CancellationToken ct)
     {
@@ -296,6 +297,32 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var value = await run(services.ServiceProvider, ct);
         await unit.CommitAsync(ct);
         return value;
+    }
+
+    /// <summary>
+    /// As <see cref="InUnitAsync{T}"/>, answering the unit's refusal as it opens (a member no longer one there) where it would
+    /// throw it: what Levee records of a job's end is then recorded as refused, never retried as if it might still open.
+    /// </summary>
+    internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IServiceProvider, CancellationToken, Task<T>> run,
+        CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, what);
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        IUnitOfWork unit;
+        try
+        {
+            unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+        }
+        catch (Exception e) when (factory.Classify(e) is { Kind: ErrorKind.Forbidden } refused)
+        {
+            return refused;
+        }
+        await using (unit)
+        {
+            var value = await run(services.ServiceProvider, ct);
+            await unit.CommitAsync(ct);
+            return Result<T>.Success(value);
+        }
     }
 
     // Every way in (a send, an enqueue, a subscription's opening) is held here: to a process's scope, and to a delivery's binding.
@@ -459,7 +486,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, principal, observed, ct);
+            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, principal, services.ServiceProvider, ct));
+            if (RoleRefuses(descriptor, principal, scope, unit) is { } unentitled)
+            {
+                return unentitled;
+            }
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)
@@ -484,6 +515,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var sender = observed.SentBy;
             var context = new OperationContext(principal, descriptor, scope, Now())
             {
+                Role = unit.MemberRole,
+                SentBy = sender,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job,
@@ -541,6 +574,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                         var answer = Read(descriptor, first);
                         return Result<object?>.Success(wire is not null ? first : answer);
                 }
+            }
+            // A founder's retry under its key is answered above; a member founding again, with no key or a fresh one, is taken.
+            if (descriptor.Joins == Join.Found && unit.Joined == Joined.AlreadyMember)
+            {
+                return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
             }
             // Held to the versions it names from here, a fresh request's alone: a key's repeat answers what it did, whose own write
             // may have moved one. What an admission read of a root is held as it was read; what loads after, as it loads.

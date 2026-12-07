@@ -16,6 +16,8 @@
     <InternalsVisibleTo Include="Levee.Http" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
+    <!-- Sign-in's startup checks too. -->
+    <InternalsVisibleTo Include="Levee.Identity" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->
@@ -48,6 +50,7 @@
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/Uncacheable.cs" Link="Uncacheable.cs" />
     <Compile Include="../Shared/ParentLevel.cs" Link="ParentLevel.cs" />
+    <Compile Include="../Shared/JoinFit.cs" Link="JoinFit.cs" />
     <Compile Include="../Shared/DiscardFit.cs" Link="DiscardFit.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
     <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />

@@ -37,6 +37,12 @@ public static partial class LeveeSchema
               settled_at timestamptz,
               primary key (job_table, job_id)
             );
+            -- Whether its caller was a member (0.8.0), so a discard settled later is restored as one.
+            alter table {{schema}}.{{JobEndTable}} add column if not exists member boolean not null default false;
+            -- The access words its caller's credential limited it to (0.8.0), so a discard settled later is held to them.
+            alter table {{schema}}.{{JobEndTable}} add column if not exists access jsonb;
+            -- Whether its caller was a guest (0.8.0), so a discard settled later is held to the guest's own partition.
+            alter table {{schema}}.{{JobEndTable}} add column if not exists guest boolean not null default false;
             -- No policy and no grant: the runtime role reaches it through the functions below alone; their owner reads it whole.
             alter table {{schema}}.{{JobEndTable}} enable row level security;
             revoke all on table {{schema}}.{{JobEndTable}} from public;
@@ -154,10 +160,11 @@ public static partial class LeveeSchema
                   raise exception 'Job %''s sends changed while its end was decided', p_job using errcode = '40001';
                 end if;
                 insert into {{schema}}.{{JobEndTable}} (job_table, job_id, state, scope, platform, subject, system, caller_scope, credential, ended, error_code,
-                  error_kind, attempts, may_have_reached, discard, discard_input, sealed)
+                  error_kind, attempts, may_have_reached, discard, discard_input, sealed, member, access, guest)
                   values (p_jobs, p_job, 'pending_discard', {{schema}}.levee_scope(), {{schema}}.levee_platform(), current_setting('levee.subject', true),
                     coalesce(current_setting('levee.system', true), '') = 'on', p_caller_scope, p_credential, p_ended, p_code, p_kind, p_attempts, v_reached,
-                    p_discard, p_input, p_sealed)
+                    p_discard, p_input, p_sealed, coalesce(current_setting('levee.membered', true), '') = 'on',
+                    nullif(coalesce(current_setting('levee.access', true), ''), '')::jsonb, coalesce(current_setting('levee.guest', true), '') = 'on')
                   on conflict do nothing;
                 return (select to_jsonb(e) from {{schema}}.{{JobEndTable}} e where e.job_table = p_jobs and e.job_id = p_job);
               end $$;

@@ -41,8 +41,8 @@ jobs:
           changed=$(git diff --name-only HEAD^1 HEAD)
           shared='^(\.github/workflows/(ci|test)\.yml|global\.json|((src|tests)/)?Directory\.[^/]+|src/Shared/)'
           touches() { grep -qE "$shared|^($1)" <<< "$changed" && echo true || echo false; }
-          echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.(Cli\.Tests|IntegrationTests|Web\.Sample)/|tests/Sample/|docs/|site/src/lib/')" >> "$GITHUB_OUTPUT"
-          echo "web=$(touches 'src/Levee\.(Web|Client|Analyzers)/|tests/Levee\.Web\.(Tests|Sample)|docs/Examples/')" >> "$GITHUB_OUTPUT"
+          echo "cli=$(touches 'src/Levee\.Cli/|tests/Levee\.(Cli\.Tests|IntegrationTests)/|tests/Fixtures/|docs/|site/src/lib/')" >> "$GITHUB_OUTPUT"
+          echo "web=$(touches 'src/Levee\.(Web|Client|Analyzers)/|tests/Levee\.Web\.Tests/|tests/Fixtures/Levee\.Web\.Sample|docs/Examples/')" >> "$GITHUB_OUTPUT"
 
   test:
     needs: scope

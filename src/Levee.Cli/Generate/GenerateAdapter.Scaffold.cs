@@ -187,7 +187,9 @@ internal static partial class GenerateAdapter
                             ["{{name}}:Key"] = "key-1",
                             ["{{name}}:Calls:RetryDelay"] = "00:00:00",
                         }).Build();
-                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging().AddLeveeOperations(configuration);
+                        var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging();
+                        // On its own line, so the wire's receiver is a ServiceCollection before the build has generated AddLeveeOperations.
+                        services.AddLeveeOperations(configuration);
                         _wire = services.AddLeveeVendorWire({{Literal(AdapterName)}});{{(billed ? "\n        _billed = services.AddLeveeBilledSendRecorder();" : "")}}
                         _services = services.BuildServiceProvider();
                     }

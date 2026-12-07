@@ -283,6 +283,18 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
 ```
 
+### Guest unrestored
+
+```text wrap
+A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
+```
+
+### Member unrestored
+
+```text wrap
+A member (IMemberPrincipal) … it, and the app's IJobPrincipals restored them as …, which no membership holds, so it isn't run. Fix: in the app's IJobPrincipals, restore one whose job.Member is set as its member principal, job.Member ? new <YourMember>(job.Subject) : <YourOtherRestore>, so its run is held to their membership as it is now.
+```
+
 ### No process
 
 ```text wrap
@@ -443,6 +455,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Membership not installed
+
+```text wrap
+Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can't hold it to its membership (an installation from before 0.8.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Not a feed
 
 ```text wrap
@@ -535,6 +553,114 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 
 ```text wrap
 … looked up route … …: a route is found across the parent's partitions, by a read at the parent's level. Fix: find it from an operation declared [Operation(..., Level = ScopeLevel.Parent)], which the route sends before the write.
+```
+
+### Invitation not the persons
+
+```text wrap
+… asked IInvitations to … as ……: a person's own invitations are read and declined by them, before they're in the partition. Fix: send it as the member the Host made from the token (LeveeSignIn.Principal), from an operation declared [Operation(..., Unscoped = true…)].
+```
+
+### Invitation outside handler
+
+```text wrap
+IInvitations was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: invite in the handler of the partition's write, awaited before it returns.
+```
+
+### Invitation outside partition
+
+```text wrap
+… asked IInvitations to … …: an invitation is a partition's. Fix: ….
+```
+
+### Invitations cached
+
+```text wrap
+… asked IInvitations for … from a [Cached] read, and an invitation expires with no write, so a kept answer would outlive it. Fix: take [Cached] off the read.
+```
+
+### Invited role undeclared
+
+```text wrap
+… invited as the role '…', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing. Fix: invite as one of the declared roles (…).
+```
+
+### Invited until past
+
+```text wrap
+… invited until …, which isn't after the operation's time, so no one could accept it. Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).
+```
+
+### List cached
+
+```text wrap
+… listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### Mine cached
+
+```text wrap
+… asked IMemberships for its caller's own memberships from a [Cached] read, and no write's generation covers every partition a member is in, so a kept answer would outlive a grant. Fix: take [Cached] off the read; it costs one lookup by the caller's subject.
+```
+
+### Mine scoped
+
+```text wrap
+… asked IMemberships for its caller's own memberships from a scope: they're the caller's across every partition, read before it's in any. Fix: declare the read [Operation(..., Unscoped = true)], with no scope key.
+```
+
+### Mine unmembered
+
+```text wrap
+… asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
+```
+
+### No verified addresses
+
+```text wrap
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
+```
+
+### Outside handler
+
+```text wrap
+IMemberships was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: change memberships in the handler of the partition's write, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
+IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
+```
+
+### Outside partition
+
+```text wrap
+… asked IMemberships to … …: a membership is a partition's. Fix: ….
+```
+
+### Outside scope
+
+```text wrap
+… asked IApiKeys to … …: a key is a scope's. Fix: ….
+```
+
+### Password undeclared
+
+```text wrap
+A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
+```
+
+### Undeclared
+
+```text wrap
+… ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
+```
+
+### Undeclared role
+
+```text wrap
+… granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
 ```
 
 ## Subscriptions
@@ -861,4 +987,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … …'s record, send …, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.
+```
+
+## Webs
+
+### Image not built
+
+```text wrap
+<Picture> is given …, which isn't in the web's built images (…), so it has no file to show. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references, and deploy wwwroot/dist whole; an image is named only by its component's generated member (<YourComponent>.Images.<YourImage>), never made by hand.
 ```

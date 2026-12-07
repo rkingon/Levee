@@ -1,0 +1,62 @@
+using Examples.Contracts;
+using Examples.Composition;
+using Levee;
+using Levee.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Examples.Tests.Declared;
+
+/// <summary>A tenant's own Acme account: connected sealed, and an account that isn't connected unknown to every read of it.</summary>
+[Collection(PipelineFixture.Name)]
+public sealed class ConnectionsTests(PipelineFixture pipeline)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    private static Member NewMember() => new("ada", $"acme-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task An_account_is_connected_with_its_key_sealed()
+    {
+        var ada = NewMember();
+        var connection = Guid.CreateVersion7();
+
+        var connected = await Dispatcher.SendAsync(new ConnectAcme(connection, ada.Tenant, "acct-1", "key-1"), ada, Ct);
+
+        Assert.True(connected.IsSuccess, connected.Error?.Message);
+        var held = (string?)await Owner.RunAsync(pipeline, $"select row_to_json(c)::text from tenant_connections c where \"Id\" = '{connection}'", Ct);
+        Assert.NotNull(held);
+        Assert.DoesNotContain("key-1", held, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_account_that_isnt_connected_is_unknown_to_its_check_its_price_and_its_balance()
+    {
+        var ada = NewMember();
+        var connection = Guid.CreateVersion7();
+
+        var checkedOut = await Dispatcher.SendAsync(new CheckAcmeConnection(connection, ada.Tenant), ada, Ct);
+        var price = await Dispatcher.SendAsync(new FindAccountPrice(connection, ada.Tenant, "100"), ada, Ct);
+        var balance = await Dispatcher.SendAsync(new FindTenantBalance(connection, ada.Tenant, "ledger-1"), ada, Ct);
+
+        Outcomes.Failed(checkedOut, ErrorKind.NotFound, "acme.unknown_connection");
+        Outcomes.Failed(price, ErrorKind.NotFound, "acme.unknown_connection");
+        Outcomes.Failed(balance, ErrorKind.NotFound, "acme.unknown_connection");
+    }
+
+    [Fact]
+    public async Task An_acme_event_is_kept_as_its_tenants_connection_and_refused_to_a_member()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-events", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+        var note = Guid.CreateVersion7();
+
+        var kept = await Dispatcher.SendAsync(new KeepAcmeEvent(note, "Paid"), connection, Ct);
+        var refused = await Dispatcher.SendAsync(new KeepAcmeEvent(Guid.CreateVersion7(), "Paid"), ada, Ct);
+
+        Assert.True(kept.IsSuccess, kept.Error?.Message);
+        Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
+        Assert.Equal(ErrorKind.Forbidden, refused.Error?.Kind);
+    }
+}

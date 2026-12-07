@@ -1,0 +1,216 @@
+using System.Collections.Frozen;
+using System.Security.Cryptography;
+
+namespace Levee;
+
+/// <summary>
+/// The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in
+/// (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and
+/// revoked in the scope's own write, so they're held to the access policy like any write; resolved by the Host's
+/// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
+/// </summary>
+[Brief("A caller bound to one tenant by its credentials (an API key issued to it)",
+    Shape = "IApiKeys, taken by the handler of a scope's write (IScopedOperation or CallerScoped, Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, as the contract's result, the key [property: Secret]; RevokeAsync(id) from a scope's write, ListAsync() from its read, never [Cached]. The Host adds .AddLeveeApiKeys() to AddLeveeIdentity's builder (or AddAuthentication(LeveeApiKeys.Scheme) without it), LeveeSignIn.Principal(http.User) mapping a [SignedIn(Caller.Client)] record (string Subject, string ScopeKey, IReadOnlySet<string> Access), an IAccessLimitedPrincipal the dispatcher holds to its access words and scope key.",
+    Index = "`IApiKeys` in the scope's write",
+    Doc = "docs/sign-in.md#API keys")]
+public interface IApiKeys
+{
+    /// <summary>
+    /// Issues a key in the operation's scope, limited to <paramref name="access"/> (operations' access words), its id
+    /// <paramref name="id"/>, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused
+    /// with <see cref="LeveeErrors.AccessUnknown"/> for a word no operation declares and <see cref="LeveeErrors.AccessBeyondIssuer"/>
+    /// for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows
+    /// no limit of (the platform's own, an operator) issues what the policy let it issue.
+    /// </summary>
+    Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct);
+
+    /// <summary>Revokes the scope's key <paramref name="id"/> at once: false when the scope has no such key unrevoked. From a scope's write.</summary>
+    Task<bool> RevokeAsync(Guid id, CancellationToken ct);
+
+    /// <summary>The scope's keys, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
+    Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct);
+}
+
+/// <summary>A key as it's issued: <see cref="Key"/> is answered this once, and kept nowhere but its hash.</summary>
+/// <param name="Id">The key's id, the one the issuing write gave.</param>
+/// <param name="Prefix">Its public id, what the audit names a caller with it by.</param>
+/// <param name="Key">The key itself, the caller's to keep.</param>
+public sealed record IssuedApiKey(Guid Id, string Prefix, [property: Secret] string Key);
+
+/// <summary>A key of the scope, as listed: never its secret.</summary>
+public sealed record ApiKey(Guid Id, string Prefix, IReadOnlyList<string> Access, string IssuedBy, DateTimeOffset IssuedAt, DateTimeOffset? ExpiresAt,
+    DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt);
+
+/// <summary>
+/// A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher
+/// refuses an operation whose access isn't among them (<see cref="LeveeErrors.AccessNotGranted"/>), whatever the policy grants,
+/// and, when it's an <see cref="IScopedPrincipal"/>, any scope but its own key, whole.
+/// </summary>
+public interface IAccessLimitedPrincipal
+{
+    IReadOnlySet<string> Access { get; }
+}
+
+/// <summary>
+/// What a principal's credential limits it to: its record's access (LEVEE044 holds it to what the token or key carried), or a
+/// job's kept from its enqueuer; null when nothing limits it.
+/// </summary>
+internal static class CredentialLimits
+{
+    // A job's or a process's run, kept from whoever enqueued it, on the copy it runs as: whatever the app restores it as, it's
+    // held to the words and the scope key its enqueuer's credential was.
+    private sealed record Held(IReadOnlySet<string> Access, string? Scope);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Held> Kept = [];
+
+    public static void Keep(Principal principal, IReadOnlySet<string>? access, string? scope)
+    {
+        if (access is not null)
+        {
+            Kept.AddOrUpdate(principal, new Held(access.ToFrozenSet(StringComparer.Ordinal), string.IsNullOrWhiteSpace(scope) ? null : scope));
+        }
+    }
+
+    public static IReadOnlySet<string>? Of(Principal principal)
+    {
+        IReadOnlySet<string>? limit = principal is IAccessLimitedPrincipal limited ? limited.Access : null;
+        if (principal is JobPrincipal { Access: { } carried })
+        {
+            limit = Intersect(limit, carried);
+        }
+        return Kept.TryGetValue(principal, out var kept) ? Intersect(limit, kept.Access) : limit;
+    }
+
+    /// <summary>The scope keys a limited principal's credential is bound to: its own, and a restored job's kept one.</summary>
+    public static IEnumerable<string> BoundTo(Principal principal)
+    {
+        if (Of(principal) is null)
+        {
+            yield break;
+        }
+        if ((principal as IScopedPrincipal)?.ScopeKey is { Length: > 0 } own)
+        {
+            yield return own;
+        }
+        if (Kept.TryGetValue(principal, out var kept) && kept.Scope is { Length: > 0 } restored)
+        {
+            yield return restored;
+        }
+    }
+
+    /// <summary>
+    /// What a caller holds, which what it grants (a key, an invitation) can't exceed: a member's role here, a credential's own
+    /// access, both where both are known; null where Levee knows no limit, and the policy's grant of the write is the authority.
+    /// </summary>
+    public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options)
+    {
+        var held = Of(context.Principal);
+        if (context.Principal is IMemberPrincipal)
+        {
+            var role = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
+                .Where(a => context.Role is { } r && options.Roles.Grants(r, a)).ToHashSet(StringComparer.Ordinal);
+            held = Intersect(held, role);
+        }
+        return held;
+    }
+
+    /// <summary>What a job or a process keeps of its caller's limit, in one order; null when nothing limits it.</summary>
+    public static string[]? Stored(Principal principal) => Of(principal) is { } limit ? [.. limit.Order(StringComparer.Ordinal)] : null;
+
+    public static IReadOnlySet<string>? Read(string[]? stored) => stored?.ToFrozenSet(StringComparer.Ordinal);
+
+    public static IReadOnlySet<string> Intersect(IReadOnlySet<string>? limit, IReadOnlySet<string> other) =>
+        limit is null ? other.ToFrozenSet(StringComparer.Ordinal) : limit.Where(other.Contains).ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Why a principal its credential limits may not run <paramref name="descriptor"/> in <paramref name="scope"/>; null when it
+    /// may, or when nothing limits it.
+    /// </summary>
+    public static Error? Refuses(OperationDescriptor descriptor, Principal principal, WorkScope scope)
+    {
+        if (Of(principal) is not { } limit)
+        {
+            return null;
+        }
+        if (!limit.Contains(descriptor.Access))
+        {
+            return Error.Forbidden(LeveeErrors.AccessNotGranted, $"The caller's credential wasn't issued '{descriptor.Access}'.");
+        }
+        // A scope's credential is that scope key's, whole: another key, another mode, a parent's level and every scope are refused.
+        return !scope.Unscoped && BoundTo(principal).Any(key => scope.Key != key)
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the caller's credential is bound to.")
+            : null;
+    }
+}
+
+/// <summary>A key as Levee's key unit reads it, by its public id: only a live one (unrevoked, unexpired) is found.</summary>
+internal sealed record StoredApiKey(Guid Id, byte[] Hash, string ScopeKey, string[] Access, DateTimeOffset? LastUsedAt);
+
+/// <summary>Levee's own read of a presented key, and its hourly record of use: the store's, in Levee's key unit.</summary>
+internal interface IApiKeyStore
+{
+    Task<StoredApiKey?> ResolveAsync(string prefix, CancellationToken ct);
+
+    Task TouchAsync(Guid id, CancellationToken ct);
+}
+
+/// <summary>Registered with the key scheme, so a Host's default scheme (Levee.Identity's) sends a key there only when it is.</summary>
+internal sealed class ApiKeysRegistered;
+
+/// <summary>
+/// Whether the request a projection without HTTP of its own (MCP) answers presented a credential the Host refused: no one,
+/// answered 401, never anonymous. Levee.AspNetCore's, registered with the key scheme.
+/// </summary>
+internal interface IRequestCredential
+{
+    Task<bool> RefusedAsync();
+}
+
+/// <summary>An API key's text: <c>lvk_</c>, its public id, then its secret, of which only a SHA-256 hash is kept.</summary>
+internal static class ApiKeyText
+{
+    public const string Lead = "lvk_";
+
+    /// <summary>The scheme a presented key authenticates with.</summary>
+    public const string Scheme = "Levee.ApiKeys";
+
+    /// <summary>The system subject whose read-only platform unit alone resolves a presented key.</summary>
+    public const string Resolver = "levee.keys";
+
+    /// <summary>The public id's length: 16 of 32 letters and digits, 80 bits, never reused.</summary>
+    public const int PrefixLength = 16;
+
+    private const string Alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+
+    public static (string Prefix, string Key, byte[] Hash) Make()
+    {
+        var prefix = RandomNumberGenerator.GetString(Alphabet, PrefixLength);
+        var secret = Base64Url(RandomNumberGenerator.GetBytes(32));
+        return (prefix, $"{Lead}{prefix}_{secret}", Hash(secret));
+    }
+
+    public static byte[] Hash(string secret) => SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret));
+
+    /// <summary>The key an <c>Authorization</c> header (sent once) presents as a bearer token, when it's shaped as one.</summary>
+    public static bool Bearer(IReadOnlyList<string?> authorization, out string prefix, out string secret)
+    {
+        prefix = secret = "";
+        return authorization is [{ } header] && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            && TryRead(header["Bearer ".Length..].Trim(), out prefix, out secret);
+    }
+
+    /// <summary>Whether <paramref name="text"/> is shaped as a key (it may still be no one's), and its parts.</summary>
+    public static bool TryRead(string text, out string prefix, out string secret)
+    {
+        prefix = secret = "";
+        if (!text.StartsWith(Lead, StringComparison.Ordinal) || text.Length <= Lead.Length + PrefixLength + 1 || text[Lead.Length + PrefixLength] != '_')
+        {
+            return false;
+        }
+        prefix = text.Substring(Lead.Length, PrefixLength);
+        secret = text[(Lead.Length + PrefixLength + 1)..];
+        return prefix.All(Alphabet.Contains) && secret.Length is > 0 and <= 128;
+    }
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+}

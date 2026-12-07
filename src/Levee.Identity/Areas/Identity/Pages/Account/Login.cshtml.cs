@@ -1,0 +1,134 @@
+using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
+
+namespace Levee.Identity.Pages.Account;
+
+/// <summary>Sign-in, offering exactly the declared methods, a passkey first.</summary>
+internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
+    SignInCodeStore codes, CodeDeliveries deliveries) : PageModel
+{
+    public SignInMethods Methods => methods;
+
+    public IReadOnlyList<AuthenticationScheme> External { get; private set; } = [];
+
+    public bool Guest { get; private set; }
+
+    public string? Error { get; private set; }
+
+    [BindProperty(SupportsGet = true)]
+    public string? ReturnUrl { get; set; }
+
+    [BindProperty]
+    public string? Name { get; set; }
+
+    [BindProperty]
+    public string? Password { get; set; }
+
+    [BindProperty]
+    public string? Credential { get; set; }
+
+    public async Task OnGetAsync() => await ShowAsync(null);
+
+    public async Task<IActionResult> OnPostPasswordAsync()
+    {
+        if (!methods.PasswordsDeclared)
+        {
+            return NotFound();
+        }
+        var ct = HttpContext.RequestAborted;
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        var user = Name is { Length: > 0 } name
+            ? (Addresses.Normalize(CodeChannel.Email, name) is { } mailbox ? await accounts.HolderAsync(CodeChannel.Email, mailbox, ct) : null)
+                ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
+                ?? await users.FindByNameAsync(name.Trim())
+            : null;
+        if (user is null || Password is not { Length: > 0 } password)
+        {
+            await ShowAsync("That username or password isn't right.");
+            return Page();
+        }
+        var checkedPassword = await signIn.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
+        if (checkedPassword.IsLockedOut)
+        {
+            return RedirectToPage("Lockout");
+        }
+        if (!checkedPassword.Succeeded)
+        {
+            await ShowAsync("That username or password isn't right.");
+            return Page();
+        }
+        if (methods.SecondFactor)
+        {
+            // The password is one factor: a code to the account's own confirmed address is the other, before any cookie.
+            var (channel, address) = methods.Email is not null && user is { EmailConfirmed: true, Email: { } email } ? (CodeChannel.Email, email)
+                : methods.Sms is not null && user is { PhoneNumberConfirmed: true, PhoneNumber: { } phone } ? (CodeChannel.Sms, phone)
+                : (CodeChannel.Email, (string?)null);
+            if (address is null)
+            {
+                await ShowAsync("This account has no confirmed address to send its second code to. Sign in with a code instead.");
+                return Page();
+            }
+            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            if (issued is not null)
+            {
+                await deliveries.SendAsync(channel, issued.Code, ct);
+            }
+            new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id,
+                await users.GetSecurityStampAsync(user)).Keep(HttpContext);
+            return RedirectToPage("Code");
+        }
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ct));
+    }
+
+    public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
+        methods.PasskeysDeclared ? Content(await signIn.MakePasskeyRequestOptionsAsync(user: null), "application/json", Encoding.UTF8) : NotFound();
+
+    public async Task<IActionResult> OnPostPasskeyAsync()
+    {
+        if (!methods.PasskeysDeclared)
+        {
+            return NotFound();
+        }
+        var ct = HttpContext.RequestAborted;
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        var asserted = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAssertionAsync(credential) : null;
+        if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey })
+        {
+            await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
+            return Page();
+        }
+        // Its signature count and state, kept as Identity's own sign-in keeps them.
+        await users.AddOrUpdatePasskeyAsync(user, passkey);
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), ct));
+    }
+
+    private async Task<IActionResult> DoneAsync(SignedIn outcome)
+    {
+        switch (outcome)
+        {
+            case SignedIn.Yes:
+                return LocalRedirect(Addresses.Local(ReturnUrl));
+            case SignedIn.LockedOut:
+                return RedirectToPage("Lockout");
+            case SignedIn.Unpromoted:
+                await ShowAsync("What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.");
+                return Page();
+            default:
+                await ShowAsync("This account can't sign in yet.");
+                return Page();
+        }
+    }
+
+    private async Task ShowAsync(string? error)
+    {
+        Error = error;
+        ReturnUrl = Addresses.Local(ReturnUrl);
+        Guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is not null;
+        External = methods.ExternalDeclared ? [.. await signIn.GetExternalAuthenticationSchemesAsync()] : [];
+    }
+}

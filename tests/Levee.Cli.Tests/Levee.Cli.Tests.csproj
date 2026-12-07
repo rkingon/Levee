@@ -2,7 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
     <!-- Built beside the tests, so the catalog has an app to read. -->
-    <ProjectReference Include="../Sample/Sample.Application/Sample.Application.csproj" />
+    <ProjectReference Include="../Fixtures/Sample/Sample.Application/Sample.Application.csproj" />
     <!-- Beside the tests, so an Adapter project's sources (a scaffolded adapter's) compile here as its build would. -->
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- The generator itself, run over the scaffold new writes, so its published catalog is proved to be what its build serves. -->

@@ -7,6 +7,14 @@ internal static class JobChecks
 
     private const string Seal = "or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.";
 
+    public static readonly RunTimeCheck GuestUnrestored = new(Area,
+        "A guest (IGuestPrincipal) {0} it, and the app's IJobPrincipals restored it as {1}, which isn't held to the guest's own partition, so it isn't run. "
+        + "Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.");
+
+    public static readonly RunTimeCheck MemberUnrestored = new(Area,
+        "A member (IMemberPrincipal) {0} it, and the app's IJobPrincipals restored them as {1}, which no membership holds, so it isn't run. "
+        + "Fix: in the app's IJobPrincipals, restore one whose job.Member is set as its member principal, job.Member ? new <YourMember>(job.Subject) : <YourOtherRestore>, so its run is held to their membership as it is now.");
+
     public static readonly RunTimeCheck NotFromHandler = new(Area,
         "{0} only from an operation's handler, as it runs, in its transaction: {1}. Fix: call it from the handler, awaited before it returns.");
 

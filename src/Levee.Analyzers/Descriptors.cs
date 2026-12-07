@@ -82,7 +82,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end) or a vendor's delivery (levee_inbound_*, levee.inbound), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound)");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound); a person joins a partition by their own write (Joins = Join.Found or Join.Invited), and memberships and invitations change through IMemberships and IInvitations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -187,7 +187,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor OwnerRun = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "LeveeOwner.{0} steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
+        "{0} steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher");
 
     public static readonly DiagnosticDescriptor AggregatePlacement = Rule(
         "LEVEE019", "Aggregate roots live in Domain",
@@ -541,6 +541,20 @@ internal static class Descriptors
         "LEVEE036", "A component loads what it shows before it renders",
         "{0} overrides {1}, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in {0}: @inherits Fragment<{2}> with protected override Task<Result<{2}>> LoadAsync(CancellationToken ct) => {3}.SendAsync({4}, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse(\"<your-field>\", \"<your-message>\")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized");
 
+    private const string ImageTitle = "A component's image is shown through its member";
+
+    public static readonly DiagnosticDescriptor ImageByHand = Rule(
+        "LEVEE042", ImageTitle,
+        "{0}'s <img src=\"{1}\"> names {2}, an image beside {3}, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image=\"{4}\" {5} />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes=\"<your-sizes>\" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root");
+
+    public static readonly DiagnosticDescriptor ImageMadeByHand = Rule(
+        "LEVEE042", ImageTitle,
+        "{0} makes a component image by hand (ComponentImage.FromBuild), where nothing holds its key to a file the web's Vite builds or its size to the file's. Fix: name the image by its component's member, <YourComponent>.Images.<YourImage>, which the build writes for each image beside the component's .razor file, and show it with <Picture Image=\"@<YourComponent>.Images.<YourImage>\" Alt=\"<YourAltText>\" />");
+
+    public static readonly DiagnosticDescriptor ImageUnnamed = Rule(
+        "LEVEE042", ImageTitle,
+        "{0} is beside {1}, but {2}, so {1} gets no member for it and no page can show it. Fix: {3}");
+
     public static readonly DiagnosticDescriptor EventKindByName = Rule(
         "LEVEE119", "A product event is declared, never improvised",
         "ProductEvent.{0} is compared to \"{1}\", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, {2}.By(SubjectKind.Operator) (or !{2}.By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)");
@@ -601,6 +615,10 @@ internal static class Descriptors
         "LEVEE124", "A parent's level only reads",
         "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
+    public static readonly DiagnosticDescriptor JoinUnfit = Rule(
+        "LEVEE129", "A partition is joined in its own write",
+        "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3}");
+
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
         "{0} is marked [Credential], but {1}. Fix: {2}");
@@ -615,6 +633,42 @@ internal static class Descriptors
         + "Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, "
         + "o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect");
 
+    public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0} is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. "
+        + "Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUnasserted = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0} declares it fails with {1}, and no test here asserts it by its kind and code, so a client branching on {1} is held to nothing. "
+        + "Fix: send {2} as it fails, and assert the code on what that send answered: Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
+        "LEVEE127", "What the catalog declares, a test asserts",
+        "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
+        "LEVEE128", "A code is asserted on the send that answered it",
+        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send here answered, so it counts for no operation's code. "
+        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
+
+    public static readonly DiagnosticDescriptor OutcomeCodeNotConstant = Rule(
+        "LEVEE128", "A code is asserted on the send that answered it",
+        "Outcomes.Failed asserts a code that isn't a constant, so the build can't read which of an operation's codes it holds. "
+        + "Fix: write the code as a literal or a const: Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");");
+    public static readonly DiagnosticDescriptor IdentityHeld = Rule(
+        "LEVEE043", "Sign-in is the Host's",
+        "{0} holds {1}, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. "
+        + "Fix: read who's calling from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), with IMemberships taken by the handler; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
+
+    public static readonly DiagnosticDescriptor SignedInShape = Rule(
+        "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
+        "{0} is marked [SignedIn(Caller.{1})], but {2}. Fix: {3}");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -622,9 +676,10 @@ internal static class Descriptors
         "LEVEE010", "LEVEE011", "LEVEE012", "LEVEE013", "LEVEE014", "LEVEE015", "LEVEE016", "LEVEE017", "LEVEE018", "LEVEE019", "LEVEE020",
         "LEVEE021", "LEVEE022", "LEVEE023", "LEVEE025", "LEVEE026", "LEVEE027", "LEVEE028", "LEVEE029", "LEVEE030",
         "LEVEE031", "LEVEE032", "LEVEE033", "LEVEE034", "LEVEE035", "LEVEE036", "LEVEE037", "LEVEE038", "LEVEE039", "LEVEE040", "LEVEE041",
+        "LEVEE042", "LEVEE043", "LEVEE044",
         "LEVEE101", "LEVEE102", "LEVEE103", "LEVEE104", "LEVEE105", "LEVEE106", "LEVEE107", "LEVEE108", "LEVEE109", "LEVEE110", "LEVEE111",
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
-        "LEVEE124", "LEVEE125", "LEVEE126",
+        "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129",
     ];
 }

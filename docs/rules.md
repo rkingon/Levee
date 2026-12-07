@@ -779,7 +779,7 @@ isn't seen, and is the trust model's to answer.
 Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a control
 message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Postgres holds no
 privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the same way; `IJobs`
-notifies Oxbow with the operation's transaction ([open](decisions/oxbow-control-messages-held-to-the-queue.md)).
+notifies Oxbow with the operation's transaction (Oxbow's own trust in a control message is [Oxbow's](decisions/oxbow-control-messages-held-to-the-queue.md)).
 
 ```csharp
 // Wrong: every tenant's queue paused, by hand
@@ -1494,16 +1494,17 @@ Right: one from the settings, for each login the process connects as.
 <!-- snippet: postgres-registration -->
 ```csharp
 // The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
-builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
 
 <!-- snippet: tool-owner -->
 ```csharp
 // The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
-// outside Development, as every process's data source is.
-var builder = Host.CreateApplicationBuilder(args);
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 ```
 <!-- end-snippet -->
@@ -1546,6 +1547,159 @@ internal sealed class NoteSummaryHandler(INoteCounts counts) : IOperationHandler
     public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
         new NoteSummaryView(await counts.CountAsync(ct));
 }
+```
+<!-- end-snippet -->
+
+## LEVEE042: A component's image is shown through its member
+
+An image beside a component (`empty-state.png` next to `TicketCard.razor`) is the component's: the web's Vite builds it
+into AVIF and WebP at a few widths, under names it hashes, and the build gives every component in the folder a member
+for it, `TicketCard.Images.EmptyState`, which `<Picture>` renders with its `width` and `height`. The file itself is
+never served, so markup that names it by hand shows nothing, and renaming or removing the file still builds; a member
+used where the file is gone doesn't.
+
+So the build refuses, in a component's markup, an `<img>` whose `src` is a relative path naming an image beside it
+(`empty-state.png`, `./empty-state.png?v=2`): that spelling is the image, reserved. An `<img>` inside a `<picture>` of
+the markup's own, a path from the root (`/images/x.png`, which `wwwroot` serves), a URL and an expression aren't held. It
+refuses a `ComponentImage` made in code (`ComponentImage.FromBuild`), whose key and size nothing checks against a file,
+and an image no member can name: two files that would make one name (`logo.png` and `logo.svg`), a name with no letter
+or digit, `images.png` (its class is `Images`), or any image beside a component named `Images`.
+
+```razor
+@* Wrong: in Features/Tickets/TicketCard.razor, beside empty-state.png *@
+<img src="empty-state.png" alt="No tickets yet" class="h-auto w-80" />
+```
+
+Right: the member the build writes, which a rename or a removal takes with it.
+
+<!-- snippet: web-picture -->
+```razor
+@* empty-notebook.png is beside this file, so the build writes NoNotes.Images.EmptyNotebook, carrying its size. *@
+<div class="flex flex-col items-center gap-2 p-8 text-muted-foreground">
+    <Picture Image="@NoNotes.Images.EmptyNotebook" Alt="An empty notebook" Sizes="(min-width: 40rem) 20rem, 100vw" class="h-auto w-80" />
+    <p>No notes yet.</p>
+</div>
+```
+<!-- end-snippet -->
+
+An image the page loads as it is (a favicon, a file a vendor's script asks for) goes in `wwwroot` and is named from the
+root.
+## LEVEE043: Sign-in is the Host's
+
+ASP.NET Core Identity and OpenIddict keep the users, their passwords' hashes, their tokens and the provider's clients, and
+`AddLeveeIdentity` composes them into the Host ([Sign-in](sign-in.md)). A handler or an adapter that holds their managers
+or stores (`UserManager`, `SignInManager`, `RoleManager`, an `IUserStore`, OpenIddict's application, authorization, token or
+scope manager) decides who someone is past the token the Host verified, and keeps a second answer to who belongs where: a
+tenant claim on the user, a role in Identity's tables, beside the scope's membership the database holds every partition's
+operation to. Its store commits on its own, outside the operation's transaction, so what it changed survives the
+operation's rollback, and the audit never names it.
+
+An operation sees only its caller: `context.Principal` (or `context.PrincipalAs<T>()`), and, for a member, its role
+in the partition, `context.Role`. Adding someone to a tenant, changing their role or removing them is `IMemberships` in the
+partition's write, which commits with it ([Security](security.md#a-subject-in-many-scopes)). Making a user, resetting a
+password, locking an account are Identity's own pages, which the Host serves.
+
+Held in Kernel, Contracts, Domain, Application, Adapter, Projection and Infrastructure projects: one held there (a
+parameter, a field, a property, a local, a lambda's), made there, named by `typeof`, resolved from a container by its type,
+or reached through what another type holds. What composes (Composition, a Host, a Tool) registers sign-in and sets up its
+store, and a web signs in over the provider's protocol.
+
+Wrong: an adapter that makes the user and tags their tenant.
+
+<!-- snippet: levee043-wrong -->
+```csharp
+// An invite that makes the user and tags their tenant: a second answer to who belongs where, beside the scope's.
+internal sealed class IdentityTeamInvites(UserManager<IdentityUser> users)
+{
+    public async Task InviteAsync(string email, string tenant, CancellationToken ct)
+    {
+        var user = new IdentityUser { UserName = email, Email = email };
+        await users.CreateAsync(user);
+        await users.AddClaimAsync(user, new System.Security.Claims.Claim("tenant", tenant));
+    }
+}
+```
+<!-- end-snippet -->
+
+Right: the invite a write of the tenant's, the membership Levee's.
+
+<!-- snippet: membership-handler -->
+```csharp
+internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationHandler<GrantMember, Unit>
+{
+    // In the grant's own transaction: the membership commits with it, or not at all.
+    public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHandler<MyTenants, IReadOnlyList<MyTenant>>
+{
+    // Only the caller's own: Levee reads their subject's memberships, never another's.
+    public async Task<Result<IReadOnlyList<MyTenant>>> HandleAsync(MyTenants operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE044: A signed-in caller is one record of each kind, where the app composes
+
+A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, a client registered for a
+scope key, the platform's own, a guest) and nothing else, and the mapping from its claims to the app's principal is
+generated (`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Client)]`,
+`[SignedIn(Caller.Platform)]` and `[SignedIn(Caller.Guest)]`. It's refused, and nothing mapped for it, where the mapping
+couldn't make the record or couldn't choose one:
+
+- **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
+  memberships, never a claim the token carries; a client (a registered client's token, or an API key) is an
+  `IScopedPrincipal` made from `(string Subject, string ScopeKey, IReadOnlySet<string> Access)`, the scope key it was
+  registered or issued for, mode and all, and the access words it was given; the platform's is made from `(string Subject,
+  IReadOnlySet<string> Access)`. A credential's record is an `IAccessLimitedPrincipal`, and its `Access` is the positional
+  parameter's own property, never one the record declares or implements itself, so the dispatcher holds the caller to the
+  words its credential carried and nothing a record could widen. A guest is an `IGuestPrincipal` made from `(string
+  Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
+  no credential's, so it carries no access words.
+- **Two of a kind:** a token is made one principal, so a kind has one record.
+- **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
+  a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
+
+A token of a kind the app marks no record for, or whose claims don't make one, is no one's: the mapping answers null, and
+the request 401.
+
+Wrong: a person whose tenant the token carries.
+
+<!-- snippet: levee044-wrong -->
+```csharp
+// A person whose tenant the token carries: one tenant forever, and the database can't hold them to it.
+[SignedIn(Caller.Person)]
+public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+```
+<!-- end-snippet -->
+
+Right: one record of each kind, the mapping generated.
+
+<!-- snippet: signed-in-principals -->
+```csharp
+// Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
+// them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
+// and the tests see them (InternalsVisibleTo).
+[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
+internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+[SignedIn(Caller.Client)]
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+
+[SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
+internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
 <!-- end-snippet -->
 
@@ -2399,7 +2553,7 @@ scope shares, and no partition's. It's a read, and only a read:
 
 - **Not a write:** a write at a parent's level has no partition its audit, idempotency keys, billed sends and jobs are
   kept under, and a reserved key for a parent would inherit whatever was kept under that spelling
-  ([open](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
+  ([held](decisions/a-scope-at-the-parent-level.md)). Write in the partition the work goes to, which the database holds
   to the caller's parent.
 - **Not a subscription:** a stream opens no transaction for the database to hold to the parent.
 - **Not `[Cached]`:** a kept read is counted by partition, and a parent's read has none.
@@ -2511,5 +2665,168 @@ Right: the key on the connection's root, sealed, and the source connecting from 
 public static IServiceCollection AddTextsInbox(this IServiceCollection services) =>
     services.AddLeveeInbound<TextsInbound, VendorText>("texts", o => o.ConnectFrom<TextLine, TextsWebhookKey>(
         [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, where: l => l.Enabled, account: l => l.Profile));
+```
+<!-- end-snippet -->
+
+## LEVEE127: What the catalog declares, a test asserts
+
+Strictness holds an operation's shape; only a test holds what it does, and a test can be deleted, by an agent clearing a
+red build as readily as by anyone. So what must be tested follows from what's declared, and a Test project that
+references Levee.Testing is held to it: each operation the projects it references declare and handle (internal ones too)
+sent through the dispatcher, each code an operation declares (`Errors = [...]`) asserted on that operation's send, and each
+status a vendor action of a referenced adapter reads its answer by (`HttpStatusCode.NotFound => ...`) answered on that
+vendor's wire. Each one no test asserts is named, with its Fix.
+
+What counts is what a test runs, never a label: a send is `dispatcher.SendAsync(new <YourOperation>(...), ...)` (or
+`SubscribeAsync`), the operation written at the send; a code is `Outcomes.Failed(result, kind, code)` on that send's result
+([LEVEE128](#levee128-a-code-is-asserted-on-the-send-that-answered-it)); a status is `Answers` or `AnswersJson` on the
+wire `AddLeveeVendorWire("<provider>")` returned, kept in a field, property or local that holds nothing else. Only code a
+test method runs counts (a `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]` not skipped, and the project's own methods it
+calls): a helper a deleted test left behind counts for nothing.
+
+Wrong: the code a client branches on, asserted by no test.
+
+```csharp
+[Operation("notes.create", "member", Effects = Effects.Write, Idempotency = Idempotency.Conflicts, Errors = ["notes.too_long"])]
+public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation { ... }
+
+// The only test sends it as it succeeds.
+var created = await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, ct);
+Assert.True(created.IsSuccess, created.Error?.Message);
+```
+
+Right: each declared outcome asserted where a test sends it.
+
+<!-- snippet: pipeline-test -->
+```csharp
+[Collection(PipelineFixture.Name)]
+public sealed class CreateNoteTests(PipelineFixture pipeline)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    private static Member NewMember() => new("ada", $"acme-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task A_member_writes_a_note_in_their_own_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "Hello"), ada, Ct);
+
+        Assert.True(created.IsSuccess, created.Error?.Message);
+        Assert.Equal("Hello", created.Value.Text);
+    }
+
+    [Fact]
+    public async Task A_member_is_refused_another_tenant()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), $"globex-{Guid.NewGuid():N}", "Hello"), ada, Ct);
+
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (created.Error!.Kind, created.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_note_too_long_is_refused_and_nothing_is_written()
+    {
+        var ada = NewMember();
+
+        var created = await Dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, Ct);
+
+        Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+        Assert.Equal(0L, await NotesIn(ada.Tenant));
+    }
+
+    // As the owner: what's there, whatever row-level security would show a caller.
+    private async Task<long> NotesIn(string tenant)
+    {
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var count = new NpgsqlCommand("select count(*) from notes where \"Tenant\" = $1", owner) { Parameters = { new() { Value = tenant } } };
+        return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+}
+```
+<!-- end-snippet -->
+
+A test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
+Host reads every Test project of the app, and `levee diff` fails when an outcome a test asserted, still declared, is
+asserted by none ([What strands whom](clients.md#what-strands-whom)).
+
+A test project beside the app's own (its domain's unit tests, Levee's own suites over a sample) sets
+`<LeveeSecondaryTests>true</LeveeSecondaryTests>`: held to nothing, since the app's pipeline tests hold its outcomes, and
+read for the catalog all the same, so setting it on the only Test project hides nothing from `diff`.
+
+## LEVEE128: A code is asserted on the send that answered it
+
+An operation's code is held per operation: `note.missing` asserted on a read's result says nothing of an edit that
+declares it too. So `Outcomes.Failed` counts for the operation whose send answered what it's handed, and the build has
+to see that send: the send itself, awaited, or a local whose declaration is the send and that nothing assigns again. A
+result handed to a helper, kept in a field, or a code that isn't a constant counts for no operation, and is refused
+where it's written, so the test that thinks it holds a code doesn't stand in for one that does.
+
+Wrong: the result handed to a helper that asserts it.
+
+```csharp
+await Refused(await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, ct));
+
+private static void Refused(Result<NoteView> result) => Outcomes.Failed(result, ErrorKind.Validation, "notes.too_long");
+```
+
+Right: asserted on the send's own result.
+
+```csharp
+var created = await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, new string('x', 2001)), ada, ct);
+
+Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long");
+```
+
+A vendor's answer is asserted through its adapter or the operation that reaches it, on the wire it was answered on; an
+adapter's own test asserts what its port answers with the framework's `Assert`, since no operation was sent.
+
+## LEVEE129: A partition is joined in its own write
+
+`Joins = Join.Found` and `Joins = Join.Invited` make a person a member of a partition they aren't in yet, as their write's
+unit of work opens: the partition's first owner, or the role an invitation to one of their verified addresses names
+([Security](security.md#a-tenant-founded-by-a-person)). The membership commits with that write, in the same transaction,
+pinned before anything reads, so what the handler writes is in the partition joined, by the member it made. So a joining
+operation is:
+
+- **A write:** a read commits no membership.
+- **In the partition its input names:** an `IScopedOperation`, its key the partition joined, with no `CallerScoped`,
+  `Unscoped`, `Platform` or `Level`: a caller's scope is a credential's, and no scope, or every one, is no partition to
+  join.
+- **Not a subscription:** a stream commits nothing.
+
+The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the dispatcher holds
+the rest (only a person joins, `scope.member` for any other caller), and the database the turn, the collision
+(`scope.taken`) and the invitation (`scope.uninvited`).
+
+Wrong: a tenant founded in no one's scope.
+
+<!-- snippet: levee129-wrong -->
+```csharp
+// A tenant founded in no one's scope: its caller would join no partition, and its first write lands in none.
+[Operation("tenants.found", "person", Summary = "Founds a tenant.", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Joins = Join.Found)]
+public sealed record FoundTenant(string Tenant, string Team) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+Right: the founding write in the tenant it founds.
+
+<!-- snippet: tenant-founding-contract -->
+```csharp
+// A person's own new tenant: they become its owner as its unit of work opens, in the transaction its first team is formed in.
+// The key is the app's to pick; one that has a member, or was ever written in, is taken (scope.taken).
+[Operation("tenants.found", "person", Summary = "Founds a tenant, its caller its owner, and forms its first team.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTenant>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
 ```
 <!-- end-snippet -->

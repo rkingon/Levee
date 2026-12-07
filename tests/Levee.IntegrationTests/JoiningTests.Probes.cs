@@ -1,0 +1,146 @@
+using System.Collections.Concurrent;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>Each person's confirmed addresses, as a provider would answer them.</summary>
+internal sealed class ProbeAddresses : IVerifiedAddresses
+{
+    public static ConcurrentDictionary<string, string[]> Confirmed { get; } = new(StringComparer.Ordinal);
+
+    public Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>(Confirmed.TryGetValue(request.Subject, out var addresses) ? addresses : []);
+}
+
+/// <summary>A person's new workspace and its first note, in one write: the founder becomes its owner as it opens.</summary>
+[Operation("joining.found", "member.found", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found, Errors = ["probe.failed"])]
+public sealed record FoundWorkspace(string Workspace, string Note, bool Fail = false) : IOperation<MemberSeen>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class FoundWorkspaceHandler(IMembershipNotes notes) : IOperationHandler<FoundWorkspace, MemberSeen>
+{
+    public async Task<Result<MemberSeen>> HandleAsync(FoundWorkspace operation, OperationContext context, CancellationToken ct)
+    {
+        await notes.AddAsync(context.NewId(), operation.Workspace, operation.Note, ct);
+        return operation.Fail ? Error.Conflict("probe.failed", "Failed after founding.") : new MemberSeen(await notes.CountAsync(ct), context.Role);
+    }
+}
+
+/// <summary>A person founding a workspace whose note lands in another: the database holds the write to the one founded.</summary>
+[Operation("joining.found_elsewhere", "member.found", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+public sealed record FoundWritingElsewhere(string Workspace, string Elsewhere) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class FoundWritingElsewhereHandler(IMembershipNotes notes) : IOperationHandler<FoundWritingElsewhere, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(FoundWritingElsewhere operation, OperationContext context, CancellationToken ct)
+    {
+        await notes.AddAsync(context.NewId(), operation.Elsewhere, "astray", ct);
+        return Unit.Value;
+    }
+}
+
+public enum InviteState
+{
+    Pending,
+    Accepted,
+    Declined,
+    Revoked,
+    Expired,
+}
+
+public sealed record WorkspaceInvitation(Guid Id, [property: Personal] string Address, string Role, string InvitedBy, DateTimeOffset ExpiresAt, InviteState State)
+{
+    public static WorkspaceInvitation Of(Invitation invitation) => new(invitation.Id, invitation.Address, invitation.Role, invitation.InvitedBy, invitation.ExpiresAt,
+        (InviteState)invitation.State);
+}
+
+public sealed record MyInvitation(Guid Id, string Workspace, string Role);
+
+[Operation("joining.invite", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record InviteByAddress(string Workspace, [property: Personal] string Address, string Role, int Days = 7) : IOperation<WorkspaceInvitation>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class InviteByAddressHandler(IInvitations invitations) : IOperationHandler<InviteByAddress, WorkspaceInvitation>
+{
+    public async Task<Result<WorkspaceInvitation>> HandleAsync(InviteByAddress operation, OperationContext context, CancellationToken ct)
+    {
+        var invited = await invitations.InviteAsync(operation.Address, operation.Role, context.Now.AddDays(operation.Days), ct);
+        return invited.IsSuccess ? WorkspaceInvitation.Of(invited.Value) : invited.Error;
+    }
+}
+
+[Operation("joining.revoke_invitation", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeInvitation(string Workspace, Guid Id) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class RevokeInvitationHandler(IInvitations invitations) : IOperationHandler<RevokeInvitation, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeInvitation operation, OperationContext context, CancellationToken ct) =>
+        await invitations.RevokeAsync(operation.Id, ct);
+}
+
+[Operation("joining.invitations", "member.read")]
+public sealed record ListInvitations(string Workspace) : IOperation<IReadOnlyList<WorkspaceInvitation>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class ListInvitationsHandler(IInvitations invitations) : IOperationHandler<ListInvitations, IReadOnlyList<WorkspaceInvitation>>
+{
+    public async Task<Result<IReadOnlyList<WorkspaceInvitation>>> HandleAsync(ListInvitations operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<WorkspaceInvitation>>.Success([.. (await invitations.ListAsync(ct)).Select(WorkspaceInvitation.Of)]);
+}
+
+[Operation("joining.mine", "member.mine", Unscoped = true)]
+public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
+
+internal sealed class MyInvitationsHandler(IInvitations invitations) : IOperationHandler<MyInvitations, IReadOnlyList<MyInvitation>>
+{
+    public async Task<Result<IReadOnlyList<MyInvitation>>> HandleAsync(MyInvitations operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, i.Role))]);
+}
+
+[Operation("joining.decline", "member.mine", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record DeclineInvitation(Guid Id) : IOperation<bool>;
+
+internal sealed class DeclineInvitationHandler(IInvitations invitations) : IOperationHandler<DeclineInvitation, bool>
+{
+    public async Task<Result<bool>> HandleAsync(DeclineInvitation operation, OperationContext context, CancellationToken ct) =>
+        await invitations.DeclineAsync(operation.Id, ct);
+}
+
+/// <summary>Accepting the invitation to a workspace: the person joins as it opens, then reads what's there as a member.</summary>
+[Operation("joining.accept", "member.join", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptInvitation(string Workspace) : IOperation<MemberSeen>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class AcceptInvitationHandler(IMembershipNotes notes) : IOperationHandler<AcceptInvitation, MemberSeen>
+{
+    public async Task<Result<MemberSeen>> HandleAsync(AcceptInvitation operation, OperationContext context, CancellationToken ct) =>
+        new MemberSeen(await notes.CountAsync(ct), context.Role);
+}
+
+/// <summary>An invitation's email, the app's own: what the vendor was handed, kept here.</summary>
+[Operation("joining.send_invitation", "member.deliver", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendInvitation(Guid Invitation, [property: Personal] string To, string Workspace, string Role) : IOperation<Unit>;
+
+internal sealed class SendInvitationHandler : IOperationHandler<SendInvitation, Unit>
+{
+    public static ConcurrentQueue<(SendInvitation Sent, string By)> Sent { get; } = new();
+
+    public Task<Result<Unit>> HandleAsync(SendInvitation operation, OperationContext context, CancellationToken ct)
+    {
+        Sent.Enqueue((operation, context.Principal.Subject));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}

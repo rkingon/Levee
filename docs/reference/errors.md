@@ -8,6 +8,9 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
+| `access.beyond_issuer` | Forbidden | 403 | no | A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued. |
+| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read, whatever the access policy grants. |
+| `access.unknown` | Validation | 400 | no | A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be confirmed as it was rechecked (an identity lookup that failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | The store refused a duplicate: what a repeated `Conflicts` write gets. |
 | `effects.undeclared` | Forbidden | 403 | no | A write through a read-only unit of work: the contract or the handler is wrong. |
@@ -34,9 +37,15 @@ A transient failure may succeed if the same call is made later: jobs and `LeveeC
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
+| `scope.guest` | Forbidden | 403 | no | A guest (`IGuestPrincipal`) sent work to a partition that isn't its own, or across every scope: nothing was read. A guest reaches its own partition and what's in no one's, whatever the access policy grants. |
+| `scope.last_owner` | Conflict | 409 | no | A membership change would leave the partition with no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written. |
+| `scope.member` | Forbidden | 403 | no | A member (`IMemberPrincipal`) sent work to a partition it holds no membership of, as the unit of work opened: nothing was read. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
 | `scope.parent` | Forbidden | 403 | no | A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read. |
+| `scope.role` | Forbidden | 403 | no | A member's role in the partition doesn't grant the operation's access (`LeveeOptions.Membership`): nothing was read. |
+| `scope.taken` | Conflict | 409 | no | A person sent a founding write (`Joins = Join.Found`) for a partition that has a member already, or in which a write was audited: the key is taken. Nothing was read or written. |
 | `scope.undeclared` | Forbidden | 403 | no | The operation declares no scope, or more than one: its contract is wrong (LEVEE106). |
+| `scope.uninvited` | Forbidden | 403 | no | A person sent a write that accepts an invitation (`Joins = Join.Invited`) to a partition where no pending invitation names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read. |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
 | `store.constraint` | Conflict | 409 | no | The store refused the change by one of its rules (a check, a foreign key, a trigger): repeating it can't help. |
 | `store.contention` | Unavailable | 503 | yes | Concurrent transactions collided (a serialization failure, a deadlock): try again. |
@@ -53,3 +62,12 @@ What a `Levee.Web` web answers a browser with itself, never an operation: no cat
 |---|---|---|---|---|
 | `antiforgery.invalid` | Validation | 400 | no | A web refused a request that isn't a GET without its page's antiforgery token, or with one no longer valid (a sign-in since): reload the page. |
 | `live.caller_changed` | Unauthenticated | 401 | no | A web ended a live page's stream because the browser's caller isn't the one the page was opened as: signed out, or signed in as someone else since. The page loads again as whoever is signed in now. |
+
+## A device's sign-in
+
+What `Levee.Client`'s `LeveeDeviceSignIn` answers the device itself, never an operation: no catalog lists them.
+
+| Code | Kind | HTTP | Transient | What it means |
+|---|---|---|---|---|
+| `device.denied` | Forbidden | 403 | no | The person asked to approve a device's sign-in denied it: the device isn't signed in. |
+| `device.expired` | Unauthenticated | 401 | no | A device's sign-in code expired before the person answered it: start the sign-in again. |

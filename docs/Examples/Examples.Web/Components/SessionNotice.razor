@@ -1,0 +1,17 @@
+@* begin-snippet: web-caller *@
+@* Who the session signed in, read from the web's own cookie: no call to the platform to know a guest from a person. *@
+@switch (Http?.User.LeveeCaller())
+{
+    case Caller.Guest:
+        <p class="text-sm text-muted-foreground">You're trying it as a guest: sign in to keep what you've made.</p>
+        break;
+    case null:
+        @* A link starts a guest: the provider makes one with no page, and the browser comes back to the path it names. *@
+        <a href="@LeveeSignIn.GuestPath?returnUrl=/notes" data-no-prefetch class="rounded-control border border-input px-3 py-1">Try it first</a>
+        break;
+}
+@* end-snippet *@
+
+@code {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+}

@@ -1,7 +1,7 @@
 using System.Net;
 using Examples.Application;
 using Examples.Contracts;
-using Examples.Host;
+using Examples.Composition;
 using Levee;
 using Microsoft.Extensions.DependencyInjection;
 

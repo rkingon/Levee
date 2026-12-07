@@ -41,10 +41,17 @@ public sealed class GenerateAdapterTests : IDisposable
 
     private string Read(string path) => File.ReadAllText(Path.Combine(_dir, path));
 
+    /// <summary>A file of the app's; a project, listed in its solution too, as the app's projects are.</summary>
     private void Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_dir, path))!);
         File.WriteAllText(Path.Combine(_dir, path), text);
+        var solution = Path.Combine(_dir, "App.slnx");
+        if (path.EndsWith(".csproj", StringComparison.Ordinal) && File.Exists(solution))
+        {
+            var listed = File.ReadAllText(solution).Replace("<Solution />", "<Solution></Solution>", StringComparison.Ordinal);
+            File.WriteAllText(solution, listed.Replace("</Solution>", $"<Project Path=\"{path}\" /></Solution>", StringComparison.Ordinal));
+        }
     }
 
     private static string Project(string role, params string[] references) => $"""
@@ -176,7 +183,9 @@ public sealed class GenerateAdapterTests : IDisposable
             "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmePricesTests.cs",
             "+            [\"Providers:HomePrices\"] = \"acme_prices\",",
-            "+        var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);\n",
+            // Composed on a line of its own, so the build reads the wire as made from a ServiceCollection (LEVEE127).
+            "+        var services = new ServiceCollection().AddLogging();\n",
+            "+        services.AddLeveeOperations(configuration);\n",
             // The vendor's wire is faked for its provider alone, by Levee.Testing, which the Test project is given.
             "+        _wire = services.AddLeveeVendorWire(\"acme_prices\");\n",
             "+        var sent = Assert.Single(_wire.Sent);\n+        Assert.Equal((HttpMethod.Get, \"find\"), (sent.Method, sent.Path));\n+        Assert.True(sent.Carries(\"Authorization\", \"Bearer key-1\"));",

@@ -67,16 +67,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 ```
 <!-- end-snippet -->
 
-Registered in the Host by its options, over one data source connecting as the runtime role, made from the app's
+Registered where the app composes, by its options, over one data source connecting as the runtime role, made from the app's
 Postgres settings by `LeveeDataSource.Create` ([TLS to Postgres](#tls-to-postgres)), with `AddLeveePostgres<AppDbContext>()`
-making it the unit of work ([the Host](operations.md#you-write)). With jobs, Oxbow works its queue on a second data
+making it the unit of work ([Operations](operations.md#you-write)). With jobs, Oxbow works its queue on a second data
 source, the jobs role's (`LeveeDataSource.Create(..., "jobs")`), given to `AddLeveeOxbow` ([Jobs](jobs.md#the-jobs-role)):
 
 <!-- snippet: postgres-registration -->
 ```csharp
 // The runtime role, never the owner: Postgres:Logins:app, on the server Postgres:Host names, over verified TLS outside Development.
-builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-builder.Services.AddDbContext<AppDbContext>((services, options) => options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
 ```
 <!-- end-snippet -->
 
@@ -194,7 +194,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -214,6 +214,15 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
 }
 ```
 <!-- end-snippet -->
+
+An app that signs people in with Levee.Identity names sign-in's role among them (`LeveeSchema.Roles(app, jobs, identity)`),
+and after Levee's grants sets up the store: its tables, migrated as the Levee release ships them, and that role's grants,
+the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write)).
+
+A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
+`LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
+so a rerun never demotes anyone. A person founds a tenant of their own with a founding write
+([Security](security.md#a-tenant-founded-by-a-person)).
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
@@ -245,20 +254,42 @@ database up one way:
 - **The container:** Postgres 17 in Docker, named for the app (`levee-acme-billing-dev`), its data in a volume of that
   name, published on `127.0.0.1` alone, on a port from 5433 up remembered in `.levee/dev-ports.json` beside the webs'.
   It's kept running between runs; `dotnet levee dev --reset-database` removes it and its volume first, so it starts empty.
-- **As its owner, every run:** the roles `app` and, with jobs, `jobs`, as `LeveeSchema.Roles` makes them (no superuser,
+- **As its owner, every run:** the app's role and, with jobs, the jobs role, as `LeveeSchema.Roles` makes them (no superuser,
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`Postgres__Logins__owner__Username` and `__Password` set, with the server's) or, without one, by `dotnet ef database update` with the owner's connection, only those
-  not yet applied; then the job table named and `db grants app --jobs-role jobs`. A step that's done is done again
+  not yet applied; then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
+- **The roles are the ones the Hosts name.** Dev reads each Host's `Postgres:Logins:app:Username` and
+  `Postgres:Logins:jobs:Username` wherever it reads a Host's settings (its appsettings, user secrets, launch profile or
+  the environment), across every Host it would give its database, not only those a run starts: the database has one of
+  each, and a Host that names none takes it. With none named, they're `app` and `jobs`. Two Hosts that name different
+  ones refuse the run, as does a name Postgres reads as something else or reserves (`public`, `user`, `pg_…`, `select`), the container's
+  owner, or one role for both. A kept database already granted to other roles is refused too, since granting these as
+  well would leave those reaching it: `--reset-database` starts it empty, made for the roles the Hosts name.
+- **The Tool is the owner, and given the same keys.** It runs with the owner's login (the container's owner, `postgres`,
+  password `levee`) and the Hosts' (`Postgres__Logins__app__Username`, `Postgres__Logins__jobs__Username` and their
+  passwords), so a Tool that makes or grants the roles names the ones the Hosts connect as, as the docs' own reads them.
+  It runs in Development from its own directory, so its own settings are read as a Host's are: what it alone needs in
+  development (the web client it registers for sign-in, [Clients](sign-in.md#clients)) is
+  `src/Acme.Billing.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
+  fails stops the run. `dotnet levee dev tool -- <args>` runs it the same way, with what follows `--`, for a verb of its
+  own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up.
+  A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
+  dev's grant steps aside, and once the Tool has run the database must be granted to the roles the Hosts name, Oxbow's
+  grants (`LeveeJobsSchema.Grants`, after Levee's, which reset the role) included, or the run is refused.
+- **A seed is the Tool's.** Dev runs the Tool every run with no verb, so a Tool's run without one is its owner setup:
+  migrating, then, in Development alone (`builder.Environment.IsDevelopment()`), seeding what a developer starts from,
+  each safe to run again. Dev has no seed step of its own ([its decision](decisions/a-seed-is-the-tools.md)); a
+  production deploy runs the same Tool, which seeds nothing there.
 - **The first migration after dev.** A fresh scaffold has no migration, so its first `dev` makes Levee's schema and
   Oxbow's tables itself. The app's first migration still calls `AddLeveeSchema()` (and, if it installs Oxbow's tables,
   `LeveeJobsSchema.Create()`), as it must for production: the next `dev` applies it over what's there, which it keeps
   ([made again](#setup-as-the-owner)), with no `--reset-database`. Oxbow's own migrations from version 0
   (`OxbowSchema.GetMigrations(0)`) aren't safe to run again; `LeveeJobsSchema.Create()` is what a migration runs.
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
-  `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs`
+  `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
   (`Postgres__Logins__app__Username` and `__Password`), never the owner. A Host with a `Postgres:Host` of its own (its
   appsettings, user secrets, launch profile or the environment) keeps its database, and `--no-database` provisions
   nothing. A login its appsettings.json names that dev doesn't make (a separate context's, a drain's) is named for the
@@ -268,7 +299,7 @@ database up one way:
   `Postgres:Host` of their own (read for the environment each runs in) is refused: give them the same settings in the
   project directory, where `dotnet watch` reads them (a file linked only into `bin/` isn't), or run `--no-database`
   ([the decision](decisions/dev-refuses-hosts-it-would-split-across-databases.md)). A migration that fails on a role
-  that doesn't exist is told that dev makes `app` and `jobs` alone.
+  that doesn't exist is told which roles dev makes and the settings that name them.
 - **Isolation is the app's.** Which rows are a tenant's isn't something Levee can know, so dev never isolates or shares a
   table: the migration that creates it does (`EnableScopeIsolation`, `ShareAcrossScopes`). A table no policy holds is
   listed once dev has migrated, each with `dotnet levee db isolate <table> <scope column>` and `dotnet levee db share
@@ -300,8 +331,9 @@ The Host's are in [You write](#you-write); a Tool's is the owner's, from its own
 <!-- snippet: tool-owner -->
 ```csharp
 // The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
-// outside Development, as every process's data source is.
-var builder = Host.CreateApplicationBuilder(args);
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 ```
 <!-- end-snippet -->
@@ -341,13 +373,14 @@ await using var owner = LeveeDataSource.Create(builder.Configuration, builder.En
 
 ## Migrations
 
-A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. Once per
-app, the tool, pinned beside `levee.cli` in the app's tool manifest, and EF's design package in the Adapters project,
-where the context is:
+A migration is EF Core's, written by `dotnet ef` from the context in the Adapters project and run as the owner. EF's
+design package is already there: the scaffold's Adapters project references `Microsoft.EntityFrameworkCore.Design`
+(`PrivateAssets="all"`: the tool's, never the app's), its version pinned in `Directory.Packages.props` to the EF Core
+Levee is built on, since an unpinned one resolves a release `net10.0` can't run. Once per app, the tool, pinned beside
+`levee.cli` in the app's tool manifest:
 
 ```sh
-dotnet tool install dotnet-ef --version "10.*"                                     # .config/dotnet-tools.json, restored with dotnet tool restore
-dotnet add src/Acme.Billing.Adapters package Microsoft.EntityFrameworkCore.Design  # PrivateAssets="all": the tool's, never the app's
+dotnet tool install dotnet-ef --version "10.*"   # .config/dotnet-tools.json, restored with dotnet tool restore
 ```
 
 `dotnet ef` makes the context without starting the Host (whose composition needs the runtime role's connection), from a
@@ -373,7 +406,8 @@ dotnet ef migrations add Notes --project src/Acme.Billing.Adapters --startup-pro
 
 It's applied as the owner, never the runtime role, which can't create what it only uses: the app's Tool project
 (`dotnet levee new --tool`, `Postgres__Logins__owner__Username=... dotnet run --project src/Acme.Billing.Tool`, with the
-server's settings and the owner's password, which runs `MigrateAsync`), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
+server's settings and the owner's password, which runs `MigrateAsync`; in development, `dotnet levee dev` or
+`dotnet levee dev tool`, [in development](#in-development)), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
 ## The runtime role
@@ -410,9 +444,11 @@ The grants are an allow-list:
 - **Idempotency keys:** nothing of `levee_idempotency` itself, only `levee_idempotency_claim`,
   `levee_idempotency_complete` and `levee_idempotency_sweep_processes`, which read the transaction's own scope; the subject
   is the dispatcher's. A key is claimed, and its result replayed, only where and for whom it was sent.
-  `LeveeSchema.SweepExpiredKeys()` removes the expired ones, on a schedule of the owner's: a kept answer holds what was
-  answered, `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key has no
-  lifetime: Levee's periodic job removes it once its job's row is gone, reading the job table as the owner of Levee's
+  Levee's periodic job (`levee_process_keys`, every ten minutes, wherever a process works a queue) removes the expired
+  ones, every scope's, once the owner has upgraded the schema; an app whose processes work no queue runs
+  `LeveeSchema.SweepExpiredKeys()` as the owner, on a schedule of its own. A kept answer holds what was answered,
+  `[Personal]` values included, until then ([held](decisions/a-keyed-answer-kept-as-answered.md)). A process's step's key
+  has no lifetime: the same job removes it once its job's row is gone, reading the job table as the owner of Levee's
   functions, only one the owner named (`levee_process_job_table`, which the role can't write), and never where row-level
   security would hide a job from that owner.
 - **Billed vendor sends:** `select` on `levee_billed_send`, held to the scope (an unscoped operation reads its own, kept
@@ -423,6 +459,12 @@ The grants are an allow-list:
 - **Kept reads' generations:** nothing of `levee_read_generation` itself, only `levee_read_generations()`, which answers
   its own transaction's partition's and the shared one, and the parent it reads as; the audit's trigger counts each
   write as it commits ([Caching](caching.md#when-its-dropped)).
+- **Memberships:** nothing of `levee_membership` itself, only `levee_membership_pin()`, which the unit of work pins a
+  member's transaction to its own row with, and `levee_membership_list()`, `levee_membership_mine()`,
+  `levee_membership_grant(subject, role, top)` and `levee_membership_revoke(subject, top)`, each held to the transaction's
+  own partition, or its own subject, and a write ([Security](security.md#a-subject-in-many-scopes)). `levee_scope()` answers
+  no scope at all in a member's transaction its membership didn't pin, so every policy holds a member out of a partition
+  it doesn't belong to.
 - **Parents:** nothing of the mapping (`levee_scope_parent`) or of the table naming its source, only `levee_parent()`,
   which the parent policies read, `levee_scope_parent_pin()`, which the unit of work pins the transaction's own parent
   with, and two the Host's start asks of them; none takes a partition, so the role learns no parent but its own. For a
@@ -497,7 +539,8 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 1. `begin`; `set transaction read only` when the operation declares only reads.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
-   transaction; then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
+   transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
+   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
    its own, or refused `scope.parent`), or a parent-level read's parent.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
@@ -607,10 +650,10 @@ interceptor registered after Levee's; and a retrying execution strategy (`Enable
 transaction its caller began. A transient failure answers `Unavailable` instead, which a client may repeat and a job
 retries.
 
-One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data
-(identity: OpenIddict's applications and tokens, ASP.NET Core Identity's users), used by the library outside every
-operation. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
-contexts ([Sign-in](sign-in.md#the-provider) has Identity's):
+One other kind of context runs: a separate bounded context's, for a library's own store that isn't the product's data,
+used by the library outside every operation. Sign-in's are two, Levee.Identity's own ([Sign-in](sign-in.md)); a library
+of the app's own is held the same way. It's marked with the library it serves and maps that library's entities alone, so two libraries are two
+contexts ([Sign-in](sign-in.md#whats-composed) has sign-in's):
 
 <!-- snippet: separate-context -->
 ```csharp
@@ -743,11 +786,13 @@ right shape.
 
 ## Not here
 
+- [A seed step in `dotnet levee dev`](decisions/a-seed-is-the-tools.md): the Tool seeds, in Development, on the run dev
+  already makes of it.
 - [A store besides Postgres (Valkey)](decisions/what-valkey-may-hold-is-not-levees.md): a port and its adapter, the
   app's.
 - [One aggregate per transaction, held by the database](decisions/one-aggregate-per-transaction-in-the-database.md):
-  open; the unit of work holds it for a versioned operation.
-- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open; the change is
+  open, for 0.9.0; the unit of work holds it for a versioned operation.
+- [Set-based writes held to an expected version](decisions/set-based-writes-held-to-a-version.md): open, for 0.9.0; the change is
   the aggregate's own method.
-- [A transaction opened lazily](decisions/transaction-opened-lazily.md): open; [benchmarks](benchmarks.md) measure what
+- [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.

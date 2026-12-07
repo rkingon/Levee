@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Levee.EntityFrameworkCore;
 
 [Brief("Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)",
-    Shape = "The scope stays the partition's (project:mode). One table names each partition's parent: EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"), after that table's own EnableScopeParentIsolation. Each parent's table is EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"): every partition of that parent reads its rows, no other does, and only platform operations write them, so a query needs no filter of its own. Never ShareAcrossScopes for one organization's rows, nor a filter by its id in each handler.",
+    Shape = "The scope stays the partition's (project:mode). One table names each partition's parent: EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"), after its own EnableScopeParentIsolation. Each parent's table is EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"): that parent's partitions alone read its rows, only platform operations write them, so a query needs no filter. Never ShareAcrossScopes for one organization's rows, nor each handler filtering by its id.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
     Doc = "docs/postgres.md#Setup, as the owner")]
 public static class LeveeMigrationBuilderExtensions

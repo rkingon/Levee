@@ -2,7 +2,7 @@ namespace Levee;
 
 /// <summary>An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).</summary>
 [Brief("State with rules of its own (an order, an account)",
-    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its own methods, loaded whole and saved through an IRepository<TAggregate> port its adapter implements; a part that needs a table (a unique index, a key of its own) is a child row of its own table, held in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), its scope the root's; a value with no constraint of its own is a complex type on the root's row.",
+    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only through its methods, loaded whole, saved through an IRepository<TAggregate> port its adapter implements; a part needing a table (a unique index, its own key) is a child row of its own table, held in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), its scope the root's; an unconstrained value is a complex type on the root's row.",
     Index = "an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port",
     Doc = "docs/aggregates.md#You write")]
 [Brief("A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
@@ -20,7 +20,7 @@ public interface IRepository<TAggregate>
 /// in the operation's own transaction and scope, so a tenant reads only its own history.
 /// </summary>
 [Brief("Who changed a record, and when",
-    Shape = "OfAsync(the root's id), in a handler: read from the audit every write already records, held to the operation's scope. No history table of the app's own.",
+    Shape = "OfAsync(the root's id), in a handler: read from the audit every write records, held to the operation's scope. No history table of the app's.",
     Index = "`IAggregateHistory.OfAsync(id, ct)` in a handler",
     Doc = "docs/postgres.md#Per operation")]
 public interface IAggregateHistory

@@ -49,6 +49,7 @@ builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```csharp
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapLeveeSignIn(); // POST /_levee/sign-out: the session's tokens revoked, then the provider's session ended
 app.MapNotes();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
@@ -282,7 +283,8 @@ a web references Kernel, Contracts, Client and other Web projects, and only a te
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). The first web `generate web` writes also writes it,
 `src/<App>.Web`: the theme, the handler, the page-wide elements in a component (`<PageWide />`), and an element more than
 one web shows, in its own `ui/src/elements`. Each web's Vite loads the shared project's elements by tag beside its own and
-holds them to the same rules, and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
+holds them to the same rules, builds the images beside its components ([A component's images](#a-components-images)),
+and Tailwind scans its markup; a web's tag resolves against both, and a shared element no
 web shows is refused where it's defined
 ([LEVEE027](rules.md#levee027-every-elements-tag-has-its-file-and-every-element-file-its-tag)). An element one web shows
 stays that web's.
@@ -677,6 +679,51 @@ A component's styles are Tailwind's classes in its markup; what a class can't sa
 (`Component.razor.css`) is refused, since Tailwind never sees it
 ([LEVEE026](rules.md#levee026-a-webs-styles-are-tailwinds-linked-in-the-head)). An element is inline, as the browser
 makes it, until its tag or `main.css` says otherwise (`<x-ago class="block">`).
+
+## A component's images
+
+An image a component shows lives beside it: `Features/Tickets/empty-state.png` next to `TicketCard.razor`. The build
+gives every component in that folder a member for it, `TicketCard.Images.EmptyState`, carrying its key and its intrinsic
+size, and `<Picture>` renders it:
+
+<!-- snippet: web-picture -->
+```razor
+@* empty-notebook.png is beside this file, so the build writes NoNotes.Images.EmptyNotebook, carrying its size. *@
+<div class="flex flex-col items-center gap-2 p-8 text-muted-foreground">
+    <Picture Image="@NoNotes.Images.EmptyNotebook" Alt="An empty notebook" Sizes="(min-width: 40rem) 20rem, 100vw" class="h-auto w-80" />
+    <p>No notes yet.</p>
+</div>
+```
+<!-- end-snippet -->
+
+What the page gets is a `<picture>`: AVIF and WebP at each of 320, 640, 960, 1280, 1920 and 2560 pixels wide up to the
+image's own width, the browser choosing by `Sizes` (the page's width unless it says otherwise), and an `<img>` in the
+image's own format with its `width` and `height`, so nothing shifts as it loads. It loads as it nears the view, or first
+with `Priority` (a hero). `Alt` says what it shows; `Alt=""` is an image that only decorates. Its other attributes
+(`class`) go on the `<img>`; those it writes itself are refused as it renders.
+
+- **Named by the build.** The member's name is the file's, its words capitalized (`empty-state.png` is `EmptyState`).
+  Renamed or removed, the member goes, and the build fails wherever it was used. Two files that would make the same name
+  (`logo.png` and `logo.svg`), or a file whose name makes none, are refused on the component
+  ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)).
+- **Built by the web's Vite.** `vite build` (so `dotnet publish`) encodes each image with sharp, a dev dependency of each
+  web whose components have images (`pnpm add -D sharp` in its `ui/`; the build says so when it's missing), into files
+  named for their content under `/dist/assets/`, served cached for good, and lists them in `.vite/images.json` beside
+  Vite's manifest. An SVG, a GIF and an animated WebP are copied as they are. A JPEG is turned as its EXIF says, and its
+  size is the turned one. In Development, Vite serves each file as it is, at the same size, and sharp isn't needed.
+- **Its size is read from its file.** The build reads each image's header (PNG, JPEG, WebP, GIF, SVG) as it compiles;
+  an SVG's is its `width` and `height` in pixels, else its `viewBox`'s. A file in a component's folder whose size can't
+  be read fails the build. A resize under a running `dotnet watch` shows at once and takes its new size on the next build.
+- **Only through its member.** An `<img src="empty-state.png">` in the component's markup names the file by hand, and
+  the file itself is never served; a relative path in an `<img>` naming a file beside its component is that image, and
+  refused ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)). So is a `ComponentImage` made
+  in code. An image a page loads as it is (a favicon, a file a vendor's script asks for) goes in `wwwroot`, named from
+  the root.
+- **A shared Web project's images reach every web,** as its elements do: a component of `src/<App>.Web` shows the images
+  beside it, and each web that references it, directly or through another Web project, builds them into its own
+  `dist`.
+- **At start**, outside Development, a web starts only with every image its components show built, and each of its files
+  deployed ([startup checks](reference/startup-checks.md#webs)).
 
 ## Menus, tooltips and disclosures
 
@@ -1095,32 +1142,16 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
   for `sub` alone.
 - **Only in Development.** Each is registered behind `builder.Environment.IsDevelopment()`, and each refuses to start
   anywhere else ([startup checks](reference/startup-checks.md#security)): the token is unsigned, whoever a request says it
-  is. Outside Development the same places hold the app's own: the web's cookie with OpenID Connect (`SaveTokens`, so the
-  same `ForwardCredentials` forwards its access token) and the Host's `JwtBearer` validating it, with
-  `MapInboundClaims = false` so its claims keep the names the mapping reads. Both packages
-  (`Microsoft.AspNetCore.Authentication.OpenIdConnect` in the web, `Microsoft.AspNetCore.Authentication.JwtBearer` in
-  the Host) are ASP.NET Core's, and so is what they bring, so a web takes them without `<LeveeAllowedReferences>`
-  (LEVEE008):
+  is. Outside Development the same places hold the app's own: the web's `AddLeveeSignIn` (below, the same
+  `ForwardCredentials` forwarding its access token) and, for an external provider, the Host's `JwtBearer` validating it,
+  with `MapInboundClaims = false` so its claims keep the names the mapping reads (`Microsoft.AspNetCore.Authentication.JwtBearer`,
+  ASP.NET Core's own):
 
 <!-- snippet: web-sign-in -->
 ```csharp
-// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
-builder.Services.AddAuthentication(options =>
-    {
-        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
-    })
-    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
-    .AddOpenIdConnect(options =>
-    {
-        options.Authority = builder.Configuration["Identity:Authority"];
-        options.ClientId = builder.Configuration["Identity:ClientId"];
-        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
-        options.ResponseType = "code";
-        options.SaveTokens = true;
-        options.MapInboundClaims = false;
-        options.UseTokenLifetime = true;
-    });
+// The session is the web's: its cookie over the identity provider (Identity:Authority, ClientId, ClientSecret), its access
+// token refreshed as it goes on and revoked as it signs out, which ForwardAccessToken sends.
+builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
 ```
 <!-- end-snippet -->
 
@@ -1136,6 +1167,71 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```
 <!-- end-snippet -->
 
+- **The session's tokens are Levee.Web's to keep.** `AddLeveeSignIn` composes its cookie over OpenID Connect (the code
+  flow with PKCE, `offline_access`, the tokens saved, `Identity:Authority`, `Identity:ClientId` and
+  `Identity:ClientSecret`), answering the provider at `/signin-oidc` and `/signout-callback-oidc`, the two addresses the
+  Tool registers the web with (`LeveeIdentitySetup.WebClientAsync(owner, id, secret, <web>/signin-oidc,
+  <web>/signout-callback-oidc, ct)`). The provider's address is https, or the web doesn't start; in Development alone it
+  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. `MapLeveeSignIn` maps
+  `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
+  token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
+  `returnUrl` it posted (a path of the web's own).
+- **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
+  its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
+  one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of
+  the provider ending it. Requests at once (a page's fragments) share one refresh, and a request sent with the cookie from
+  before it gets the same tokens for thirty seconds after (less for a token that lives less), rather than spending its
+  refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
+  the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
+  for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
+  sessions. A refresh refused again ends the session, and so does a cookie that no longer holds (its session over): that
+  request is answered as signed out before anything of the app's runs, a page sent to sign in again and back, htmx told to
+  reload (401 `unauthenticated`, `HX-Refresh`), anything else 401. It's never sent on to the platform as no one.
+- **A guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
+  provider makes a guest with no page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
+  `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
+  endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
+  it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
+- **Who the session is, a person or a guest,** is the web's to read without asking the platform: `User.LeveeCaller()` is
+  `Caller.Person`, `Caller.Guest`, or null for no one (and for a session signed in before its provider named it, until it
+  signs in again). What the caller may do is still the platform's to decide:
+
+<!-- snippet: web-caller -->
+```razor
+@* Who the session signed in, read from the web's own cookie: no call to the platform to know a guest from a person. *@
+@switch (Http?.User.LeveeCaller())
+{
+    case Caller.Guest:
+        <p class="text-sm text-muted-foreground">You're trying it as a guest: sign in to keep what you've made.</p>
+        break;
+    case null:
+        @* A link starts a guest: the provider makes one with no page, and the browser comes back to the path it names. *@
+        <a href="@LeveeSignIn.GuestPath?returnUrl=/notes" data-no-prefetch class="rounded-control border border-input px-3 py-1">Try it first</a>
+        break;
+}
+```
+<!-- end-snippet -->
+
+- **A web's test** signs in with `Levee.Testing`'s `LeveeWebSession.CookieAsync`: the cookie the web's own sign-in would
+  have set, holding an access token of the test's, so its pages run as that caller and each platform call carries the
+  token, with no provider. `generate web` writes this test for a web whose Host signs people in with Levee.Identity:
+
+<!-- snippet: web-test-session -->
+```csharp
+// Signed in as the web's sign-in signs in, with no provider: the web's own cookie holding the caller's access token, which
+// each platform call the page makes forwards as its bearer.
+public static async Task SignInAsync(HttpRequestMessage request, IServiceProvider web) =>
+    request.Headers.Add("Cookie", await LeveeWebSession.CookieAsync(web, "the-callers-token", ("sub", "ada"), ("levee_caller", "person")));
+```
+<!-- end-snippet -->
+
+- **Adding Levee.Identity to an app whose web already exists:** the web's `Program.cs` registers
+  `AddAuthentication().AddLeveeSignIn(builder.Configuration)` and maps `MapLeveeSignIn()` in every environment, in place of
+  `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn` (Development's stand-in, behind `IsDevelopment()`), and sets
+  `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings. Its test's
+  factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
+  and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
+  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
 - **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
   `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
   the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
@@ -1304,18 +1400,20 @@ export default class XEditor extends LeveeElement {
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
   [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
   `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
-  [the decision](decisions/web-fragments-load-first.md)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
+  [the decision](decisions/web-fragments-load-first.md)), a component's image shown only through its member
+  ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
   the web's TypeScript, `tsc` against the events the build wrote, above; `dotnet publish` checks its TypeScript again
   before `vite build`. In Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts'
   rules again, and a page's budget, LEVEE034, which only a bundle can measure.
 - **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
-  Vite's manifest with every file it links ([startup checks](reference/startup-checks.md#webs)); and no Development
+  Vite's manifest with every file it links, and every component image its pages show
+  ([startup checks](reference/startup-checks.md#webs)); and no Development
   sign-in, on the web or the Host, outside Development ([startup checks](reference/startup-checks.md#security)).
 - **In the browser:** a tag with no element, a morph with no extension and a page with more than one stream are said in
   the console, and in development, a morph putting back what a script changed in an element that doesn't own it. The
-  class names a web's markup uses aren't checked against the theme yet
-  ([open](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
+  class names a web's markup uses aren't checked against the theme
+  ([held](decisions/web-design-system-class-check.md)). Levee's own tests hold the runtime in Chromium, Firefox and
   WebKit ([the decision](decisions/web-browser-scenarios.md)).
 
 ## Your choice
@@ -1351,6 +1449,8 @@ export default class XEditor extends LeveeElement {
   platform is a region that asks for itself (`<HxRegion Get="@...">`).
 - [A tooltip shown on hover, with no script](decisions/web-hover-tooltips.md): a toggletip, a popover its button opens;
   `title` for a plain hint.
+- [Every class a web's markup names checked against the theme](decisions/web-design-system-class-check.md): a class
+  the theme doesn't produce renders nothing, which the page shows; name the theme's roles and steps.
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).

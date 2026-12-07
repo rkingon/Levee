@@ -442,7 +442,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is already an event, nothing tracked by hand for what an operation does; committed writes read from the audit (complete, replayable), the rest observed in the process (best effort), all redacted. The company's staff are left out by their principal's SubjectKind.Operator in the drain's filter, never a flag of the app's own; a warehouse's drain is never filtered to declared events alone. Rename or leave one out with [ProductEvent] on the operation; an internal read (Internal = true, sent by the platform itself: a credential checked, a lookup on every request) is none unless it's marked [ProductEvent].",
+    Shape = "AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation is an event; committed writes from the audit (complete, replayable), the rest in-process (best effort), all redacted. Staff are left out by SubjectKind.Operator in the drain's filter, never an app flag; a warehouse's drain never keeps declared events alone. [ProductEvent] on an operation renames or omits it; an internal read (Internal = true: a credential check, a per-request lookup) is none unless marked [ProductEvent].",
     Index = "`AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` with an `IEventDrain`",
     Doc = "docs/events.md")]
 public interface IEventDrain
@@ -460,7 +460,7 @@ public interface IEventDrain
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
 [Brief("A fact the operation itself doesn't say (a trial converted, a quota crossed)",
-    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit, and a rollback sends nothing. Only for what no operation says: never an event restating its own operation (InvoiceIssued beside invoices.issue), which is already its event, and never a first (First Invoice Sent): a subject's first of anything is the warehouse's to read, its earliest event of that kind, so no first is tracked and no table of milestones kept. Never a name and a bag of properties.",
+    Shape = "A [ProductEvent] record in Contracts, its members in the contract language, tracked from the handler with context.Track(new TrialConverted(...)): in a write it commits with the audit; a rollback sends nothing. Only for what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), nor a first (First Invoice Sent), which the warehouse reads as a subject's earliest event of that kind; no table of milestones. Never a name and a bag of properties.",
     Index = "a `[ProductEvent]` record, `context.Track(...)`",
     Doc = "LEVEE119")]
 public sealed class ProductEventAttribute : Attribute

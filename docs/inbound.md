@@ -477,7 +477,7 @@ platform, no tenant's scope; so is every job its handlers enqueue and every stre
 let the caller reach, and a handler that sends or opens a stream as anyone but the delivery's caller is refused. A payload
 naming another tenant is refused `scope.violation`. Not yet held: a send the hook itself makes as another principal (a
 Composition service that dispatches as its own), and each item of a stream as it's read, which runs as the stream's
-caller; [open](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
+caller; [for 0.9.0](decisions/a-deliverys-caller-through-its-hook-and-its-streams.md).
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
   so a run that dies after it committed is answered what it committed on the next attempt, its handler not run again. Its
@@ -620,8 +620,8 @@ few. A connection gone quiet (an endpoint its vendor disabled) is the app's to w
 ## Polled, or held open
 
 Webhooks only, for now. A vendor polled into the same inbox under the same event keys, as a backstop for deliveries a
-webhook dropped or for a vendor with none, is [open](decisions/a-vendor-polled-into-the-inbox.md), and so is
-[a connection held open](decisions/a-vendors-held-connection.md) (a socket a vendor pushes over).
+webhook dropped or for a vendor with none, is [for 0.9.0](decisions/a-vendor-polled-into-the-inbox.md);
+[a connection held open](decisions/a-vendors-held-connection.md) (a socket a vendor pushes over) is held.
 
 ## What holds it
 
@@ -652,4 +652,5 @@ operation's result in its answer is a hand-written route ([A webhook](clients.md
 
 ## Not here
 
-None yet.
+- [A vendor's connection held open](decisions/a-vendors-held-connection.md): a socket a vendor pushes over is the
+  app's own hosted service, each envelope sent through the dispatcher as the connection.

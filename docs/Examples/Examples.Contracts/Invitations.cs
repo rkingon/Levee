@@ -1,0 +1,74 @@
+using Levee;
+
+namespace Examples.Contracts;
+
+// begin-snippet: tenant-founding-contract
+// A person's own new tenant: they become its owner as its unit of work opens, in the transaction its first team is formed in.
+// The key is the app's to pick; one that has a member, or was ever written in, is taken (scope.taken).
+[Operation("tenants.found", "person", Summary = "Founds a tenant, its caller its owner, and forms its first team.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
+public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTenant>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
+// begin-snippet: invitation-contract
+// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it.
+[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// The invitee's side, before they're in the tenant: theirs to list and decline in no one's scope, and to accept in the tenant's,
+// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending).
+[Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
+public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
+
+[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptInvitation(string Tenant) : IOperation<MyTenant>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("invitations.decline", "person", Summary = "Declines an invitation.", Unscoped = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
+// end-snippet
+
+[Operation("invitations.list", "owner", Summary = "The tenant's invitations, each with where it is.")]
+public sealed record ListInvitations(string Tenant) : IOperation<IReadOnlyList<TenantInvitation>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("invitations.revoke", "owner", Summary = "Revokes a pending invitation.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeInvitation(string Tenant, Guid Invitation) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// begin-snippet: invitation-delivery
+// An invitation's email: the app's own, enqueued by Levee as a job with the invitation, as whoever invited, so it's sent only if
+// the invitation commits. Its link is the app's invitations page, plain: the address it was sent to is what's proved.
+[Operation("invitations.send", "owner", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires) : IOperation<Unit>;
+// end-snippet
+
+public sealed record TenantInvitation(Guid Id, [property: Personal] string Address, string Role, DateTimeOffset ExpiresAt, InvitationStatus Status);
+
+public sealed record MyInvitation(Guid Id, string Tenant, string Role, DateTimeOffset ExpiresAt);
+
+/// <summary>Where an invitation is.</summary>
+public enum InvitationStatus
+{
+    Pending,
+    Accepted,
+    Declined,
+    Revoked,
+    Expired,
+}

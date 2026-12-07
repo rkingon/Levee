@@ -229,6 +229,12 @@ since) is checked by its first operation, which fails with the same message.
 … acts outside the platform (Effects.External) and declares Idempotency.…, but what it did there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency.Idempotent: through Levee.Http each act at a vendor is harmless to repeat by construction: an action that only reads, one idempotent by what it is, or one held by the vendor's idempotency key taken from this operation's input (LEVEE105).
 ```
 
+### Join unfit
+
+```text wrap
+… joins its caller to a partition (Joins = Join.…) and …. Fix: … (LEVEE129).
+```
+
 ### Json attribute
 
 ```text wrap
@@ -665,10 +671,76 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 
 ## Security
 
+### Certificate unset
+
+```text wrap
+AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's; in Development, leave both certificates unset and a development pair is made and kept for the app.
+```
+
+### Code unsealed
+
+```text wrap
+…, named by o.SignIn.…, …, so the audit would keep every code it sends. Fix: carry the code in one member marked secret, public sealed record …(string To, [property: Secret] string Code), and put it nowhere else.
+```
+
+### Delivery misdeclared
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to whoever invites.
+```
+
+### Delivery unknown
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
+```
+
+### Delivery unmarked
+
+```text wrap
+…, named by LeveeOptions.Membership's Invitations, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+```
+
+### Delivery without jobs
+
+```text wrap
+… declares … to deliver each invitation, and no jobs are registered to enqueue it with the invitation. Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take Invitations(...) out and let invitees find theirs (IInvitations.MineAsync).
+```
+
+### External without scheme
+
+```text wrap
+AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.
+```
+
+### Guests unverifiable
+
+```text wrap
+AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
+```
+
+### Operation misdeclared
+
+```text wrap
+…, named by o.SignIn.…, isn't declared as sign-in sends it. Fix: declare it …, and grant it to the system principal "levee.identity" in the access policy.
+```
+
+### Operation unknown
+
+```text wrap
+…, named by o.SignIn.…, isn't an operation of the catalog with a handler, so sign-in has nothing to send. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true)], …, and its handler in Application.
+```
+
 ### Outside development
 
 ```text wrap
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
+```
+
+### Second factor without code
+
+```text wrap
+AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
 ## Settings
@@ -784,6 +856,12 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 
 ```text wrap
 … is a fragment ([Fragment("…")]) whose route names {…}, but the component …, so MapLeveeWeb can't render it. Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>): [Parameter] public string Team { get; set; } = ""; LEVEE035 refuses this in the build.
+```
+
+### Image missing
+
+```text wrap
+A component this web renders shows …, an image beside it, which isn't in the web's built images (…): a page showing it would fail. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references; a deploy that builds elsewhere builds from the same commit and copies wwwroot/dist whole, its .vite/images.json included.
 ```
 
 ### Install failed

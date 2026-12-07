@@ -6,9 +6,9 @@
     <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../tests/Sample/Sample.Contracts/Sample.Contracts.csproj" />
-    <ProjectReference Include="../../tests/Sample/Sample.Application/Sample.Application.csproj" />
-    <ProjectReference Include="../../tests/Sample/Sample.Adapters/Sample.Adapters.csproj" />
+    <ProjectReference Include="../../tests/Fixtures/Sample/Sample.Contracts/Sample.Contracts.csproj" />
+    <ProjectReference Include="../../tests/Fixtures/Sample/Sample.Application/Sample.Application.csproj" />
+    <ProjectReference Include="../../tests/Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="BenchmarkDotNet" />
     <PackageReference Include="Testcontainers.PostgreSql" />

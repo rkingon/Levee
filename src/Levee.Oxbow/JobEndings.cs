@@ -133,7 +133,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return null;
         }
         var discards = dispatcher.Catalog.Find(discard)!;
-        return await dispatcher.InUnitAsync(target, principal, "a job's end", async (sent, t) =>
+        var decided = await dispatcher.InUnitOrRefusedAsync(target, principal, "a job's end", async (sent, t) =>
         {
             var ends = sent.GetRequiredService<IJobEnds>();
             await ends.OwnAsync(t);
@@ -143,6 +143,13 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return await ends.DecideAsync(link, attempted, facts, discards.Name, options.SealSecrets ? Protector.ProtectStepResult(Purpose, written) : written,
                 options.SealSecrets, caller, t);
         }, ct);
+        // Its caller can't open the job's scope now (a member removed since): refused for good, recorded as Levee's own.
+        if (!decided.IsSuccess)
+        {
+            await RefuseAsync(link, attempted, decided.Error.Code, ended, caller, target, ct);
+            return null;
+        }
+        return decided.Value;
     }
 
     /// <summary>
@@ -348,7 +355,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     {
         try
         {
-            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct) with { };
+            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct, caller.Member, caller.Access, caller.Guest) with { };
+            CredentialLimits.Keep(principal, CredentialLimits.Read(caller.Access), caller.Scope);
             Dispatcher.Credit(principal, caller.Credential);
             Dispatcher.RecordAs(principal, caller.Kind);
             return (principal, false);

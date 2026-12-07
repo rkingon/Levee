@@ -17,6 +17,7 @@
     <Compile Include="../Shared/VendorBodies.cs" Link="VendorBodies.cs" />
     <Compile Include="../Shared/Uncacheable.cs" Link="Uncacheable.cs" />
     <Compile Include="../Shared/ParentLevel.cs" Link="ParentLevel.cs" />
+    <Compile Include="../Shared/JoinFit.cs" Link="JoinFit.cs" />
     <Compile Include="../Shared/DiscardFit.cs" Link="DiscardFit.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
   </ItemGroup>

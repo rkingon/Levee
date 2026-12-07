@@ -1,3 +1,6 @@
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
 namespace Levee.Cli.Tests;
 
 public sealed partial class CliTests
@@ -59,18 +62,114 @@ public sealed partial class CliTests
     }
 
     [Fact]
-    public async Task New_refuses_a_bad_name_and_a_directory_in_use()
+    public async Task New_refuses_a_bad_name_and_a_directory_whose_files_collide_naming_each()
     {
-        Directory.CreateDirectory(Path.Combine(_dir, "Taken"));
-        await File.WriteAllTextAsync(Path.Combine(_dir, "Taken", "keep.txt"), "mine", TestContext.Current.CancellationToken);
+        var taken = Directory.CreateDirectory(Path.Combine(_dir, "Taken")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(taken, "AGENTS.md"), "mine", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(taken, "Other.slnx"), "<Solution />", TestContext.Current.CancellationToken);
+        // A file where the app needs a directory.
+        await File.WriteAllTextAsync(Path.Combine(taken, "src"), "mine", TestContext.Current.CancellationToken);
 
         var badName = await Run(_dir, "new", "acme");
-        var inUse = await Run(_dir, "new", "Taken");
+        var inUse = await Run(_dir, "new", "Taken", "--no-build");
 
         Assert.Equal((1, 1), (badName.Code, inUse.Code));
         Assert.Contains("Fix: PascalCase", badName.Error, StringComparison.Ordinal);
-        Assert.Contains("isn't empty; nothing was written. Fix: name another app, or pass --output", inUse.Error, StringComparison.Ordinal);
-        Assert.Single(Directory.GetFileSystemEntries(Path.Combine(_dir, "Taken")));
-        Assert.Equal([Path.Combine(_dir, "Taken")], Directory.GetFileSystemEntries(_dir));
+        Assert.Contains($"{taken} already has AGENTS.md, Other.slnx, src, where the app writes its own; nothing was written. Fix: move them aside, or pass --output", inUse.Error, StringComparison.Ordinal);
+        Assert.Equal(3, Directory.GetFileSystemEntries(taken).Length);
+        Assert.Equal([taken], Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public async Task New_writes_into_a_repository_just_made_adding_to_its_gitignore_and_nuget_config()
+    {
+        var repo = Directory.CreateDirectory(Path.Combine(_dir, "repo")).FullName;
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        await File.WriteAllTextAsync(Path.Combine(repo, "README.md"), "# Ledger\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "bin/\n*.log\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(repo, "nuget.config"), """
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+              <packageSources>
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              </packageSources>
+            </configuration>
+
+            """, TestContext.Current.CancellationToken);
+
+        var (code, output, error) = await Run(repo, "new", "Ledger", "--output", ".", "--web", "Site", "--package-source", "/feeds/levee", "--no-build");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal("# Ledger\n", Read("repo", "README.md"));
+        Assert.True(Directory.Exists(Path.Combine(repo, ".git")));
+        Assert.True(File.Exists(Path.Combine(repo, "Ledger.slnx")));
+        Assert.True(File.Exists(Path.Combine(repo, "src", "Ledger.Site", "Ledger.Site.csproj")));
+        // Its own lines kept, first, and the app's it lacked after them, once.
+        var ignored = Read("repo", ".gitignore");
+        Assert.StartsWith("bin/\n*.log\nobj/\n", ignored, StringComparison.Ordinal);
+        Assert.Single(ignored.Split('\n'), l => l == "bin/");
+        Assert.Contains("node_modules/", ignored, StringComparison.Ordinal);
+        // Its sources kept, the app's added beside them.
+        var sources = XDocument.Parse(Read("repo", "nuget.config")).Descendants("add").Select(a => ((string?)a.Attribute("key"), (string?)a.Attribute("value")));
+        Assert.Equal([("nuget.org", "https://api.nuget.org/v3/index.json"), ("levee", "/feeds/levee")], sources);
+        Assert.Contains("  update  .gitignore", output, StringComparison.Ordinal);
+        Assert.Contains("  update  nuget.config", output, StringComparison.Ordinal);
+        Assert.Contains("  create  Ledger.slnx", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_named_for_a_project_the_app_has_is_refused_before_anything_is_written()
+    {
+        var (code, _, error) = await Run(_dir, "new", "Ledger", "--web", "Tests", "--no-build");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Ledger.Tests is already a project of the app (tests/Ledger.Tests/Ledger.Tests.csproj); nothing was written.", error, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public void The_scaffolds_EF_design_package_is_the_EF_Core_Levee_is_built_on()
+    {
+        var levee = Regex.Match(File.ReadAllText(Path.Combine(RepoRoot(), "Directory.Packages.props")),
+            """<PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="([^"]+)" />""").Groups[1].Value;
+        var scaffold = NewApp.Templates("Acme.Billing", Levee.Cli.Cli.Version, packageSource: null)["Directory.Packages.props"];
+
+        Assert.Contains($"""<PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="{levee}" />""", scaffold, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_nuget_config_read_as_UTF_16_is_written_back_as_the_UTF_8_it_says_it_is()
+    {
+        var existing = """
+            <?xml version="1.0" encoding="utf-16"?>
+            <configuration>
+              <packageSources>
+                <add key="levee" value="https://feeds.example/levee" />
+              </packageSources>
+            </configuration>
+            """;
+        var app = """<configuration><packageSources><add key="levee" value="/feeds/local" /></packageSources></configuration>""";
+
+        var merged = NewApp.WithSources(existing, app);
+
+        Assert.StartsWith("""<?xml version="1.0" encoding="utf-8"?>""", merged, StringComparison.Ordinal);
+        var sources = XDocument.Parse(merged).Descendants("add").Select(a => ((string?)a.Attribute("key"), (string?)a.Attribute("value")));
+        Assert.Equal([("levee", "https://feeds.example/levee"), ("levee-2", "/feeds/local")], sources);
+        Assert.Equal(existing, NewApp.WithSources(existing, """<configuration><packageSources><add key="x" value="https://feeds.example/levee" /></packageSources></configuration>"""));
+    }
+
+    [Fact]
+    public void The_apps_solution_is_its_slnx_before_its_sln_and_two_of_a_kind_are_refused()
+    {
+        File.WriteAllText(Path.Combine(_dir, "App.sln"), "");
+        Assert.Equal(Path.Combine(_dir, "App.sln"), Files.Solution(_dir));
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), "<Solution />");
+        Assert.Equal(Path.Combine(_dir, "App.slnx"), Files.Solution(_dir));
+        File.WriteAllText(Path.Combine(_dir, "Other.slnx"), "<Solution />");
+
+        var refused = Assert.Throws<CliException>(() => Files.Solution(_dir));
+
+        Assert.StartsWith($"{_dir} has 2 .slnx files (App.slnx, Other.slnx)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
     }
 }

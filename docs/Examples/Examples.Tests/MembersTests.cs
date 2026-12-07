@@ -1,0 +1,173 @@
+using Examples.Composition;
+using Examples.Contracts;
+using Levee;
+using Levee.EntityFrameworkCore;
+using Levee.Testing;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using System.Net;
+
+namespace Examples.Tests;
+
+/// <summary>A person in several tenants: its memberships decide where it may work, and an owner adds others.</summary>
+[Collection(PipelineFixture.Name)]
+public sealed class MembersTests(PipelineFixture pipeline)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    private async Task FirstOwnerAsync(string tenant, string subject)
+    {
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var transaction = await owner.BeginTransactionAsync(Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "owner", Ct);
+        await transaction.CommitAsync(Ct);
+    }
+
+    [Fact]
+    public async Task An_owner_adds_a_member_who_then_works_there_and_nowhere_else()
+    {
+        var (acme, globex) = ($"acme-{Guid.NewGuid():N}", $"globex-{Guid.NewGuid():N}");
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await FirstOwnerAsync(acme, ada.Subject);
+        await FirstOwnerAsync(globex, ada.Subject);
+
+        var before = await Dispatcher.SendAsync(new MyTenants(), bo, Ct);
+        var invited = await Dispatcher.SendAsync(new GrantMember(acme, bo.Subject, MemberRole.Member), ada, Ct);
+        var byMember = await Dispatcher.SendAsync(new GrantMember(acme, $"cy-{Guid.NewGuid():N}", MemberRole.Owner), bo, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new GrantMember(globex, bo.Subject, MemberRole.Owner), bo, Ct);
+        var after = await Dispatcher.SendAsync(new MyTenants(), bo, Ct);
+        var adas = await Dispatcher.SendAsync(new MyTenants(), ada, Ct);
+
+        Assert.Empty(before.Value);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal((ErrorKind.Forbidden, LeveeErrors.RoleRefused), (byMember.Error!.Kind, byMember.Error.Code));
+        Assert.Equal((ErrorKind.Forbidden, LeveeErrors.NotAMember), (elsewhere.Error!.Kind, elsewhere.Error.Code));
+        Assert.Equal([new MyTenant(acme, "member")], after.Value);
+        Assert.Equal([new MyTenant(acme, "owner"), new MyTenant(globex, "owner")], adas.Value.OrderBy(t => t.Tenant, StringComparer.Ordinal));
+    }
+
+    /// <summary>A person signed in through Identity, the address they proved confirmed; none when <paramref name="confirmed"/> is false.</summary>
+    private async Task<Person> SignedUpAsync(string email, bool confirmed = true)
+    {
+        using var scope = pipeline.Host.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var user = new IdentityUser { Email = email, EmailConfirmed = confirmed };
+        user.UserName = user.Id;
+        Assert.True((await users.CreateAsync(user)).Succeeded);
+        return new Person(user.Id);
+    }
+
+    /// <summary>
+    /// Invites <paramref name="address"/>, its email answered by the vendor and delivered before it returns: a delivery left to
+    /// retry would take an answer another test queued.
+    /// </summary>
+    private async Task<Result<TenantInvitation>> InvitedAsync(string tenant, string address, MemberRole role, Person by)
+    {
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+        var invited = await Dispatcher.SendAsync(new InviteMember(tenant, address, role), by, Ct);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!pipeline.Mail.Sent.Any(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the invitation's email.");
+            await Task.Delay(100, Ct);
+        }
+        return invited;
+    }
+
+    [Fact]
+    public async Task A_person_founds_a_tenant_as_its_owner_and_a_taken_one_is_refused()
+    {
+        var (tenant, ada, bo) = ($"initech-{Guid.NewGuid():N}", new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+
+        var founded = await Dispatcher.SendAsync(new FoundTenant(tenant, "Core"), ada, Ct);
+        var again = await Dispatcher.SendAsync(new FoundTenant(tenant, "Mine now"), bo, Ct);
+        var adas = await Dispatcher.SendAsync(new MyTenants(), ada, Ct);
+
+        Assert.Equal(new MyTenant(tenant, "owner"), founded.Value);
+        Outcomes.Failed(again, ErrorKind.Conflict, LeveeErrors.Taken);
+        Assert.Contains(new MyTenant(tenant, "owner"), adas.Value);
+    }
+
+    [Fact]
+    public async Task An_owner_invites_an_address_and_the_person_who_verified_it_accepts()
+    {
+        var tenant = $"acme-{Guid.NewGuid():N}";
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await FirstOwnerAsync(tenant, ada.Subject);
+        var email = $"bo-{Guid.NewGuid():N}@example.test";
+        var bo = await SignedUpAsync(email);
+        // The same address given and never proved: it matches nothing.
+        var claimant = await SignedUpAsync(email.ToUpperInvariant(), confirmed: false);
+
+        var invited = await InvitedAsync(tenant, email, MemberRole.Member, ada);
+        var mine = await Dispatcher.SendAsync(new MyInvitations(), bo, Ct);
+        var byClaimant = await Dispatcher.SendAsync(new AcceptInvitation(tenant), claimant, Ct);
+        var accepted = await Dispatcher.SendAsync(new AcceptInvitation(tenant), bo, Ct);
+        var listed = await Dispatcher.SendAsync(new ListInvitations(tenant), ada, Ct);
+
+        Assert.Equal(InvitationStatus.Pending, invited.Value.Status);
+        Assert.Equal([new MyInvitation(invited.Value.Id, tenant, "member", invited.Value.ExpiresAt)], mine.Value);
+        Outcomes.Failed(byClaimant, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+        Assert.Equal(new MyTenant(tenant, "member"), accepted.Value);
+        Assert.Equal([InvitationStatus.Accepted], listed.Value.Select(i => i.Status));
+    }
+
+    [Fact]
+    public async Task An_invitation_declined_or_revoked_is_no_longer_accepted()
+    {
+        var tenant = $"acme-{Guid.NewGuid():N}";
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await FirstOwnerAsync(tenant, ada.Subject);
+        var (cyEmail, deeEmail) = ($"cy-{Guid.NewGuid():N}@example.test", $"dee-{Guid.NewGuid():N}@example.test");
+        var (cy, dee) = (await SignedUpAsync(cyEmail), await SignedUpAsync(deeEmail));
+        var toCy = await InvitedAsync(tenant, cyEmail, MemberRole.Member, ada);
+        var toDee = await InvitedAsync(tenant, deeEmail, MemberRole.Member, ada);
+
+        var declined = await Dispatcher.SendAsync(new DeclineInvitation(toCy.Value.Id), cy, Ct);
+        var revoked = await Dispatcher.SendAsync(new RevokeInvitation(tenant, toDee.Value.Id), ada, Ct);
+        var cyAccepts = await Dispatcher.SendAsync(new AcceptInvitation(tenant), cy, Ct);
+        var deeAccepts = await Dispatcher.SendAsync(new AcceptInvitation(tenant), dee, Ct);
+
+        Assert.True(declined.Value);
+        Assert.True(revoked.Value);
+        Outcomes.Failed(cyAccepts, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+        Outcomes.Failed(deeAccepts, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+    }
+
+    [Fact]
+    public async Task An_invitations_email_is_the_apps_own_sent_once_it_commits()
+    {
+        var tenant = $"acme-{Guid.NewGuid():N}";
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await FirstOwnerAsync(tenant, ada.Subject);
+
+        // Delivered by the job enqueued with it, as its inviter.
+        var invited = await InvitedAsync(tenant, $"eve-{Guid.NewGuid():N}@example.test", MemberRole.Member, ada);
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+        var expires = invited.Value.ExpiresAt.AddDays(1);
+        var resent = await Dispatcher.SendAsync(new SendInvitationEmail(invited.Value.Id, "eve@example.test", tenant, "member", expires), ada, Ct);
+
+        Assert.True(resent.IsSuccess, resent.Error?.Message);
+        // Addressed to whom it invites: the vendor is handed the address the invitation names.
+        Assert.Contains("\"to\":\"eve-", pipeline.Mail.Sent.Single(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true
+            && s.Key != $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}").Body, StringComparison.Ordinal);
+        Assert.Contains(pipeline.Mail.Sent, s => s.Key == $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}");
+    }
+
+    [Fact]
+    public async Task The_last_owner_stays()
+    {
+        var tenant = $"acme-{Guid.NewGuid():N}";
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await FirstOwnerAsync(tenant, ada.Subject);
+
+        var demoted = await Dispatcher.SendAsync(new GrantMember(tenant, ada.Subject, MemberRole.Member), ada, Ct);
+
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.LastOwner), (demoted.Error!.Kind, demoted.Error.Code));
+    }
+}

@@ -1,0 +1,413 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using Levee.Testing;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.Net.Http.Headers;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// A web's session as AddLeveeSignIn keeps it, against a provider faked at its token endpoint: when a token is refreshed, one
+/// refresh shared, and a session that ends answered as signed out, never sent on as no one.
+/// </summary>
+public sealed class SignInTests : IAsyncDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-06T12:00:00Z", CultureInfo.InvariantCulture));
+    private readonly List<string> _asked = [];
+    private Func<string, Task<HttpResponseMessage>> _provider = _ => Task.FromResult(Tokens("next-access", "next-refresh", 900));
+    private WebApplication? _web;
+    private int _ran;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_web is not null)
+        {
+            await _web.DisposeAsync();
+        }
+    }
+
+    private static HttpResponseMessage Tokens(string access, string refresh, int seconds) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent($$"""{"access_token":"{{access}}","refresh_token":"{{refresh}}","expires_in":{{seconds}},"token_type":"Bearer"}""",
+            Encoding.UTF8, "application/json"),
+    };
+
+    private static HttpResponseMessage Refused() => new(HttpStatusCode.BadRequest)
+    {
+        Content = new StringContent("""{"error":"invalid_grant","error_description":"The specified refresh token has already been redeemed."}""", Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class Backchannel(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);
+    }
+
+    private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = "Levee.Web.Tests.SignIn" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Identity:Authority"] = discovery ? "http://identity.test/" : "https://identity.test/",
+            ["Identity:ClientId"] = "web",
+            ["Identity:ClientSecret"] = "web-secret",
+        });
+        builder.Services.AddSingleton<TimeProvider>(_time);
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck ?? TimeSpan.FromMinutes(5));
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+        {
+            o.Backchannel = new HttpClient(new Backchannel(AnswerAsync));
+            if (!discovery)
+            {
+                o.Configuration = new OpenIdConnectConfiguration
+                {
+                    Issuer = "https://identity.test/",
+                    AuthorizationEndpoint = "https://identity.test/connect/authorize",
+                    TokenEndpoint = "https://identity.test/connect/token",
+                };
+            }
+        });
+        builder.Services.AddAuthorization();
+        var web = builder.Build();
+        web.UseAuthentication();
+        web.UseAuthorization();
+        web.MapLeveeSignIn();
+        web.MapGet("/anyone", async (HttpContext http) =>
+        {
+            Interlocked.Increment(ref _ran);
+            return Results.Text(http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") ?? "" : "no one");
+        });
+        web.MapPost("/anyone", () =>
+        {
+            Interlocked.Increment(ref _ran);
+            return Results.Text("posted");
+        });
+        web.MapGet("/me", (HttpContext http) => Results.Text(http.User.FindFirstValue("sub") ?? "")).RequireAuthorization();
+        web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "none"));
+        // A block, so it's the Delegate overload: an expression body would bind RequestDelegate and drop its result.
+        web.MapGet("/expires", async (HttpContext http) =>
+        {
+            var expires = await http.GetTokenAsync("expires_at");
+            return Results.Text(expires ?? "");
+        });
+        await web.StartAsync(Ct);
+        return _web = web;
+    }
+
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request)
+    {
+        if (request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
+        {
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks"}""",
+                    Encoding.UTF8, "application/json"),
+            };
+        }
+        if (request.RequestUri.AbsolutePath.EndsWith("/jwks", StringComparison.Ordinal))
+        {
+            return new(HttpStatusCode.OK) { Content = new StringContent("""{"keys":[]}""", Encoding.UTF8, "application/json") };
+        }
+        var form = await request.Content!.ReadAsStringAsync(Ct);
+        lock (_asked)
+        {
+            _asked.Add(form);
+        }
+        return await _provider(form);
+    }
+
+    /// <summary>The session the provider would have issued: an access token, a refresh token, its expiry, as of now.</summary>
+    private async Task<string> SessionAsync(TimeSpan lifetime, string? refresh = "first-refresh", params (string, string)[] claims)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var now = _time.GetUtcNow();
+        var properties = new AuthenticationProperties();
+        LeveeSignIn.Begin(properties, now, scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>());
+        properties.StoreTokens([
+            new AuthenticationToken { Name = "access_token", Value = "first-access" },
+            .. refresh is null ? Array.Empty<AuthenticationToken>() : [new AuthenticationToken { Name = "refresh_token", Value = refresh }],
+            new AuthenticationToken { Name = "expires_at", Value = now.Add(lifetime).ToString("o", CultureInfo.InvariantCulture) },
+        ]);
+        var identity = new ClaimsIdentity([new Claim("sub", "ada"), .. claims.Select(c => new Claim(c.Item1, c.Item2))], "test", "sub", null);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity), properties);
+        return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null)
+    {
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+        if (htmx)
+        {
+            request.Headers.Add("HX-Request", "true");
+        }
+        return await client.SendAsync(request, Ct);
+    }
+
+    /// <summary>Lets a refused refresh's second ask, a moment later on the web's clock, go ahead.</summary>
+    private async Task<T> WhileTimePassesAsync<T>(Task<T> sent)
+    {
+        while (!sent.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(50));
+            await Task.Delay(5, Ct);
+        }
+        return await sent;
+    }
+
+    [Theory]
+    [InlineData(15 * 60, 60)]
+    [InlineData(60, 15)]
+    [InlineData(4 * 60, 60)]
+    [InlineData(0, 60)]
+    public void Near_its_expiry_is_the_last_quarter_of_a_tokens_life_at_most_its_last_minute(int lifetime, int margin) =>
+        Assert.Equal(TimeSpan.FromSeconds(margin), LeveeSignIn.NearExpiry(TimeSpan.FromSeconds(lifetime)));
+
+    [Fact]
+    public async Task A_one_minute_token_is_refreshed_near_its_expiry_not_on_every_request()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(1));
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        var early = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(40));
+        var late = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(("first-access", "next-access"), (early, late));
+        Assert.Single(_asked);
+    }
+
+    [Fact]
+    public async Task Requests_at_once_share_one_refresh()
+    {
+        var gate = new TaskCompletionSource();
+        _provider = async _ =>
+        {
+            await gate.Task;
+            return Tokens("next-access", "next-refresh", 900);
+        };
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        var sent = Enumerable.Range(0, 5).Select(_ => SendAsync("/anyone", cookie, htmx: true)).ToArray();
+        await Task.Delay(100, Ct);
+        gate.SetResult();
+        var answers = await Task.WhenAll(sent);
+
+        Assert.All(await Task.WhenAll(answers.Select(a => a.Content.ReadAsStringAsync(Ct))), t => Assert.Equal("next-access", t));
+        Assert.Single(_asked);
+    }
+
+    [Fact]
+    public async Task A_refused_refresh_is_asked_once_more_and_holds_when_the_second_is_answered()
+    {
+        var asks = 0;
+        _provider = _ => Task.FromResult(Interlocked.Increment(ref asks) == 1 ? Refused() : Tokens("next-access", "next-refresh", 900));
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var answer = await WhileTimePassesAsync(SendAsync("/anyone", cookie, htmx: true));
+
+        Assert.Equal("next-access", await answer.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(2, _asked.Count);
+    }
+
+    [Fact]
+    public async Task A_refresh_refused_twice_ends_the_session_and_nothing_runs_as_no_one()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var fragment = await WhileTimePassesAsync(SendAsync("/anyone", cookie, htmx: true));
+        using var page = await SendAsync("/anyone?tab=2", cookie);
+        using var posted = await SendAsync("/anyone", cookie, method: HttpMethod.Post);
+
+        Assert.Equal(0, _ran);
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal("true", fragment.Headers.GetValues("HX-Refresh").Single());
+        Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, posted.StatusCode);
+        Assert.Equal(2, _asked.Count);
+    }
+
+    [Fact]
+    public async Task A_refresh_answered_after_the_session_ended_ends_it()
+    {
+        _provider = _ =>
+        {
+            _time.Advance(TimeSpan.FromDays(15));
+            return Task.FromResult(Tokens("next-access", "next-refresh", 900));
+        };
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var answer = await SendAsync("/anyone", cookie, htmx: true);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, 0), (answer.StatusCode, _ran));
+    }
+
+    [Fact]
+    public async Task A_token_answered_later_than_its_life_is_never_forwarded()
+    {
+        // Issued for a minute, delivered sixty-five seconds after it was asked for.
+        _provider = _ =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(65));
+            return Task.FromResult(Tokens("late-access", "next-refresh", 60));
+        };
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var answer = await SendAsync("/anyone", cookie, htmx: true);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, 0), (answer.StatusCode, _ran));
+    }
+
+    [Fact]
+    public async Task A_provider_that_cant_be_asked_holds_the_session_only_while_its_token_does()
+    {
+        _provider = _ =>
+        {
+            _time.Advance(TimeSpan.FromMinutes(2));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(1));
+        _time.Advance(TimeSpan.FromSeconds(50));
+
+        using var answer = await SendAsync("/anyone", cookie, htmx: true);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, 0), (answer.StatusCode, _ran));
+    }
+
+    [Fact]
+    public async Task A_shared_answer_keeps_its_own_expiry_and_a_short_tokens_is_never_handed_out_expired()
+    {
+        var asks = 0;
+        _provider = _ => Task.FromResult(Tokens($"access-{Interlocked.Increment(ref asks)}", $"refresh-{asks}", 10));
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        var answeredAt = _time.GetUtcNow();
+
+        var first = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(5));
+        using var sharedAnswer = await SendAsync("/expires", cookie);
+        var shared = await sharedAnswer.Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(15));
+        var later = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal("access-1", first);
+        // Five seconds on, still the first answer's expiry, not stretched to the request's own clock.
+        Assert.Equal(answeredAt.AddSeconds(10), DateTimeOffset.Parse(shared, CultureInfo.InvariantCulture));
+        Assert.Equal("access-2", later);
+    }
+
+    [Fact]
+    public async Task A_session_cookie_that_no_longer_holds_is_answered_as_signed_out_and_no_cookie_is_no_one()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromDays(15));
+
+        using var fragment = await SendAsync("/anyone", cookie, htmx: true);
+        using var posted = await SendAsync("/anyone", cookie, method: HttpMethod.Post);
+        Assert.Equal(0, _ran);
+        using var anyone = await SendAsync("/anyone", cookie: null, htmx: true);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, posted.StatusCode);
+        Assert.Equal("no one", await anyone.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Development_signs_in_against_an_http_provider_and_production_refuses_one()
+    {
+        await WebAsync("Development", discovery: true);
+        using var challenged = await SendAsync("/me", cookie: null);
+        await _web!.DisposeAsync();
+        _web = null;
+        await WebAsync("Production", discovery: true);
+
+        Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
+        Assert.StartsWith("http://identity.test/connect/authorize", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
+        var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => SendAsync("/me", cookie: null));
+        Assert.Contains("HTTPS", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_reads_its_callers_kind_from_its_cookie_a_person_or_a_guest_and_nothing_else()
+    {
+        await WebAsync();
+
+        string[] kinds = [.. await Task.WhenAll(new (string, string)[][] { [("levee_caller", "person")], [("levee_caller", "guest")], [("levee_caller", "client")], [] }
+            .Select(async claims => await (await SendAsync("/caller", await SessionAsync(TimeSpan.FromMinutes(15), "r", claims))).Content.ReadAsStringAsync(Ct)))];
+
+        Assert.Equal(["Person", "Guest", "none", "none"], kinds);
+        Assert.Equal("none", await (await SendAsync("/caller", cookie: null)).Content.ReadAsStringAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData("/", true)]
+    [InlineData("/notes?tab=2", true)]
+    [InlineData("//evil.test", false)]
+    [InlineData("/\\evil.test", false)]
+    [InlineData("https://evil.test/", false)]
+    [InlineData("/notes\r\nLocation: https://evil.test/", false)]
+    [InlineData("notes", false)]
+    public void A_return_url_is_a_path_of_the_webs_own(string url, bool local) => Assert.Equal(local, LeveeSignIn.IsLocal(url));
+
+    [Fact]
+    public async Task A_guest_link_starts_a_guest_for_no_one_and_leaves_someone_signed_in_who_they_are()
+    {
+        await WebAsync();
+        var cookie = await LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
+
+        using var stranger = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fnotes%3Ftab%3D2", cookie: null);
+        using var signedIn = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fnotes", cookie);
+        using var elsewhere = await SendAsync(LeveeSignIn.GuestPath + "?returnUrl=%2F%5Cevil.test", cookie: null);
+
+        Assert.Equal(HttpStatusCode.Redirect, stranger.StatusCode);
+        Assert.Contains("levee_guest=1", stranger.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.Equal(("/notes", HttpStatusCode.Redirect), (signedIn.Headers.Location!.ToString(), signedIn.StatusCode));
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_tests_session_is_the_webs_own_cookie_forwarding_its_token_however_large()
+    {
+        await WebAsync();
+        var large = new string('x', 6000);
+
+        var cookie = await LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("note", large));
+        using var answer = await SendAsync("/anyone", cookie);
+
+        Assert.Contains("C2=", cookie, StringComparison.Ordinal);
+        Assert.Equal("the-callers-token", await answer.Content.ReadAsStringAsync(Ct));
+        Assert.Empty(_asked);
+        await Assert.ThrowsAsync<ArgumentException>(() => LeveeWebSession.CookieAsync(_web.Services, "t", ("levee_caller", "person")));
+    }
+}

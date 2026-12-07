@@ -13,11 +13,11 @@ the port declares, not a guess at it. The setup is a method Levee marks (`[Adapt
 adapter's generated registration calls wherever the app composes.
 
 **Why:** Planned since alpha.2, and taken from the integration [providers.md](../providers.md) documents and
-`tests/Sample` runs (Lingo). What's written builds, and each test holds the port's answer to a value it leaves
+`tests/Fixtures/Sample` runs (Lingo). What's written builds, and each test holds the port's answer to a value it leaves
 unwritten, so it's red until that value is written and the adapter maps the vendor's answer to it: a mapping that merely
 succeeds doesn't pass. It asks up front for the one thing the port can't tell, what an action does at the vendor
 (`--acts`), and scaffolds reads alone: an action that acts is sent only from an External operation's handler, and a test
-of the adapter alone runs in none ([open](scaffolding-adapters-whose-actions-act.md)). It previews the diff until
+of the adapter alone ran in none until `AdapterOperation.Enter()` ([for 0.9.0](scaffolding-adapters-whose-actions-act.md)). It previews the diff until
 `--write`, since it edits the app's own files (a project, `appsettings.json`) as well as writing its own; a rerun never
 overwrites, an edited file keeps its line breaks, and a file that changed after it was read is written over by nothing.
 A file of the vendor's name is held to being the vendor's adapter of the port, so a second port's run doesn't take the

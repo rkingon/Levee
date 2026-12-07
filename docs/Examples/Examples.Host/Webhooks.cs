@@ -1,15 +1,13 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Examples.Composition;
 using Levee;
 using Levee.AspNetCore;
 
 namespace Examples.Host;
 
 // begin-snippet: webhook-caller
-// A vendor's connection, the caller its webhook runs as: what it writes is recorded as the connection, in its tenant.
-internal sealed record WebhookConnection(string Id, string Tenant) : Principal($"connection/{Id}");
-
 // Where the app keeps each connection's secret, the one the vendor was given when it was connected.
 internal interface IWebhookConnections
 {

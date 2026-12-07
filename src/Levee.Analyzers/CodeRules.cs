@@ -39,7 +39,13 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var role = Roles.Of(start.Options);
-            if (role == Role.None || Roles.IsTest(role) || !Roles.UsesLevee(start.Compilation))
+            if (role == Role.None || !Roles.UsesLevee(start.Compilation))
+            {
+                return;
+            }
+            // What a test asserts is published by the generator for the catalog, so a test project is held to writing none by hand.
+            start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
+            if (Roles.IsTest(role))
             {
                 return;
             }
@@ -50,7 +56,6 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             start.RegisterOperationAction(c => Known.Unless(c, () => OnCreation(c, role)), OperationKind.ObjectCreation);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnByName(c)), OperationKind.DynamicInvocation);
             start.RegisterSyntaxNodeAction(OnOperationAttributeNamed, SyntaxKind.IdentifierName);
-            start.RegisterSyntaxNodeAction(OnGeneratedAttributeWritten, SyntaxKind.Attribute);
             start.RegisterSymbolAction(OnProcess, SymbolKind.NamedType);
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
             // A Client's or a Web's principal goes nowhere: it holds no dispatcher, and the platform makes the caller from the
@@ -179,7 +184,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
         // Public only because the root's generated composition, in another assembly, calls it.
         var generatedRegistration = method.ContainingType.Name.StartsWith("LeveeRegistration_", StringComparison.Ordinal)
             && method.ContainingType.ContainingNamespace?.ToDisplayString() == "Levee.Generated";
-        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateSubscription")
+        if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name == "AddLeveePart")
             || generatedRegistration
             || (IsLevee(method.ContainingType, "PortSelection") && method.Name is "Select" or "Wants" or "Chooses" or "Offers" or "Offer" or "Bind"))
@@ -193,9 +198,9 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             return;
         }
         // The ways around the run-time guard and the scope, for a Tool's owner work.
-        if (role != Role.Tool && method.ContainingType.ToDisplayString() == "Levee.EntityFrameworkCore.LeveeOwner")
+        if (role != Role.Tool && method.ContainingType.ToDisplayString() is "Levee.EntityFrameworkCore.LeveeOwner" or "Levee.Identity.LeveeIdentitySetup")
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation(), method.Name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.OwnerRun, context.Operation.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}"));
             return;
         }
         // Resolving it is holding it, wherever the app composes too.

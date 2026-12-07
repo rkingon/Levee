@@ -1,0 +1,251 @@
+using System.Security.Cryptography.X509Certificates;
+using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using OpenIddict.Validation.AspNetCore;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// Sign-in, composed into the Host the same way in every app: ASP.NET Core Identity keeps the users (hashing and its rehash,
+/// lockout, two-factor, passkeys, external logins), OpenIddict issues and validates the tokens (authorization code with PKCE,
+/// refresh, client credentials), and their tables are a context of each library's own on the identity role, so no
+/// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
+/// </summary>
+[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(), the principal app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)) from [SignedIn] records; the Tool runs LeveeIdentitySetup as owner (migrations, grants, the web's client). Or an external provider: JwtBearer and the app's delegate.",
+    Index = "`AddLeveeIdentity` and `MapLeveeIdentity` in the Host",
+    Doc = "docs/sign-in.md")]
+public static class LeveeIdentityServiceCollectionExtensions
+{
+    /// <summary>
+    /// The scheme every request authenticates with by default: Identity's own pages by its cookie, everything else (an
+    /// operation's caller) by the bearer token OpenIddict validates, so no operation is ever authenticated by a cookie.
+    /// </summary>
+    public const string Scheme = "Levee.Identity";
+
+    /// <summary>The resource every access token is issued for, and the only one the Host's validation accepts.</summary>
+    internal const string Audience = "levee";
+
+    /// <summary>How long a refresh token is honored again after its first use: a web shares its answer as long.</summary>
+    internal static readonly TimeSpan RefreshTokenReuse = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Registers Identity's users and OpenIddict's server and validation over Levee's own stores, on the identity role
+    /// (<c>Postgres:Logins:identity</c>). Answers the authentication builder, for an external login (<c>.AddGoogle()</c>).
+    /// </summary>
+    public static AuthenticationBuilder AddLeveeIdentity(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment,
+        Action<LeveeIdentityOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+        var options = new LeveeIdentityOptions();
+        configure?.Invoke(options);
+        var (signing, encryption) = Certificates(configuration, environment);
+
+        services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
+        services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
+        services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
+
+        var methods = options.SignIn;
+        services.AddSingleton(options);
+        services.AddSingleton(methods);
+        services.TryAddSingleton(TimeProvider.System);
+        var identity = services.AddIdentityCore<IdentityUser>(o =>
+            {
+                o.Lockout.AllowedForNewUsers = true;
+                o.User.RequireUniqueEmail = false;
+                options.Identity?.Invoke(o);
+                o.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
+            })
+            .AddEntityFrameworkStores<LeveeUsersDb>()
+            .AddSignInManager<LockingSignInManager>();
+        if (methods.PasswordsDeclared)
+        {
+            // A reset is a token Identity issues and checks itself, after a fresh code proved who asks.
+            identity.AddTokenProvider<DataProtectorTokenProvider<IdentityUser>>(TokenOptions.DefaultProvider);
+        }
+        else
+        {
+            // No password is declared, so none is hashed, stored, or checked: not by a page, not by a call of the app's.
+            services.Replace(ServiceDescriptor.Scoped<IPasswordHasher<IdentityUser>, RefusingPasswordHasher>());
+        }
+        // Every request of the provider's own pages is checked against the account's stamp, so a cookie an account change
+        // ended (a guest promoted, a password reset) ends on its next page, not half an hour later.
+        services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.Zero);
+        services.AddScoped<SignInCodeStore>();
+        services.AddScoped<GuestStore>();
+        services.AddScoped<CodeDeliveries>();
+        services.AddScoped<GuestPromotions>();
+        services.AddScoped<Accounts>();
+        services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
+        services.AddHostedService<IdentitySweep>();
+        services.AddHostedService<SignInMethodsAtStart>();
+        services.AddRazorPages(o => SignInPages.Compose(o, methods)).ConfigureApplicationPartManager(parts =>
+        {
+            var own = typeof(Stores).Assembly;
+            if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
+            {
+                parts.ApplicationParts.Add(new Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart(own));
+            }
+            if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart>().Any(p => p.Assembly == own))
+            {
+                parts.ApplicationParts.Add(new Microsoft.AspNetCore.Mvc.ApplicationParts.AssemblyPart(own));
+            }
+        });
+
+        services.AddOpenIddict()
+            .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>())
+            .AddServer(o =>
+            {
+                o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)
+                    .SetTokenEndpointUris(IdentityEndpoints.Token)
+                    .SetEndSessionEndpointUris(IdentityEndpoints.EndSession)
+                    .SetRevocationEndpointUris(IdentityEndpoints.Revoke)
+                    .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
+                    .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
+                o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
+                LeveeIntrospection.Compose(o);
+                // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
+                o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
+                o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(DeviceCodeTries.Descriptor);
+                o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
+                o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
+                    // A refresh token redeemed again this soon (a web's other replica, at the same moment) is honored, not taken for a replay.
+                    .SetRefreshTokenReuseLeeway(RefreshTokenReuse);
+                if (options.Issuer is { } issuer)
+                {
+                    o.SetIssuer(issuer);
+                }
+                o.AddSigningCertificate(signing).AddEncryptionCertificate(encryption);
+                var host = o.UseAspNetCore().EnableAuthorizationEndpointPassthrough().EnableTokenEndpointPassthrough().EnableEndSessionEndpointPassthrough()
+                    .EnableEndUserVerificationEndpointPassthrough();
+                if (environment.IsDevelopment())
+                {
+                    host.DisableTransportSecurityRequirement();
+                }
+            })
+            .AddValidation(o =>
+            {
+                o.UseLocalServer();
+                o.AddAudiences(Audience);
+                // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
+                o.AddEventHandler(GuestTokens.Descriptor);
+                o.UseAspNetCore();
+            });
+
+        // The bearer token is an operation's caller; Identity's cookies are its own pages' alone.
+        var authentication = services.AddAuthentication(o =>
+        {
+            o.DefaultScheme = Scheme;
+            o.DefaultAuthenticateScheme = Scheme;
+            o.DefaultChallengeScheme = Scheme;
+            o.DefaultForbidScheme = Scheme;
+            // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
+            o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
+        });
+        authentication.AddIdentityCookies(cookies =>
+        {
+            cookies.ApplicationCookie?.Configure(o =>
+            {
+                o.LoginPath = SignInPages.Login;
+                o.LogoutPath = SignInPages.Logout;
+                o.AccessDeniedPath = SignInPages.AccessDenied;
+            });
+        });
+        authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
+            IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
+            // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeyText.Scheme
+            : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+        return authentication;
+    }
+
+    private static (X509Certificate2 Signing, X509Certificate2 Encryption) Certificates(IConfiguration configuration, IHostEnvironment environment)
+    {
+        if (environment.IsDevelopment() && configuration["Identity:Signing:Path"] is null)
+        {
+            return (DevelopmentCertificates.Load(environment.ApplicationName, "signing", X509KeyUsageFlags.DigitalSignature),
+                DevelopmentCertificates.Load(environment.ApplicationName, "encryption", X509KeyUsageFlags.KeyEncipherment));
+        }
+        return (Load(configuration, "Signing", environment), Load(configuration, "Encryption", environment));
+    }
+
+    private static X509Certificate2 Load(IConfiguration configuration, string purpose, IHostEnvironment environment) =>
+        configuration[$"Identity:{purpose}:Path"] is { Length: > 0 } path
+            ? X509CertificateLoader.LoadPkcs12FromFile(path, configuration[$"Identity:{purpose}:Password"])
+            : throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
+}
+
+/// <summary>How each store connects: the identity role's data source, its migrations recorded in a table of its own.</summary>
+internal static class Stores
+{
+    /// <summary>
+    /// Identity's schema version (3, which keeps passkeys), which its context reads from the options of the services it's
+    /// made with: the Host's set it, and the owner's migrations, made with none, are given these.
+    /// </summary>
+    public static IServiceProvider Versioned { get; } = new ServiceCollection()
+        .Configure<IdentityOptions>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3).BuildServiceProvider();
+
+    public static void Users(DbContextOptionsBuilder options, NpgsqlDataSource source) =>
+        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.UsersHistory, IdentitySchema.Name));
+
+    public static void Server(DbContextOptionsBuilder options, NpgsqlDataSource source)
+    {
+        options.UseNpgsql(source, n => n.MigrationsHistoryTable(IdentitySchema.ServerHistory, IdentitySchema.Name));
+        options.UseOpenIddict();
+    }
+}
+
+/// <summary>
+/// Identity's sign-in, every password check of which counts towards lockout: its default pages pass
+/// <c>lockoutOnFailure: false</c>, which would leave a password open to guessing.
+/// </summary>
+internal sealed class LockingSignInManager(UserManager<IdentityUser> users, IHttpContextAccessor http, IUserClaimsPrincipalFactory<IdentityUser> claims,
+    IOptions<IdentityOptions> options, ILogger<SignInManager<IdentityUser>> logger, IAuthenticationSchemeProvider schemes, IUserConfirmation<IdentityUser> confirmation)
+    : SignInManager<IdentityUser>(users, http, claims, options, logger, schemes, confirmation)
+{
+    public override Task<SignInResult> PasswordSignInAsync(IdentityUser user, string password, bool isPersistent, bool lockoutOnFailure) =>
+        base.PasswordSignInAsync(user, password, isPersistent, lockoutOnFailure: true);
+
+    public override Task<SignInResult> CheckPasswordSignInAsync(IdentityUser user, string password, bool lockoutOnFailure) =>
+        base.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
+}
+
+/// <summary>
+/// The hasher where no password is declared: it hashes none and verifies none, so no password's hash is stored, and one
+/// stored before (an installation adopted) never signs anyone in.
+/// </summary>
+internal sealed class RefusingPasswordHasher : IPasswordHasher<IdentityUser>
+{
+    public string HashPassword(IdentityUser user, string password) =>
+        throw new InvalidOperationException(IdentityChecks.PasswordUndeclared.Format());
+
+    public PasswordVerificationResult VerifyHashedPassword(IdentityUser user, string hashedPassword, string providedPassword) =>
+        PasswordVerificationResult.Failed;
+}
+
+internal static class IdentityChecks
+{
+    public static readonly RunTimeCheck PasswordUndeclared = new("Security",
+        "A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. "
+        + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
+        + "the ways it declares (a passkey, a code).");
+
+    public static readonly StartupCheck CertificateUnset = new("Security",
+        "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
+        + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's; "
+        + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
+}

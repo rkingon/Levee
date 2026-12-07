@@ -1,13 +1,14 @@
 ---
 status: open
-release: 0.0.1-alpha.4
+release: 0.8.0
 from: an audit
 ---
 
 # An interrupted run of an External operation
 
-Open. Waits for an app with such an effect; then an outcome recorded before it acts (a pending marker the next run
-reads) is what would hold it.
+Slotted into 0.9.0, among the gaps an audit found, beside `Acts.Once`: a pending marker recorded before an External effect acts, so the next run of a
+job or a process stopped between acting and recording knows the effect may have happened, rather than acting again unseen.
+A vendor's action through `Levee.Http` is held by its key today.
 
 **Why:** An effect outside `Levee.Http` (an email over SMTP, an SDK's own call) of a job or a process stopped after it
 acted but before its outcome was recorded (a shutdown, a crash, a lost lease) runs again, since delivery is at least

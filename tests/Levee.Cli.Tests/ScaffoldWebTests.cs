@@ -11,7 +11,8 @@ namespace Levee.Cli.Tests;
 /// form on that page sending a write of what a reader types, LEVEE027 holding a shared element a web shows, and the webs'
 /// page tests passing against a stubbed platform, a push, a stale version and a refused form among them. With Node.js and pnpm (or corepack), the webs' one install at the app's root as dev makes it, then a
 /// web's Vite build as its publish makes it: the shared element a chunk of its own, the scripts typechecked, and a listener
-/// misspelling what its event carries failing the build and the publish.
+/// misspelling what its event carries failing the build and the publish, and an image beside a shared component built into
+/// the web's variants.
 /// </summary>
 public sealed class ScaffoldWebTests : IDisposable
 {
@@ -69,6 +70,23 @@ public sealed class ScaffoldWebTests : IDisposable
             }
             """, Ct);
         await Levee(app, "generate", "web", "Admin", "--public");
+        // An app whose Host has since taken Levee.Identity: a web generated now signs in through it everywhere, its test
+        // holding the session Levee.Testing makes.
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj"), "<PackageReference Include=\"Levee.AspNetCore\" />",
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />");
+        var written = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), "<PackageVersion Include=\"Levee.AspNetCore\" ",
+            $"<PackageVersion Include=\"Levee.Identity\" Version=\"{written}\" />\n    <PackageVersion Include=\"Levee.AspNetCore\" ");
+        await Levee(app, "generate", "web", "Portal");
+        // An image beside a shared component: its member compiles in the shared project, and each web's Vite builds it, with
+        // the sharp the web lists.
+        var marks = Directory.CreateDirectory(Path.Combine(app, "src", "Acme.Billing.Web", "Marks")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(marks, "logo-mark.png"), Convert.FromBase64String(LogoMark), Ct);
+        await File.WriteAllTextAsync(Path.Combine(marks, "Logo.razor"), """
+            @using Levee.Web
+            <Picture Image="@Logo.Images.LogoMark" Alt="Acme" class="h-8 w-auto" />
+            """, Ct);
+        await Edit(Path.Combine(app, "src", "Acme.Billing.Admin", "ui", "package.json"), "\"devDependencies\": {", "\"devDependencies\": {\n    \"sharp\": \"0.35.6\",");
         Assert.Contains("  - src/Acme.Billing.Web/ui\n", await File.ReadAllTextAsync(Path.Combine(app, "pnpm-workspace.yaml"), Ct), StringComparison.Ordinal);
         // A live page over a subscription the app adds after its webs, as generate operation writes it, with the list it loads:
         // one scoped by its route's tenant, its items' members shown; one that takes nothing, its item only an instant.
@@ -92,12 +110,17 @@ public sealed class ScaffoldWebTests : IDisposable
                 Guid IVersionedOperation<Guid>.RootId => Id;
 
             """);
+        // Its generated test sends what its contract declares, as an app widening a contract widens its tests.
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "ArchiveNoteTests.cs"), "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+            "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"), Guid.CreateVersion7(), 0)");
         await Levee(app, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote", "--web", "Site", "--confirm", "Archive this note?");
         // A form on the same page, sending a write generate operation writes, given what a reader types: text, a number, a
         // choice, a date they may leave empty, a checkbox, and the form's own id.
         await Levee(app, "generate", "operation", "notes.create", "CreateNote", "--writes", "--idempotency", "conflicts", "--scoped-by", "Tenant", "--result", "NoteView", "--access", "member", "--summary", "Writes a note.");
         await Edit(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "CreateNote.cs"), "CreateNote(string Tenant) : IOperation<NoteView>, IScopedOperation\n",
             "CreateNote(Guid Id, string Tenant, string Text, int Priority, NoteState State, DateOnly? Due, bool Pinned) : IOperation<NoteView>, IScopedOperation\n");
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "CreateNoteTests.cs"), "new CreateNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+            "new CreateNote(Guid.CreateVersion7(), Unwritten<string>(\"the Tenant it's sent in\"), \"Hello\", 1, NoteState.Open, null, false)");
         await Levee(app, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes", "--web", "Site");
         await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
         await Levee(app, "generate", "operation", "health.recent", "RecentTicks", "--result", "IReadOnlyList<Pong>", "--unscoped", "--access", "anyone", "--summary", "The platform's last times.");
@@ -128,12 +151,15 @@ public sealed class ScaffoldWebTests : IDisposable
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
             "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests",
             "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-class", "Acme.Billing.Tests.Site.ArchiveActionTests",
-            "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-xml", results], _steps.Next("web tests"), Ct);
+            "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-class", "Acme.Billing.Tests.Portal.PortalPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
         // The form's: a send, a refusal, and its five fields' keys and one as a path; and the anonymous call published. Each
-        // live page's three: its first paint, a change, and a write between its render and its stream's opening.
-        Assert.Equal(26, ran.Count);
+        // live page's three: its first paint, a change, and a write between its render and its stream's opening. The Portal's
+        // four, its signed-in call carrying the session's token.
+        Assert.Equal(30, ran.Count);
+        Assert.Contains(ran, t => ((string?)t.Attribute("name"))!.EndsWith("Signed_in_each_platform_call_carries_the_callers_token", StringComparison.Ordinal)
+            && ((string?)t.Attribute("type"))!.EndsWith("PortalPagesTests", StringComparison.Ordinal));
         Assert.All(ran, t => Assert.Equal("Pass", (string?)t.Attribute("result")));
 
         if (Node() is { } why)
@@ -164,6 +190,9 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.True(vite.Code == 0, vite.Output);
         var manifest = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "manifest.json"), Ct);
         Assert.Contains("Acme.Billing.Web/ui/src/elements/acme-time.ts", manifest, StringComparison.Ordinal);
+        var images = await File.ReadAllTextAsync(Path.Combine(admin, "wwwroot", "dist", ".vite", "images.json"), Ct);
+        Assert.Contains("\"Acme.Billing.Web/Marks/logo-mark.png\"", images, StringComparison.Ordinal);
+        Assert.Contains("\"type\": \"image/avif\"", images, StringComparison.Ordinal);
 
         // An event the web raises, and an element's listener misspelling what it carries: the trial's toast showed "undefined".
         await File.WriteAllTextAsync(Path.Combine(admin, "AdminEvents.cs"), """
@@ -191,6 +220,10 @@ public sealed class ScaffoldWebTests : IDisposable
         Assert.Contains("error TS2551: Property 'titel' does not exist", unshipped.Output, StringComparison.Ordinal);
         Assert.Contains("This web's TypeScript has the errors above, so its Vite build didn't run.", unshipped.Output, StringComparison.Ordinal);
     }
+
+    /// <summary>A 64 by 32 PNG.</summary>
+    private const string LogoMark =
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAYElEQVRYhe2SQQkAQRDDqiWeanJVnoh7hIFCBKSh4fU00Q3YgOoV2YV6l+gGbED1iuxCvUt0AzagekV2od4lugEbUL0iu1DvEt2ADahekV2od4luwAZUr8gu1LtEN/jJB2J7CIjK4qrLAAAAAElFTkSuQmCC";
 
     private static ProcessStartInfo Command(IReadOnlyList<string> command, string directory)
     {

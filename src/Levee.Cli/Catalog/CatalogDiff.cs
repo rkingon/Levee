@@ -10,8 +10,10 @@ namespace Levee.Cli;
 /// <param name="Breaking">Some reader can't read what some writer wrote: a client built on the published catalog, a job queued under it, or an answer the platform kept.</param>
 /// <param name="Message">What changed; when it's breaking, whom that strands, then <c>Fix:</c> and the shape that keeps them.</param>
 /// <param name="Event">The product event the app declares it's in, by name; null, and not written, for anything else.</param>
+/// <param name="Untested">What a test asserted that none does now: no client stranded, but nothing holds it; written only when it is.</param>
 internal sealed record CatalogChange(string? Operation, bool Breaking, string Message,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Event = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Event = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Untested = false);
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
@@ -30,8 +32,11 @@ internal static class CatalogDiff
     {
         if (NewApp.Scaffolded(publishedText) && CatalogFile.Serialize(built) != Files.Lf(publishedText))
         {
+            // Stranding no one, but a test the scaffold wrote deleted is still a test deleted.
+            var untested = new List<CatalogChange>();
+            Tested(CatalogFile.Parse(publishedText, source), built, untested);
             return [new CatalogChange(null, false, $"{CatalogFile.Name} is the one dotnet levee new wrote, which no client or job was built on, so nothing the build changes "
-                + "from it strands anyone: the build's catalog is the first published.")];
+                + "from it strands anyone: the build's catalog is the first published."), .. untested.Where(c => c.Untested)];
         }
         var changes = Between(CatalogFile.Parse(publishedText, source), built);
         return changes.Count == 0 && CatalogFile.Serialize(built) != Files.Lf(publishedText)
@@ -43,8 +48,81 @@ internal static class CatalogDiff
     {
         var changes = Between(published.Operations, built.Operations);
         Events(published.Events, built.Events, changes);
+        Tested(published, built, changes);
         return changes;
     }
+
+    /// <summary>
+    /// What the app's tests assert, published against built, when the build read its tests (a composition root's project): an
+    /// outcome a test asserted that's still declared and none asserts now is coverage dropped, the change this exists to
+    /// catch, whatever deleted it (a test, a Test project, every one of them). One newly asserted is a change too, recorded
+    /// as any is. A vendor's status can be judged only against a build whose adapters say what they map.
+    /// </summary>
+    private static void Tested(Catalog published, Catalog built, List<CatalogChange> changes)
+    {
+        if (built.Tested is not { } now)
+        {
+            return;
+        }
+        var was = published.Tested ?? new(new Dictionary<string, CatalogCommand.OperationTested>(), new Dictionary<string, IReadOnlyList<int>>());
+        var declared = built.Operations.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        foreach (var (name, before) in was.Operations)
+        {
+            if (!declared.TryGetValue(name, out var op))
+            {
+                continue;
+            }
+            var after = now.Operations.GetValueOrDefault(name);
+            if (before.Sent && after?.Sent != true)
+            {
+                changes.Add(new(name, false, $"no test sends it through the dispatcher now, as one did. Fix: send {Short(op.Type)} in a test again, and assert what it answers.",
+                    Untested: true));
+            }
+            foreach (var code in before.Codes.Where(c => op.Errors.Contains(c, StringComparer.Ordinal) && after?.Codes.Contains(c, StringComparer.Ordinal) != true))
+            {
+                changes.Add(new(name, false, $"no test asserts it fails with {code} now, as one did. Fix: assert it again, Outcomes.Failed(<yourSend>, ErrorKind.<YourKind>, \"{code}\"), "
+                    + $"on the result of sending {Short(op.Type)}.", Untested: true));
+            }
+        }
+        var mapped = built.Maps.Select(m => (m.Provider, m.Status)).ToHashSet();
+        foreach (var (provider, statuses) in was.Vendors)
+        {
+            foreach (var status in statuses.Where(s => now.Vendors.GetValueOrDefault(provider)?.Contains(s) != true))
+            {
+                if (mapped.Contains((provider, status)))
+                {
+                    changes.Add(new(null, false, $"{provider}'s {status}: no test answers it on {provider}'s wire now, as one did. Fix: answer it again, "
+                        + $"<yourWire>.Answers((HttpStatusCode){status}), on the wire AddLeveeVendorWire(\"{provider}\") returned.", Untested: true));
+                }
+                else if (built.Unmapped.Count > 0)
+                {
+                    changes.Add(new(null, false, $"{provider}'s {status}: a test answered it, and whether one still must can't be said: {string.Join(", ", built.Unmapped)} "
+                        + "was built before Levee published what its vendor actions read. Fix: build it with this version of Levee, then compare again.", Untested: true));
+                }
+            }
+        }
+        foreach (var (name, after) in now.Operations)
+        {
+            var before = was.Operations.GetValueOrDefault(name);
+            if (after.Sent && before?.Sent != true)
+            {
+                changes.Add(new(name, false, "a test sends it through the dispatcher now."));
+            }
+            foreach (var code in after.Codes.Where(c => before?.Codes.Contains(c, StringComparer.Ordinal) != true))
+            {
+                changes.Add(new(name, false, $"a test asserts it fails with {code} now."));
+            }
+        }
+        foreach (var (provider, statuses) in now.Vendors)
+        {
+            foreach (var status in statuses.Where(s => was.Vendors.GetValueOrDefault(provider)?.Contains(s) != true))
+            {
+                changes.Add(new(null, false, $"{provider}'s {status}: a test answers it on {provider}'s wire now."));
+            }
+        }
+    }
+
+    private static string Short(string type) => type[(type.LastIndexOf('.') + 1)..];
 
     private static List<CatalogChange> Between(IReadOnlyList<View> published, IReadOnlyList<View> built)
     {
@@ -115,6 +193,11 @@ internal static class CatalogDiff
                     + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<<YourRootId>>, its ExpectedVersion "
                     + "the version the caller saw; an edit not held to one is an operation of its own, beside this one."
                 : "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale, which a client reads by its kind.");
+        }
+        if (was.Joins != now.Joins)
+        {
+            Change(true, $"joins its caller to its partition as {CatalogNames.Of(now.Joins)}, was {CatalogNames.Of(was.Joins)}: who may run it, and what it makes of the partition's "
+                + "members, move with it, so a caller is refused, or made a member it wasn't. Fix: an operation of its own for the new join, beside this one.");
         }
         if (was.Summary != now.Summary)
         {

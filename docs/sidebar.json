@@ -30,7 +30,8 @@
         "security",
         "telemetry",
         "events",
-        "testing"
+        "testing",
+        "deploying"
       ]
     },
     {
@@ -112,8 +113,8 @@
         "planned-001-alpha2": "decisions/#built",
         "planned-001-alpha3": "decisions/#built",
         "planned-001-alpha4": "decisions/#built",
-        "planned-001-alpha5": "roadmap/#001-alpha5",
-        "planned-001-alpha6": "roadmap/#001-alpha6"
+        "planned-001-alpha5": "decisions/#built",
+        "planned-001-alpha6": "decisions/#built"
       }
     },
     "reference/needs": {
@@ -121,7 +122,8 @@
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-what-it-tried-fails",
         "a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted": "reference/needs/#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed",
         "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version",
-        "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id"
+        "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id",
+        "signing-people-in-in-production-staff-members-customers-a-password-single-sign-on": "reference/needs/#signing-people-in-in-production-staff-members-customers-a-password-a-passkey-an-external-login"
       }
     },
     "reference/run-time-checks": {
@@ -133,7 +135,33 @@
     },
     "roadmap": {
       "fragments": {
-        "001-alpha7": "roadmap/#080"
+        "001-alpha7": "decisions/#built",
+        "001-alpha5": "decisions/#built",
+        "001-alpha51": "decisions/#built",
+        "001-alpha6": "decisions/#built",
+        "001-alpha65": "decisions/#built",
+        "001-alpha66": "decisions/#built",
+        "001-alpha67": "decisions/#built",
+        "001-alpha68": "decisions/#built",
+        "001-alpha69": "decisions/#built",
+        "001-alpha610": "decisions/#built",
+        "001-alpha611": "decisions/#built",
+        "001-alpha612": "decisions/#built",
+        "001-alpha613": "decisions/#built",
+        "070": "decisions/#built",
+        "080": "decisions/#built",
+        "web": "decisions/#built",
+        "testing": "decisions/#built",
+        "containerized": "decisions/#built",
+        "housekeeping": "decisions/#built",
+        "identity": "decisions/#built"
+      }
+    },
+    "sign-in": {
+      "fragments": {
+        "the-provider": "sign-in/#whats-composed",
+        "development": "sign-in/#in-development",
+        "what-it-isnt": "sign-in/#levee-decides"
       }
     }
   }

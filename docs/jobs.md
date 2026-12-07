@@ -785,6 +785,8 @@ whether a job's operation declares a discard and what it writes, and whether job
 
 ## Not here
 
+- [Oxbow's client-only mode](decisions/oxbow-client-only-mode.md) and [its control messages held to the
+  queue](decisions/oxbow-control-messages-held-to-the-queue.md): Oxbow's to change.
 - [Hand a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): enqueue the handover as
   a job.
 - [Skip Oxbow's unknown-kind check where a process works some queues](decisions/every-worker-registered-in-every-process.md):

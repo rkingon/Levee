@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>Contracts</LeveeRole>
+    <AssemblyName>WebSample.Contracts</AssemblyName>
+    <RootNamespace>WebSample.Contracts</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+  </ItemGroup>
+</Project>

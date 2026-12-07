@@ -15,7 +15,7 @@ namespace Levee.EntityFrameworkCore;
 /// (<c>SSL Mode=VerifyFull</c>) unless the environment is Development.
 /// </summary>
 [Brief("The app's database (the app's role, the jobs role, a Tool's owner), over verified TLS",
-    Shape = "LeveeDataSource.Create(configuration, environment, \"app\") where the app composes, one per login (\"jobs\" for AddLeveeOxbow, \"owner\" in a Tool), from Postgres:Host, Postgres:Database, Postgres:RootCertificate and Postgres:Logins:<login>:Username/Password: SSL Mode=VerifyFull outside Development, never NpgsqlDataSource.Create from a connection string.",
+    Shape = "LeveeDataSource.Create(configuration, environment, \"app\") where the app composes, one per login (\"jobs\" for AddLeveeOxbow, \"owner\" in a Tool), from Postgres:Host, Postgres:Database, Postgres:RootCertificate and Postgres:Logins:<login>:Username/Password: SSL Mode=VerifyFull outside Development; never NpgsqlDataSource.Create from a connection string.",
     Index = "`LeveeDataSource.Create(configuration, environment, \"app\")` where the app composes",
     Doc = "docs/postgres.md#TLS to Postgres")]
 public static class LeveeDataSource

@@ -2,38 +2,157 @@
 
 ## Levee decides
 
-Who the caller is stays the app's: an identity provider signs people in, ASP.NET Core's authentication carries what it
-issued, and the Host's one delegate turns the claims into the app's principal. Levee holds where each part goes (the
-web's session, the Host's validation, a library's tables in a context of their own) and leaves each to a library, so an
-app writes no credential table of its own, no token hashed by hand, no operation that checks a password.
+Sign-in is composed, not assembled: ASP.NET Core Identity keeps the users and verifies them by the methods the app
+declares, none privileged (passkeys, a code by email or text, passwords, external logins), OpenIddict issues and
+validates the tokens, and `AddLeveeIdentity` puts both into the Host the same way in every app, their tables a store of
+their own on a role of their own, so no connection of the app's reads a password's hash, and an app that declares no
+password asks for none on any page and stores no hash: the store's `PasswordHash` column, the same in every app, is
+null for each account it makes. The token says who signed in and nothing of where they belong, the mapping from its claims to the app's
+principal is generated, and an operation sees only that principal; who belongs to which tenant is the scope's membership
+([Security](security.md#a-subject-in-many-scopes)). It's opt-in: an app that signs no one in (every caller anonymous)
+references no Levee.Identity, declares no roles and marks no `[SignedIn]` record, dev makes it no role and no schema,
+and its operations run as they always did.
 
 ## You write
 
-The web signs its user in with its cookie over OpenID Connect, keeping the tokens the sign-in got:
+The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 
-<!-- snippet: web-sign-in -->
+<!-- snippet: identity-host -->
 ```csharp
-// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
-builder.Services.AddAuthentication(options =>
-    {
-        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
-    })
-    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
-    .AddOpenIdConnect(options =>
-    {
-        options.Authority = builder.Configuration["Identity:Authority"];
-        options.ClientId = builder.Configuration["Identity:ClientId"];
-        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
-        options.ResponseType = "code";
-        options.SaveTokens = true;
-        options.MapInboundClaims = false;
-        options.UseTokenLifetime = true;
-    });
+// Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
+// (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
+// methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, and guests who keep
+// what they made once they verify.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .Passkeys()
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires))
+        .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)))
+    .AddLeveeApiKeys();
 ```
 <!-- end-snippet -->
 
-It sends the access token with each platform call, only for a caller who signed in, so what anyone may do still goes
+and calls the registration Composition holds ([Operations](operations.md#you-write)), then maps its endpoints after
+`UseAuthentication` and `UseAuthorization`, the caller made from the token by generated code:
+
+<!-- snippet: host -->
+```csharp
+builder.Services.AddExamples(builder.Configuration, builder.Environment); // Composition's: the operations, the unit of work, the jobs, the policy
+
+var app = builder.Build();
+app.UseAuthentication();                                    // who the request is, before the pipeline asks
+app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
+app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
+```
+<!-- end-snippet -->
+
+The app's principals, one record of each kind a token is issued to, where the app composes; `LeveeSignIn.Principal` is
+generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)):
+
+<!-- snippet: signed-in-principals -->
+```csharp
+// Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
+// them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
+// and the tests see them (InternalsVisibleTo).
+[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
+internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+
+// A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued.
+[SignedIn(Caller.Client)]
+internal sealed record TenantClient(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
+
+[SignedIn(Caller.Platform)] // the platform's own back office, limited to what it was registered for
+internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+```
+<!-- end-snippet -->
+
+Where each goes in the scaffold's shape (`dotnet levee new --composition`): the `[SignedIn]` records, `internal`, in
+Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
+there; `AddLeveeIdentity`, `UseAuthentication`, `UseAuthorization`, `MapLeveeIdentity` and
+`app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
+(`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
+
+What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, which the
+access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
+and, for guests, the one write that moves what a guest made to the member it became:
+
+<!-- snippet: sign-in-operations -->
+```csharp
+// A sign-in code's delivery: the app's own, sent by Levee as the system: the address personal, the code a secret the
+// audit never keeps.
+[Operation("sign_in.send_email_code", "sign-in", Summary = "Emails a one-time sign-in code.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendSignInEmail([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires) : IOperation<Unit>;
+
+// A guest's work kept: sent once, in the guest's own partition, as it becomes a member.
+[Operation("sign_in.keep_guest_work", "sign-in", Summary = "Moves what a guest made to the member it became.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepGuestWork(string Partition, string Member) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: sign-in-handlers -->
+```csharp
+internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler<SendSignInEmail, Unit>
+{
+    // Sent inline: a person is waiting at the page. The vendor's key is the code's own expiry, never the code.
+    public Task<Result<Unit>> HandleAsync(SendSignInEmail operation, OperationContext context, CancellationToken ct) =>
+        mailer.SendAsync(new Mail("platform", "Your sign-in code", $"Your code is {operation.Code}. It works once, for ten minutes.", operation.To),
+            $"sign-in:{operation.To}:{operation.Expires.ToUnixTimeMilliseconds()}", ct);
+}
+
+internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperationHandler<KeepGuestWork, Unit>
+{
+    // What the guest made stays in its partition, which becomes the member's: its owner, in the same write.
+    public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Member, "owner", ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+The Tool sets the store up as the owner, every deploy, after Levee's grants
+([Setup, as the owner](postgres.md#setup-as-the-owner)):
+
+<!-- snippet: tool-identity -->
+```csharp
+// Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
+// the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+await LeveeIdentitySetup.MigrateAsync(owner, ct);
+await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
+{
+    await identityGrants.ExecuteNonQueryAsync(ct);
+}
+if (web is not null)
+{
+    await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+}
+```
+<!-- end-snippet -->
+
+The web signs its user in with its cookie over OpenID Connect against the Host, and Levee.Web keeps the session's tokens
+([Webs](web.md#signing-in)):
+
+<!-- snippet: web-sign-in -->
+```csharp
+// The session is the web's: its cookie over the identity provider (Identity:Authority, ClientId, ClientSecret), its access
+// token refreshed as it goes on and revoked as it signs out, which ForwardAccessToken sends.
+builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
+```
+<!-- end-snippet -->
+
+and sends the access token with each platform call, only for a caller who signed in, so what anyone may do still goes
 through as no one:
 
 <!-- snippet: web-forward-token -->
@@ -53,7 +172,333 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
 ```
 <!-- end-snippet -->
 
-The Host validates the token with its own authentication, against the provider's keys:
+## What's composed
+
+- **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
+  own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
+  or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
+  the builder `AddLeveeIdentity` answers (`.AddGoogle(...)`). An address (an email, a phone number) is kept only once a
+  code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
+- **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web, client credentials for a
+  server, the device authorization grant for a CLI or a TV, ending a session, revoking a token and introspecting one.
+  `connect/authorize`, `connect/token`, `connect/endsession`, `connect/revoke`, `connect/device` and `connect/introspect`
+  are mapped by `MapLeveeIdentity`, with the sign-in pages and the device's approval page. Its certificates are the deployment's
+  (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`); in Development, with none set, a
+  pair is made once for the app and kept in the user's own application data, so a restart signs no one out.
+- **Who a request is:** an operation's caller is the bearer token OpenIddict validates, never a cookie; Identity's cookie
+  is its own pages' alone (`/Identity/...` and the authorization endpoint), so no operation can be sent by a page another
+  site posts.
+- **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
+  and `levee_caller`, which kind: `person`, `client` (with `levee_scope`, the scope key it was registered for, mode and all),
+  `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a `levee_access` for each
+  access word they were registered for. A person's and a guest's identity token carries `levee_caller` too, so a web
+  tells a guest from a person from its own cookie (`User.LeveeCaller()`). A refresh is refused once its user can't sign in: removed, locked out, or their
+  security stamp moved (a password changed, signed out everywhere, a guest promoted). Revoking a session's refresh token
+  revokes the session, and a guest's token is refused once it's no guest.
+- **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
+  role. `LeveeIdentitySetup.Grants` holds that role to the schema's tables, never their migrations' history and nothing of
+  the app's, and Levee's grants never give the app's role the schema, so neither role reaches the other's tables. The
+  libraries' migrations ship in Levee.Identity, run by the Tool as the owner: upgrading Levee brings theirs.
+
+## Sign-in methods
+
+Each method is declared where the Host composes sign-in, on `o.SignIn`, and nothing is assumed:
+
+- **`Passkeys()`:** WebAuthn, offered first on the sign-in page; an account made with one (its address confirmed by a code
+  first, where a code is declared), and more added or removed on the Passkeys page, never the account's last way in.
+- **`EmailCodes(...)`, `SmsCodes(...)`:** a six-digit code (below), sent by the app's own operation; signing in with one
+  makes the account where the address has none, so a code is sign-up too.
+- **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
+  correct password with a code to the account's own confirmed address, so a password is never the only factor. A
+  forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
+  linked to, or makes one of its own: an address a provider names is never matched to an account, since only a code
+  confirms one.
+- **`Guests(...)`:** below.
+
+An undeclared method has no page, no handler and nothing written: the store is the same in every app, and what isn't
+declared is never put in it. Where passwords aren't declared, the hasher refuses to hash or verify one, so no password's
+hash is stored by a page or by a call of the app's, and one an adopted installation kept never signs anyone in. With no
+method declared, the provider signs in no person at all: its clients alone.
+
+## One-time codes
+
+A code is six random digits, kept as an HMAC under a key of its own that the Host's key ring protects, in
+`identity.levee_sign_in_codes`: a copy of the table reverses none. It's single use, honored ten minutes, the newest sent for
+an address the only one live, five tries each, and a wrong one counts towards the account's lockout as a wrong password
+does. An address is sent five an hour and a client address twenty (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on
+every replica. The page answers the same whether the address has an account, has had its hour's codes, or the send failed,
+so it says nothing of who's signed up; a failed send is logged and in the audit.
+
+A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), and
+a second factor's code only for the password it follows. The operation that sends it is the app's: the code in a
+`[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
+internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
+job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
+
+## Guests
+
+A visitor builds something before signing in. A web starts a guest with no page, from a link to
+`/_levee/guest?returnUrl=/<your-path>` ([Webs](web.md#signing-in)):
+the provider makes an account of nothing, signs this browser in as it, and issues a token whose caller is the app's
+`[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its own, its subject. The dispatcher refuses
+a guest any other partition and every scope at once (`scope.guest`), whatever the access policy grants it, and so for the
+jobs and processes a guest starts, which run as the guest that started them.
+
+Verifying makes it a member, through the provider: a code to an address no account holds, or a passkey or a password made
+for it, and the guest becomes that account, keeping its subject; a code to an address an account already holds, or a
+sign-in to one, and the guest is merged into it. Either way the app's operation `Guests(...)` names is sent once, in the
+guest's partition, as the system, with the member's subject, and the member's cookie is issued only once it commits, so
+what the guest made never goes unkept. Its usual body is `IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the
+partition the guest built becomes the member's. Whatever the guest held ends (its tokens, its cookie on another browser).
+
+The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
+on its sweep, the operation's answer replayed rather than sent again. Its operation is idempotent, internal, a write in an
+`IScopedOperation` keyed by the guest's partition. A client address starts ten guests an hour (`GuestsPerAddressPerHour`;
+the address is what the Host sees, so behind a proxy it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30
+days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
+
+## An invitation's first sign-in
+
+An owner invites an address to their tenant ([Security](security.md#an-invitation-by-address)), and the person who
+proved that address accepts it. What's proved is the provider's: `AddLeveeIdentity` registers `IVerifiedAddresses`, each
+person's email and phone number as Identity keeps them confirmed, never one given and not proved (a password's
+registration that never confirmed its email matches nothing). The invitation's email links to the app's own invitations
+page, plain, and the first sign-in through it lands the person in the tenant:
+
+- **Someone new** signs in with a code sent to that address, which makes their account with it confirmed, and the page,
+  now theirs, lists the invitations to it (the app's unscoped read, `IInvitations.MineAsync`) and sends the app's
+  accepting write (`Joins = Join.Invited`): they're a member of the tenant, with its role, as it opens.
+- **A guest** verifies with a code to that address, and becomes a person keeping its subject (and its own partition, which
+  `Guests(...)` keeps for it); then the same page, the same accept. A guest can't accept before it verifies: only a person
+  joins a partition.
+- **Someone with an account** signs into it as they always do; if it holds the address confirmed, the invitation is theirs.
+
+An app on [an external provider](#an-external-provider) registers its own `IVerifiedAddresses`, answering only the
+addresses that provider confirmed.
+
+## The pages
+
+The sign-in pages are Levee's own Razor Pages under `/Identity/Account`, each routed only where a declared method needs
+it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logout, Lockout and
+AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
+`Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
+`Head` section; a page of the provider's own (a device's verification, a consent) takes it too.
+
+An app restyles them the way Identity documents: a page of its own at the same path in the Host
+(`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same declarations, and a layout of its
+own at the layout's path restyles every page at once. A restyled Login posts its code forms to the Code page's `Send`
+handler (`Via` and `Address`) and its passkey to Login's `Passkey` handler, as the default does.
+
+## The provider's sweep
+
+Every ten minutes, on one replica at a time, as the identity role: codes past their hour, guests unused past their
+lifetime, promotions decided and not finished, tokens still held by guests that are gone, and OpenIddict's own expired
+tokens and authorizations.
+
+## Clients
+
+What isn't a person signing in is a client the Tool registers, its secret verified by OpenIddict:
+
+- **A web:** `LeveeIdentitySetup.WebClientAsync`, its redirect its `/signin-oidc` and its signed-out address its
+  `/signout-callback-oidc`, where `AddLeveeSignIn` answers: the authorization code flow with PKCE, refresh tokens, signing
+  out.
+- **A tenant's server:** `ScopedClientAsync(owner, id, secret, scopeKey, access, ct)`, client credentials, its token the
+  app's `[SignedIn(Caller.Client)]` record in that scope key, limited to `access`, the operations' access words it may call.
+  A key with a mode is one mode: a live credential never reaches test.
+- **The platform's own server:** `PlatformClientAsync(owner, id, secret, access, ct)`, its token the
+  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words.
+- **A resource server:** `ResourceServerAsync(owner, id, secret, ct)`, which checks the tokens presented to it
+  ([below](#resource-servers)) and gets none of its own.
+- **A device:** `DeviceClientAsync(owner, id, displayName, ct)`, a public client with no secret, signed in as the person
+  who approves it ([below](#a-device)).
+
+Each is made again on every run, its secret the one given, so rotating one is a deploy.
+
+In development the Tool reads them from its own settings, `src/Acme.Billing.Tool/appsettings.Development.json`, which
+`dotnet levee dev` reads as it runs the Tool from its directory ([in development](postgres.md#in-development)). The web's
+client, as the docs' Tool reads it:
+
+```json
+{
+  "Identity": {
+    "Web": {
+      "ClientId": "portal",
+      "Secret": "portal-development-secret",
+      "Redirect": "http://localhost:5101/signin-oidc",
+      "SignedOut": "http://localhost:5101/signout-callback-oidc"
+    }
+  }
+}
+```
+
+The web names the same client and secret as its own `Identity:ClientId` and `Identity:ClientSecret`, and the Host as
+`Identity:Authority` ([Webs](web.md#signing-in)); its redirect is the web's URL, as `dev` lists it, at `/signin-oidc`,
+and its signed-out one at `/signout-callback-oidc`. A client registered by hand (a tenant's server) is a verb of the
+Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
+
+A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential
+wasn't given is refused `access.not_granted`, and a scope's credential runs only in its own scope key, whole, or in no
+scope (`scope.violation`), whatever the policy grants. The record carries them, `(string Subject, string ScopeKey,
+IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string> Access)` for the platform, as the
+positional parameter's own property, which LEVEE044 holds, so the policy may read them and no record can widen them. A
+job or a process the caller enqueues keeps them, and runs held to them, whatever the app's `IJobPrincipals` restores.
+
+## API keys
+
+A tenant's integration that calls with a key rather than a token: issued in the scope's own write, bound to its scope key
+whole (mode and all), limited to the access words it's issued, answered once and kept as a SHA-256 hash, since a key is
+256 random bits and a fast hash is the right one. The table is Levee's (`levee_api_key`), reached by the app's role through
+Levee's functions alone. The contract is the app's:
+
+<!-- snippet: api-keys-contract -->
+```csharp
+// Revoked at once: the next call with it is refused.
+[Operation("keys.revoke", "member", Summary = "Revokes one of the tenant's API keys.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeKey(Guid Id, string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// Never the key itself: what it may do, and when it was last used, to the hour.
+[Operation("keys.list", "member", Summary = "The tenant's API keys.")]
+public sealed record ListKeys(string Tenant) : IOperation<IReadOnlyList<KeyView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record KeyView(Guid Id, string Prefix, IReadOnlyList<string> Access, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt);
+```
+<!-- end-snippet -->
+
+and its handlers ask `IApiKeys`, in the operation's own transaction, so a key commits with the write that issues it:
+
+<!-- snippet: api-keys-handler -->
+```csharp
+internal sealed class IssueKeyHandler(IApiKeys keys) : IOperationHandler<IssueKey, IssuedKey>
+{
+    // Bound to the scope key the write runs in, limited to what its caller may do, answered once and kept as a hash.
+    public async Task<Result<IssuedKey>> HandleAsync(IssueKey operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await keys.IssueAsync(operation.Id, ["member"], expiresAt: null, ct);
+        return issued.IsSuccess ? new IssuedKey(issued.Value.Id, issued.Value.Key) : issued.Error;
+    }
+}
+
+internal sealed class RevokeKeyHandler(IApiKeys keys) : IOperationHandler<RevokeKey, bool>
+{
+    public async Task<Result<bool>> HandleAsync(RevokeKey operation, OperationContext context, CancellationToken ct) =>
+        await keys.RevokeAsync(operation.Id, ct);
+}
+
+internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKeys, IReadOnlyList<KeyView>>
+{
+    public async Task<Result<IReadOnlyList<KeyView>>> HandleAsync(ListKeys operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<KeyView>>.Success([.. (await keys.ListAsync(ct)).Select(k => new KeyView(k.Id, k.Prefix, k.Access, k.LastUsedAt, k.RevokedAt))]);
+}
+```
+<!-- end-snippet -->
+
+The Host takes keys with `.AddLeveeApiKeys()` on the builder `AddLeveeIdentity` answers ([You write](#you-write)): a bearer
+token shaped as a key (`lvk_`, its public id, its secret) goes to the key scheme, any other to OpenIddict, and a key becomes
+the same `[SignedIn(Caller.Client)]` record a registered client's token does, its subject the key's public id. A Host that
+signs no one in with Levee.Identity takes keys alone: `builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys()`,
+the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Principal(http.User)`.
+
+- **Resolved by Levee:** the key's public id is read in a read-only unit of Levee's own, as the system subject
+  `levee.keys`, never an operation of the app's; its secret's hash is compared in constant time.
+- **Refused alike:** a key unknown, revoked, expired or with the wrong secret is 401, the same answer each way, on every
+  route (an operation anyone may call included): a credential presented that doesn't hold is never answered as no one.
+- **Issued within its issuer:** a key is issued only access words some operation declares (`access.unknown`), and only
+  ones its issuer holds (`access.beyond_issuer`): a member, what its role here grants; a key or a client, its own access.
+  A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
+- **Repeated, not doubled:** the key's id is the write's own, so a repeat of the write conflicts, and its answer, which
+  carries a `[Secret]`, is never kept to be answered again.
+- **Its last use:** `last_used_at`, to the hour: written in a short unit of its own only when it's an hour old, so a busy
+  key writes once an hour, and a write that fails never fails the call. `ListAsync` is never `[Cached]`, nor anything that
+  sends it.
+- **A stream** opened with a key is ended once the key no longer holds, as it's rechecked
+  (`LeveeOptions.SubscriptionRecheck`).
+
+## A device
+
+A CLI or a TV signs a person in by the device authorization grant: it asks `connect/device` for a code, shows the person
+the code and `/Identity/Account/Device`, and polls `connect/token` until they answer. `Levee.Client`'s
+`LeveeDeviceSignIn` is the device's side: it asks for `offline_access` (a refresh token; no `openid`, since the device
+needs no identity token), waits at the interval the provider gives, slower when it's asked to and after a poll that
+didn't arrive, and answers the person's tokens, `device.denied` or `device.expired`:
+
+<!-- snippet: device-sign-in -->
+```csharp
+// A CLI signing its person in: the code shown, the person's answer waited for, their token the client's bearer from then on.
+public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, TextWriter screen, CancellationToken ct)
+{
+    var device = new LeveeDeviceSignIn(host, "notes-cli");
+    var code = await device.StartAsync(ct);
+    if (!code.IsSuccess)
+    {
+        return code.Error;
+    }
+    await screen.WriteLineAsync($"Open {code.Value.VerificationUri} and enter {code.Value.UserCode}.");
+    return await device.WaitAsync(code.Value, ct);
+}
+```
+<!-- end-snippet -->
+
+The access token is the bearer of a `LeveeClient` from then on, and `RefreshAsync(tokens.RefreshToken)` the next one
+before it expires. The page is Levee's, on the sign-in
+pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
+in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
+the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
+person's, with what the device asked for (`offline_access`, for a refresh token), and their memberships decide the rest.
+A code answers once, and a person tries a few a minute: a code presented again after it's been answered revokes what it
+was answered with, as OpenIddict holds a token replayed.
+
+## Resource servers
+
+A service that receives Levee's tokens but isn't the Host (they're encrypted for the Host alone) checks each at
+`connect/introspect`, as a resource server registered for it. It's told whether the token is active and, when it is, who
+it is in Levee's terms: `sub`, `client_id`, `exp`, `iat`, `levee_caller`, `levee_scope` and `levee_access`, never a claim
+of OpenIddict's own. A token that doesn't verify, one revoked or expired, a refresh token, or anything else that isn't an
+access token, is `{ "active": false }` and nothing more. Each resource server asks at a bounded rate, counted once it has
+authenticated (a burst of 100, then 50 a second), and is answered 429 past it.
+
+## Revoking, and what's immediate
+
+Removing someone is immediate where it matters: **a member removed from a partition is refused there at once**, since the
+dispatcher and the database read the membership as every one of the partition's operations opens, whatever token they
+hold; and **an API key revoked or expired stops at once**, since every request with it reads its row. A registered client
+removed, or its secret rotated, gets no new token from then on.
+
+What a token carries lives out its lifetime at the Host, which validates it locally, with no store read per request:
+
+- **A refresh token** is spent by its refresh, and honored again for thirty seconds after its first use, so two of a web's
+  replicas refreshing one session at the same instant both keep it; presented later, it's a replay, and the session it
+  kept going is revoked. One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
+  refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it; so is
+  every refresh once the person's security stamp moves (a password changed, signed out everywhere, a guest promoted) or
+  they're locked out.
+- **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
+  (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime. Client credentials
+  issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
+- **A guest's token** is the exception, read against its guest as it's used: once the guest is promoted or merged away, a
+  token still claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
+
+## In development
+
+`dotnet levee dev` makes the identity role for a Host that references Levee.Identity, as it makes the app's
+(`Postgres:Logins:identity:Username` where a Host names one, `identity` where none does), gives the Host and the Tool its
+login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
+dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http `dev` serves the Host on, which a
+web's `AddLeveeSignIn` takes in Development alone; Development's stand-in
+(`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
+whose people sign in with an external provider.
+
+## An external provider
+
+An app whose people sign in elsewhere (a hosted identity service, the company's single sign-on) registers no
+Levee.Identity: the Host validates the provider's tokens with `JwtBearer`, and makes the principal from their claims in
+a delegate of its own, since Levee doesn't name another provider's claims:
 
 <!-- snippet: host-sign-in -->
 ```csharp
@@ -67,19 +512,26 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```
 <!-- end-snippet -->
 
-And makes the principal from its claims, in the delegate `MapLeveeOperations` takes ([the Host](operations.md#you-write)):
+Its principals, where the app composes:
 
 <!-- snippet: principals -->
 ```csharp
-// Public, as a principal the Host's tests send as is.
-public sealed record Member(string Subject, string Tenant) : Principal(Subject);
+// The callers the Host's own delegate makes (Authentication.Principal): internal, as Composition exposes only its
+// registration (LEVEE014), and the Host and the tests see them (InternalsVisibleTo).
+internal sealed record Member(string Subject, string Tenant) : Principal(Subject);
 
 internal sealed record Operator(string Subject) : Principal(Subject)
 {
     // The company's own staff: what their work is recorded as, and left out of a drain of what customers did.
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+```
+<!-- end-snippet -->
 
+and the delegate that makes them, in the Host:
+
+<!-- snippet: authentication -->
+```csharp
 internal static class Authentication
 {
     // Who the request runs as, from what the Host's authentication verified; null answers 401. The subject is kept in the
@@ -104,193 +556,68 @@ internal static class Authentication
 ```
 <!-- end-snippet -->
 
-The two halves meet at the claims: the provider names them (`sub`, `tenant`, `role`), the token carries them, and
-`Authentication.Principal` reads them. Levee names none of them. Swapping the provider, or replacing Development's
-stand-in, changes the registrations at either end and nothing between.
+A person who belongs to several tenants is still a membership, not a claim: the delegate makes an `IMemberPrincipal`
+from `sub`, and the scope's membership decides. Invitations by address are matched against the addresses the provider confirmed: the app registers
+`IVerifiedAddresses` answering them for a subject, `services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>()`.
 
-## The provider
+## Adopting an existing installation
 
-Which provider signs people in is the app's choice:
-
-- **An external one** (a hosted identity service, the company's single sign-on): the web's `Identity:Authority` is its
-  URL, the Host's `JwtBearer` above validates against it, and the app keeps no credential at all.
-- **The app's own:** ASP.NET Core Identity keeps the users and checks their passwords, and OpenIddict issues the web its
-  tokens. Both run in the Host, where sign-in stays ([held](decisions/sign-in-endpoints-stay-in-the-host.md)).
-
-The app's own provider keeps tables, so each library's are a separate context
-([Outside an operation](postgres.md#outside-an-operation)), named for its library and mapping that library's entities
-alone: OpenIddict's applications and tokens in one, Identity's users in another, never the app's own context.
-
-<!-- snippet: users-context -->
-```csharp
-// ASP.NET Core Identity's entities are its Stores assembly's, so that's the library this context names.
-[SeparateContext("Microsoft.Extensions.Identity.Stores")]
-public sealed class UsersDb(DbContextOptions<UsersDb> options) : IdentityDbContext<IdentityUser>(options)
-{
-    protected override void OnModelCreating(ModelBuilder builder)
-    {
-        base.OnModelCreating(builder);
-        builder.HasDefaultSchema("identity");
-    }
-}
-```
-<!-- end-snippet -->
-
-Both connect as the `identity` role, which the owner grants their schema and nothing of the app's:
-
-<!-- snippet: separate-context-registration -->
-```csharp
-public static IServiceCollection AddIdentityStore(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) =>
-    services
-        .AddKeyedSingleton("identity", (_, _) => LeveeDataSource.Create(configuration, environment, "identity")) // a role of its own
-        .AddLeveeSeparateContext<IdentityDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")))
-        .AddLeveeSeparateContext<UsersDb>((provider, o) => o.UseNpgsql(provider.GetRequiredKeyedService<NpgsqlDataSource>("identity")));
-```
-<!-- end-snippet -->
-
-OpenIddict's validation takes `JwtBearer`'s place on the Host, since it validates the tokens its own server issued:
-
-<!-- snippet: identity-provider -->
-```csharp
-// Identity checks the password on its own sign-in page; OpenIddict issues the web its tokens and validates each one
-// the web forwards.
-public static IServiceCollection AddIdentityProvider(this IServiceCollection services, IConfiguration configuration)
-{
-    services.AddIdentity<IdentityUser, IdentityRole>().AddEntityFrameworkStores<UsersDb>().AddDefaultUI().AddDefaultTokenProviders();
-    services.AddRazorPages();
-    services.AddOpenIddict()
-        .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<IdentityDb>())
-        .AddServer(o =>
-        {
-            o.SetAuthorizationEndpointUris("connect/authorize").SetTokenEndpointUris("connect/token");
-            o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange();
-            o.RegisterScopes(Scopes.Profile);
-            o.AddSigningCertificate(X509CertificateLoader.LoadPkcs12FromFile(configuration["Identity:Signing:Path"]!, configuration["Identity:Signing:Password"]))
-                .AddEncryptionCertificate(X509CertificateLoader.LoadPkcs12FromFile(configuration["Identity:Encryption:Path"]!, configuration["Identity:Encryption:Password"]));
-            o.UseAspNetCore().EnableAuthorizationEndpointPassthrough();
-        })
-        .AddValidation(o =>
-        {
-            o.UseLocalServer();
-            o.UseAspNetCore();
-        });
-    // AddIdentity makes its cookie the default; an operation's caller is the bearer token a web forwards, and the
-    // cookie is the sign-in page's alone.
-    services.AddAuthentication(o =>
-    {
-        o.DefaultAuthenticateScheme = OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme;
-        o.DefaultChallengeScheme = OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme;
-    });
-    return services;
-}
-```
-<!-- end-snippet -->
-
-The one endpoint the app writes is OpenIddict's authorization endpoint: who signed in becomes the claims the access token
-carries, named as the principal factory reads them. `app.MapIdentityProvider()` goes after `app.UseAuthentication()`,
-beside `MapLeveeOperations`.
-
-<!-- snippet: identity-authorize -->
-```csharp
-// The sign-in endpoint is the Host's: who Identity's cookie says signed in becomes the claims the access token carries,
-// named as the Host's principal factory reads them.
-public static void MapIdentityProvider(this WebApplication app)
-{
-    app.MapRazorPages();
-    app.MapMethods("connect/authorize", ["GET", "POST"], async (HttpContext http, UserManager<IdentityUser> users) =>
-    {
-        var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
-        if ((await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } signedIn
-            || await users.GetUserAsync(signedIn) is not { } user)
-        {
-            return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + http.Request.QueryString },
-                [IdentityConstants.ApplicationScheme]);
-        }
-        var identity = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
-            .SetClaim(Claims.Subject, await users.GetUserIdAsync(user))
-            .SetClaim("tenant", (await users.GetClaimsAsync(user)).FirstOrDefault(c => c.Type == "tenant")?.Value)
-            .SetClaims(Claims.Role, [.. await users.GetRolesAsync(user)])
-            .SetScopes(request.GetScopes())
-            .SetDestinations(_ => [Destinations.AccessToken]);
-        return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-    });
-}
-```
-<!-- end-snippet -->
-
-The rest is the libraries' own, done as each documents it:
-
-- **The web is a client of the provider,** registered once from the Tool as the owner's work
-  (`IOpenIddictApplicationManager.CreateAsync`): its id and secret (the web's `Identity:ClientId` and
-  `Identity:ClientSecret`), its `/signin-oidc` redirect, the authorization and token endpoints, the code flow with PKCE,
-  and the profile scope.
-- **The tables** are the libraries' migrations, of `UsersDb` and `IdentityDb`, run by the Tool as the owner
-  ([Migrations](postgres.md#migrations)).
-- **The sign-in page** is Identity's (`AddDefaultUI`), restyled by overriding its pages, and so are its lockout, its
-  password rules and resetting a password.
-- **A user's tenant and roles** are Identity's claims and roles (`UserManager.AddClaimAsync`, `AddToRoleAsync`), copied
-  into the token by the authorization endpoint. A user who belongs to several tenants is the app's own data, checked by
-  an `IAdmission` against a membership row, not a claim the token carries.
-- **Adding a user** is an operation like any other write, whose handler calls a port; its adapter calls `UserManager`.
-  Identity's store commits on its own, outside the operation's transaction, so it's a [job](jobs.md) when it must
-  follow the operation's commit.
-
-## Development
-
-Before the provider is wired, Development stands in for both halves: the web's `AddLeveeDevelopmentSignIn(fields)` and
-the Host's `AddLeveeDevelopment()`, each refusing to start anywhere else ([Webs](web.md#signing-in)). The stand-in's
-fields are the claims the provider's token will carry, so going to production replaces the two registrations: the web's
-forwarding and the Host's `Authentication.Principal` stay as they are.
-
-## What it isn't
-
-A sign-in the app writes itself is an identity provider without a provider's protections:
-
-- **A credential table, its tokens hashed by hand.** A provider keeps a password hash with a cost, lockout, expiry and
-  revocation, and rotates its signing keys. A table of digests keeps none of them, and a token that never expires is a
-  password the web forwards with every call.
-- **An operation that verifies a credential,** sent from the Host's delegate as a principal the Host makes for it. It
-  runs before there's a caller, so the access policy never sees who's signing in, and every request pays a transaction
-  before its own. The Host's authentication validates a token from the provider's keys, without the database.
-- **A session the web makes itself,** from a credential an operation checked. The web's session is the one its
-  OpenID Connect handler signs in, holding what the provider issued: no web decides who anyone is
-  ([a web is a driving adapter](decisions/a-web-is-a-driving-adapter.md)).
-
-What isn't a person signing in has a shape of its own: a server-to-server client's secret, checked at the Host's token
-endpoint ([client credentials](decisions/client-credentials-token-endpoint.md)); an API key issued to a tenant, an
-`IScopedPrincipal` ([Security](security.md#your-choice)); a link's token, made a principal scoped to what it opens
-([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
+An app that wired Identity and OpenIddict itself keeps its users by moving their tables into the `identity` schema before
+the Tool's first `LeveeIdentitySetup.MigrateAsync`, and recording Levee's initial migrations as applied in
+`identity.levee_identity_users_migrations` and `identity.levee_identity_server_migrations`, so they aren't made again;
+Identity's roles and a tenant claim become memberships, granted once by the Tool (`LeveeOwner.GrantMembershipAsync`).
 
 ## What holds it
 
-- **At start:** Development's stand-ins refuse to start outside Development
-  ([startup checks](reference/startup-checks.md#security)); a separate context connecting as the app's role, or mapping
-  anything but its library's entities, is refused ([startup checks](reference/startup-checks.md#postgres)).
-- **The build:** a principal is made only where the app composes (LEVEE021); a web reaches the platform only through
-  `Levee.Client` and does no I/O of its own (LEVEE002, LEVEE012), so it can't read a credential, and its sign-in is
-  ASP.NET Core's handlers, whose packages it may reference (LEVEE008); nothing of the app's holds a separate context
-  (LEVEE018).
-- **At run time:** a principal made with a blank subject is refused as it's made
-  ([run-time checks](reference/run-time-checks.md#security)).
-- **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to
-  the build. No rule can tell an operation that verifies a credential from one that reads a row
-  ([the open decision](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
+- **The dispatcher:** a credential's caller (a key, a registered client) runs only what it was given, in its own scope key,
+  whatever the policy grants (`access.not_granted`, `scope.violation`); a key is issued only what its issuer holds.
+- **The build:** Identity's and OpenIddict's managers and stores, wherever an operation runs
+  ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape, two of a kind, or outside
+  where the app composes
+  ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
+  anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
+- **At start:** a store connecting as the app's role, or mapping anything but its library's entities
+  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development; a second factor with no
+  code declared, guests with no way to verify, external logins with no scheme; a sign-in operation not in the catalog, not
+  internal, unhandled, of the wrong scope, or keeping its code where the audit reads it
+  ([startup checks](reference/startup-checks.md#security)).
+- **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
+  none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
+  alone: a scope's keys from that scope's operations, and a key's secret only as Levee's key unit.
+- **At run time:** a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
+  than its own, is no one's (401); a credential presented that doesn't hold (a key unknown, revoked or expired, a token
+  that doesn't verify, a guest's no longer one) is 401 on every route; a guest and its jobs reach no partition but its own
+  (`scope.guest`); a password set where none is declared throws ([run-time checks](reference/run-time-checks.md#security)).
+- **The store:** a code kept as a keyed HMAC, spent once; a confirmed address held by one account; a promotion decided once,
+  before its operation is sent.
+- **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
+  build. No rule can tell an operation that verifies a credential from one that reads a row
+  ([the decision, a rule for 0.9.0](decisions/link-route-in-the-host.md) has why), so this page and the brief are what point an agent
   at the provider.
 
 ## Your choice
 
-- **The provider:** an external one, or the app's own on Identity and OpenIddict.
-- **The claims, and the principal made from them:** `Authentication.Principal`, the app's code; Levee names no claim.
-- **The session:** how long the web's cookie lasts within its tokens, and signing out of the cookie and the provider
-  both.
+- **The provider:** Levee.Identity, or an external one with the app's own delegate.
+- **The methods:** which, declared on `o.SignIn`; a password's second factor; the operations that send a code and keep a
+  guest's work, and their vendor.
+- **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
+  (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
+- **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
+- **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
+  `GuestLifetime`.
+- **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
+- **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
+  refreshed (`Recheck`).
 
 ## Not here
 
-- [Production sign-in the app writes itself](decisions/production-sign-in-through-an-identity-provider.md): an identity
-  provider, external or Identity and OpenIddict in the Host, the principal made from its claims.
+- [Production sign-in the app writes itself](decisions/sign-in-composed-by-levee.md): Levee.Identity, or an external
+  provider; never a credential table of the app's.
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.
-- [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-token-endpoint.md): in the
-  Host, reading its clients through one internal operation.
+- [A server-to-server API's client-credentials token endpoint](decisions/client-credentials-through-the-identity-provider.md):
+  OpenIddict's, a client registered for one scope key.
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
+- [Authenticator-app codes as a second factor](decisions/authenticator-app-codes-held.md): a declared code after the
+  password, or a passkey.

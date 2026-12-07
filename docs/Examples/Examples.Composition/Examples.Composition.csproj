@@ -3,7 +3,15 @@
     <LeveeRole>Composition</LeveeRole>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Examples.Host" />
+    <InternalsVisibleTo Include="Examples.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Examples.Adapters/Examples.Adapters.csproj" />
     <ProjectReference Include="../Examples.Projection/Examples.Projection.csproj" />
+    <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Oxbow.DataProtection" />
   </ItemGroup>
 </Project>

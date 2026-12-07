@@ -58,7 +58,7 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end) or a vendor's delivery (levee_inbound_*, levee.inbound), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound)
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound); a person joins a partition by their own write (Joins = Join.Found or Join.Invited), and memberships and invitations change through IMemberships and IInvitations
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -182,7 +182,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-LeveeOwner.… steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
+… steps around what holds the app's data to its operations (the guard that keeps the app's context inside them, the scope row-level security reads), for work as the database's owner. Fix: move migrations and bootstrap into a Tool project; everything else sends an operation through the Dispatcher
 ```
 
 ## LEVEE019: Aggregate roots live in Domain
@@ -477,6 +477,32 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 … answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller
 ```
 
+## LEVEE042: A component's image is shown through its member
+
+```text wrap
+…'s <img src="…"> names …, an image beside …, by hand: a relative path in an <img> naming a file beside its component is that image, and the web serves only the variants its Vite builds from it, under names it hashes, so the file itself is never there and renaming or removing it still builds. Fix: <Picture Image="…" … />, which renders it in AVIF and WebP at a few widths with its width and height (Sizes="<your-sizes>" where it shows narrower than the page, its other attributes as they are); an image the page loads as it is goes in wwwroot, named from the root
+```
+
+```text wrap
+… makes a component image by hand (ComponentImage.FromBuild), where nothing holds its key to a file the web's Vite builds or its size to the file's. Fix: name the image by its component's member, <YourComponent>.Images.<YourImage>, which the build writes for each image beside the component's .razor file, and show it with <Picture Image="@<YourComponent>.Images.<YourImage>" Alt="<YourAltText>" />
+```
+
+```text wrap
+… is beside …, but …, so … gets no member for it and no page can show it. Fix: …
+```
+
+## LEVEE043: Sign-in is the Host's
+
+```text wrap
+… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read who's calling from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), with IMemberships taken by the handler; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+```
+
+## LEVEE044: A signed-in caller is one record of each kind, where the app composes
+
+```text wrap
+… is marked [SignedIn(Caller.…)], but …. Fix: …
+```
+
 ## LEVEE101: Every operation has a handler
 
 ```text wrap
@@ -687,4 +713,34 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 
 ```text wrap
 …'s Connect reaches the key ring itself (…): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect
+```
+
+## LEVEE127: What the catalog declares, a test asserts
+
+```text wrap
+… is declared and handled, and no test here sends it through the dispatcher, so nothing holds what it does when an agent changes it. Fix: send it in a test as a caller it admits, and assert what it answers: var result = await <yourDispatcher>.…(new …(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);
+```
+
+```text wrap
+… declares it fails with …, and no test here asserts it by its kind and code, so a client branching on … is held to nothing. Fix: send … as it fails, and assert the code on what that send answered: Outcomes.Failed(await <yourDispatcher>.SendAsync(new …(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, "…");
+```
+
+```text wrap
+…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…);
+```
+
+## LEVEE128: A code is asserted on the send that answered it
+
+```text wrap
+Outcomes.Failed asserts … on …, which no dispatcher's send here answered, so it counts for no operation's code. Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, "…");
+```
+
+```text wrap
+Outcomes.Failed asserts a code that isn't a constant, so the build can't read which of an operation's codes it holds. Fix: write the code as a literal or a const: Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, "<YourCode>");
+```
+
+## LEVEE129: A partition is joined in its own write
+
+```text wrap
+… joins its caller to a partition (Joins = Join.…) and …. Fix: …
 ```

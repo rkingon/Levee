@@ -1,0 +1,176 @@
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using OpenIddict.Abstractions;
+using OpenIddict.Server;
+using OpenIddict.Server.AspNetCore;
+using OpenIddict.Validation;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
+/// the same moment included, so a web's sign-out is one revocation.
+/// </summary>
+internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens)
+    : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+{
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
+        .UseScopedHandler<RevokeSessionWithRefreshToken>()
+        .SetOrder(OpenIddictServerHandlers.Revocation.RevokeToken.Descriptor.Order + 1_000)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.HandleRevocationRequestContext context)
+    {
+        if (context.IsRejected
+            || context.GenericTokenPrincipal is not { } principal
+            || !principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
+            || principal.GetAuthorizationId() is not { } id
+            || await authorizations.FindByIdAsync(id, context.CancellationToken) is not { } authorization)
+        {
+            return;
+        }
+        await authorizations.TryRevokeAsync(authorization, context.CancellationToken);
+        await tokens.RevokeByAuthorizationIdAsync(id, context.CancellationToken);
+    }
+}
+
+/// <summary>
+/// A guest's token is honored while it's still a guest: once it's promoted (its subject a person's now) or merged and gone,
+/// any token still claiming it's a guest is refused, one minted as it went included.
+/// </summary>
+internal sealed class GuestTokens(GuestStore guests) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
+{
+    public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
+        .CreateBuilder<OpenIddictValidationEvents.ProcessAuthenticationContext>()
+        .UseScopedHandler<GuestTokens>()
+        .SetOrder(int.MaxValue - 100_000)
+        .SetType(OpenIddictValidationHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
+    {
+        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(LeveeClaims.Caller) != LeveeClaims.Of(Caller.Guest))
+        {
+            return;
+        }
+        if (principal.GetClaim(Claims.Subject) is not { } subject || await guests.FindAsync(subject, context.CancellationToken) is not { Live: true, Member: null })
+        {
+            context.Reject(Errors.InvalidToken, "The guest this token was issued to isn't a guest any more.");
+        }
+    }
+}
+
+/// <summary>
+/// An end-session request's <c>id_token_hint</c>, once its signature and issuer hold, kept before OpenIddict checks its stored
+/// entry: a web revokes its session's refresh token before it ends the provider's session, which revokes the identity token's
+/// entry too, and the hint still names who's signing out and for which client (OpenID Connect's RP-initiated logout lets an
+/// expired one). The end-session endpoint signs out at once only when it names who's signed in here, for the client the
+/// request returns to.
+/// </summary>
+internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServerEvents.ValidateTokenContext>
+{
+    private static readonly object Named = new();
+
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ValidateTokenContext>()
+        .UseSingletonHandler<EndSessionHint>()
+        .SetOrder(OpenIddictServerHandlers.Protection.ValidateTokenEntry.Descriptor.Order - 1)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictServerEvents.ValidateTokenContext context)
+    {
+        if (!context.IsRejected && context.EndpointType == OpenIddictServerEndpointType.EndSession
+            && context.Principal is { } principal && principal.HasTokenType(TokenTypeIdentifiers.IdentityToken)
+            && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject
+            && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
+        {
+            http.Items[Named] = new Hint(subject, [.. principal.GetAudiences()]);
+        }
+        return ValueTask.CompletedTask;
+    }
+
+    private static Hint? Of(HttpContext http) => http.Items.TryGetValue(Named, out var hint) ? hint as Hint : null;
+
+    /// <summary>
+    /// The hint's subject, when the request is bound to a client the hint was issued to: its <c>client_id</c>, else the client
+    /// whose signed-out address it returns to.
+    /// </summary>
+    public static async Task<string?> BoundAsync(HttpContext http, IOpenIddictApplicationManager applications)
+    {
+        if (Of(http) is not { } hint || http.GetOpenIddictServerRequest() is not { } request)
+        {
+            return null;
+        }
+        if (request.ClientId is { Length: > 0 } client)
+        {
+            return hint.Audiences.Contains(client, StringComparer.Ordinal) ? hint.Subject : null;
+        }
+        if (request.PostLogoutRedirectUri is not { Length: > 0 } back)
+        {
+            return null;
+        }
+        await foreach (var application in applications.FindByPostLogoutRedirectUriAsync(back, http.RequestAborted))
+        {
+            if (await applications.GetClientIdAsync(application, http.RequestAborted) is { } id && hint.Audiences.Contains(id, StringComparer.Ordinal))
+            {
+                return hint.Subject;
+            }
+        }
+        return null;
+    }
+
+    private sealed record Hint(string Subject, IReadOnlyList<string> Audiences);
+}
+
+/// <summary>
+/// A device's code is guessed at a few tries a minute per person (per address, signed in or not), counted before OpenIddict
+/// looks the code up: past it the code is set aside unread, and the page says to wait.
+/// </summary>
+internal sealed class DeviceCodeTries : IOpenIddictServerHandler<OpenIddictServerEvents.ValidateEndUserVerificationRequestContext>
+{
+    private static readonly object Spent = new();
+
+    private static readonly PartitionedRateLimiter<string> Tries =
+        PartitionedRateLimiter.Create<string, string>(who =>
+            RateLimitPartition.GetTokenBucketLimiter(who, _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = 10, TokensPerPeriod = 5, ReplenishmentPeriod = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true,
+            }));
+
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ValidateEndUserVerificationRequestContext>()
+        .UseSingletonHandler<DeviceCodeTries>()
+        .SetOrder(OpenIddictServerHandlers.Device.ValidateVerificationAuthentication.Descriptor.Order - 1_000)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateEndUserVerificationRequestContext context)
+    {
+        if (string.IsNullOrEmpty(context.Request.UserCode) || context.Transaction.GetHttpRequest()?.HttpContext is not { } http)
+        {
+            return;
+        }
+        var signedIn = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+        var who = signedIn.Principal?.FindFirst(userId)?.Value is { } person
+            ? "person:" + person : "address:" + http.Connection.RemoteIpAddress;
+        using var lease = Tries.AttemptAcquire(who);
+        if (!lease.IsAcquired)
+        {
+            context.Request.UserCode = null;
+            http.Items[Spent] = true;
+        }
+    }
+
+    /// <summary>Whether this request's tries were spent, so its code wasn't read.</summary>
+    public static bool TooMany(HttpContext http) => http.Items.ContainsKey(Spent);
+}

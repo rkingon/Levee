@@ -108,6 +108,24 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 {
     public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
 
+    /// <summary>
+    /// Whether whoever enqueued it was a member (<see cref="IMemberPrincipal"/>): restored as the app's member principal, its
+    /// run is held to their membership as it is now; restored as anything else, it doesn't run.
+    /// </summary>
+    public bool Member { get; init; }
+
+    /// <summary>
+    /// The access words whoever enqueued it was limited to (an API key, a registered client), null when nothing limited them:
+    /// its run is held to them, and restored as a principal without them, or with more, it doesn't run.
+    /// </summary>
+    public IReadOnlySet<string>? Access { get; init; }
+
+    /// <summary>
+    /// Whether whoever enqueued it was a guest (<see cref="IGuestPrincipal"/>): its run is held to the guest's own partition, as
+    /// the guest was, whoever the guest has become since.
+    /// </summary>
+    public bool Guest { get; init; }
+
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
 
@@ -116,7 +134,7 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
 /// <see cref="OperationAttribute.CallerScoped"/> runs in it, so the input needn't, and can't, name another.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key issued to it)",
-    Shape = "A principal that is an IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another.",
+    Shape = "An IScopedPrincipal, made where the app authenticates, and operations declared CallerScoped = true: they run in its scope, so the input can't name another.",
     Index = "an `IScopedPrincipal`, its operations `CallerScoped = true`",
     Doc = "LEVEE106")]
 public interface IScopedPrincipal
@@ -132,7 +150,7 @@ public interface IScopedPrincipal
 /// subscription.
 /// </summary>
 [Brief("A caller authenticated for a parent (an organization's webhook) that hands work to one of its partitions",
-    Shape = "A principal that is an IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its partition's operations are held by the database to partitions under that parent (scope.parent otherwise), its routing read is [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims deduplicates and routes across the parent's partitions.",
+    Shape = "An IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: the database holds its partition's operations to partitions under that parent (scope.parent otherwise), its routing read [Operation(..., Level = ScopeLevel.Parent)], and IPartitionClaims dedupes and routes across its partitions.",
     Index = "an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`",
     Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
 public interface IParentScopedPrincipal
@@ -140,6 +158,18 @@ public interface IParentScopedPrincipal
     /// <summary>The parent, as the database's parent column reads as text (an organization's id).</summary>
     string ParentKey { get; }
 }
+
+/// <summary>
+/// A person signed in through the identity provider, whose scopes are their memberships: who belongs where is the scope's
+/// (<see cref="IMemberships"/>), never a claim the token carries. A partition's operation runs only for a member of that
+/// partition whose role grants its access (<c>LeveeOptions.Membership</c>), which the database holds as the unit of work
+/// opens; the scope is the input's (<see cref="IScopedOperation"/>), as for any caller.
+/// </summary>
+[Brief("Who may do what",
+    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once with LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")), and IMemberships.GrantAsync in the write adding someone: the partition's operations admit only members whose role grants the access, held by the database, no IAdmission of the app's.",
+    Index = "an `IMemberPrincipal`, `LeveeOptions.Membership`, `IMemberships`",
+    Doc = "docs/security.md#A subject in many scopes")]
+public interface IMemberPrincipal;
 
 /// <summary>
 /// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row
@@ -154,4 +184,24 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
         IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey),
         _ => new(principal.Subject, false, null),
     };
+}
+
+/// <summary>
+/// A guest signed in by the identity provider before it verified who it is: held to a partition of its own, its subject
+/// (<see cref="IScopedPrincipal.ScopeKey"/>). The dispatcher refuses it any other partition and every scope at once
+/// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
+/// </summary>
+[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+    Shape = "[SignedIn(Caller.Guest)] internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal, in Composition (or public in the Host if none); o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition granting the member (IMemberships.GrantAsync); a web links to /_levee/guest?returnUrl=.",
+    Index = "`[SignedIn(Caller.Guest)]`, an `IGuestPrincipal`, `o.SignIn.Guests(...)`",
+    Doc = "docs/sign-in.md#Guests")]
+public interface IGuestPrincipal : IScopedPrincipal;
+
+/// <summary>
+/// Who is held to its own partition, its subject, whatever the policy grants: a guest, and the work a guest enqueued or
+/// started (a process's steps run in the scope it was started in, a subscope of the partition included).
+/// </summary>
+internal static class Guests
+{
+    public static bool Confined(Principal principal) => principal is IGuestPrincipal or JobPrincipal { Guest: true };
 }

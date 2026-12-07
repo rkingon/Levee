@@ -1,10 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Levee's own suite, using the Sample as its fixture: the Sample's outcomes are its own tests' to assert. -->
+    <LeveeSecondaryTests>true</LeveeSecondaryTests>
+  </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Sample/Sample.Adapters/Sample.Adapters.csproj" />
+    <ProjectReference Include="../Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
+    <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
-    <ProjectReference Include="../Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
+    <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Testcontainers.PostgreSql" />

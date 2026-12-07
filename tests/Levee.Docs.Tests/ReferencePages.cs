@@ -150,11 +150,16 @@ internal static partial class ReferencePages
             `dotnet levee`, installed into the app's tool manifest and pinned, so every agent in the repo runs the same rules
             ([Quickstart](../quickstart.md)). `dotnet levee help` prints the same.
 
+            The app is its solution: the nearest directory at or above where a command runs that holds one, its `.slnx` (else its
+            `.sln`; two of a kind are refused), and the app's projects are the ones it lists, read for their `LeveeRole`. A project
+            it doesn't list (a vendored sample, a copy of the docs' examples, a submodule, a `tools/` Host) is no part of the app,
+            wherever it sits: no command runs it or reads its sources.
+
             Every process the tool starts runs within a time: {Minutes(Levee.Cli.Child.Build)} for each restore or build, {Minutes(Levee.Cli.Child.Evaluate)} for
             each evaluation. One that doesn't finish is killed with everything it started, and the command fails naming it and
             everything it said. The limits are each process's, not the command's: `new`, `catalog`, `diff` and `generate adapter`
             build, `check` builds the app once, then each project, and `dev` builds it once. `dev`'s watches are the exception:
-            they run until it's stopped.
+            they run until it's stopped; so is the Tool `dev tool` runs, until it exits.
 
             """);
         foreach (var command in Levee.Cli.Cli.Commands)
@@ -198,7 +203,7 @@ internal static partial class ReferencePages
 
     // --- Error codes. ---
 
-    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web);
+    public sealed record Code(string Name, string Value, ErrorKind? Kind, string? Means, bool Web, bool Client = false);
 
     public static IReadOnlyList<Code> Codes()
     {
@@ -207,7 +212,7 @@ internal static partial class ReferencePages
         return [.. typeof(LeveeErrors).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral)
             .Select(f => new Code(f.Name, (string)f.GetRawConstantValue()!, f.GetCustomAttribute<LeveeCodeAttribute>()?.Kind,
                 summaries.GetValueOrDefault($"F:Levee.LeveeErrors.{f.Name}") is { } summary ? Xml(summary) : null,
-                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true))];
+                f.GetCustomAttribute<LeveeCodeAttribute>()?.Web == true, f.GetCustomAttribute<LeveeCodeAttribute>()?.Client == true))];
     }
 
     public static string Errors()
@@ -225,7 +230,7 @@ internal static partial class ReferencePages
             |---|---|---|---|---|
 
             """);
-        Rows(text, Codes().Where(c => !c.Web));
+        Rows(text, Codes().Where(c => !c.Web && !c.Client));
         text.Append("""
 
             ## A web's own
@@ -237,6 +242,17 @@ internal static partial class ReferencePages
 
             """);
         Rows(text, Codes().Where(c => c.Web));
+        text.Append("""
+
+            ## A device's sign-in
+
+            What `Levee.Client`'s `LeveeDeviceSignIn` answers the device itself, never an operation: no catalog lists them.
+
+            | Code | Kind | HTTP | Transient | What it means |
+            |---|---|---|---|---|
+
+            """);
+        Rows(text, Codes().Where(c => c.Client));
         return text.ToString();
 
         void Rows(StringBuilder into, IEnumerable<Code> codes)

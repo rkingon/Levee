@@ -1,0 +1,47 @@
+@page
+@model RegisterModel
+@{
+    ViewData["Title"] = "Create an account";
+}
+@if (Model.Error is { } error)
+{
+    <p role="alert">@error</p>
+}
+@if (Model.Methods.PasskeysDeclared)
+{
+    @if (Model.Methods.Codes)
+    {
+        @* A passkey's account starts from an address its code confirms; the passkey is made once it's signed in. *@
+        <form method="post" asp-page="Code" asp-page-handler="Send">
+            <input type="hidden" name="Via" value="@(Model.Methods.Email is not null ? "email" : "sms")" />
+            <input type="hidden" name="ReturnUrl" value="@Url.Page("Passkeys", new { add = 1, returnUrl = Model.ReturnUrl })" />
+            <label for="passkey-address">@(Model.Methods.Email is not null ? "Email" : "Phone number, with its country code")</label>
+            <input id="passkey-address" name="Address" type="@(Model.Methods.Email is not null ? "email" : "tel")" autocomplete="@(Model.Methods.Email is not null ? "email" : "tel")" required />
+            <button type="submit">Continue with a passkey</button>
+        </form>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Passkey" data-passkey="create" data-options="@Url.Page("Register", "PasskeyOptions")">
+            <input type="hidden" name="Credential" />
+            <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+            <label for="passkey-name">Username</label>
+            <input id="passkey-name" name="Name" autocomplete="username webauthn" required />
+            <button type="submit">Create a passkey</button>
+            <p role="alert" aria-live="polite"></p>
+        </form>
+        <partial name="_Passkey" />
+    }
+}
+@if (Model.Methods.PasswordsDeclared)
+{
+    <form method="post" asp-page-handler="Password">
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <label for="name">@Model.NameLabel</label>
+        <input id="name" name="Name" type="@Model.NameType" autocomplete="@(Model.Methods.Codes ? Model.NameType : "username")" required />
+        <label for="password">Password</label>
+        <input id="password" name="Password" type="password" autocomplete="new-password" required />
+        <button type="submit">Create the account</button>
+    </form>
+}
+<p><a asp-page="Login" asp-route-returnUrl="@Model.ReturnUrl">I have an account</a></p>

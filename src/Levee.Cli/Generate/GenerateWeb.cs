@@ -86,7 +86,9 @@ internal static partial class GenerateWeb
         var sharedTime = writesShared || File.Exists(Path.Combine(Path.GetDirectoryName(shared)!, "ui", "src", "elements", $"{prefix}-time.ts"));
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
-        var web = new Web(app, name, prefix, isPublic, sharedTime, version);
+        // An app whose Host signs people in with Levee.Identity: the web signs in through it everywhere, Development too.
+        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(DevDatabase.SignsIn);
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version, signsIn);
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
@@ -101,6 +103,11 @@ internal static partial class GenerateWeb
         foreach (var (path, content) in web.Content())
         {
             plan.Create(Path.Combine(app.Root, path), content);
+        }
+        if (!app.Solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliException($"{Path.GetFileName(app.Solution)} is a .sln, and a web is added to the app's .slnx; nothing was written. "
+                + $"Fix: dotnet sln {Path.GetFileName(app.Solution)} migrate, which writes its .slnx, then remove the .sln.");
         }
         plan.Edit(app.Solution, text => AddToSolution(text, [.. writesShared ? [$"src/{app.Name}.{Shared}/{app.Name}.{Shared}.csproj"] : Array.Empty<string>(),
             $"src/{app.Name}.{name}/{app.Name}.{name}.csproj"]));
@@ -357,7 +364,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn)
     {
         private string Project => $"{App.Name}.{Name}";
 
@@ -637,27 +644,51 @@ internal static partial class GenerateWeb
                     // are sent once.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
                     """
+                : SignsIn
+                ? """
+                    // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
+                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
+                    builder.Services.AddTransient<ForwardCredentials>();
+                    // Who the page's caller is: the Host's own sign-in (Levee.Identity), in Development too, where dev's Host answers over
+                    // http (Identity:Authority, ClientId, ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
+                    builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
+                    builder.Services.AddAuthorization();
+                    """
                 : """
                     // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
-                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password) until the app's own takes its place
-                    // (a cookie with OpenID Connect, its tokens saved); it refuses to start outside Development. Its fields are the claims
-                    // the Host's Authentication.Principal reads, as the identity provider's token carries them: change both together.
+                    // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password), which refuses to start outside
+                    // Development, its fields the claims the Host's Authentication.Principal reads, as the identity provider's token
+                    // carries them: change both together. Everywhere else, the app's identity provider (Identity:Authority, ClientId,
+                    // ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
                     var authentication = builder.Services.AddAuthentication();
                     if (builder.Environment.IsDevelopment())
                     {
                         authentication.AddLeveeDevelopmentSignIn(new("sub", "Subject", "ada"), new("tenant", "Tenant", "acme"));
                     }
+                    else
+                    {
+                        authentication.AddLeveeSignIn(builder.Configuration);
+                    }
                     builder.Services.AddAuthorization();
                     """;
-            var signIn = Public ? "" : """
+            var signIn = Public ? "" : SignsIn ? """
+
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.MapLeveeSignIn();
+                """ : """
 
                 app.UseAuthentication();
                 app.UseAuthorization();
                 if (app.Environment.IsDevelopment())
                 {
                     app.MapLeveeDevelopmentSignIn();
+                }
+                else
+                {
+                    app.MapLeveeSignIn();
                 }
                 """;
             return $$"""
@@ -743,7 +774,7 @@ internal static partial class GenerateWeb
 
         public string Tests(string tests) => $$""""
             using System.Net;
-            using Levee.Client;
+            using Levee.Client;{{(SignsIn ? "\nusing Levee.Testing;" : "")}}
             using Microsoft.AspNetCore.Hosting;
             using Microsoft.AspNetCore.Mvc.Testing;
             using Microsoft.AspNetCore.TestHost;
@@ -766,7 +797,7 @@ internal static partial class GenerateWeb
                 public {{Name}}PagesTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
                 {
                     web.UseEnvironment("Development");
-                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
                     web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
                 });
 
@@ -841,7 +872,32 @@ internal static partial class GenerateWeb
 
             """";
 
-        private string SignInTest() => Public ? "" : $$""""
+        // The provider the web signs in against, never asked: a test's session is the web's own cookie.
+        private const string IdentitySettings = """
+
+                    web.UseSetting("Identity:Authority", "https://identity.test/");
+                    web.UseSetting("Identity:ClientId", "web");
+                    web.UseSetting("Identity:ClientSecret", "web-secret");
+            """;
+
+        private string SignInTest() => Public ? "" : SignsIn ? """"
+
+
+                [Fact]
+                public async Task Signed_in_each_platform_call_carries_the_callers_token()
+                {
+                    _platform.Answer("health.ping", Pong);
+                    using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
+                    ping.Headers.Add("HX-Request", "true");
+                    // The cookie the web's sign-in sets once the provider signed the caller in, holding their access token.
+                    ping.Headers.Add("Cookie", await LeveeWebSession.CookieAsync(_web.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person")));
+
+                    using var answered = await _web.CreateClient().SendAsync(ping, Ct);
+
+                    Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+                    Assert.Equal("Bearer the-callers-token", Assert.Single(_platform.Credentials));
+                }
+            """" : $$""""
 
 
                 [Fact]
@@ -910,10 +966,14 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         {
             throw new CliException($"src/{app.Name}.Web is the app's shared Web project, which its webs reference. Fix: name the web for what it serves: Site, Admin, Portal.");
         }
-        if (Directory.Exists(Path.Combine(app.Root, "src", $"{app.Name}.{web}"))
-            || Files.ProjectsOf(app.Root, "Web").Any(p => Path.GetFileNameWithoutExtension(p) == $"{app.Name}.{web}"))
+        if (Directory.Exists(Path.Combine(app.Root, "src", $"{app.Name}.{web}")))
         {
             throw new CliException($"src/{app.Name}.{web} is already there; nothing was written. Fix: name another web (dotnet levee generate web Admin), or move src/{app.Name}.{web} aside first.");
+        }
+        if (Files.SolutionProjects(app.Solution).FirstOrDefault(p => Path.GetFileNameWithoutExtension(p) == $"{app.Name}.{web}") is { } project)
+        {
+            throw new CliException($"{app.Name}.{web} is already a project of the app ({Path.GetRelativePath(app.Root, project).Replace('\\', '/')}); nothing was written. "
+                + "Fix: name the web for what it serves: Site, Admin, Portal.");
         }
         return app;
     }
@@ -929,22 +989,18 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
                 root = dir.FullName;
             }
         }
-        var solutions = root is null ? [] : Directory.GetFiles(root, "*.slnx");
         var contracts = root is null ? [] : Files.ProjectsOf(root, "Contracts");
-        if (root is null || solutions.Length == 0 || contracts.Count == 0)
+        if (root is null || contracts.Count == 0)
         {
-            throw new CliException($"{workingDirectory} isn't inside a Levee app: no .slnx with a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
+            throw new CliException($"{workingDirectory} isn't inside a Levee app: no solution listing a Contracts project (<LeveeRole>Contracts</LeveeRole>) at or above it. "
                 + $"Fix: run it in the app's directory, {otherwise}.");
         }
-        if (solutions.Length > 1)
-        {
-            throw new CliException($"{root} has {solutions.Length} solutions ({string.Join(", ", solutions.Select(Path.GetFileName))}), so which the web joins isn't clear. Fix: keep the app's one .slnx there.");
-        }
-        var name = Path.GetFileNameWithoutExtension(solutions[0]);
+        var solution = Files.Solution(root);
+        var name = Path.GetFileNameWithoutExtension(solution);
         var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
             ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
         var tests = Files.ProjectsOf(root, "Test");
-        return new(root, name, solutions[0], contract,
+        return new(root, name, solution, contract,
             tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
     }
 

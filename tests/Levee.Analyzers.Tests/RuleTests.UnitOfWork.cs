@@ -84,6 +84,11 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_inbound_" + "settle('public.oxbow_job'::regclass, 42, now(), 'processed', null, null)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.inbound', 'levee', true)");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_inbound_accept() refused the delivery");""", null)]
+    // A person joins a partition by their joining write alone: the app's SQL would accept an invitation for an address its caller never verified.
+    [InlineData("""Db.ExecuteSqlRaw("select * from levee_invitation_accept(array['ADA@EXAMPLE.TEST'], array['owner'], 'owner')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select * from public.levee_membership_" + "found('owner')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.joining', 'found', true)");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_invitation_accept() refused the join");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

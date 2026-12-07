@@ -5,8 +5,6 @@ using Levee.Client;
 using Levee.Web;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,23 +23,9 @@ builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 // end-snippet
 
 // begin-snippet: web-sign-in
-// The sign-in is the app's own: its cookie over the identity provider, saving the access token ForwardAccessToken sends.
-builder.Services.AddAuthentication(options =>
-    {
-        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
-    })
-    .AddCookie(options => options.SlidingExpiration = false) // the session ends with its sign-in's tokens, never sliding past them
-    .AddOpenIdConnect(options =>
-    {
-        options.Authority = builder.Configuration["Identity:Authority"];
-        options.ClientId = builder.Configuration["Identity:ClientId"];
-        options.ClientSecret = builder.Configuration["Identity:ClientSecret"];
-        options.ResponseType = "code";
-        options.SaveTokens = true;
-        options.MapInboundClaims = false;
-        options.UseTokenLifetime = true;
-    });
+// The session is the web's: its cookie over the identity provider (Identity:Authority, ClientId, ClientSecret), its access
+// token refreshed as it goes on and revoked as it signs out, which ForwardAccessToken sends.
+builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
 // end-snippet
 builder.Services.AddAuthorization();
 
@@ -63,6 +47,7 @@ app.MapGet("/players/{id:guid}", async (Guid id, LeveeClient platform, Cancellat
 // begin-snippet: web-map
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapLeveeSignIn(); // POST /_levee/sign-out: the session's tokens revoked, then the provider's session ended
 app.MapNotes();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();

@@ -1,0 +1,32 @@
+@page
+@model Levee.Identity.Areas.Identity.Pages.Account.DeviceModel
+@{
+    Layout = "_LeveeIdentityLayout";
+    ViewData["Title"] = "Connect a device";
+}
+@if (Model.Answered is { } answered)
+{
+    <p>@answered</p>
+}
+else if (Model.Client is { } client)
+{
+    <p><strong>@client</strong> asks to sign in as you. Make sure it shows the code <strong>@Model.UserCode</strong>.</p>
+    <form method="post">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="user_code" value="@Model.UserCode" />
+        <button type="submit" name="approve" value="yes">Allow</button>
+        <button type="submit" name="approve" value="no">Deny</button>
+    </form>
+}
+else
+{
+    @if (Model.Refused is { } refused)
+    {
+        <p role="alert">@refused</p>
+    }
+    <form method="get">
+        <label for="user_code">The code your device shows</label>
+        <input id="user_code" name="user_code" autocomplete="off" autofocus />
+        <button type="submit">Continue</button>
+    </form>
+}

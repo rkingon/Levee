@@ -4,6 +4,7 @@ public sealed partial class GeneratorTests
 {
     [Theory]
     [InlineData("Composition", """_ = OperationDescriptor.Create<Ping, int>("ping", "", "x", Effects.Read, Idempotency.Safe, platform: true);""", true)]
+    [InlineData("Composition", """_ = OperationDescriptor.CreateJoining<Ping, int>("ping", "", "x", Effects.Write, Idempotency.Idempotent, Join.Found);""", true)]
     [InlineData("Composition", """_ = new OperationCatalog([]);""", true)]
     [InlineData("Test", """_ = new OperationCatalog([]);""", false)]
     [InlineData("Composition", """Levee.Generated.LeveeRegistration_App.Register(null!, null);""", true)]
@@ -323,7 +324,7 @@ public sealed partial class GeneratorTests
     {
         var generated = output.Compilation.SyntaxTrees.Single(t => t.FilePath.EndsWith("Levee.Assembly.g.cs", StringComparison.Ordinal));
         var lines = generated.ToString().Split('\n').Where(l => !l.Contains("LeveeHeldSecret", StringComparison.Ordinal))
-            .Select(l => l.Replace(", Metadata = 1", "", StringComparison.Ordinal));
+            .Select(l => l.Replace(", Metadata = 2", "", StringComparison.Ordinal));
         var before = output.Compilation.ReplaceSyntaxTree(generated,
             Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(string.Join('\n', lines), (Microsoft.CodeAnalysis.CSharp.CSharpParseOptions)generated.Options, generated.FilePath));
         using var image = new MemoryStream();

@@ -22,8 +22,7 @@ project, the webhook would need to know the project before it read anything. Hel
 organization's routes and writes only into its projects, and a redelivery is a duplicate whichever project it lands in.
 
 Not taken:
-- **A parent-level write** (the organization's own: a keyword added, a member invited): still
-  [open](a-scope-at-the-parent-level.md), since everything a scope keys (the audit, keys, billed sends, jobs) would need
+- **A parent-level write** (the organization's own: a keyword added, a member invited): [held](a-scope-at-the-parent-level.md), since everything a scope keys (the audit, keys, billed sends, jobs) would need
   the level as data of its own. A read keeps none of those.
 - **The policy checking the project's organization:** a lookup per call, outside the transaction, which a move could
   outrun. The database compares the pin it holds instead.

@@ -64,6 +64,10 @@ internal static partial class GenerateOperation
             _ => throw new CliException($"--idempotency is idempotent, conflicts or none, not '{idempotency}'."),
         };
         var errors = (args.Option("errors") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (subscription && errors.Length > 0)
+        {
+            throw new CliException("A subscription declares no error codes of its handler's: it's refused as it opens, or ended on a recheck, by the access policy's and admissions' own codes. Fix: drop --errors.");
+        }
         if (errors.FirstOrDefault(e => !OperationName().IsMatch(e)) is { } badCode)
         {
             throw new CliException($"'{badCode}' isn't an error code: lowercase and dotted, like notes.too_long.");
@@ -80,7 +84,8 @@ internal static partial class GenerateOperation
         var root = Files.AppRoot(workingDirectory);
         var contracts = Files.OneProjectOf(root, "Contracts");
         var application = Files.OneProjectOf(root, "Application");
-        var tests = Files.ProjectsOf(root, "Test");
+        // A secondary test project (unit tests beside the app's own) isn't where an operation's pipeline test goes.
+        var tests = Files.ProjectsOf(root, "Test").Where(t => !File.ReadAllText(t).Contains("<LeveeSecondaryTests>true</LeveeSecondaryTests>", StringComparison.Ordinal)).ToList();
         var area = Area(name);
         var contractsNamespace = $"{Files.RootNamespace(contracts)}.{area}";
 
@@ -194,14 +199,8 @@ internal static partial class GenerateOperation
         };
         if (tests.Count == 1)
         {
-            files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = $$"""
-                using Levee;
-                using Levee.Generated;
-
-                namespace {{Files.RootNamespace(tests[0])}}.{{area}};
-
-                public sealed class {{type}}Tests
-                {
+            var testsNamespace = $"{Files.RootNamespace(tests[0])}.{area}";
+            var catalogTest = $$"""
                     [Fact]
                     public void Is_in_the_catalog_as_declared()
                     {
@@ -210,6 +209,18 @@ internal static partial class GenerateOperation
                         Assert.NotNull(operation);
                         Assert.Equal(({{Literal(access)}}, Effects.{{(writes ? "Write" : "Read")}}, {{Bool(platform)}}, {{Bool(unscoped)}}, {{Bool(callerScoped)}}), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped));
                     }
+                """;
+            files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = File.Exists(Path.Combine(Path.GetDirectoryName(tests[0])!, "PipelineFixture.cs"))
+                ? PipelineTests(testsNamespace, contractsNamespace, type, name, scopedBy, subscription, errors, catalogTest)
+                : $$"""
+                using Levee;
+                using Levee.Generated;
+
+                namespace {{testsNamespace}};
+
+                public sealed class {{type}}Tests
+                {
+                {{catalogTest}}
                 }
 
                 """;
@@ -228,6 +239,79 @@ internal static partial class GenerateOperation
                   {GenerateLive.Hint(app, app.Webs().Count > 1 ? "<Web>" : null, type)}
                 """);
         }
+    }
+
+    /// <summary>
+    /// The operation's tests on the pipeline fixture: sent through the dispatcher (a subscription opened and read once), and
+    /// each declared code asserted on its send, so the build holds them (LEVEE127); each red until its arguments, its caller
+    /// and the kind each code is failed with are written.
+    /// </summary>
+    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? scopedBy, bool subscription, string[] errors, string catalogTest)
+    {
+        var arguments = scopedBy is null ? "" : $"Unwritten<string>(\"the {scopedBy} it's sent in\")";
+        var send = subscription ? "SubscribeAsync" : "SendAsync";
+        var principal = "Unwritten<Principal>(\"a caller its access policy admits\")";
+        var sent = subscription
+            ? $$"""
+                    [Fact]
+                    public async Task Is_opened_through_the_pipeline_and_streams()
+                    {
+                        var opened = await Dispatcher.SubscribeAsync(new {{type}}({{arguments}}), {{principal}}, Ct);
+
+                        Assert.True(opened.IsSuccess, opened.Error?.Message);
+                        // Its first item, read under a deadline: an open stream that never answers fails, not hangs.
+                        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+                        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                        await using var items = opened.Value.GetAsyncEnumerator(deadline.Token);
+                        Assert.True(await items.MoveNextAsync());
+                    }
+                """
+            : $$"""
+                    [Fact]
+                    public async Task Is_sent_through_the_pipeline()
+                    {
+                        var result = await Dispatcher.SendAsync(new {{type}}({{arguments}}), {{principal}}, Ct);
+
+                        Assert.True(result.IsSuccess, result.Error?.Message);
+                    }
+                """;
+        // Named for its code, numbered where two codes read alike (orders.closed, orders_closed).
+        var named = errors.Select(code => "Fails_" + string.Concat(code.Split('.', '_').Where(w => w.Length > 0).Select(w => char.ToUpper(w[0], CultureInfo.InvariantCulture) + w[1..]))).ToList();
+        var failures = string.Concat(errors.Select((code, i) => $$"""
+
+                    [Fact]
+                    public async Task {{named[i] + (named.Take(i).Contains(named[i]) ? $"_{i + 1}" : "")}}()
+                    {
+                        var result = await Dispatcher.{{send}}(new {{type}}({{arguments}}), {{principal}}, Ct);
+
+                        Outcomes.Failed(result, Unwritten<ErrorKind>({{Literal($"the kind {code} is failed with")}}), {{Literal(code)}});
+                    }
+
+                """));
+        return $$"""
+            using Levee;
+            using Levee.Generated;{{(errors.Length > 0 ? "\nusing Levee.Testing;" : "")}}
+            using Microsoft.Extensions.DependencyInjection;
+            using {{contractsNamespace}};
+
+            namespace {{testsNamespace}};
+
+            /// <summary>{{name}} sent through the Host's own pipeline: red until what each test sends, as whom, is written.</summary>
+            [Collection(PipelineFixture.Name)]
+            public sealed class {{type}}Tests(PipelineFixture pipeline)
+            {
+                private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+                private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+            {{catalogTest}}
+
+            {{sent}}
+            {{failures}}
+                private static T Unwritten<T>(string what) => throw new InvalidOperationException($"Write {what}.");
+            }
+
+            """;
     }
 
     /// <summary>The name's first segment as a folder and namespace: <c>user_profiles.create</c> is UserProfiles.</summary>

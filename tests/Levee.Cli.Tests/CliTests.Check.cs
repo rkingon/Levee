@@ -3,7 +3,7 @@ namespace Levee.Cli.Tests;
 public sealed partial class CliTests
 {
     [Fact]
-    public void Check_takes_the_solutions_projects_not_every_project_on_disk()
+    public void The_app_is_the_solutions_projects_not_every_project_on_disk()
     {
         Directory.CreateDirectory(Path.Combine(_dir, "src", "App"));
         Directory.CreateDirectory(Path.Combine(_dir, "templates", "Starter"));
@@ -12,8 +12,8 @@ public sealed partial class CliTests
         File.WriteAllText(Path.Combine(_dir, "App.slnx"), """<Solution><Project Path="src/App/App.csproj" /></Solution>""");
         File.WriteAllText(Path.Combine(_dir, "App.sln"), "Project(\"{FAE04EC0}\") = \"App\", \"src\\App\\App.csproj\", \"{1}\"\nEndProject\n");
 
-        Assert.Equal([Path.Combine(_dir, "src", "App", "App.csproj")], Check.ProjectsOf(Path.Combine(_dir, "App.slnx")).Select(Path.GetFullPath));
-        Assert.Equal([Path.Combine(_dir, "src", "App", "App.csproj")], Check.ProjectsOf(Path.Combine(_dir, "App.sln")).Select(Path.GetFullPath));
+        Assert.Equal([Path.Combine(_dir, "src", "App", "App.csproj")], Files.SolutionProjects(Path.Combine(_dir, "App.slnx")).Select(Path.GetFullPath));
+        Assert.Equal([Path.Combine(_dir, "src", "App", "App.csproj")], Files.SolutionProjects(Path.Combine(_dir, "App.sln")).Select(Path.GetFullPath));
     }
 
     [Fact]

@@ -20,6 +20,8 @@ public sealed class BriefTests
         ["Levee.RefusesAttribute"] = "Levee.IAccessPolicy",
         ["Levee.CredentialAttribute"] = "Levee.Sealed<TCredential>",
         ["Levee.ICredentialOpenings"] = "Levee.Sealed<TCredential>",
+        ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
+        ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
     };
 
     private const string Generated = "The generator's to write on the assembly it builds; written by hand, LEVEE020 refuses it.";
@@ -34,6 +36,10 @@ public sealed class BriefTests
         ["Levee.LeveeHandlesAttribute"] = Generated,
         ["Levee.LeveeAdaptsAttribute"] = Generated,
         ["Levee.LeveeRefusesAttribute"] = Generated,
+        ["Levee.LeveeMapsAttribute"] = Generated,
+        ["Levee.LeveeSentAttribute"] = Generated,
+        ["Levee.LeveeAssertedAttribute"] = Generated,
+        ["Levee.LeveeAnsweredAttribute"] = Generated,
         ["Levee.LeveeContractAttribute"] = Generated,
         ["Levee.LeveeEventAttribute"] = Generated,
         ["Levee.LeveeServesAttribute"] = Generated,

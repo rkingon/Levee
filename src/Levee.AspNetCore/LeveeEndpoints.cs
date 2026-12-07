@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -19,10 +20,10 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     Idempotency Idempotency, bool ReadOnly, bool Streams,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
-[Brief("Signing people in, in production (staff, members, customers: a password, single sign-on)",
-    Shape = "An identity provider, never one the app writes: an external one, or the app's own, ASP.NET Core Identity's users and OpenIddict's server in the Host, each library's tables a [SeparateContext] of its own. Each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer token; the Host validates it with AddJwtBearer (MapInboundClaims = false), or OpenIddict's validation when the provider is its own, and the delegate MapLeveeOperations takes makes the app's Principal from its claims. Never a credential table of the app's, a token hashed by hand, an operation that verifies a credential, or a cookie a web writes itself.",
-    Index = "an identity provider: a web's cookie over OpenID Connect, the Host's bearer validation, the principal from its claims in `MapLeveeOperations`'s delegate",
-    Doc = "docs/sign-in.md")]
+[Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
+    Shape = "No Levee.Identity: each web signs its user in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false) and forwards the saved access token as a bearer; the Host validates it with AddJwtBearer (MapInboundClaims = false), and MapLeveeOperations' delegate makes the app's Principal from its claims, a person an IMemberPrincipal from sub alone. Never an app credential table, a hand-hashed token, an operation verifying a credential, or a cookie a web writes itself.",
+    Index = "an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host",
+    Doc = "docs/sign-in.md#An external provider")]
 public static class LeveeEndpointRouteBuilderExtensions
 {
     /// <summary>
@@ -115,6 +116,11 @@ public static class LeveeEndpointRouteBuilderExtensions
                 Principal? now;
                 try
                 {
+                    // A key revoked or expired since the stream opened ends it; the request's own claims would never say so.
+                    if (http.Features.Get<IRecheckedCredential>() is { } credential && !await credential.HoldsAsync(ct))
+                    {
+                        return Error.Unauthenticated("The credential the stream opened with no longer holds.");
+                    }
                     now = await principal(http);
                 }
                 catch (BlankSubjectException e)
@@ -139,6 +145,10 @@ public static class LeveeEndpointRouteBuilderExtensions
     {
         try
         {
+            if (await CredentialRefusedAsync(http))
+            {
+                return (null, Error.Unauthenticated("The credential presented isn't one the platform accepts."));
+            }
             return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
         }
         catch (BlankSubjectException e)
@@ -152,6 +162,16 @@ public static class LeveeEndpointRouteBuilderExtensions
             return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
     }
+
+    /// <summary>
+    /// Whether the request presented a credential its default scheme refused (a key revoked or unknown, a token that doesn't
+    /// verify): no one, answered 401, never the anonymous caller a request with none is. Asked of the scheme itself, since a
+    /// failed authentication leaves the request's user anonymous; its result is the request's, so nothing is resolved twice.
+    /// </summary>
+    internal static async Task<bool> CredentialRefusedAsync(HttpContext http) =>
+        http.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes
+        && await schemes.GetDefaultAuthenticateSchemeAsync() is not null
+        && (await http.AuthenticateAsync()).Failure is not null;
 
     /// <summary>The request's <c>Idempotency-Key</c>: sent twice is a key, as an empty one is, which the dispatcher refuses rather than guessing which was meant.</summary>
     internal static string? IdempotencyKey(HttpContext http) =>
@@ -339,8 +359,8 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page or route reached by a link that carries its own token (a note's share link, a receipt opened from an email)",
-    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): the delegate verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), and the access policy grants that principal that one thing. Never a route, in the Host or anywhere, sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for the handler to check: only sign-in sends a credential in its input, since establishing the caller is what it does.",
-    Index = "a Projection route, the token turned into a principal by the delegate where the app composes; never a `SystemPrincipal` and the token in the input",
+    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)): it verifies the token and makes a principal scoped to what it opens (an IScopedPrincipal naming that one record), which the access policy grants that one thing. Never a route sending an operation as a SystemPrincipal or AnonymousPrincipal with the token in its input for its handler: only sign-in, which establishes the caller, sends a credential in its input.",
+    Index = "a Projection route whose delegate makes the token a principal; never a `SystemPrincipal` with the token in the input",
     Doc = "LEVEE021")]
 public static class LeveeProblems
 {

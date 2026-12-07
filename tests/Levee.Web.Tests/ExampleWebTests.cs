@@ -2,8 +2,9 @@ namespace Levee.Web.Tests;
 
 /// <summary>
 /// The docs' web (docs/Examples/Examples.Web), whose Razor the solution's build holds: its Vite build made as a publish
-/// makes it, so the scripts the guide shows are held to the plugin's rules (LEVEE026, LEVEE028–034) too; compiled first, so
-/// its events' declarations (ui/.levee/events.d.ts) are the ones its scripts type-check against.
+/// makes it, so the scripts the guide shows are held to the plugin's rules (LEVEE026, LEVEE028–034) too, and its component's
+/// image is built; compiled first, so its events' declarations (ui/.levee/events.d.ts) are the ones its scripts type-check
+/// against.
 /// </summary>
 public sealed class BuiltExample : IAsyncLifetime
 {
@@ -43,6 +44,12 @@ public sealed class ExampleWebTests(BuiltExample built) : IClassFixture<BuiltExa
         Assert.DoesNotContain("LEVEE", built.Output, StringComparison.Ordinal);
         var manifest = File.ReadAllText(Repo.Path("docs", "Examples", "Examples.Web", "wwwroot", "dist", ".vite", "manifest.json"));
         Assert.Contains("src/elements/x-ago.ts", manifest, StringComparison.Ordinal);
+        // The image beside the guide's component, built in each format the <Picture> it shows offers.
+        var dist = Repo.Path("docs", "Examples", "Examples.Web", "wwwroot", "dist");
+        using var images = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dist, ".vite", "images.json")));
+        var notebook = images.RootElement.GetProperty("Examples.Web/Components/Notes/empty-notebook.png");
+        Assert.Equal(["image/avif", "image/webp"], notebook.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("type").GetString()));
+        Assert.True(File.Exists(Path.Combine(dist, notebook.GetProperty("src").GetString()!)));
     }
 
     [Fact]

@@ -365,10 +365,11 @@ opening (an `ICredentialOpenings`).
 
 - [A connection table kept by Levee](decisions/a-connection-table-kept-by-levee.md): declined; the connection is the app's
   aggregate, its credential Levee's value.
-- [A secret referenced in a vault](decisions/a-secret-referenced-in-a-vault.md): open; the platform's own key is a setting
+- [A secret referenced in a vault](decisions/a-secret-referenced-in-a-vault.md): held; the platform's own key is a setting
   its configuration reads from the vault.
 - [A sealed credential judged before its send](decisions/a-sealed-credential-judged-before-its-send.md): held; the send
   answers `provider.credential_unreadable` or `provider.credential_unavailable`, which is the judgement.
 - [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md):
-  open.
-- [An organization's own connection](decisions/a-scope-at-the-parent-level.md): open, with every write at a parent's level.
+  held; the adapter's, its token sent per call as a `ProviderCredential`.
+- [An organization's own connection](decisions/a-scope-at-the-parent-level.md): held; a parent's rows are the platform's,
+  and a member's writes a partition's.

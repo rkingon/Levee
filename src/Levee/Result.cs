@@ -155,6 +155,60 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ParentElsewhere = "scope.parent";
 
+    /// <summary>
+    /// A member (<see cref="IMemberPrincipal"/>) sent work to a partition it holds no membership of, as the unit of work opened:
+    /// nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string NotAMember = "scope.member";
+
+    /// <summary>
+    /// A guest (<see cref="IGuestPrincipal"/>) sent work to a partition that isn't its own, or across every scope: nothing was
+    /// read. A guest reaches its own partition and what's in no one's, whatever the access policy grants.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string GuestElsewhere = "scope.guest";
+
+    /// <summary>A member's role in the partition doesn't grant the operation's access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string RoleRefused = "scope.role";
+
+    /// <summary>
+    /// A membership change would leave the partition with no holder of its top role (the first <c>LeveeOptions.Membership</c>
+    /// declares): nothing was written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string LastOwner = "scope.last_owner";
+
+    /// <summary>
+    /// A person sent a founding write (<c>Joins = Join.Found</c>) for a partition that has a member already, or in which a write
+    /// was audited: the key is taken. Nothing was read or written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string Taken = "scope.taken";
+
+    /// <summary>
+    /// A person sent a write that accepts an invitation (<c>Joins = Join.Invited</c>) to a partition where no pending invitation
+    /// names one of their verified addresses (none was sent, or it expired, was revoked, declined or accepted). Nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string Uninvited = "scope.uninvited";
+
+    /// <summary>
+    /// The caller's credential (an API key, a registered client) wasn't issued the operation's access word: nothing was read,
+    /// whatever the access policy grants.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessNotGranted = "access.not_granted";
+
+    /// <summary>A key was to be issued an access word its issuer doesn't hold (a member's role here, a key's own access): nothing was issued.</summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessBeyondIssuer = "access.beyond_issuer";
+
+    /// <summary>A key was to be issued an access word no operation in the catalog declares, or none at all: nothing was issued.</summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string AccessUnknown = "access.unknown";
+
     /// <summary>A write through a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
@@ -291,9 +345,17 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unauthenticated, Web = true)]
     public const string CallerChanged = "live.caller_changed";
 
+    /// <summary>The person asked to approve a device's sign-in denied it: the device isn't signed in.</summary>
+    [LeveeCode(ErrorKind.Forbidden, Client = true)]
+    public const string DeviceDenied = "device.denied";
+
+    /// <summary>A device's sign-in code expired before the person answered it: start the sign-in again.</summary>
+    [LeveeCode(ErrorKind.Unauthenticated, Client = true)]
+    public const string DeviceExpired = "device.expired";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
@@ -311,6 +373,12 @@ internal sealed class LeveeCodeAttribute(ErrorKind kind) : Attribute
     /// declaring it and no catalog lists it.
     /// </summary>
     public bool Web { get; init; }
+
+    /// <summary>
+    /// <c>Levee.Client</c> answers it to its own caller (a device signing in), never an operation: it stays out of
+    /// <see cref="LeveeErrors.All"/> as a web's own do.
+    /// </summary>
+    public bool Client { get; init; }
 }
 
 public readonly record struct Unit
