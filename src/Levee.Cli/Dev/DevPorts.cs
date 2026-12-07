@@ -137,7 +137,7 @@ internal static class DevPorts
     /// <summary>
     /// Keeps each assigned port by its project's name, beside what's remembered of projects not run this time. A Host of
     /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise,
-    /// and a port given to one (a --port over another's last) is no longer another's, so the file names who has each.
+    /// and a port given to one is no longer another's, so the file names who has each.
     /// </summary>
     internal static void Remember(string root, IReadOnlyList<Assigned> assigned, IReadOnlyList<Dev.Runnable>? chosen = null)
     {
