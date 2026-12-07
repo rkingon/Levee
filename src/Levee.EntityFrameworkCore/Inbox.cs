@@ -174,7 +174,7 @@ internal static class InboxChecksAtStart
               when not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and a.attname = '{{LeveeSchema.InboundPartitionColumn}}' and not a.attisdropped)
                 or not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
-                  and c.conname = '{{LeveeSchema.InboundPartitionCheck}}')
+                  and c.conname = '{{LeveeSchema.InboundPartitionCheck}}' and pg_get_constraintdef(c.oid) = '{{LeveeSchema.InboundPartitionCheckDefinition}}')
                 then 'unpartitioned'
               when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
               when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)

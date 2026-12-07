@@ -549,6 +549,9 @@ public static partial class LeveeSchema
     /// <summary>The inbox's check that a delivery bound to a partition is bound to nothing else (0.10.0).</summary>
     internal const string InboundPartitionCheck = "levee_inbound_partition";
 
+    /// <summary>That check's definition, as Postgres prints it.</summary>
+    internal const string InboundPartitionCheckDefinition = "CHECK (((bound_partition IS NULL) OR ((bound_scope IS NULL) AND (bound_parent IS NULL))))";
+
     /// <summary>Each polled connection's cursor and lease (0.9.0), by source and namespace.</summary>
     internal const string InboundCursorTable = "levee_inbound_cursor";
 
