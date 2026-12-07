@@ -32,7 +32,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, IAuthenticationSchemeProvider schemes)
+    LeveeUsersDb db, IAuthenticationSchemeProvider schemes, LoginEvidence evidence)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -324,6 +324,22 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         return true;
     }
 
+    /// <summary>
+    /// <paramref name="login"/> added to <paramref name="user"/> with the provider's <paramref name="answer"/> it came with,
+    /// both or neither; false when the login is another account's.
+    /// </summary>
+    public async Task<bool> AttachAsync(IdentityUser user, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!(await users.AddLoginAsync(user, login)).Succeeded)
+        {
+            return false;
+        }
+        await evidence.AttachedAsync(user.Id, login, answer, ct);
+        await transaction.CommitAsync(ct);
+        return true;
+    }
+
     public static string Login(string provider, string key) => $"login:{provider}:{key}";
 
     /// <summary><paramref name="user"/> holding <paramref name="address"/>, confirmed; null when another account holds it first.</summary>
@@ -362,6 +378,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
     public Task<string> GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime) => CookieAsync(http, guest, GuestMethod, lifetime);
 
+    /// <summary>When the cookie stops, whatever renews it: a native app's guest is this browser's only for its sign-in.</summary>
+    public const string Until = "levee.until";
+
+    /// <summary>How long a native app's guest holds the system browser for its sign-in.</summary>
+    public static readonly TimeSpan HandoffWindow = TimeSpan.FromMinutes(15);
+
+    /// <summary>A native app's guest, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer.</summary>
+    public Task HandoffCookieAsync(HttpContext http, IdentityUser guest) => CookieAsync(http, guest, GuestMethod, HandoffWindow, until: true);
+
+    /// <summary>Whether a cookie's own deadline (<see cref="Until"/>) has passed.</summary>
+    public static bool Past(AuthenticationProperties properties, TimeProvider time) =>
+        properties.Items.TryGetValue(Until, out var until) && long.TryParse(until, out var seconds)
+        && time.GetUtcNow() >= DateTimeOffset.FromUnixTimeSeconds(seconds);
+
     /// <summary>Whether the cookie's sign-in was proved within <see cref="FreshFor"/>, by a person, not a guest.</summary>
     public bool Fresh(AuthenticateResult cookie) =>
         Proved(cookie) is { At: var at, Method: not GuestMethod } && time.GetUtcNow() - at <= FreshFor;
@@ -370,9 +400,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// The account's cookie; <paramref name="login"/> the external login that proved it (<see cref="SignInEvidence"/>), which
     /// Identity's renewal of the ticket keeps with the rest of its properties.
     /// </summary>
-    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null)
+    private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null,
+        bool until = false)
     {
         var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
+        if (until && properties.ExpiresUtc is { } deadline)
+        {
+            properties.Items[Until] = deadline.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         properties.Items[AuthTime] = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         properties.Items[Method] = method;
         var id = Guid.NewGuid().ToString("N");

@@ -5,6 +5,7 @@ using Examples.Projection;
 using Levee;
 using Levee.AspNetCore;
 using Levee.Identity;
+using Levee.Mcp;
 using Levee.Generated;
 using Microsoft.AspNetCore.DataProtection;
 using OpenTelemetry;
@@ -31,13 +32,14 @@ builder.Services.AddLeveeOpenApi("public");
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
-// they made once they verify, and who signs into which web, as what, the app's to decide.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+// they made once they verify, and who signs into which web, as what, the app's to decide; and the third-party clients a member
+// lets act for them (Connectors.cs).
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
-        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest)))
+        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty)))
     .AddLeveeApiKeys();
 // end-snippet
 
@@ -51,6 +53,13 @@ if (builder.Configuration["DataProtection:Keys"] is { Length: > 0 } keys)
 }
 // end-snippet
 
+// begin-snippet: mcp-http-server
+// MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
+// delegate among them), through the pipeline.
+builder.Services.AddMcpServer().WithHttpTransport()
+    .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+// end-snippet
+
 // begin-snippet: host
 builder.Services.AddExamples(builder.Configuration, builder.Environment); // Composition's: the operations, the unit of work, the jobs, the policy
 
@@ -59,6 +68,10 @@ app.UseAuthentication();                                    // who the request i
 app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
 app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
+// end-snippet
+// begin-snippet: mcp-http-resource
+// A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken here alone.
+app.MapMcp("/mcp").LeveeResource("Examples", "member");
 // end-snippet
 // begin-snippet: public-api-map
 app.MapNotesApi(http => LeveeSignIn.Principal(http.User)); // the public API, as the same caller

@@ -890,7 +890,7 @@ internal static partial class DevDatabase
     /// <param name="tool">The Tool dev ran as the owner, if the app has one: <c>dev tool</c> runs it the same way.</param>
     internal static string Said(Names names, Started started, Provisioned provisioned, IReadOnlyCollection<Dev.Runnable> hosts, Roles roles, string? tool = null)
     {
-        var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
+        var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, database {names.Database}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
             + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}{(roles.Drain is { } drains ? $", the drains as {drains}" : "")}. "
             + $"Its owner is {Owner}, password {OwnerSetup.Password}{(tool is null ? "" : $"; dotnet levee dev tool -- <args> runs {Path.GetFileNameWithoutExtension(tool)} as it")}. "
             + "dotnet levee dev --reset-database starts it empty.";

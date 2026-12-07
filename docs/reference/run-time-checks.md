@@ -535,6 +535,14 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.
 ```
 
+## Operations
+
+### Unwritten
+
+```text wrap
+…'s quota counts by a …, which declares it's written as a …, but its converter wrote …, so what it counts by isn't one value however it's sent. Fix: write the scalar its [ValueObject(typeof(…))] declares.
+```
+
 ## Operations & the pipeline
 
 ### Check sends effects
@@ -570,7 +578,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### Stream under shared fill
 
 ```text wrap
-… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
+… was … under …, a read kept AcrossScopes: a stream runs as a call of its own, past what holds the fill to the provider's own credential or the platform's and away from the reads each scope keeps, and what it streams would be kept for every tenant. Fix: send … the reads it needs, held as it is, dispatcher.SendAsync(new <YourRead>(<YourArguments>), context.Principal, ct); or take AcrossScopes off ….
 ```
 
 ## Postgres
@@ -650,7 +658,7 @@ Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee sc
 ### Quota uncounted
 
 ```text wrap
-The quota … can't be counted: …'s Levee schema has no levee_quota_take the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
+The quota … can't be counted: …'s Levee schema has no … the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
 ```
 
 ### Step keys not installed
@@ -717,6 +725,12 @@ The drain … filters by type, and … is neither an operation in the catalog no
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
 ```
 
+### Cached
+
+```text wrap
+… lists IConsents from a [Cached] read, and a consent revoked on the sign-in pages moves no generation of the app's, so a kept answer would outlive it. Fix: take [Cached] off the read.
+```
+
 ### Changed by join
 
 ```text wrap
@@ -751,6 +765,12 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 
 ```text wrap
 … asked IMemberships to found the parent … as …, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.
+```
+
+### From read
+
+```text wrap
+… revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
 ```
 
 ### Invitation by join
@@ -825,6 +845,18 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 … needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
 ```
 
+### Not a person
+
+```text wrap
+… asked IConsents to … as …, which isn't a person signed in: a delegate, a key or a client manages no consents. Fix: send it as the member the Host made from a person's own token, [Operation(..., Unscoped = true)].
+```
+
+### Outside handler
+
+```text wrap
+IConsents was asked to … outside an operation's handler, where no caller is known. Fix: ask it from the handler of the person's own unscoped operation, awaited before it returns.
+```
+
 ### Outside handler
 
 ```text wrap
@@ -865,6 +897,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
+```
+
+### Scoped
+
+```text wrap
+… asked IConsents to … from a scope: a person's consents are theirs across every partition. Fix: declare the operation [Operation(..., Unscoped = true)], with no scope key.
 ```
 
 ### Undeclared
@@ -1340,7 +1378,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Tenants sent across scopes
 
 ```text wrap
-… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it; or take AcrossScopes off …, so each scope's caller is answered its own.
+… … carries … and was sent under …, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes("<your_table>"); or take AcrossScopes off …, so each scope's caller is answered its own.
 ```
 
 ### Token changed

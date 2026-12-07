@@ -92,10 +92,11 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
         services.AddScoped<Accounts>();
+        services.AddScoped<LoginEvidence>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddHostedService<IdentitySweep>();
         services.AddHostedService<SignInMethodsAtStart>();
-        services.AddRazorPages(o => SignInPages.Compose(o, methods)).ConfigureApplicationPartManager(parts =>
+        services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
         {
             var own = typeof(Stores).Assembly;
             if (!parts.ApplicationParts.OfType<Microsoft.AspNetCore.Mvc.ApplicationParts.CompiledRazorAssemblyPart>().Any(p => p.Assembly == own))
@@ -108,8 +109,16 @@ public static class LeveeIdentityServiceCollectionExtensions
             }
         });
 
+        OpenIddictServerBuilder? composedServer = null;
         services.AddOpenIddict()
-            .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>())
+            .AddCore(o =>
+            {
+                o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>();
+                if (options.ThirdParty is not null)
+                {
+                    o.ReplaceApplicationManager(typeof(LoopbackRedirects<>));
+                }
+            })
             .AddServer(o =>
             {
                 o.SetAuthorizationEndpointUris(IdentityEndpoints.Authorize)
@@ -119,11 +128,18 @@ public static class LeveeIdentityServiceCollectionExtensions
                     .SetDeviceAuthorizationEndpointUris(IdentityEndpoints.Device)
                     .SetEndUserVerificationEndpointUris(IdentityEndpoints.Verify);
                 o.AllowAuthorizationCodeFlow().RequireProofKeyForCodeExchange().AllowRefreshTokenFlow().AllowClientCredentialsFlow().AllowDeviceAuthorizationFlow();
+                if (methods.Guest is not null)
+                {
+                    // A native app's guest, offered only where guests are declared, to a client registered for it.
+                    o.AllowCustomFlow(IdentityEndpoints.GuestGrant);
+                    o.AddEventHandler(GuestsTooMany.Descriptor);
+                }
                 LeveeIntrospection.Compose(o);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
+                composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
                     // A refresh token redeemed again this soon (a web's other replica, at the same moment) is honored, not taken for a replay.
@@ -147,7 +163,15 @@ public static class LeveeIdentityServiceCollectionExtensions
                 // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
                 o.AddEventHandler(GuestTokens.Descriptor);
                 o.UseAspNetCore();
+                if (options.ThirdParty is not null)
+                {
+                    ThirdPartyComposition.Add(services, options, composedServer!, o);
+                }
             });
+        if (options.ThirdParty is null)
+        {
+            services.AddHostedService<ResourcesUntaken>();
+        }
 
         // The bearer token is an operation's caller; Identity's cookies are its own pages' alone.
         var authentication = services.AddAuthentication(o =>
@@ -166,6 +190,19 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.LoginPath = SignInPages.Login;
                 o.LogoutPath = SignInPages.Logout;
                 o.AccessDeniedPath = SignInPages.AccessDenied;
+                // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
+                // renewal would otherwise carry the cookie past it.
+                var stamp = o.Events.OnValidatePrincipal;
+                o.Events.OnValidatePrincipal = async context =>
+                {
+                    if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
+                        return;
+                    }
+                    await stamp(context);
+                };
             });
         });
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>

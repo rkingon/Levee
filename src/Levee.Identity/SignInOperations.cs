@@ -108,6 +108,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
+        foreach (var scheme in methods.Vouches.Keys)
+        {
+            if (!methods.ExternalDeclared || await schemes.GetSchemeAsync(scheme) is not { DisplayName.Length: > 0 })
+            {
+                throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
+            }
+        }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
@@ -116,7 +123,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             {
                 continue;
             }
-            Held(catalog, known, delivery.Operation, channel, "an internal operation of no one's scope, Unscoped = true", d => d.Unscoped && !d.Platform);
+            Held(catalog, known, delivery.Operation, $"o.SignIn.{channel}", "an internal operation of no one's scope, Unscoped = true", d => d.Unscoped && !d.Platform);
             if (Leaks(delivery, "someone@example.test", DateTimeOffset.UnixEpoch, delivery.Make(new("someone@example.test", "000000", DateTimeOffset.UnixEpoch))) is { } why)
             {
                 throw new InvalidOperationException(SignInChecks.CodeUnsealed.Format(delivery.Operation.Name, channel, why));
@@ -124,31 +131,32 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         }
         if (methods.Guest is { } promoter)
         {
-            Held(catalog, known, promoter.Operation, "Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+            Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
         }
         if (methods.Decider is { } decider)
         {
             // Asked at every issuance, so a kept answer would outlive the standing it read.
-            Held(catalog, known, decider.Operation, "Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
+            Held(catalog, known, decider.Operation, "o.SignIn.Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
                 d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(SignInAs));
         }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private static void Held(OperationCatalog? catalog, IServiceProviderIsService? known, Type operation, string method, string shape, Func<OperationDescriptor, bool> fits,
+    /// <summary>An operation Levee sends the app's (<paramref name="named"/> names it), in the catalog, handled, internal, and of the shape it's sent as.</summary>
+    internal static void Held(OperationCatalog? catalog, IServiceProviderIsService? known, Type operation, string named, string shape, Func<OperationDescriptor, bool> fits,
         Type? result = null)
     {
         var descriptor = catalog?.Find(operation);
         var handled = known is null || known.IsService(typeof(IOperationHandler<,>).MakeGenericType(operation, result ?? typeof(Unit)));
         if (descriptor is null || !handled)
         {
-            throw new InvalidOperationException(SignInChecks.OperationUnknown.Format(operation.Name, method, shape));
+            throw new InvalidOperationException(SignInChecks.OperationUnknown.Format(operation.Name, named, shape));
         }
         if (!descriptor.Internal || !fits(descriptor))
         {
-            throw new InvalidOperationException(SignInChecks.OperationMisdeclared.Format(operation.Name, method, shape));
+            throw new InvalidOperationException(SignInChecks.OperationMisdeclared.Format(operation.Name, named, shape));
         }
     }
 
@@ -187,12 +195,17 @@ internal static class SignInChecks
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
         + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
 
+    public static readonly StartupCheck VouchUnoffered = new(Area,
+        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
+        + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
+        + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+
     public static readonly StartupCheck OperationUnknown = new(Area,
-        "{0}, named by o.SignIn.{1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "
+        "{0}, named by {1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "
         + "Fix: declare it in Contracts, [Operation(\"<your.name>\", \"<your-access>\", Internal = true)], {2}, and its handler in Application.");
 
     public static readonly StartupCheck OperationMisdeclared = new(Area,
-        "{0}, named by o.SignIn.{1}, isn't declared as sign-in sends it. Fix: declare it {2}, and grant it to the system principal "
+        "{0}, named by {1}, isn't declared as sign-in sends it. Fix: declare it {2}, and grant it to the system principal "
         + "\"levee.identity\" in the access policy.");
 
     public static readonly StartupCheck CodeUnsealed = new(Area,

@@ -164,7 +164,8 @@ internal static class ProviderChecks
     public static readonly RunTimeCheck TenantsSentAcrossScopes = new("Vendor calls",
         "{0} {1} carries {2} and was sent under {3}, a read kept AcrossScopes: its answer would be kept for every tenant, and a tenant's credential "
         + "answers for that tenant alone, so it's refused before anything is sent. Fix: send it with the provider's own credential, as its registration "
-        + "authenticates it; or take AcrossScopes off {3}, so each scope's caller is answered its own.");
+        + "authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes(\"<your_table>\"); "
+        + "or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "

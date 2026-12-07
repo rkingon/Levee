@@ -1,0 +1,80 @@
+namespace Levee;
+
+/// <summary>
+/// The third-party clients a person signed in has let act for them (Levee.Identity's consents): each held to one of their
+/// partitions and the access words they consented to. Listed and revoked by the person's own operations, unscoped; a revoked
+/// consent's tokens are refused at once, its refresh tokens with them.
+/// </summary>
+[Brief("Third-party apps (an MCP connector) acting for a member, with their consent",
+    Shape = "AddLeveeIdentity(..., o => o.ThirdPartyClients()) with LeveeIdentityOptions.Issuer set; app.MapMcp(\"/mcp\").LeveeResource(\"<YourName>\", \"<your.access>\"); a [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal. A person's unscoped read lists IConsents.MineAsync(), their write RevokeAsync(id).",
+    Index = "`o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`",
+    Doc = "docs/sign-in.md#Third-party clients")]
+public interface IConsents
+{
+    /// <summary>The calling person's consents, newest first. From their unscoped read, never a [Cached] one.</summary>
+    Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Revokes the calling person's consent <paramref name="id"/>, and every token issued under it, at once: false when they hold
+    /// no such consent. From their unscoped write; it's the identity store's, so it holds whether or not the write commits.
+    /// </summary>
+    Task<bool> RevokeAsync(Guid id, CancellationToken ct);
+}
+
+/// <summary>A consent as it's listed.</summary>
+/// <param name="Id">The consent's id, which revokes it.</param>
+/// <param name="Client">The client's id: its metadata document's URL, or the one registration issued it.</param>
+/// <param name="ClientName">The name the client gave itself.</param>
+/// <param name="Scope">The partition it acts in.</param>
+/// <param name="Resource">The resource its tokens are for.</param>
+/// <param name="Access">The access words consented to.</param>
+/// <param name="GrantedAt">When the person consented.</param>
+public sealed record Consent(Guid Id, string Client, string ClientName, string Scope, string Resource, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+
+internal static class ConsentChecks
+{
+    private const string Area = "Security";
+
+    public static readonly RunTimeCheck OutsideHandler = new(Area,
+        "IConsents was asked to {0} outside an operation's handler, where no caller is known. "
+        + "Fix: ask it from the handler of the person's own unscoped operation, awaited before it returns.");
+
+    public static readonly RunTimeCheck NotAPerson = new(Area,
+        "{0} asked IConsents to {1} as {2}, which isn't a person signed in: a delegate, a key or a client manages no consents. "
+        + "Fix: send it as the member the Host made from a person's own token, [Operation(..., Unscoped = true)].");
+
+    public static readonly RunTimeCheck Scoped = new(Area,
+        "{0} asked IConsents to {1} from a scope: a person's consents are theirs across every partition. "
+        + "Fix: declare the operation [Operation(..., Unscoped = true)], with no scope key.");
+
+    public static readonly RunTimeCheck Cached = new(Area,
+        "{0} lists IConsents from a [Cached] read, and a consent revoked on the sign-in pages moves no generation of the app's, so a kept answer would outlive it. "
+        + "Fix: take [Cached] off the read.");
+
+    public static readonly RunTimeCheck FromRead = new(Area,
+        "{0} revokes a consent from a read. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
+
+    /// <summary>The handler's caller, a person's own, in no scope; refused otherwise.</summary>
+    public static OperationContext Caller(OperationContext? running, string what, bool write)
+    {
+        var context = running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what));
+        var name = context.Descriptor.Name;
+        if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
+        {
+            throw new InvalidOperationException(ConsentChecks.NotAPerson.Format(name, what, context.Principal.GetType().Name));
+        }
+        if (!context.Scope.Unscoped || context.Scope.Key is not null)
+        {
+            throw new InvalidOperationException(ConsentChecks.Scoped.Format(name, what));
+        }
+        if (!write && context.Descriptor.Cached is not null)
+        {
+            throw new InvalidOperationException(ConsentChecks.Cached.Format(name));
+        }
+        if (write && context.Scope.ReadOnly)
+        {
+            throw new InvalidOperationException(ConsentChecks.FromRead.Format(name));
+        }
+        return context;
+    }
+}

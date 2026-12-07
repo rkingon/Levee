@@ -187,8 +187,9 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
 ```
 <!-- end-snippet -->
 
-- **What it counts by:** `QuotaBy.Subject`, each caller's own count wherever it calls, or `QuotaBy.Scope`, each tenant's
-  whoever calls. Operations naming one quota share its count, and declare it alike, or the Host doesn't start.
+- **What it counts by:** `QuotaBy.Subject`, each caller's own count wherever it calls, `QuotaBy.Scope`, each tenant's
+  whoever calls, or `QuotaBy.Member`, each value of a member of the input whoever sends it (below). Operations naming one
+  quota share its count, and declare it alike, or the Host doesn't start.
 - **A window** is fixed, `WindowSeconds` long (up to 31 days), on the epoch's multiples of it by the database's clock: a
   caller may spend a window's limit at its end and the next's at the next's start.
 - **A write** is counted in its own transaction, after its admissions and after its idempotency key's answers, so a repeat
@@ -203,6 +204,41 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
   platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
 - A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
   which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
+
+### Counted by a member of the input
+
+Sign-ups per address are counted by the address, whoever sends it: `By = QuotaBy.Member` names the input's member with
+`Member = nameof(...)`.
+
+<!-- snippet: quota-by-member -->
+```csharp
+// Anyone may join, three times a day per address, whoever sends it: counted by the address its value object normalized, and
+// kept under a keyed digest of it, never the address.
+[Operation("waitlist.join", "anyone", Summary = "Joins the waitlist with an email address.", Unscoped = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+[Quota("waitlist.joins", By = QuotaBy.Member, Member = nameof(Address), Limit = 3, WindowSeconds = 86400)]
+public sealed record JoinWaitlist([property: Personal] EmailAddress Address) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+- **One value however it's sent:** the member is read once the input is, and counted as Levee writes it: a string's text,
+  a Guid lower case, an integer's digits. `"\u0061da@example.com"` and `"ada@example.com"` are one address; `"Ada@…"` is
+  another unless its value object's parse lower-cases it, as `EmailAddress`'s does. What's the same value is the app's to
+  say, in its value object; Levee folds no case. The member is a `string`, `Guid`, `int` or `long`, or a value object written
+  as one, never nullable, or the Host doesn't start; one with a default that isn't sent counts as its default.
+- **Where it's counted:** in the scope the operation runs in, each scope's apart, so one tenant learns nothing of what
+  another sends; across the platform for one that runs in none (`Unscoped`, `Platform`, each apart). Operations sharing
+  the quota count a member of one type, in the same kind of place.
+- **Never the value:** the Host sends the database the SHA-256 of the value, and the database keeps the count under its
+  HMAC by a secret made with Levee's schema and read by no role but the owner, keyed with the quota's name and the scope:
+  every Host counts one value alike, through any deploy, and the row names no one. The refusals and Levee's logs name the
+  member, never its value. Mark the member `[Personal]` when it's a person's, so the audit and outcomes redact it as they
+  would anywhere. A bind-parameter log (`log_statement = all`) shows the unkeyed SHA-256, which a guess can be checked
+  against: don't keep one where the member is personal, as for any statement the app runs with it.
+- **One limit across a deploy** holds while every replica serving its window counts it the same way: what it counts by,
+  its member, and the value object's normalization. A change to any of them counts apart from the old replicas until they
+  drain, and a renamed quota starts afresh; where an unbroken limit matters, change it once the old replicas are gone
+  and the window it changed in has ended.
 
 ## How an operation ended
 
@@ -333,15 +369,17 @@ so what it sent runs again, as a repeat of what it declares allows.
   the [startup checks](reference/startup-checks.md) list what Levee refuses as it starts.
 - **The database:** an operation that declares no write runs in a `read only` transaction, a write outside its scope
   fails row-level security, and its audit record commits with it ([Postgres & RLS](postgres.md#per-operation)); a
-  quota's count is one statement two calls can't both pass at its last slot, and only `levee_quota_take` reaches it.
+  quota's count is one statement two calls can't both pass at its last slot, and only `levee_quota_take` and
+  `levee_quota_take_value` reach it; a Host counting by a member starts only where its role may run the second. Windows
+  long ended go with Levee's periodic sweep.
 
 ## Your choice
 
 `IAccessPolicy` decides who may run what, once, before the unit of work opens, where the app composes; an `IAdmission`
 is a check that needs the transaction (a membership row, a lease): one that reads through a port lives in Application,
 registered by Composition, and one that reads nothing of the app's in Composition. Both declare what they refuse with
-(`[Refuses]`). A quota's limit, window and what it counts by, and whether a read whose count can't be taken runs, are
-the app's. Everything else about the pipeline is Levee's.
+(`[Refuses]`). A quota's limit, window and what it counts by (by a member, what's one value: its value object's parse),
+and whether a read whose count can't be taken runs, are the app's. Everything else about the pipeline is Levee's.
 
 ## Not here
 
@@ -350,5 +388,3 @@ the app's. Everything else about the pipeline is Levee's.
 - [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
   internal operation of its own ([above](#a-record-that-outlives-its-operations-rollback)); a billed send's is Levee's.
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.
-- [A quota counted by an input's member](decisions/a-quota-counted-by-an-input-member.md): not built; a unique row of the
-  app's (one sign-up per address), or an admission's refusal of what such rows say.

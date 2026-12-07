@@ -118,14 +118,14 @@ public sealed class NewAppTests : IDisposable
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
         Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration);", plain, StringComparison.Ordinal);
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
-        Assert.Contains("app.MapLeveeOperations(Authentication.Principal);", plain, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
         Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
 
         var full = Read("Full", "src", "Full.Host", "Program.cs");
         Assert.Contains("builder.Services.AddFull(builder.Configuration, builder.Environment);", full, StringComparison.Ordinal);
-        Assert.Contains("WithLeveeOperations(Authentication.Agent);", full, StringComparison.Ordinal);
-        Assert.Contains("app.MapLeveeOperations(Authentication.Principal);", full, StringComparison.Ordinal);
+        Assert.Contains("WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));", full, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", full, StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
         Assert.Contains("<LeveeRole>Composition</LeveeRole>", Read("Full", "src", "Full.Composition", "Full.Composition.csproj"), StringComparison.Ordinal);
         Assert.Contains("../Full.Composition/Full.Composition.csproj", Read("Full", "src", "Full.Host", "Full.Host.csproj"), StringComparison.Ordinal);

@@ -341,11 +341,32 @@ public sealed class MeteredSendTests : IDisposable
         }
 
         Assert.Equal(LeveeErrors.Internal, refused.Error!.Code);
-        Assert.StartsWith("vendor price.as carries conn-acme's credential and was sent under probe.rate, a read kept AcrossScopes", thrown.Message,
-            StringComparison.Ordinal);
+        Assert.StartsWith("vendor price.as carries conn-acme's credential, not all of it sealed on a table only the platform writes and was sent under probe.rate, "
+            + "a read kept AcrossScopes", thrown.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
         Assert.Empty(_ledger.Started);
         Assert.Empty(_kept.Sets);
+    }
+
+    /// <summary>A tenant's endpoint is a tenant's, whatever credential it's sent with: one the platform holds changes nothing.</summary>
+    [Fact]
+    public async Task A_send_to_a_tenants_endpoint_with_the_platforms_credential_under_a_read_kept_across_scopes_is_refused()
+    {
+        var services = Services();
+        var filling = new OperationContext(Ada, LeveeComposition.Catalog.Find("probe.rate")!, new WorkScope(null, ReadOnly: true) { Unscoped = true },
+            DateTimeOffset.UnixEpoch) { FillsAcrossScopes = true };
+        var platform = (Sealed<PrintedKey>)((ISealed)Sealed<PrintedKey>.Read([1])).Bind([1], new SealedSlot("app", "public", "keys", "key", Guid.CreateVersion7()),
+            filling.Unit, typeof(object), null, platform: true);
+
+        InvalidOperationException thrown;
+        using (AmbientOperation.Enter(filling))
+        {
+            thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                services.GetRequiredService<Vendor>().PriceAtAsync(TenantEndpoint.Read("https://tenant.test"), ProviderCredential.Bearer(platform, k => k.Key), Ct));
+        }
+
+        Assert.StartsWith("vendor price.at carries a tenant's endpoint and was sent under probe.rate", thrown.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
     }
 
     /// <summary>A header set by hand that authenticates is a credential the call chose: refused under a fill kept for everyone, and nothing kept.</summary>

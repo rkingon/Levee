@@ -86,3 +86,53 @@ Levee.Testing.LeveeStandardWebhook
 static Levee.Testing.LeveeStandardWebhook.Delivery(string! path, byte[]! key, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!
 Levee.Testing.LeveePostgresOptions.Shared.get -> bool
 Levee.Testing.LeveePostgresOptions.Shared.init -> void
+Levee.Testing.Outcomes
+static Levee.Testing.Outcomes.Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string! code) -> Levee.Error!
+Levee.Testing.InboundCallers
+static Levee.Testing.InboundCallers.InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!
+static Levee.Testing.InboundCallers.UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!
+Levee.Testing.LeveeWebSession
+static Levee.Testing.LeveeWebSession.CookieAsync(System.IServiceProvider! web, string! accessToken, params (string! Claim, string! Value)[]! claims) -> System.Threading.Tasks.Task<string!>!
+Levee.Testing.EndpointResolver
+Levee.Testing.EndpointResolver.Lookups(string! host) -> int
+Levee.Testing.EndpointResolver.Resolves(string! host, params string![]! addresses) -> Levee.Testing.EndpointResolver!
+Levee.Testing.EndpointResolverServiceCollectionExtensions
+Levee.Testing.VendorSend.SignedWith(string! secret) -> bool
+static Levee.Testing.EndpointResolverServiceCollectionExtensions.AddLeveeEndpointResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.EndpointResolver!
+Levee.Testing.OnceMark
+Levee.Testing.OnceMark.<Clone>$() -> Levee.Testing.OnceMark!
+Levee.Testing.OnceMark.Connection.get -> string?
+Levee.Testing.OnceMark.Connection.init -> void
+Levee.Testing.OnceMark.Deconstruct(out System.Guid Id, out string! Effect, out string! Key, out string! State, out string? Connection, out string? Origin) -> void
+Levee.Testing.OnceMark.Effect.get -> string!
+Levee.Testing.OnceMark.Effect.init -> void
+Levee.Testing.OnceMark.Equals(Levee.Testing.OnceMark? other) -> bool
+Levee.Testing.OnceMark.Id.get -> System.Guid
+Levee.Testing.OnceMark.Id.init -> void
+Levee.Testing.OnceMark.Key.get -> string!
+Levee.Testing.OnceMark.Key.init -> void
+Levee.Testing.OnceMark.OnceMark(System.Guid Id, string! Effect, string! Key, string! State, string? Connection, string? Origin) -> void
+Levee.Testing.OnceMark.Origin.get -> string?
+Levee.Testing.OnceMark.Origin.init -> void
+Levee.Testing.OnceMark.State.get -> string!
+Levee.Testing.OnceMark.State.init -> void
+Levee.Testing.OnceRecorder
+Levee.Testing.OnceRecorder.Marks.get -> System.Collections.Generic.IReadOnlyList<Levee.Testing.OnceMark!>!
+Levee.Testing.OnceRecorderServiceCollectionExtensions
+override Levee.Testing.OnceMark.Equals(object? obj) -> bool
+override Levee.Testing.OnceMark.GetHashCode() -> int
+override Levee.Testing.OnceMark.ToString() -> string!
+static Levee.Testing.OnceMark.operator !=(Levee.Testing.OnceMark? left, Levee.Testing.OnceMark? right) -> bool
+static Levee.Testing.OnceMark.operator ==(Levee.Testing.OnceMark? left, Levee.Testing.OnceMark? right) -> bool
+static Levee.Testing.OnceRecorderServiceCollectionExtensions.AddLeveeOnceRecorder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.OnceRecorder!
+static Levee.Testing.LeveeStandardWebhook.Delivery(string! path, string! secret, string! body, string? eventId = null, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!
+Levee.Testing.VendorWire.PollsInBackground() -> Levee.Testing.VendorWire!
+Levee.Testing.VendorWire.PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!
+Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Kept = 0 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Gone = 1 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Held = 2 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Lapsed = 3 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Failed = 4 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Refused = 5 -> Levee.Testing.InboundPollEnd
+Levee.Testing.InboundPollEnd.Lost = 6 -> Levee.Testing.InboundPollEnd

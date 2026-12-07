@@ -18,8 +18,9 @@ namespace Levee.IntegrationTests;
 public sealed partial class IdentityHostTests
 {
     /// <summary>
-    /// A provider that answers at once, as whoever the browser's <c>X-Test-Login</c> names (<c>key|name</c>), with what its
-    /// <c>X-Test-Claims</c> adds.
+    /// A provider that answers at once, as whoever the browser's <c>X-Test-Login</c> names: <c>key|name</c>, and then the
+    /// email it gives, whether it says it's verified, and <c>split</c> (the flag and the email on two identities) or
+    /// <c>pad:N</c> (N more claims of 64 characters); with what its <c>X-Test-Claims</c> adds.
     /// </summary>
     private sealed class TestProvider(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
@@ -28,14 +29,34 @@ public sealed partial class IdentityHostTests
 
         protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
         {
-            var (key, name) = Request.Headers["X-Test-Login"].ToString().Split('|') is [var k, var n] ? (k, n) : ("nobody", "Nobody");
+            var said = Request.Headers["X-Test-Login"].ToString().Split('|');
+            var (key, name) = said.Length >= 2 ? (said[0], said[1]) : ("nobody", "Nobody");
             var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, key), new(ClaimTypes.Name, name)], Scheme.Name);
             // What else the provider says of them (X-Test-Claims: type=value;type=value), as a hosted domain or a group would be.
-            foreach (var said in Request.Headers["X-Test-Claims"].ToString().Split(';', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var claim in Request.Headers["X-Test-Claims"].ToString().Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
-                identity.AddClaim(new(said[..said.IndexOf('=', StringComparison.Ordinal)], said[(said.IndexOf('=', StringComparison.Ordinal) + 1)..]));
+                identity.AddClaim(new(claim[..claim.IndexOf('=', StringComparison.Ordinal)], claim[(claim.IndexOf('=', StringComparison.Ordinal) + 1)..]));
             }
-            await Context.SignInAsync(IdentityConstants.ExternalScheme, new ClaimsPrincipal(identity), properties);
+            var principal = new ClaimsPrincipal(identity);
+            if (said.Length >= 4)
+            {
+                var verified = new Claim("email_verified", said[3]);
+                var email = new Claim(ClaimTypes.Email, said[2]);
+                identity.AddClaim(verified);
+                if (said is [.., "split"])
+                {
+                    principal.AddIdentity(new ClaimsIdentity([email], "Other"));
+                }
+                else
+                {
+                    identity.AddClaim(email);
+                }
+                if (said is [.., ['p', 'a', 'd', ':', .. var count]])
+                {
+                    identity.AddClaims(Enumerable.Range(0, int.Parse(count, System.Globalization.CultureInfo.InvariantCulture)).Select(i => new Claim("group", $"{i:D4}".PadRight(64, 'g'))));
+                }
+            }
+            await Context.SignInAsync(IdentityConstants.ExternalScheme, principal, properties);
             Response.Redirect(properties.RedirectUri!);
         }
     }
@@ -108,14 +129,15 @@ public sealed partial class IdentityHostTests
     public async Task A_login_is_added_to_an_account_that_exists_once_its_owner_signs_into_it_and_confirms()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+        await using var app = await HostAsync(db, Vouching, services: TestProviderAdded);
         var (key, address) = (Guid.NewGuid().ToString("N"), Address());
         using (var first = Client(app))
         {
             await SendCodeAsync(first, address);
             using var signedUp = await VerifyAsync(first, address);
         }
-        using var http = ExternalClient(app, key, "Ada");
+        var vouched = Address();
+        using var http = ExternalClient(app, key, $"Ada|{vouched}|true");
 
         using var asked = await ExternalAsync(http, "/after");
         using var link = await PostAsync(http, "Identity/Account/ExternalLogin", "Link", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
@@ -133,6 +155,7 @@ public sealed partial class IdentityHostTests
         Assert.Contains("Add Test (Ada) to this account", page, StringComparison.Ordinal);
         Assert.Equal("/after", added.Headers.Location?.ToString());
         Assert.Equal(await AccountOfAsync(app, address), await HolderOfAsync(app, key));
+        Assert.Contains(vouched.ToUpperInvariant(), await VerifiedOfAsync(app, await AccountOfAsync(app, address)));
     }
 
     [Fact]
@@ -271,9 +294,9 @@ public sealed partial class IdentityHostTests
     public async Task A_guests_login_that_won_its_promotion_stays_when_the_promotion_only_failed_to_finish()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => Guests(m.ExternalLogins()), services: TestProviderAdded);
-        var key = Guid.NewGuid().ToString("N");
-        using var http = ExternalClient(app, key, "Ada");
+        await using var app = await HostAsync(db, m => Guests(m.ExternalLogins().EmailVouchedBy("Test", Vouched)), services: TestProviderAdded);
+        var (key, address) = (Guid.NewGuid().ToString("N"), Address());
+        using var http = ExternalClient(app, key, $"Ada|{address}|true");
         var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
         Outbox.FailingOnce[subject] = true;
 
@@ -287,5 +310,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(subject, kept);
         Assert.Equal(subject, await HolderOfAsync(app, key));
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        // The provider's word came with the login that won, before any other sign-in with it.
+        Assert.Equal([address.ToUpperInvariant()], await VerifiedOfAsync(app, subject));
     }
 }

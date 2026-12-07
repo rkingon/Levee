@@ -16,6 +16,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     public CodeFlow? Flow { get; private set; }
 
+    public int PerHour => methods.CodesPerAddressPerHour;
+
     public string? Error { get; private set; }
 
     [BindProperty]

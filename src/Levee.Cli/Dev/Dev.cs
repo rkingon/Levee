@@ -33,6 +33,10 @@ internal static partial class Dev
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
         OneWebPerName(all);
         DevPorts.Remember(root, ports, chosen);
+        foreach (var chose in DevPorts.Chose(ports))
+        {
+            output.WriteLine(chose);
+        }
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
@@ -59,7 +63,7 @@ internal static partial class Dev
             // Before the build, so a Docker that isn't running fails the run at once, and a container just made initializes meanwhile.
             var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
             database = await DevDatabase.StartAsync(new DevDatabase.Cli(), names, args.Flag("reset-database"),
-                moved => DevDatabase.Port(moved ?? remembered, [.. ports.Select(p => p.Port)], DevPorts.Free), ct);
+                moved => DevDatabase.Port(moved ?? remembered, DevPorts.Reserved(ports), DevPorts.Free), ct);
             DevPorts.Remember(root, names.Container, database.Port);
         }
         // Once the database has its port, which no web's URL may name.
@@ -81,8 +85,9 @@ internal static partial class Dev
         var solution = Files.Solution(root);
         if (!args.Flag("no-build"))
         {
-            output.WriteLine($"dotnet build {Path.GetFileName(solution)}");
-            var built = await Child.RunAsync(Child.Dotnet(["build", solution, "-nologo", "-v:q", .. Child.NoBuildServers], root), Child.Build, stop.Token,
+            // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
+            output.WriteLine($"dotnet build {Path.GetFileName(solution)} (a project at a time; the first build takes a few minutes)");
+            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(solution), root), Child.Build, stop.Token,
                 line => Say(output, line), line => Say(error, line));
             if (built.Code != 0)
             {
@@ -117,6 +122,9 @@ internal static partial class Dev
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, webs).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
+
+    /// <summary>The solution's build, at minimal verbosity.</summary>
+    internal static string[] BuildArguments(string solution) => ["build", solution, "-nologo", "-v:m", .. Child.NoBuildServers];
 
     internal const string AspNetCoreEnvironment = "ASPNETCORE_ENVIRONMENT";
 
@@ -213,7 +221,7 @@ internal static partial class Dev
                 List<string> watch = ["watch", "--project", r.Project, "--non-interactive"];
                 if (ports.FirstOrDefault(p => p.Runnable == r) is { } port)
                 {
-                    watch.AddRange(["--", "--urls", port.Url]);
+                    watch.AddRange(["--", "--urls", string.Join(';', port.Urls)]);
                 }
                 return (r, Child.Dotnet(watch, root, set));
             }),
@@ -258,26 +266,30 @@ internal static partial class Dev
     }
 
     /// <summary>
-    /// Each of the app's webs' URLs, by its variable: where it listens this run; for one dev doesn't run, the port dev last
-    /// gave it (where a dev still running it listens), else the one its launchSettings.json names, unless dev has given that
-    /// port to anything else (a process of this run, another project, the database). None for a web with neither.
+    /// Each of the app's webs' URLs, by its variable: where it's reached this run; for one dev doesn't run, the port dev last
+    /// gave it (where a dev still running it listens), else the first its launchSettings.json pins, its scheme the one the
+    /// launch profile gives that port, unless dev has given the port to anything else (a process of this run, another
+    /// project, the database). None for a web with neither.
     /// </summary>
     internal static IReadOnlyDictionary<string, string> WebUrls(IReadOnlyList<Runnable> all, IReadOnlyList<DevPorts.Assigned> ports,
-        IReadOnlyDictionary<string, int> remembered, Func<string, int?> settings)
+        IReadOnlyDictionary<string, int> remembered, Func<string, IReadOnlyList<DevPorts.Launched>?> settings)
     {
+        var held = DevPorts.Reserved(ports);
         var urls = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var web in all.Where(r => r.Web))
         {
-            var key = Path.GetFileNameWithoutExtension(web.Project);
-            var port = ports.FirstOrDefault(p => p.Runnable == web)?.Port;
-            if (port is null && (remembered.TryGetValue(key, out var last) ? last : settings(web.Project)) is { } elsewhere
-                && !ports.Any(p => p.Port == elsewhere) && !remembered.Any(r => r.Key != key && r.Value == elsewhere))
+            if (ports.FirstOrDefault(p => p.Runnable == web) is { } assigned)
             {
-                port = elsewhere;
+                urls[WebVariable(web.Name)] = assigned.Url;
+                continue;
             }
-            if (port is { } listens)
+            var key = Path.GetFileNameWithoutExtension(web.Project);
+            var pinned = settings(web.Project)?.Where(l => l.Port != 0).ToList() ?? [];
+            var at = remembered.TryGetValue(key, out var last) ? pinned.FirstOrDefault(l => l.Port == last) ?? new DevPorts.Launched(Uri.UriSchemeHttp, last)
+                : pinned.FirstOrDefault();
+            if (at is not null && !held.Contains(at.Port) && !remembered.Any(r => r.Key != key && r.Value == at.Port))
             {
-                urls[WebVariable(web.Name)] = DevPorts.Url(listens);
+                urls[WebVariable(web.Name)] = at.Url;
             }
         }
         return urls;
@@ -288,7 +300,7 @@ internal static partial class Dev
     {
         var width = chosen.Max(r => r.Name.Length);
         return "Listening (Ctrl+C stops them all):" + string.Concat(chosen.Select(r => $"\n  {r.Name.PadRight(width)}  " + (ports.FirstOrDefault(p => p.Runnable == r) is { } p
-            ? $"{p.Url}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"
+            ? $"{string.Join(", ", p.Urls)}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"
             : "running (no HTTP)")));
     }
 

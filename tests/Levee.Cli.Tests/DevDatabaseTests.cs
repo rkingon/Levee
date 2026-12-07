@@ -695,7 +695,7 @@ public sealed class DevDatabaseTests : IDisposable
 
         var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], Defaults);
 
-        Assert.StartsWith("Postgres: levee-acme-desk-dev on 127.0.0.1:5433, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
+        Assert.StartsWith("Postgres: levee-acme-desk-dev on 127.0.0.1:5433, database acme_desk, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
             + "Host connects as app, its jobs as jobs.", said, StringComparison.Ordinal);
         Assert.Contains("2 tables have no policy", said, StringComparison.Ordinal);
         Assert.Contains("notes             dotnet levee db isolate notes <scope column>   or   dotnet levee db share notes", said, StringComparison.Ordinal);

@@ -48,3 +48,8 @@ Not taken:
 - **A Tool's bootstrap of an organization's members** (as `LeveeOwner.GrantMembershipAsync` is a partition's): not yet,
   until a consumer moves existing members in.
 - **A member's read across all their organizations at once**: [declined](a-members-read-across-every-scope.md).
+
+A third-party client a member consents to in a project is held to what their own role there and the organization's grant
+together, as the dispatcher holds the member: the consent page allows a word either grants, and each refresh holds while
+either membership does. Open: the page offers only the projects a member holds a membership of their own in, so a project
+reached through the organization alone can't be consented to until Levee lists an organization's projects for the member.

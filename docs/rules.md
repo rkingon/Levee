@@ -1650,9 +1650,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
-client registered for a scope key, the platform's own, a guest) and nothing else, and the mapping from its claims to the
-app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks `[SignedIn(Caller.Person)]`,
-`[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]` and `[SignedIn(Caller.Guest)]`. It's refused, and nothing mapped for it, where the mapping
+client registered for a scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else,
+and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
+`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`,
+`[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1663,12 +1664,15 @@ couldn't make the record or couldn't choose one:
   parameter's own property, never one the record declares or implements itself, so the dispatcher holds the caller to the
   words its credential carried and nothing a record could widen. A guest is an `IGuestPrincipal` made from `(string
   Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
-  no credential's, so it carries no access words. Staff are made from `(string Subject)` and are none of these: no
-  `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal` or `IAccessLimitedPrincipal`, since they hold no
-  membership and no credential's scope, and the access policy grants them what they reach; and their `Kind` is
-  `SubjectKind.Operator`, declared on the record (`=> SubjectKind.Operator`), so what they do is recorded as an operator's
-  and left out of a drain of what customers did. A person's, staff's or guest's record may also take the provider's
-  sign-in, `string SessionId`, beside the others; it's then made only from a token carrying one `sid`.
+  no credential's, so it carries no access words. A delegate is an `IDelegatePrincipal` made from `(string Subject, string
+  ScopeKey, string Client, IReadOnlySet<string> Access)`, the member, the partition and the words they consented to, and
+  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. Staff are made from
+  `(string Subject)` and are none of these: no `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal`,
+  `IAccessLimitedPrincipal` or `IDelegatePrincipal`, since they hold no membership and no credential's scope, and the access
+  policy grants them what they reach; and their `Kind` is `SubjectKind.Operator`, declared on the record
+  (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
+  person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
+  made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
 - **Two of a kind:** a token is made one principal, so a kind has one record.
 - **Where it's declared:** in Composition, or the Host where there's none (or a test that composes a Host of its own), where
   a principal is made (LEVEE021); one assembly holds them all, so a Host beside a Composition that marks them marks none.
@@ -1724,6 +1728,10 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 {
     public override SubjectKind Kind => SubjectKind.Operator;
 }
+
+// A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
+[SignedIn(Caller.Delegate)]
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 ```
 <!-- end-snippet -->
 

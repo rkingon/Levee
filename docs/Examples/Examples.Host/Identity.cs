@@ -1,3 +1,8 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Levee.Identity;
+using Microsoft.AspNetCore.Authentication;
+
 namespace Examples.Host;
 
 internal static class Identity
@@ -15,4 +20,51 @@ internal static class Identity
         });
         // end-snippet
     }
+
+    // An app that trusts Google to vouch for the address an invitation names.
+    public static void AddGoogleVouching(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: vouched-email
+        // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
+        // matches an invitation and nothing else: never an account's address, which only a code confirms.
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+                .ExternalLogins()
+                .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
+                    && google.FindFirstValue(ClaimTypes.Email) is { } email
+                    && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                        || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
+                    ? email : null))
+            .AddGoogle(google =>
+            {
+                google.ClientId = builder.Configuration["Google:ClientId"]!;
+                google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
+                // Google's handler maps neither; "true" only for a JSON true, so nothing else reads as verified.
+                google.ClaimActions.MapCustomJson("email_verified",
+                    user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
+                google.ClaimActions.MapJsonKey("hd", "hd");
+            });
+        // end-snippet
+    }
+}
+
+// begin-snippet: guest-attestation
+// A native app's guest, checked by the app's own vendor (App Attest, Play Integrity) before it's started: a device it vouches
+// for is counted on its own, a grant with no evidence is counted by its address, and evidence that doesn't hold starts none.
+internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttestation
+{
+    public async Task<GuestAttestation> AttestAsync(GuestAttempt attempt, CancellationToken ct)
+    {
+        if (attempt.Evidence is not { } evidence)
+        {
+            return GuestAttestation.Unattested;
+        }
+        return await verifier.DeviceAsync(attempt.ClientId, evidence, ct) is { } device ? GuestAttestation.Attested(device) : GuestAttestation.Refused;
+    }
+}
+// end-snippet
+
+/// <summary>The app's client of its attestation vendor: the device's stable key when the evidence holds, null when it doesn't.</summary>
+internal interface IDeviceVerifier
+{
+    Task<string?> DeviceAsync(string clientId, string evidence, CancellationToken ct);
 }

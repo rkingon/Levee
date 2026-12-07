@@ -22,6 +22,7 @@ public static class LeveeModelBuilderExtensions
             e.Property(a => a.SubjectKind).HasColumnName("subject_kind");
             e.Property(a => a.Entry).HasColumnName("entry");
             e.Property(a => a.Credential).HasColumnName("credential");
+            e.Property(a => a.Client).HasColumnName("client");
             e.Property(a => a.TraceId).HasColumnName("trace_id");
             e.Property(a => a.AppVersion).HasColumnName("app_version");
             e.Property(a => a.Events).HasColumnName("events").HasColumnType("jsonb");
