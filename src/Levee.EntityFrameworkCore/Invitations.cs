@@ -103,9 +103,11 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         var rows = await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", partition as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_invitation_mine({{0}})",
             (object)addresses)).ToListAsync(ct);
-        var parents = await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", parent as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_parent_invitation_mine({{0}})",
-            (object)addresses)).ToListAsync(ct);
+        var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
+            ? await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
+                $"select id as \"Id\", parent as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_parent_invitation_mine({{0}})",
+                (object)addresses)).ToListAsync(ct)
+            : [];
         return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt)),
             .. parents.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt) { Level = ScopeLevel.Parent })];
     }
@@ -116,7 +118,9 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         var addresses = await VerifiedAddresses.OfAsync(services, context.Principal, context.Descriptor.Name, ct);
         // An id is one invitation's, a partition's or a parent's.
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_invitation_decline({{0}}, {{1}}) or {Schema}.levee_parent_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct);
+            $"select {Schema}.levee_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct)
+            || (await ParentMembership.InstalledAsync(db, Schema, ct) && await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select {Schema}.levee_parent_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct));
     }
 
     private static InvitationState StateOf(string state) => state switch

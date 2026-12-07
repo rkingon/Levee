@@ -254,6 +254,10 @@ internal static class MembershipChecks
         "{0} writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it {1}. "
         + "Fix: {2}.");
 
+    public static readonly RunTimeCheck ParentWriteSent = new(Area,
+        "{0} sends {1}, a write at a parent's level, from inside its own operation, which holds its caller's memberships until it commits, so the write could wait on it forever. "
+        + "Fix: send {1} from the caller, as its own request, before or after {0}.");
+
     public static readonly RunTimeCheck ChangedByJoin = new(Area,
         "{0} joins its caller by an invitation (Joins = Join.Invited) and asked to {1}: the accepting write joins and does nothing else, so no invitation grants more than it names. "
         + "Fix: {1} from a member's own write, whose role there grants it.");

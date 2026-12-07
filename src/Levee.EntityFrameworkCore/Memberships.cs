@@ -62,8 +62,10 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         context.ReadsBeyondEveryPartition();
         var partitions = await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
             $"select partition as \"Key\", role as \"Role\" from {Schema}.levee_membership_mine()")).ToListAsync(ct);
-        var parents = await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
-            $"select parent as \"Key\", role as \"Role\" from {Schema}.levee_parent_membership_mine()")).ToListAsync(ct);
+        var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
+            ? await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
+                $"select parent as \"Key\", role as \"Role\" from {Schema}.levee_parent_membership_mine()")).ToListAsync(ct)
+            : [];
         return [.. partitions.Select(p => new Membership(p.Key, p.Role)), .. parents.Select(p => new Membership(p.Key, p.Role) { Level = ScopeLevel.Parent })];
     }
 
@@ -112,4 +114,12 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         public string Key { get; init; } = "";
         public string Role { get; init; } = "";
     }
+}
+
+/// <summary>Whether the installation holds a parent's members (0.10.0): one from before answers a partition's alone.</summary>
+internal static class ParentMembership
+{
+    public static Task<bool> InstalledAsync(DbContext db, string schema, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select coalesce(has_function_privilege(to_regprocedure('{schema}.levee_parent_membership_mine()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
 }

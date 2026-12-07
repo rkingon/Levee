@@ -359,9 +359,9 @@ public sealed partial class Dispatcher
         {
             return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs at the parent its input names, and its caller is bound to one scope.");
         }
-        if (held is not null)
+        if (principal is IParentScopedPrincipal)
         {
-            return held == parent && descriptor.ReadOnly
+            return held == parent && !string.IsNullOrWhiteSpace(held) && descriptor.ReadOnly
                 ? new WorkScope(null, ReadOnly: true) { Parent = parent }
                 : Error.Forbidden(LeveeErrors.ParentElsewhere, held == parent
                     ? $"{descriptor.Name} writes at its parent's level, which only the parent's members do."

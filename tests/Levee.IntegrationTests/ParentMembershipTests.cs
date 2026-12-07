@@ -140,6 +140,8 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         var held = await dispatcher.SendAsync(new ReadOrgNotes(Acme), new HeldMember("hal", Acme), Ct);
         var heldElsewhere = await dispatcher.SendAsync(new ReadOrgNotes(Globex), new HeldMember("hal", Acme), Ct);
         var heldWrites = await dispatcher.SendAsync(new GrantOrgMember(Acme, "hal", "owner"), new HeldMember("hal", Acme), Ct);
+        // Held to no parent at all (a claim its authentication didn't find): never read as a member instead.
+        var heldToNone = await dispatcher.SendAsync(new ReadOrgNotes(Acme), new HeldMember("ada", null!), Ct);
 
         // The organization's own rows, and no project's.
         Assert.Equal(new OrgSeen(2, "owner", null), ada.Value);
@@ -151,7 +153,8 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal(LeveeErrors.NotAMember, platform.Error?.Code);
         Assert.Equal(LeveeErrors.ParentElsewhere, projectClient.Error?.Code);
         Assert.Equal(2L, held.Value.Notes);
-        Assert.Equal([LeveeErrors.ParentElsewhere, LeveeErrors.ParentElsewhere], new[] { heldElsewhere.Error, heldWrites.Error }.Select(e => e?.Code));
+        Assert.Equal([LeveeErrors.ParentElsewhere, LeveeErrors.ParentElsewhere, LeveeErrors.ParentElsewhere],
+            new[] { heldElsewhere.Error, heldWrites.Error, heldToNone.Error }.Select(e => e?.Code));
         Assert.Equal("ada:owner,bo:billing", await OrgMembersAsync(db, Acme));
     }
 

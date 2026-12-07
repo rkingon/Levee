@@ -2847,7 +2847,9 @@ operation is:
 - **A write:** a read commits no membership.
 - **In the partition its input names:** an `IScopedOperation`, its key the partition joined, with no `CallerScoped`,
   `Unscoped`, `Platform` or `Level`: a caller's scope is a credential's, and no scope, or every one, is no partition to
-  join.
+  join. An invitation to an organization is accepted at its level instead (`Level = ScopeLevel.Parent` on an
+  `IParentScopedOperation`, [Security](security.md#membership-at-a-parents-level)); an organization isn't founded by a
+  person (`Join.Found` there), since its row is the platform's to write.
 - **Not a subscription:** a stream commits nothing.
 
 The catalog refuses the same as it's made, in the same words, for an assembly the build didn't judge; the dispatcher holds

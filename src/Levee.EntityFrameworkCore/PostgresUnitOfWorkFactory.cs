@@ -376,14 +376,19 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return pinned.Role is not null || pinned.ParentRole is not null || joining ? pinned : throw new NotAMemberException();
     }
 
-    // An installation from before 0.10.0 pins a partition's own members alone.
+    // An installation from before 0.10.0 pins a partition's own members alone. Only a yes is kept: one upgraded while the
+    // Host runs inherits from its next transaction.
     private async Task<bool> InheritsAsync((IsolationTarget, string) installation, CancellationToken ct)
     {
-        if (!isolated.ParentMembers.TryGetValue(installation, out var inherits))
+        if (isolated.ParentMembers.ContainsKey(installation))
         {
-            inherits = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_parent_membership_pin(text)'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
-            isolated.ParentMembers.TryAdd(installation, inherits);
+            return true;
+        }
+        var inherits = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_parent_membership_pin(text)'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
+        if (inherits)
+        {
+            isolated.ParentMembers.TryAdd(installation, true);
         }
         return inherits;
     }

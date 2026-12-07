@@ -831,6 +831,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 … is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. Fix: send it as the caller does, or enqueue a partition's operation instead.
 ```
 
+### Parent write sent
+
+```text wrap
+… sends …, a write at a parent's level, from inside its own operation, which holds its caller's memberships until it commits, so the write could wait on it forever. Fix: send … from the caller, as its own request, before or after ….
+```
+
 ### Password undeclared
 
 ```text wrap

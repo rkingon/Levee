@@ -188,6 +188,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
         }
+        // Sent from inside another operation, it could wait on a membership row its sender holds until it commits.
+        if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && AmbientOperation.Current is { } sender)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
+        }
     }
 
     /// <summary>The input of a call by name, its refusal ending the call: sent when it streams, opened when it answers once, or not its contract.</summary>
