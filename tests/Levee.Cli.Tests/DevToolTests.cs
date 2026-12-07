@@ -70,6 +70,24 @@ public sealed class DevToolTests : IDisposable
                 start.Environment["Postgres__Logins__app__Username"], start.Environment["Postgres__Logins__jobs__Username"], start.Environment["DOTNET_ENVIRONMENT"]));
     }
 
+    [Fact]
+    public async Task By_hand_the_Tool_is_given_each_webs_url_where_dev_last_ran_it_over_its_launch_settings()
+    {
+        Assert.Equal(0, await Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], new StringWriter(), new StringWriter(), _dir, ct: Ct));
+        var root = Path.Combine(_dir, "Acme.Billing");
+        var settings = Directory.GetFiles(root, "launchSettings.json", SearchOption.AllDirectories).Single(f => f.Contains("Acme.Billing.Site", StringComparison.Ordinal));
+        File.WriteAllText(settings, File.ReadAllText(settings).Replace("http://127.0.0.1:0", "http://127.0.0.1:5101", StringComparison.Ordinal));
+        var all = Dev.Find(root);
+
+        Assert.Equal("http://localhost:5101", DevTool.Webs(root, all)[Dev.WebVariable("Site")]);
+        // Run last with --port Site=5300: a verb registering its redirects matches the web dev still runs.
+        DevPorts.Remember(root, "Acme.Billing.Site", 5300);
+        var start = DevDatabase.ToolStart("/app/src/Acme.Billing.Tool/Acme.Billing.Tool.csproj", DevDatabase.Connection(Names, 5433), new DevDatabase.Roles("app", "jobs"), [],
+            build: false, DevTool.Webs(root, all));
+
+        Assert.Equal("http://localhost:5300", start.Environment["Levee__Webs__Site"]);
+    }
+
     private sealed class Docker(Dictionary<string, (int Code, string Said)> answers) : DevDatabase.IDocker
     {
         public List<string> Ran { get; } = [];

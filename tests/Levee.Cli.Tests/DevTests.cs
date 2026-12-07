@@ -200,6 +200,96 @@ public sealed class DevTests : IDisposable
     }
 
     [Fact]
+    public void Each_Host_listening_or_not_is_given_every_webs_url_by_its_name_and_no_web_is()
+    {
+        var ports = Assign([Host, Worker, Site, Admin], remembered: new Dictionary<string, int> { ["Acme.Site"] = 5300, ["Acme.Admin"] = 5301 });
+        var webs = Dev.WebUrls([Host, Worker, Site, Admin], ports, new Dictionary<string, int>(), _ => null);
+
+        var commands = Dev.Commands([Host, Worker, Site, Admin], ports, "/app", _ => null, webs: webs);
+
+        foreach (var host in commands.Take(2))
+        {
+            Assert.Equal(("http://localhost:5300", "http://localhost:5301"), (host.Start.Environment["Levee__Webs__Site"], host.Start.Environment["Levee__Webs__Admin"]));
+        }
+        // What a web inherits is its own; dev sets it none.
+        Assert.DoesNotContain(commands.Skip(2).SelectMany(w => w.Start.Environment), v => v.Key.StartsWith("Levee__Webs__", StringComparison.Ordinal)
+            && v.Value != Environment.GetEnvironmentVariable(v.Key));
+        Assert.Equal($"{Dev.WebsSection}:Site", Dev.WebVariable("Site").Replace("__", ":", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_web_dev_runs_has_the_port_it_was_given_this_run_over_the_one_it_had_last_time()
+    {
+        var ports = Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Site"] = 5300 }, taken: [5300]);
+
+        var webs = Dev.WebUrls([Host, Site], ports, new Dictionary<string, int> { ["Acme.Site"] = 5300 }, _ => null);
+
+        Assert.Equal(ports.Single(p => p.Runnable == Site).Url, webs["Levee__Webs__Site"]);
+        Assert.NotEqual("http://localhost:5300", webs["Levee__Webs__Site"]);
+    }
+
+    [Fact]
+    public void A_web_dev_doesnt_run_has_the_port_it_last_ran_on_else_its_settings_and_one_never_run_has_none()
+    {
+        var docs = new Dev.Runnable("Docs", "/app/src/Acme.Docs/Acme.Docs.csproj", Web: true);
+
+        // Site last ran on 5300 (its --port then), over the 5101 its launchSettings.json names: a dev running it still listens there.
+        var webs = Dev.WebUrls([Host, Site, Admin, docs], Assign([Host]), new Dictionary<string, int> { ["Acme.Site"] = 5300 },
+            project => project == Site.Project ? 5101 : project == Admin.Project ? 5400 : null);
+
+        Assert.Equal(new Dictionary<string, string> { ["Levee__Webs__Site"] = "http://localhost:5300", ["Levee__Webs__Admin"] = "http://localhost:5400" }, webs);
+    }
+
+    [Fact]
+    public void A_web_dev_doesnt_run_is_given_no_url_dev_gave_anything_else()
+    {
+        // A fresh checkout: Site's launchSettings.json pins 5100, and the Host, run alone, took it.
+        var ports = Assign([Host]);
+        DevPorts.Remember(_dir, ports);
+        DevPorts.Remember(_dir, "levee-acme-dev", 5433);
+        int? Pinned(string project) => project == Site.Project ? 5100 : project == Admin.Project ? 5433 : null;
+
+        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), Pinned);
+        // dev tool, while that Host runs: nothing assigned, only what's remembered.
+        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), Pinned);
+
+        Assert.Equal(5100, ports.Single().Port);
+        Assert.Empty(run);
+        Assert.Empty(byHand);
+    }
+
+    [Fact]
+    public void A_port_given_to_one_web_over_anothers_last_is_the_ones_it_was_given()
+    {
+        // dev Host Admin --port Admin=5200, stopped; then dev Host Site --port Site=5200.
+        DevPorts.Remember(_dir, Assign([Host, Admin], flags: new Dictionary<string, int> { [Admin.Project] = 5200 }));
+        var ports = Assign([Host, Site], flags: new Dictionary<string, int> { [Site.Project] = 5200 }, remembered: DevPorts.Remembered(_dir));
+        DevPorts.Remember(_dir, ports);
+
+        var run = Dev.WebUrls([Host, Site, Admin], ports, DevPorts.Remembered(_dir), _ => null);
+        var byHand = Dev.WebUrls([Host, Site, Admin], [], DevPorts.Remembered(_dir), _ => null);
+
+        Assert.DoesNotContain("Acme.Admin", DevPorts.Remembered(_dir).Keys);
+        Assert.Equal(new Dictionary<string, string> { ["Levee__Webs__Site"] = "http://localhost:5200" }, run);
+        Assert.Equal(run, byHand);
+    }
+
+    [Fact]
+    public void Two_webs_dev_names_alike_are_refused_naming_both()
+    {
+        var bare = new Dev.Runnable("site", "/app/src/site/site.csproj", Web: true);
+
+        var refused = Assert.Throws<CliException>(() => Dev.OneWebPerName([Host, Site, bare]));
+        Dev.OneWebPerName([Host, Site, Admin, new Dev.Runnable("site", "/app/src/site/site.csproj", Web: false)]);
+
+        Assert.StartsWith("Acme.Site and site are both Site to dev", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: rename one of the projects.", refused.Message, StringComparison.Ordinal);
+        var split = Assert.Throws<CliException>(() => Dev.OneWebPerName([Host, new Dev.Runnable("Billing__Site", "/app/src/Acme.Billing__Site/Acme.Billing__Site.csproj", Web: true)]));
+        Assert.Contains("(Levee:Webs:Billing:Site)", split.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: rename the project without __.", split.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_web_beside_a_Host_and_a_Worker_is_given_the_Host_that_listens_and_the_list_says_the_Worker_runs()
     {
         var ports = Assign([Host, Worker, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });

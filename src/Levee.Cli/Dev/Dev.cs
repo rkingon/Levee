@@ -31,6 +31,7 @@ internal static partial class Dev
         var all = Find(root);
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
+        OneWebPerName(all);
         DevPorts.Remember(root, ports, chosen);
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
@@ -61,6 +62,8 @@ internal static partial class Dev
                 moved => DevDatabase.Port(moved ?? remembered, [.. ports.Select(p => p.Port)], DevPorts.Free), ct);
             DevPorts.Remember(root, names.Container, database.Port);
         }
+        // Once the database has its port, which no web's URL may name.
+        var webs = WebUrls(all, ports, DevPorts.Remembered(root), DevPorts.Settings);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var signals = Signals(stop, output);
@@ -93,7 +96,7 @@ internal static partial class Dev
             var owner = DevDatabase.Connection(names, database.Port);
             var provisioned = await DevDatabase.ProvisionAsync(app, roles, new DevDatabase.Npgsql(owner), owner, root,
                 async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
-                app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null);
+                app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null, webs);
             output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles, app.Tool));
             foreach (var (host, settings) in unset)
             {
@@ -111,7 +114,7 @@ internal static partial class Dev
             output.WriteLine($"Postgres: {names.Container} {database.Did}, and left empty: every Host dev runs names a Postgres:Host of its own.");
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
+        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, webs).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
 
@@ -177,12 +180,14 @@ internal static partial class Dev
 
     /// <summary>
     /// Each process's <c>dotnet watch</c>: one that listens on its port (<c>--urls</c>, over what its launch profile says), each
-    /// web given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host that listens.
+    /// web given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host that listens, and each Host every
+    /// web's URL (<see cref="WebUrls"/>).
     /// </summary>
     /// <param name="ports">Each listening process's port.</param>
     /// <param name="each">What a process is given beside its <see cref="Variables"/>, by its project: a Host's connection strings to the database dev provisioned.</param>
     internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports,
-        string root, Func<string, string?> inherited, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null)
+        string root, Func<string, string?> inherited, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null,
+        IReadOnlyDictionary<string, string>? webs = null)
     {
         var hosts = ports.Where(p => !p.Runnable.Web).ToList();
         return
@@ -193,6 +198,13 @@ internal static partial class Dev
                 if (r.Web && hosts.Count == 1)
                 {
                     set[PlatformVariable] = hosts[0].Url;
+                }
+                if (!r.Web)
+                {
+                    foreach (var (name, url) in webs ?? new Dictionary<string, string>())
+                    {
+                        set[name] = url;
+                    }
                 }
                 foreach (var (name, value) in each?.GetValueOrDefault(r.Project) ?? new Dictionary<string, string>())
                 {
@@ -219,6 +231,57 @@ internal static partial class Dev
     /// property too: a bare <c>Platform</c> is MSBuild's CPU platform, and a web given it built for a CPU named by a URL.
     /// </summary>
     internal const string PlatformVariable = "Levee__Platform";
+
+    /// <summary>The section a Host and the Tool read each web's URL from, by the web's name as dev lists it: <c>Levee:Webs:Site</c>.</summary>
+    internal const string WebsSection = "Levee:Webs";
+
+    /// <summary>A web's URL as the environment variable dev sets: in Levee's section, as <see cref="PlatformVariable"/> is.</summary>
+    internal static string WebVariable(string web) => $"Levee__Webs__{web}";
+
+    /// <summary>
+    /// Refuses a web whose name isn't its own <see cref="WebsSection"/> key: one with <c>__</c>, which a variable's name splits
+    /// into sections, or two alike, since configuration's keys ignore case.
+    /// </summary>
+    internal static void OneWebPerName(IReadOnlyList<Runnable> all)
+    {
+        if (all.FirstOrDefault(r => r.Web && r.Name.Contains("__", StringComparison.Ordinal)) is { } split)
+        {
+            throw new CliException($"{Path.GetFileNameWithoutExtension(split.Project)} is {split.Name} to dev, which gives each Host a web's URL by that name as the "
+                + $"variable {WebVariable(split.Name)}, and a variable's __ splits it into sections ({WebsSection}:{split.Name.Replace("__", ":", StringComparison.Ordinal)}). "
+                + "Fix: rename the project without __.");
+        }
+        if (all.Where(r => r.Web).GroupBy(w => w.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } same)
+        {
+            throw new CliException($"{string.Join(" and ", same.Select(w => Path.GetFileNameWithoutExtension(w.Project)))} are both {same.Key} to dev, which gives each "
+                + $"Host a web's URL by that name ({WebsSection}:{same.Key}), so one would be lost. Fix: rename one of the projects.");
+        }
+    }
+
+    /// <summary>
+    /// Each of the app's webs' URLs, by its variable: where it listens this run; for one dev doesn't run, the port dev last
+    /// gave it (where a dev still running it listens), else the one its launchSettings.json names, unless dev has given that
+    /// port to anything else (a process of this run, another project, the database). None for a web with neither.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> WebUrls(IReadOnlyList<Runnable> all, IReadOnlyList<DevPorts.Assigned> ports,
+        IReadOnlyDictionary<string, int> remembered, Func<string, int?> settings)
+    {
+        var urls = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var web in all.Where(r => r.Web))
+        {
+            var key = Path.GetFileNameWithoutExtension(web.Project);
+            var port = ports.FirstOrDefault(p => p.Runnable == web)?.Port;
+            if (port is null && (remembered.TryGetValue(key, out var last) ? last : settings(web.Project)) is { } elsewhere
+                && !ports.Any(p => p.Port == elsewhere) && !remembered.Any(r => r.Key != key && r.Value == elsewhere))
+            {
+                port = elsewhere;
+            }
+            if (port is { } listens)
+            {
+                urls[WebVariable(web.Name)] = DevPorts.Url(listens);
+            }
+        }
+        return urls;
+    }
 
     /// <summary>Where each process listens, once they're all up: the list a developer opens them from.</summary>
     internal static string Listening(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports)

@@ -432,17 +432,18 @@ client, as the docs' Tool reads it:
   "Identity": {
     "Web": {
       "ClientId": "portal",
-      "Secret": "portal-development-secret",
-      "Redirect": "http://localhost:5101/signin-oidc",
-      "SignedOut": "http://localhost:5101/signout-callback-oidc"
+      "Secret": "portal-development-secret"
     }
   }
 }
 ```
 
 The web names the same client and secret as its own `Identity:ClientId` and `Identity:ClientSecret`, and the Host as
-`Identity:Authority` ([Webs](web.md#signing-in)); its redirect is the web's URL, as `dev` lists it, at `/signin-oidc`,
-and its signed-out one at `/signout-callback-oidc`. A client registered by hand (a tenant's server) is a verb of the
+`Identity:Authority` ([Webs](web.md#signing-in)). Its redirect is the web's URL at `/signin-oidc`, and its signed-out
+one at `/signout-callback-oidc`: `dev` gives the Tool and each Host every web's URL as `Levee:Webs:<Web>`, by the name
+it lists the web by (`Levee:Webs:Site`, [the CLI](reference/cli.md)), and a deploy sets the same key. Where `dev` knows
+no URL for the web (it never ran it, and its `launchSettings.json` names no port), it sets none, and the docs' Tool
+registers the web on a later run. A client registered by hand (a tenant's server) is a verb of the
 Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
 
 A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential

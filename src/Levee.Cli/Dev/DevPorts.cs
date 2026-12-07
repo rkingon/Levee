@@ -27,8 +27,10 @@ internal static partial class DevPorts
     /// <param name="Moved">The remembered port it couldn't have, when it moved.</param>
     internal sealed record Assigned(Dev.Runnable Runnable, int Port, Source Source, int? Moved = null)
     {
-        public string Url => $"http://localhost:{Port.ToString(CultureInfo.InvariantCulture)}";
+        public string Url => DevPorts.Url(Port);
     }
+
+    internal static string Url(int port) => $"http://localhost:{port.ToString(CultureInfo.InvariantCulture)}";
 
     /// <summary>Where a port is looked for first: past what macOS holds (AirPlay's 5000 and 7000), beside the webs' Vite.</summary>
     internal const int First = 5100;
@@ -114,7 +116,8 @@ internal static partial class DevPorts
 
     /// <summary>
     /// Keeps each assigned port by its project's name, beside what's remembered of projects not run this time. A Host of
-    /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise.
+    /// <paramref name="chosen"/> that doesn't listen gives up any port it was remembered by, which no project would take otherwise,
+    /// and a port given to one (a --port over another's last) is no longer another's, so the file names who has each.
     /// </summary>
     internal static void Remember(string root, IReadOnlyList<Assigned> assigned, IReadOnlyList<Dev.Runnable>? chosen = null)
     {
@@ -125,6 +128,10 @@ internal static partial class DevPorts
         }
         foreach (var each in assigned)
         {
+            foreach (var stale in ports.Where(p => p.Value == each.Port).Select(p => p.Key).ToList())
+            {
+                ports.Remove(stale);
+            }
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
         }
         Write(root, ports);
