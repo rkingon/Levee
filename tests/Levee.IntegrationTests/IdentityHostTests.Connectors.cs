@@ -57,6 +57,12 @@ public sealed partial class IdentityHostTests
             Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{redirect}: {(int)refused.StatusCode}");
             Assert.Null(refused.Headers.Location);
         }
+        // The Tool's own clients are held exactly, loopback or not.
+        await using var owner = Npgsql.NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.WebClientAsync(owner, "local-web", "local-web-secret", new Uri("http://127.0.0.1:7000/signin-oidc"),
+            new Uri("http://127.0.0.1:7000/signout-callback-oidc"), Ct);
+        using var tool = await http.GetAsync(Start("local-web", redirect: "http://127.0.0.1:7001/signin-oidc").Authorize, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, tool.StatusCode);
     }
 
     [Fact]

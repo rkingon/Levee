@@ -35,6 +35,9 @@ internal static class DevPorts
         public string Url => new Launched(Scheme, Port).Url;
 
         public IReadOnlyList<string> Urls => [Url, .. Also.Select(a => a.Url)];
+
+        /// <summary>The URLs dev chose a port for where the launch profile pinned others (a port 0 beside them).</summary>
+        public IReadOnlyList<Launched> Picked { get; init; } = [];
     }
 
     /// <summary>A URL a launch profile names, on localhost, as dev listens.</summary>
@@ -79,7 +82,8 @@ internal static class DevPorts
 
     /// <summary>
     /// The URLs a project's launchSettings.json names for the profile <c>dotnet watch</c> runs (its <c>Project</c> one), http and
-    /// https, its http one first, where a web is sent; null for none, or one whose port is 0.
+    /// https, its http one first, where a web is sent; null for none, or where every port is 0. A port 0 beside a pinned one is
+    /// dev's to choose.
     /// </summary>
     internal static IReadOnlyList<Launched>? Settings(string project)
     {
@@ -103,7 +107,7 @@ internal static class DevPorts
                 List<Launched> launched = [.. url.GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https" ? new Launched(parsed.Scheme, parsed.Port) : null)
                     .OfType<Launched>().Distinct().OrderBy(l => l.Scheme == Uri.UriSchemeHttp ? 0 : 1)];
-                return launched.Count == 0 || launched.Any(l => l.Port == 0) ? null : launched;
+                return launched.All(l => l.Port == 0) ? null : launched;
             }
         }
         catch (JsonException)
@@ -174,19 +178,21 @@ internal static class DevPorts
         chosen = [.. chosen.Where(r => r.Listens)];
         var taken = new HashSet<int>();
         var assigned = new Dictionary<Dev.Runnable, Assigned>();
+        List<(Dev.Runnable Runnable, IReadOnlyList<Launched> Launched, Source Source)> pinned = [];
         foreach (var runnable in chosen)
         {
             var launched = flags.TryGetValue(runnable.Project, out var flag) ? [new Launched(Uri.UriSchemeHttp, flag)] : settings(runnable.Project);
-            if (launched is not [var first, ..])
+            if (launched is null || launched.All(l => l.Port == 0))
             {
                 continue;
             }
             var source = flags.ContainsKey(runnable.Project) ? Source.Flag : Source.Settings;
-            foreach (var port in launched.Select(l => l.Port))
+            foreach (var port in launched.Select(l => l.Port).Where(p => p != 0))
             {
                 Hold(runnable, port, source);
             }
-            assigned[runnable] = new Assigned(runnable, first.Port, source) { Scheme = first.Scheme, Also = [.. launched.Skip(1)] };
+            pinned.Add((runnable, launched, source));
+            assigned[runnable] = new Assigned(runnable, launched[0].Port, source) { Scheme = launched[0].Scheme, Also = [.. launched.Skip(1)] };
         }
 
         // A port named on purpose is the process's, or the run is refused: it never moves.
@@ -205,6 +211,23 @@ internal static class DevPorts
 
         // What other projects remember stays theirs, so each keeps its port from one run to the next.
         var others = remembered.Where(r => !chosen.Any(c => Path.GetFileNameWithoutExtension(c.Project) == r.Key)).Select(r => r.Value).ToHashSet();
+        int Next(int? moved = null)
+        {
+            var port = Enumerable.Range(First, Last - First + 1).FirstOrDefault(p => !taken.Contains(p) && !others.Contains(p) && p != moved && free(p));
+            port = port == 0 ? Ephemeral() : port;
+            taken.Add(port);
+            return port;
+        }
+
+        // A port 0 beside pinned ones is dev's to choose, as a port none pins is.
+        foreach (var (runnable, launched, source) in pinned.Where(p => p.Launched.Any(l => l.Port == 0)))
+        {
+            List<Launched> ports = [.. launched.Select(l => l.Port == 0 ? l with { Port = Next() } : l)];
+            assigned[runnable] = new Assigned(runnable, ports[0].Port, source)
+            {
+                Scheme = ports[0].Scheme, Also = [.. ports.Skip(1)], Picked = [.. ports.Where(l => !launched.Contains(l))],
+            };
+        }
         foreach (var runnable in chosen.Where(r => !assigned.ContainsKey(r)))
         {
             int? moved = null;
@@ -218,13 +241,7 @@ internal static class DevPorts
                 }
                 moved = last;
             }
-            var port = Enumerable.Range(First, Last - First + 1).FirstOrDefault(p => !taken.Contains(p) && !others.Contains(p) && p != moved && free(p));
-            if (port == 0)
-            {
-                port = Ephemeral();
-            }
-            taken.Add(port);
-            assigned[runnable] = new Assigned(runnable, port, Source.Chosen, moved);
+            assigned[runnable] = new Assigned(runnable, Next(moved), Source.Chosen, moved);
         }
         return [.. chosen.Select(r => assigned[r])];
     }
@@ -233,9 +250,12 @@ internal static class DevPorts
     internal static IReadOnlyList<int> Reserved(IReadOnlyList<Assigned> assigned) => [.. assigned.SelectMany(a => a.Also.Select(l => l.Port).Prepend(a.Port))];
 
     /// <summary>Each port dev chose, said as it's chosen: where the process will be, and how to pin another.</summary>
-    internal static IEnumerable<string> Chose(IReadOnlyList<Assigned> assigned) =>
-        assigned.Where(a => a.Source == Source.Chosen).Select(a => $"{a.Runnable.Name}: dev chose {a.Url}, free now, and keeps it for next time (.levee/dev-ports.json). "
-            + $"Its launchSettings.json's applicationUrl pins one instead, https as given (https://localhost:<your-port>).");
+    internal static IEnumerable<string> Chose(IReadOnlyList<Assigned> assigned) => assigned
+        .Where(a => a.Source == Source.Chosen || a.Picked.Count > 0)
+        .Select(a => a.Source == Source.Chosen
+            ? $"{a.Runnable.Name}: dev chose {a.Url}, free now, and keeps it for next time (.levee/dev-ports.json). "
+                + "Its launchSettings.json's applicationUrl pins one instead, https as given (https://localhost:<your-port>)."
+            : $"{a.Runnable.Name}: dev chose {string.Join(", ", a.Picked.Select(l => l.Url))}, free now, for its launchSettings.json's port 0; pin it there to keep it.");
 
     /// <summary>
     /// Whether nothing listens on <paramref name="port"/>: bound on every address, since a process listening on all of them

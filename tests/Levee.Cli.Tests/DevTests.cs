@@ -232,6 +232,10 @@ public sealed class DevTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
             """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "http://127.0.0.1:0" } } }""");
         Assert.Null(DevPorts.Settings(project));
+
+        File.WriteAllText(Path.Combine(_dir, "Acme.Site", "Properties", "launchSettings.json"),
+            """{ "profiles": { "Acme.Site": { "commandName": "Project", "applicationUrl": "http://127.0.0.1:0;https://localhost:5443" } } }""");
+        Assert.Equal([new DevPorts.Launched("http", 0), new DevPorts.Launched("https", 5443)], DevPorts.Settings(project));
     }
 
     [Fact]
@@ -256,6 +260,13 @@ public sealed class DevTests : IDisposable
             new Dictionary<string, int>(), _ => true, _ => null));
         Assert.Contains("Site is to listen on port 5443 (its launchSettings.json's applicationUrl), which is taken by Host, which dev runs too", shared.Message, StringComparison.Ordinal);
         Assert.Equal([5180, 5443, 5101], DevPorts.Reserved(https));
+
+        // A port 0 beside a pinned one leaves the pinned one where it is, and dev picks the other, saying so.
+        var mixed = DevPorts.Assign([Host], new Dictionary<string, int>(), _ => [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 0)],
+            new Dictionary<string, int>(), port => port != 5100, _ => null);
+        Assert.Equal(["http://localhost:5180", "https://localhost:5101"], mixed[0].Urls);
+        Assert.Equal([5180, 5101], DevPorts.Reserved(mixed));
+        Assert.Equal(["Host: dev chose https://localhost:5101, free now, for its launchSettings.json's port 0; pin it there to keep it."], DevPorts.Chose(mixed));
     }
 
     [Fact]

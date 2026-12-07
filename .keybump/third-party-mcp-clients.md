@@ -24,8 +24,9 @@ bump: patch
   opt-in, a consent page and a connected-apps page, and a token bound to its one resource
   ([Sign-in](docs/sign-in.md#third-party-clients)). An MCP tool a delegate wasn't consented to answers 403
   `insufficient_scope`, naming the word.
-- **A loopback redirect matches on any port** (`http://127.0.0.1`, `http://[::1]`, `http://localhost`), as RFC 8252 has it,
-  so a local client listening on a new port each run connects; every other redirect is held exactly.
+- **A loopback redirect matches on any port** (`http://127.0.0.1` and `http://[::1]`, as RFC 8252 has it, and
+  `http://localhost`, which it discourages), so a local client listening on a new port each run connects; every other
+  redirect is held exactly.
 - **`t.PartitionNames(partition => new <YourNamePartition>(partition))`:** the consent page and Connected apps name a
   member's partitions by the app's own read, sent in each, the key where it names none.
 - **`ThirdPartyClients(..., localhost: builder.Environment.IsDevelopment())`:** a client's metadata document served from

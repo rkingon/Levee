@@ -651,9 +651,9 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   Levee's own tokens are taken on a marked endpoint as everywhere.
 - **The client:** a client id that's an `https` URL is its metadata document, fetched as [a tenant's
   endpoint](connections.md#a-tenants-endpoint) is sent to (no private address, judged as it connects; no redirect; 5 KB at
-  most) and kept while its cache allows. Its `redirect_uris` are held exactly, but for a loopback one (`http://127.0.0.1`,
-  `http://[::1]`, `http://localhost`), which matches on any port, as RFC 8252 has it: a local client listens wherever is
-  free each run. It authenticates with PKCE (S256) alone.
+  most) and kept while its cache allows. Its `redirect_uris` are held exactly, but for a loopback one, which matches on any
+  port: `http://127.0.0.1` and `http://[::1]` as RFC 8252 has it, and `http://localhost`, which the RFC discourages, for
+  the clients that register it. A local client listens wherever is free each run. It authenticates with PKCE (S256) alone.
   `t.DynamicRegistration()` lets a client register itself at `connect/register` (RFC 7591), off by default: anyone may
   then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
   `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
