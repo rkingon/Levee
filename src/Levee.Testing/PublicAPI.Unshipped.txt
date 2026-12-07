@@ -1,2 +1,1 @@
 #nullable enable
-Levee.Testing.LeveePostgres.BilledSendsAsync(string! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!

@@ -136,3 +136,4 @@ Levee.Testing.InboundPollEnd.Lapsed = 3 -> Levee.Testing.InboundPollEnd
 Levee.Testing.InboundPollEnd.Failed = 4 -> Levee.Testing.InboundPollEnd
 Levee.Testing.InboundPollEnd.Refused = 5 -> Levee.Testing.InboundPollEnd
 Levee.Testing.InboundPollEnd.Lost = 6 -> Levee.Testing.InboundPollEnd
+Levee.Testing.LeveePostgres.BilledSendsAsync(string! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!

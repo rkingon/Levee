@@ -193,7 +193,8 @@
         "a-tenants-endpoint": "decisions/#built",
         "jobs": "decisions/#built",
         "product-events": "decisions/#built",
-        "gaps-the-audits-and-trials-found": "decisions/#built"
+        "gaps-the-audits-and-trials-found": "decisions/#built",
+        "0100": "decisions/#built"
       }
     },
     "sign-in": {
