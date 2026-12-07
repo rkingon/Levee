@@ -18,7 +18,7 @@ namespace Levee.Identity.Areas.Identity.Pages.Account;
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, IOpenIddictApplicationManager applications,
-    IOptions<IdentityOptions> identity) : PageModel
+    IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions) : PageModel
 {
     /// <summary>The device's name, once its code is one pending approval.</summary>
     public string? Client { get; private set; }
@@ -51,7 +51,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         }
         if (await PendingAsync() is { } pending)
         {
-            (Client, UserCode) = (pending.Client, request.UserCode);
+            (Client, UserCode) = (pending.Name, request.UserCode);
         }
         else
         {
@@ -67,22 +67,33 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             Refused = "That code isn't one waiting for approval. Check it, or start again on the device.";
             return Page();
         }
-        var properties = new AuthenticationProperties { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (approve == "yes" ? "allowed" : "denied") };
+        AuthenticationProperties Answered(bool allowed) =>
+            new() { RedirectUri = Request.PathBase + "/" + IdentityEndpoints.Verify + "?answered=" + (allowed ? "allowed" : "denied") };
         if (approve != "yes")
         {
-            return Forbid(properties, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
-        if (await users.GetUserAsync(User) is not { } user || !await signIn.CanSignInAsync(user))
+        // Whoever the cookie says, as the account is now and as authorizing would hold them: a guest approves no device.
+        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        if (cookie.Principal is not { } principal || await signIn.ValidateSecurityStampAsync(principal) is not { } user
+            || (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) || !await signIn.CanSignInAsync(user)
+            || await guests.FindAsync(user.Id, HttpContext.RequestAborted) is { Live: true })
         {
-            return Forbid(properties, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+            return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        }
+        // The device is a session of its own, outliving the browser that approved it; how the person proved who they are is this browser's.
+        var proof = Proof.Of(cookie, guest: false) with { Session = Guid.NewGuid().ToString("N") };
+        if (await decisions.DecideAsync(proof.Attempt(user.Id, pending.Id), HttpContext.RequestAborted) is not { Kind: { } kind })
+        {
+            return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
         // What the device asked for, which OpenIddict doesn't carry over from the code itself.
-        var person = await IdentityEndpoints.PersonPrincipalAsync(users, identity.Value, user, pending.Scopes);
-        return SignIn(person, properties, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        var signedIn = await IdentityEndpoints.PrincipalAsync(users, identity.Value, user, pending.Scopes, kind, proof, guestLifetime: null);
+        return SignIn(signedIn, Answered(true), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
-    /// <summary>The code's device and what it asked for, when the code is one OpenIddict has pending.</summary>
-    private async Task<(string Client, IReadOnlyList<string> Scopes)?> PendingAsync()
+    /// <summary>The code's device (its client id and the name it shows) and what it asked for, when the code is one OpenIddict has pending.</summary>
+    private async Task<(string Id, string Name, IReadOnlyList<string> Scopes)?> PendingAsync()
     {
         var code = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         if (code is not { Succeeded: true, Principal: { } principal } || principal.GetClaim(Claims.ClientId) is not { } id
@@ -90,7 +101,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         {
             return null;
         }
-        return (await applications.GetLocalizedDisplayNameAsync(application) ?? id, [.. principal.GetScopes()]);
+        return (id, await applications.GetLocalizedDisplayNameAsync(application) ?? id, [.. principal.GetScopes()]);
     }
 
     // Counted before OpenIddict read the code (DeviceCodeTries), so a guess past the limit costs no lookup.

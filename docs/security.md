@@ -71,7 +71,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", TenantClient c) when request.Scope.Key == c.ScopeKey => null, // a tenant's server, in its own scope key, mode and all
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
-            ("platform-admin", Operator) when request.Scope.Platform => null,
+            ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
@@ -92,7 +92,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
 }

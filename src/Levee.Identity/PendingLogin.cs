@@ -11,7 +11,7 @@ namespace Levee.Identity;
 /// confirmation by it adds the login. Kept in a cookie of the browser, protected and short-lived; any other sign-in ends it.
 /// </summary>
 internal sealed record PendingLogin(string Provider, string Key, string Display, string? Account, Guid Nonce, string ReturnUrl,
-    string? Subject = null, string? SignIn = null)
+    string? Subject = null, string? SignIn = null, string? Evidence = null)
 {
     private const string Cookie = ".Levee.Identity.Link";
 
@@ -23,8 +23,20 @@ internal sealed record PendingLogin(string Provider, string Key, string Display,
     private static ITimeLimitedDataProtector Protector(HttpContext http) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.PendingLogin").ToTimeLimitedDataProtector();
 
-    public void Keep(HttpContext http) =>
-        http.Response.Cookies.Append(Cookie, Protector(http).Protect(JsonSerializer.Serialize(this), Lifetime), new CookieOptions
+    /// <summary>What a browser keeps of one cookie, its name and attributes aside.</summary>
+    private const int MostBytes = 4000;
+
+    /// <summary>Kept, or false and nothing written where it wouldn't fit one cookie (a long return address, a provider's many claims).</summary>
+    public bool Keep(HttpContext http)
+    {
+        var kept = Protector(http).Protect(JsonSerializer.Serialize(this), Lifetime);
+        // Room kept for binding it to an account and a sign-in later, so a pending login taken in is never lost there.
+        var bound = Subject is null ? Protector(http).Protect(JsonSerializer.Serialize(this with { Subject = Guid.Empty.ToString(), SignIn = Guid.Empty.ToString("N") }), Lifetime) : kept;
+        if (bound.Length > MostBytes)
+        {
+            return false;
+        }
+        http.Response.Cookies.Append(Cookie, kept, new CookieOptions
         {
             HttpOnly = true,
             Secure = http.Request.IsHttps,
@@ -32,6 +44,8 @@ internal sealed record PendingLogin(string Provider, string Key, string Display,
             Path = "/Identity",
             MaxAge = Lifetime,
         });
+        return true;
+    }
 
     public static PendingLogin? Read(HttpContext http)
     {
