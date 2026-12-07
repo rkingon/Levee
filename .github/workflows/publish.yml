@@ -1,73 +1,68 @@
 name: Publish
 
-# Publishing uses nuget.org Trusted Publishing: the policy is bound to this repo, this file name (publish.yml) and
-# the "nuget" environment, so renaming any of them breaks publishing. No API key is stored anywhere.
+# Every push to main: each release CHANGELOG.md has that isn't tagged is published from the commit that made it, oldest
+# first, then tagged and given a GitHub release (RELEASING.md). A release is still made by hand on its branch, so
+# KeyBump's release pull request isn't used. Publishing uses nuget.org Trusted Publishing: the policy is bound to this
+# repo, this file name (publish.yml) and the "nuget" environment, so renaming any of them breaks publishing.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
 
+# One at a time, none cancelled: a run replacing a queued one still finds every untagged release.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
-  # A tag is on the commit that released its version: on any other, its packages ship code its notes don't describe.
-  tag:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      releases: ${{ steps.plan.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A release's commit is told from the changelog's whole history.
           fetch-depth: 0
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - run: dotnet tool restore
-      - run: |
-          latest=$(dotnet keybump latest)
-          if [ "$latest" != "${GITHUB_REF_NAME#v}" ]; then
-            echo "::error::$GITHUB_REF_NAME isn't CHANGELOG.md's newest release, $latest. Fix: tag the commit that released it, v$latest."
-            exit 1
-          fi
-          # Its release is read from the tagged commit's own history, so it must be main's too.
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$GITHUB_REF_NAME is on a commit that isn't on main. Fix: tag the release's squash commit on main."
-            exit 1
-          fi
-          released=$(dotnet keybump latest --commit)
-          if [ "$released" != "$(git rev-parse HEAD)" ]; then
-            echo "::error::$GITHUB_REF_NAME isn't on the commit that released it. Fix: git tag -f $GITHUB_REF_NAME $released, and push it."
-            exit 1
-          fi
+      # KeyBump's actions install the KeyBump their tag names, so they're pinned by tag.
+      - id: plan
+        uses: rkingon/dotnet-keybump/actions/plan@v0.4.0
 
-  # What CI runs on main, every suite, before anything is pushed.
+  # The whole suite (both Postgres versions, the CLI's and the web's) before anything ships; it needs services and a
+  # container the publish job's pack can't have.
   test:
-    needs: tag
+    needs: plan
+    if: fromJSON(needs.plan.outputs.releases || '[]')[0] != null
     uses: ./.github/workflows/test.yml
 
   publish:
-    needs: test
+    needs: [plan, test]
+    if: fromJSON(needs.plan.outputs.releases || '[]')[0] != null
     runs-on: ubuntu-latest
     environment: nuget
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Version from tag
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      - run: dotnet build Levee.slnx -c Release -p:Version=$VERSION
-      - run: dotnet pack Levee.slnx -c Release --no-build -p:Version=$VERSION -o artifacts
       - name: NuGet login (OIDC)
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Push
-        run: >
-          dotnet nuget push "artifacts/*.nupkg"
-          --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
-          --source https://api.nuget.org/v3/index.json
-          --skip-duplicate
+      - uses: rkingon/dotnet-keybump/actions/publish@v0.4.0
+        with:
+          nuget-api-key: ${{ steps.login.outputs.NUGET_API_KEY }}
+          github-token: ${{ secrets.KEYBUMP_TOKEN || github.token }}
+          pack: |
+            dotnet build "$SOLUTION" -c Release -p:Version="$VERSION"
+            dotnet pack "$SOLUTION" -c Release --no-build -p:Version="$VERSION" -o "$OUT"
