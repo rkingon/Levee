@@ -17,7 +17,7 @@ namespace Levee.AspNetCore;
 /// <c>levee_access</c> for each word it was issued), so <c>LeveeSignIn.Principal</c> makes the app's
 /// <c>[SignedIn(Caller.Client)]</c> record from it as from a registered client's token.
 /// </summary>
-[Brief("A caller bound to one tenant by its credentials (an API key issued to it)",
+[Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
     Shape = "AddLeveeIdentity(...).AddLeveeApiKeys(), or AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without Levee.Identity; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`.AddLeveeApiKeys()` on the Host's authentication",
     Doc = "docs/sign-in.md#API keys")]
@@ -125,10 +125,4 @@ internal sealed class HttpRequestCredential(IHttpContextAccessor accessor) : IRe
 {
     public async Task<bool> RefusedAsync() =>
         accessor.HttpContext is { } http && await LeveeEndpointRouteBuilderExtensions.CredentialRefusedAsync(http);
-}
-
-/// <summary>A credential the request authenticated with that a long-lived response (a stream) asks again whether it still holds.</summary>
-internal interface IRecheckedCredential
-{
-    Task<bool> HoldsAsync(CancellationToken ct);
 }
