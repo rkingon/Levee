@@ -248,7 +248,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… sends through ProviderClient<…> outside one of …'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of … marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method
+… sends through ProviderClient<…> outside one of …'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of … marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling … directly so the compiler names the action (never pass it by hand), and have the adapter call that method
 ```
 
 ```text wrap

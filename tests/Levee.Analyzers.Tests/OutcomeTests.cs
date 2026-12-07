@@ -216,6 +216,46 @@ public sealed class OutcomeTests
         Assert.Contains("<yourWire>.Answers(HttpStatusCode.Gone);", message, StringComparison.Ordinal);
     }
 
+    /// <summary>A Levee.Testing whose wire answers one more way than today's: a status is credited by what it is, not the method's name.</summary>
+    private static readonly MetadataReference NextTesting = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Levee.Testing",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+                using System.Net;
+                using Levee;
+                using Microsoft.Extensions.DependencyInjection;
+                namespace Levee.Testing
+                {
+                    public sealed class VendorWire
+                    {
+                        public VendorWire Answers(HttpStatusCode status) => this;
+                        public VendorWire AnswersJson(HttpStatusCode status, string json) => this;
+                        public VendorWire AnswersStream(HttpStatusCode status, string events) => this;
+                    }
+                    public static class VendorWireServiceCollectionExtensions
+                    {
+                        public static VendorWire AddLeveeVendorWire(this IServiceCollection services, string provider) => new();
+                    }
+                    public static class Outcomes
+                    {
+                        public static Error Failed<T>(Result<T> result, ErrorKind kind, string code) => result.Error;
+                    }
+                }
+                """)],
+            [.. Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System*.dll").Where(p => !p.Contains("Native", StringComparison.Ordinal))
+                .Select(p => MetadataReference.CreateFromFile(p)), MetadataReference.CreateFromFile(typeof(object).Assembly.Location), Levee, Services],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        .ToMetadataReference();
+
+    [Theory]
+    [InlineData("""_acme.AnswersStream(HttpStatusCode.Gone, "data: x");""", false)]
+    [InlineData("""var gone = HttpStatusCode.Gone; _acme.AnswersStream(gone, "data: x");""", true)]
+    public async Task A_status_a_wire_answers_is_credited_whatever_the_way_it_answers_when_its_a_constant(string answered, bool unanswered)
+    {
+        var output = await Compile(Tests(Everything.Replace("""_acme.AnswersJson(HttpStatusCode.Gone, "{}");""", answered, StringComparison.Ordinal)),
+            testing: false, more: NextTesting);
+
+        Assert.Equal(unanswered, Messages(output, "LEVEE127").Any(m => m.StartsWith("acme's parts.find reads its answer by Gone (410)", StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData("""<LeveeSecondaryTests>""")]
     [InlineData("""without Levee.Testing""")]

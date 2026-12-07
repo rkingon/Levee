@@ -9,7 +9,7 @@ namespace Levee.Http;
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, HeldKey? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null,
-    string? connection = null, OpenedEndpoint? endpoint = null)
+    string? connection = null, OpenedEndpoint? endpoint = null, TakenMessage? taken = null)
 {
     /// <summary>The tenant's endpoint it's sent to, or null for its vendor's address.</summary>
     public OpenedEndpoint? Endpoint => endpoint;
@@ -52,10 +52,26 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     public HttpRequestMessage Message()
     {
         var message = new HttpRequestMessage(method, Shown) { Content = Content() };
-        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // A taken request's headers and version are as its maker set them, none added and none refused.
+        if (taken is not null)
+        {
+            message.Version = taken.Version;
+            message.VersionPolicy = taken.VersionPolicy;
+        }
+        else
+        {
+            message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        }
         foreach (var (name, value) in headers)
         {
-            message.Headers.Add(name, value);
+            if (taken is not null)
+            {
+                message.Headers.TryAddWithoutValidation(name, value);
+            }
+            else
+            {
+                message.Headers.Add(name, value);
+            }
         }
         if (key is { At.Place: KeyPlace.Header } keyed)
         {
@@ -87,6 +103,14 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
             return null;
         }
         var content = new ByteArrayContent(body.Bytes);
+        if (body.Headers is { } taken)
+        {
+            foreach (var (name, value) in taken.Where(h => !h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
+            {
+                content.Headers.TryAddWithoutValidation(name, value);
+            }
+            return content;
+        }
         content.Headers.ContentType = new MediaTypeHeaderValue(body.MediaType) { CharSet = "utf-8" };
         return content;
     }
@@ -117,6 +141,15 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             return true;
         }
+        if (body.Headers is { } taken)
+        {
+            if (request.Content is not { } sent || !SameHeaders(sent.Headers, taken))
+            {
+                return false;
+            }
+            await sent.LoadIntoBufferAsync(ct);
+            return (await sent.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
+        }
         if (request.Content is not { } content
             || content.Headers.ContentType is not { } type
             || !string.Equals(type.MediaType, body.MediaType, StringComparison.OrdinalIgnoreCase)
@@ -128,6 +161,16 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         // Buffered first, so content a handler made of a stream is still there to send once it's read.
         await content.LoadIntoBufferAsync(ct);
         return (await content.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
+    }
+
+    /// <summary>Whether a taken body's content headers are as it was taken, its length apart (set as it's sent).</summary>
+    private static bool SameHeaders(HttpContentHeaders sent, KeyValuePair<string, string>[] taken)
+    {
+        static IEnumerable<string> Lines(IEnumerable<KeyValuePair<string, string>> headers) => headers
+            .Where(h => !h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            .Select(h => $"{h.Key.ToLowerInvariant()}: {h.Value}")
+            .Order(StringComparer.Ordinal);
+        return Lines(sent.NonValidated.SelectMany(h => h.Value.Select(v => new KeyValuePair<string, string>(h.Key, v)))).SequenceEqual(Lines(taken));
     }
 
     /// <summary>A signed send's <c>webhook-id</c> as it was taken: its key, or the id minted for the call.</summary>

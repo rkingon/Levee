@@ -62,6 +62,9 @@ internal sealed partial class ProviderCall
     public Activity? Activity { get; }
     public int Attempts => Volatile.Read(ref _attempts);
 
+    /// <summary>How its answer is held, and so where each attempt ends: read whole within it, or streamed.</summary>
+    public required AnswerRead Answer { get; init; }
+
     /// <summary>The latest time an attempt of it is handed to the transport: its job's deadline, for an action that changes the vendor.</summary>
     public DateTimeOffset? Deadline { get; init; }
 
@@ -113,6 +116,13 @@ internal sealed partial class ProviderCall
     /// send the vendor received.
     /// </summary>
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
+
+    /// <summary>
+    /// Whether the current attempt may be sent again within the call: always, unless its action may not be repeated
+    /// (<see cref="Resend.BeforeTheWire"/>) and it may have reached the vendor. Its caller's retry (a job's) is the one that
+    /// sends such a call again, as a run of its own.
+    /// </summary>
+    public bool MaySendAgain => Action.Resend == Resend.Freely || !MayHaveReached;
 
     public void Leaving()
     {

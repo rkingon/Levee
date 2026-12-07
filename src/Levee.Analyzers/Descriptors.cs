@@ -235,7 +235,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of {1} marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
+        "{0} sends through ProviderClient<{1}> outside one of {1}'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of {1} marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling {2} directly so the compiler names the action (never pass it by hand), and have the adapter call that method");
 
     public static readonly DiagnosticDescriptor ActionTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

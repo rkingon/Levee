@@ -1249,6 +1249,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … …'s credential exchange answered success with no credential: there's nothing to authenticate the send with. Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.
 ```
 
+### Handed twice
+
+```text wrap
+… … is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -1373,6 +1379,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
+```
+
+### Taken key other
+
+```text wrap
+… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run. Fix: hand the SDK the send id as its idempotency key, the same <yourSendId> the taken request is sent WithIdempotencyKey(<yourSendId>) under, taken from what the operation was asked.
 ```
 
 ### Tenants sent across scopes

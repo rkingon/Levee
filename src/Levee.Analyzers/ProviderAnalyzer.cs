@@ -118,8 +118,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             IMethodReferenceOperation m => (m.Method, true),
             _ => (null, false),
         };
-        if (method is not { Name: "SendAsync" } || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, client)
-            || method.ContainingType.TypeArguments.FirstOrDefault() is not { } typed)
+        if (method is null || !IsSend(method, client) || method.ContainingType.TypeArguments.FirstOrDefault() is not { } typed)
         {
             return;
         }
@@ -131,7 +130,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         if (explicitAction || !declared)
         {
             var where = $"{caller?.ContainingType?.Name}.{caller?.Name}{(explicitAction ? ", naming its action by hand," : "")}";
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UndeclaredAction, context.Operation.Syntax.GetLocation(), where, typed.Name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UndeclaredAction, context.Operation.Syntax.GetLocation(), where, typed.Name, method.Name));
         }
     }
 
@@ -149,7 +148,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
             // The overloads with a read of the action's own read their bodies with Read: what they answer needn't be one.
-            _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && !method.Parameters.Any(p => p.Name == "read") => method.TypeArguments[0],
+            _ when IsSend(method, client) && ReadsRecord(method) => method.TypeArguments[0],
             _ => null,
         };
         if (body is not null && !VendorBodies.Admits(body.ToDisplayString(), body is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class },
@@ -417,8 +416,26 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private static bool PutsKey(IInvocationOperation invocation) =>
         invocation.TargetMethod.Name == WithKey && invocation.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest;
 
-    private static bool IsSend(IInvocationOperation invocation, INamedTypeSymbol client) =>
-        invocation.TargetMethod.Name == "SendAsync" && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType.OriginalDefinition, client);
+    private static bool IsSend(IInvocationOperation invocation, INamedTypeSymbol client) => IsSend(invocation.TargetMethod, client);
+
+    /// <summary>
+    /// A send that reads a 2xx's body as one of the vendor's records: it answers <c>Task&lt;Result&lt;T&gt;&gt;</c> of its own
+    /// type argument, with no read of the action's own. A send of another shape (one whose answer is streamed) answers no record.
+    /// </summary>
+    private static bool ReadsRecord(IMethodSymbol method) =>
+        method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Name == "read")
+        && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
+        && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
+        && SymbolEqualityComparer.Default.Equals(result.TypeArguments[0], method.TypeArguments[0]);
+
+    /// <summary>
+    /// A send of the typed client's: a method of <c>ProviderClient&lt;T&gt;</c> whose action the compiler names (its
+    /// <c>action</c> is <c>[CallerMemberName]</c>), by that and not by its name, so a send of another shape is held the same.
+    /// </summary>
+    private static bool IsSend(IMethodSymbol method, INamedTypeSymbol client) =>
+        SymbolEqualityComparer.Default.Equals(method.ContainingType?.OriginalDefinition, client)
+        && method.Parameters.Any(p => p.Name == "action"
+            && p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CallerMemberNameAttribute"));
 
     /// <summary>Whether a request, as written, carries a key: a chain of <c>ProviderRequest</c>'s own calls with <c>WithIdempotencyKey</c> in it.</summary>
     private static bool Carries(IOperation request) => Unwrapped(request) switch
