@@ -10,7 +10,8 @@ Built: `IInvitations.InviteAsync(address, role, expiresAt)` in the tenant's writ
 phone number (`[Personal]`), refreshed if invited again, never granting more than its inviter holds (`access.beyond_issuer`).
 The invitee accepts with their own write in the tenant, `Joins = Join.Invited`: as it opens, the pending invitation to one
 of their verified addresses becomes their membership, or it's `scope.uninvited`. What's verified is the provider's
-(`IVerifiedAddresses`: Levee.Identity's confirmed email and phone; an app on another provider registers its own), so an
+(`IVerifiedAddresses`: Levee.Identity's confirmed email and phone, and since then [an email a provider the app trusts
+vouches for](a-providers-vouched-email-matches-an-invitation.md); an app on another provider registers its own), so an
 emailed code's first sign-in, or a guest verifying, lands a new person in the tenant. They list and decline their own
 (`MineAsync`, `DeclineAsync`); the tenant lists and revokes its own, each pending, accepted, declined, revoked or expired.
 Its email is the app's internal operation, declared with `Invitations(...)` and enqueued by Levee as a job with the
