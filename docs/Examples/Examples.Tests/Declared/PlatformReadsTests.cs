@@ -66,6 +66,37 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_client_is_registered_once_as_a_secret_of_its_own_pending_until_its_first_token_and_revoked()
+    {
+        var ada = NewMember();
+        var id = Guid.CreateVersion7();
+
+        var registered = await Dispatcher.SendAsync(new RegisterClient(id, ada.Tenant), ada, Ct);
+        var listed = await Dispatcher.SendAsync(new ListClients(ada.Tenant), ada, Ct);
+        var revoked = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
+        var again = await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
+
+        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        var client = Assert.Single(listed.Value);
+        Assert.Equal((id, registered.Value.ClientId, true), (client.Id, client.ClientId, client.Pending));
+        Assert.True(revoked.Value);
+        Assert.False(again.Value);
+    }
+
+    [Fact]
+    public async Task A_tenants_client_is_admitted_in_its_live_mode_alone()
+    {
+        var tenant = $"acme-{Guid.NewGuid():N}";
+        var signIn = new SystemPrincipal("levee.identity");
+
+        var live = await Dispatcher.SendAsync(new AdmitClient($"{tenant}:live"), signIn, Ct);
+        var test = await Dispatcher.SendAsync(new AdmitClient($"{tenant}:test"), signIn, Ct);
+
+        Assert.True(live.Value);
+        Assert.False(test.Value);
+    }
+
+    [Fact]
     public async Task An_identity_check_answers_the_tax_ids_last_four_alone()
     {
         var ada = NewMember();

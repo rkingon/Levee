@@ -1,4 +1,21 @@
 #nullable enable
+Levee.Identity.ClientAttempt
+Levee.Identity.ClientAttempt.<Clone>$() -> Levee.Identity.ClientAttempt!
+Levee.Identity.ClientAttempt.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.Identity.ClientAttempt.Access.init -> void
+Levee.Identity.ClientAttempt.Client.get -> string!
+Levee.Identity.ClientAttempt.Client.init -> void
+Levee.Identity.ClientAttempt.ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ClientAttempt.Deconstruct(out string! Client, out string! ScopeKey, out System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ClientAttempt.Equals(Levee.Identity.ClientAttempt? other) -> bool
+override Levee.Identity.ClientAttempt.Equals(object? obj) -> bool
+override Levee.Identity.ClientAttempt.GetHashCode() -> int
+static Levee.Identity.ClientAttempt.operator !=(Levee.Identity.ClientAttempt? left, Levee.Identity.ClientAttempt? right) -> bool
+static Levee.Identity.ClientAttempt.operator ==(Levee.Identity.ClientAttempt? left, Levee.Identity.ClientAttempt? right) -> bool
+Levee.Identity.ClientAttempt.ScopeKey.get -> string!
+Levee.Identity.ClientAttempt.ScopeKey.init -> void
+override Levee.Identity.ClientAttempt.ToString() -> string!
+Levee.Identity.SignInMethods.AdmitsClients<TOperation>(System.Func<Levee.Identity.ClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!
 Levee.Identity.ExternalSignIn
 Levee.Identity.ExternalSignIn.<Clone>$() -> Levee.Identity.ExternalSignIn!
 Levee.Identity.ExternalSignIn.Claims.get -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!

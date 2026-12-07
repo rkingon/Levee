@@ -152,7 +152,8 @@
         "data-that-belongs-to-one-tenant-a-team-a-household-an-account": "reference/needs/#data-that-belongs-to-one-tenant-a-team-an-account",
         "field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member": "reference/needs/#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member-and-a-numbers-unit",
         "signing-in-while-developing-with-no-web-curl-an-mcp-client-a-test-over-http": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http",
-        "signing-in-while-developing-before-the-apps-identity-provider-is-wired": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http"
+        "signing-in-while-developing-before-the-apps-identity-provider-is-wired": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http",
+        "a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-issued-to-it": "reference/needs/#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-an-oauth-client"
       }
     },
     "reference/run-time-checks": {

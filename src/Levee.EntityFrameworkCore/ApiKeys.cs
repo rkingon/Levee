@@ -16,22 +16,12 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
     {
         ArgumentNullException.ThrowIfNull(access);
         var context = InScope("issue an API key", write: true);
-        // A wire's array can carry a null its type says it can't.
-        if (access.Any(string.IsNullOrWhiteSpace))
+        var issuable = CredentialLimits.Issuable(access, context, catalog, options, "A key");
+        if (!issuable.IsSuccess)
         {
-            return Error.Validation(LeveeErrors.AccessUnknown, "An access word is blank.");
+            return issuable.Error;
         }
-        var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var declared = catalog.All.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
-        var unknown = words.FirstOrDefault(w => !declared.Contains(w));
-        if (words.Length == 0 || unknown is not null)
-        {
-            return Error.Validation(LeveeErrors.AccessUnknown, unknown is null ? "A key is issued for at least one access word." : $"No operation declares the access '{unknown}'.");
-        }
-        if (CredentialLimits.HeldBy(context, catalog, options) is { } held && words.FirstOrDefault(w => !held.Contains(w)) is { } beyond)
-        {
-            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't issue a key that does.");
-        }
+        var words = issuable.Value;
         var (prefix, key, hash) = ApiKeyText.Make();
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
             $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",

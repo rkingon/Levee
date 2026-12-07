@@ -124,3 +124,8 @@ internal sealed class SqlDigests(AppDbContext db) : IDigests
     public Task RecordAsync(string tenant, DateOnly day, int notes, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"insert into digests (tenant, day, notes) values ({tenant}, {day}, {notes}) on conflict (tenant, day) do nothing", ct);
 }
+
+internal sealed class NoTenantSuspended : ITenantStanding
+{
+    public Task<bool> SuspendedAsync(CancellationToken ct) => Task.FromResult(false);
+}

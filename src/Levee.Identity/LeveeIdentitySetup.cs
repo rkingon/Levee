@@ -187,7 +187,12 @@ public static class LeveeIdentitySetup
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
-            if (ThirdParty.Kind(await applications.GetPropertiesAsync(found, ct)) is { } kind)
+            var properties = await applications.GetPropertiesAsync(found, ct);
+            if (RegisteredClientUnit.CopyOf(properties) is not null)
+            {
+                throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
+            }
+            if (ThirdParty.Kind(properties) is { } kind)
             {
                 throw new InvalidOperationException($"The client id {client.ClientId} is a third-party client's ({kind}); register the Tool's client under an id of its own.");
             }
@@ -213,4 +218,11 @@ public static class LeveeIdentitySetup
         Stores.Server(options, owner);
         return new LeveeIdentityServerDb(options.Options);
     }
+}
+
+internal static class IdentitySetupChecks
+{
+    public static readonly RunTimeCheck ClientRegistered = new("Security",
+        "The Tool registered the client {0}, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. "
+        + "Fix: give the Tool's client an id of its own, <YourClientId>.");
 }

@@ -30,9 +30,11 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
         services.AddScoped<IApiKeys, PostgresApiKeys<TContext>>();
+        services.AddScoped<IRegisteredClients, PostgresRegisteredClients<TContext>>();
         services.AddScoped<IInvitations, PostgresInvitations<TContext>>();
         StartChecks.Add(services, InvitationDeliveryAtStart.Instance);
         services.AddScoped<IApiKeyStore, PostgresApiKeyStore<TContext>>();
+        services.AddScoped<IRegisteredClientStore, PostgresRegisteredClientStore<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
         services.TryAddSingleton<IOnceLedger, PostgresOnceLedger>();
