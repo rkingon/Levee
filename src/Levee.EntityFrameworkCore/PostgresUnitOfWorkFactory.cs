@@ -568,9 +568,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         """).SingleAsync(ct);
 
     /// <summary>
-    /// The tables that keep a sealed credential, once per model and target: the schema each resolves to, and the sealed columns
-    /// each concrete entity maps in its one table, unsplit, by that relation. A column split into another table, or inherited
-    /// from one, is no candidate.
+    /// The tables that keep a sealed credential, once per model and target: the schema each resolves to, and the candidates a
+    /// fill may prove the platform's. Only a concrete entity's column in its own one table is: one split into another table,
+    /// or inherited from one, is read from a table other than the one the entity names, which proves nothing of it.
     /// </summary>
     private async Task<SealedTables> SealedTablesAsync(IsolationTarget target, CancellationToken ct)
     {
@@ -579,38 +579,41 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             return known;
         }
         var schemas = new Dictionary<Microsoft.EntityFrameworkCore.Metadata.IEntityType, string>();
-        var candidates = new Dictionary<string, List<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>>(StringComparer.Ordinal);
+        var candidates = new Dictionary<string, SealedCandidate>(StringComparer.Ordinal);
         foreach (var type in db.Model.GetEntityTypes().Where(SealedColumns.Keeps))
         {
             var table = type.GetTableName()!;
             var relation = type.GetSchema() is { } schema ? $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}" : Identifiers.Quote(table);
-            var resolved = await db.Database.SqlQuery<string>($"""
-                select n.nspname::text as "Value" from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-                where c.oid = pg_catalog.to_regclass({relation})
-                """).SingleOrDefaultAsync(ct)
-                ?? throw new RepeatedBugException(SealedChecks.SealedTableUnresolved.Format(type.ClrType.Name, relation));
+            var resolved = await ResolvedAsync(relation, ct) ?? throw new RepeatedBugException(SealedChecks.SealedTableUnresolved.Format(type.ClrType.Name, relation));
             schemas[type] = resolved;
             if (type.IsAbstract() || type.GetMappingFragments(Microsoft.EntityFrameworkCore.Metadata.StoreObjectType.Table).Any())
             {
                 continue;
             }
             var stored = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema());
-            var at = $"{Identifiers.Quote(resolved)}.{Identifiers.Quote(table)}";
-            foreach (var column in SealedColumns.Of(type).Where(c => c.GetColumnName(stored) is not null))
+            var columns = SealedColumns.Of(type).Where(c => c.GetColumnName(stored) is not null).Select(c => (type, c)).ToList();
+            if (columns.Count > 0)
             {
-                (candidates.TryGetValue(at, out var held) ? held : candidates[at] = []).Add((type, column));
+                candidates[relation] = candidates.TryGetValue(relation, out var held)
+                    ? held with { Columns = [.. held.Columns, .. columns] }
+                    : new SealedCandidate(relation, resolved, table, columns);
             }
         }
-        return isolated.SealedTables.GetOrAdd((db.Model, target),
-            new SealedTables(schemas, candidates.ToDictionary(c => c.Key, c => (IReadOnlyList<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>)c.Value, StringComparer.Ordinal)));
+        return isolated.SealedTables.GetOrAdd((db.Model, target), new SealedTables(schemas, [.. candidates.Values]));
     }
+
+    private Task<string?> ResolvedAsync(string relation, CancellationToken ct) => db.Database.SqlQuery<string>($"""
+        select n.nspname::text as "Value" from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where c.oid = pg_catalog.to_regclass({relation})
+        """).SingleOrDefaultAsync(ct);
 
     /// <summary>
     /// The sealed columns this transaction proves the platform's: each candidate's table proven <c>ShareAcrossScopes</c> as an
     /// inbound root's is, here rather than once per Host, so a migration that moves it while old Hosts run is seen by the
-    /// next transaction. Each is held for share first, so no change to its policies commits before this transaction ends,
-    /// and what's proven is what its rows are read under. Proven only where a read kept across scopes is filling, the one
-    /// place the mark is read; elsewhere none is, which fails closed.
+    /// next transaction. The table the model's name reaches now is held for share first, so no change to its policies
+    /// commits before this transaction ends, and proven only where it's still the one its slots were sealed under: a table
+    /// of the same name ahead on the search path since is read in its place, and nothing it holds is proven. Proven only
+    /// where a read kept across scopes is filling, the one place the mark is read; elsewhere none is, which fails closed.
     /// </summary>
     private async Task<IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>> PlatformAsync(
         SealedTables tables, ITransactionWitness witness, CancellationToken ct)
@@ -620,17 +623,19 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             return platform;
         }
-        foreach (var (relation, columns) in tables.Candidates)
+        foreach (var candidate in tables.Candidates)
         {
             await using (var command = db.Database.GetDbConnection().CreateCommand())
             {
                 command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-                command.CommandText = $"lock table {relation} in access share mode";
+                command.CommandText = $"lock table {candidate.Mapped} in access share mode";
                 await command.ExecuteNonQueryAsync(ct);
             }
-            if ((await InboundRootIsolation.ProveAsync(db, relation, ct)).Isolation is { Level: RootLevel.Platform })
+            if (await ResolvedAsync(candidate.Mapped, ct) == candidate.Schema
+                && (await InboundRootIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
+                    is { Level: RootLevel.Platform })
             {
-                platform.UnionWith(columns);
+                platform.UnionWith(candidate.Columns);
             }
         }
         return platform;

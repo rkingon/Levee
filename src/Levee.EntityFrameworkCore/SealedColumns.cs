@@ -13,11 +13,15 @@ namespace Levee.EntityFrameworkCore;
 
 /// <summary>
 /// The tables that keep a sealed credential, as a target resolves them: the schema each resolves to, which a slot's encryption
-/// context names; and, by the relation that holds them, the sealed columns that would be the platform's were it proven
-/// <c>ShareAcrossScopes</c> as a fill's transaction begins.
+/// context names; and the tables whose sealed columns a fill's transaction may prove the platform's.
 /// </summary>
-internal sealed record SealedTables(IReadOnlyDictionary<IEntityType, string> Schemas,
-    IReadOnlyDictionary<string, IReadOnlyList<(IEntityType Type, IProperty Column)>> Candidates);
+internal sealed record SealedTables(IReadOnlyDictionary<IEntityType, string> Schemas, IReadOnlyList<SealedCandidate> Candidates);
+
+/// <summary>
+/// A table whose sealed columns are the platform's where it's proven <c>ShareAcrossScopes</c>: named as the model maps it, which
+/// is what its rows are read by, the schema its slots were sealed under, and the columns each concrete entity maps in it.
+/// </summary>
+internal sealed record SealedCandidate(string Mapped, string Schema, string Table, IReadOnlyList<(IEntityType Type, IProperty Column)> Columns);
 
 /// <summary>
 /// What a unit of work seals a credential with, and where: the app's key ring, its transaction's database, the schema each table

@@ -14,6 +14,6 @@ bump: minor
   platform's.
 
 ## Docs
-- [Connections](docs/connections.md#the-platforms-own-connection) shows the platform's own connection;
+- **The platform's own connection:** [Connections](docs/connections.md#the-platforms-own-connection) shows the platform's own connection;
   [Caching](docs/caching.md#kept-for-every-tenant) says what a read kept for every tenant may be sent with, and that a
   vendor's licence for keeping its answer is the app's.

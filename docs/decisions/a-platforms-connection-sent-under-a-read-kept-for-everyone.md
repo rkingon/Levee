@@ -23,14 +23,15 @@ database's policies prove, where a row's slot (its table, column and key) says w
 
 **Costs:** a fill's transaction, and each it sends, takes a share lock and a catalog query per such table as it begins,
 in an app that keeps a credential on one. Proven there rather than once per Host, a migration moving the table off
-`ShareAcrossScopes` waits for the fills that proved it and holds from the next, old Hosts' included. Whether the vendor's
+`ShareAcrossScopes` waits for the fills that proved it and holds from the next, old Hosts' included; a table of the same
+name put ahead of it on the search path proves nothing from then, its credentials refused. Whether the vendor's
 terms let its answer be kept for every tenant is the app's to read in its contract; Levee holds whose credential it's had
 with, not the licence.
 
 Not taken:
-- **A connection on a table only the platform reaches (`EnablePlatformOnly`):** held. A fill is `Unscoped`, which sees
-  none of its rows, so it's loaded only by a platform operation the fill sends, and that operation reaches every
-  tenant's rows as well: what binds such a credential to the platform's operation, rather than to the table, is a proof
-  of its own. Until one asks, the platform's connection is on a `ShareAcrossScopes` table.
+- **A connection on a table only the platform reaches (`EnablePlatformOnly`):** held. Its policy isn't one the inbound
+  roots' proof recognizes, and a fill, `Unscoped`, sees none of its rows: only a platform operation the fill sends loads
+  one. Extending the proof to it waits for an app that needs it; until then the platform's connection is on a
+  `ShareAcrossScopes` table.
 - **An exchange handing back the platform's credential:** an exchange is refused under a fill before it runs, since what
   it has isn't known until it's had; a credential the platform holds is sent as itself.
