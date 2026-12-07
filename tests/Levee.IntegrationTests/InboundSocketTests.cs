@@ -353,6 +353,106 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal("1", (string)(await OwnerAsync(db.Owner, "select cursor from levee_inbound_socket"))!);
     }
 
+    /// <summary>The claim's row locked by another transaction that changes nothing, held open as the test says.</summary>
+    private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> BlockAsync(Database db)
+    {
+        var connection = new NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var block = new NpgsqlCommand("select 1 from levee_inbound_socket for update", connection, transaction);
+        await block.ExecuteNonQueryAsync(Ct);
+        return (connection, transaction);
+    }
+
+    [Fact]
+    public async Task An_accept_cancelled_while_another_is_in_flight_spends_the_hold()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(host);
+        var a = (await host.TakeAsync(line))!;
+        var (connection, transaction) = await BlockAsync(db);
+        Task<SocketAnswer> first;
+        await using (connection)
+        {
+            first = host.AcceptAsync(a, "c1", cursor: "1");
+            await WaitingAsync(db, "levee_inbound_socket_accept");
+            using var waited = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.Holder.AcceptAsync(a, "c2", Encoding.UTF8.GetBytes(Body("c2")), "2", waited.Token));
+            await transaction.CommitAsync(Ct);
+        }
+
+        Assert.Equal(SocketAnswer.Accepted, await first);
+        Assert.Equal(SocketAnswer.Superseded, await host.AcceptAsync(a, "c3", cursor: "3"));
+        Assert.Equal("c1:socket", await ReceiptsAsync(db));
+        Assert.Equal("1", (await host.TakeAsync(line, over: a.Claim))!.Cursor);
+    }
+
+    [Fact]
+    public async Task A_release_racing_an_accept_that_commits_still_ends_the_hold()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(host);
+        var a = (await host.TakeAsync(line))!;
+        var (connection, transaction) = await BlockAsync(db);
+        Task<SocketAnswer> accepting;
+        Task releasing;
+        await using (connection)
+        {
+            accepting = host.AcceptAsync(a, "q1");
+            await WaitingAsync(db, "levee_inbound_socket_accept");
+            releasing = host.Holder.ReleaseAsync(a, Ct);
+            await WaitingAsync(db, "levee_inbound_socket_release");
+            await transaction.CommitAsync(Ct);
+        }
+
+        Assert.Equal(SocketAnswer.Accepted, await accepting);
+        await releasing;
+        Assert.Equal(SocketAnswer.Superseded, await host.AcceptAsync(a, "q2"));
+        Assert.False(await host.Holder.RenewAsync(a, Lease, Ct));
+        Assert.NotNull(await host.TakeAsync(line));
+    }
+
+    /// <summary>
+    /// A lock that changes nothing gives no new row to read again: the claim is judged on the clock once the wait ends, so one
+    /// that lapsed meanwhile keeps nothing and isn't revived, whether the blocker committed or rolled back.
+    /// </summary>
+    [Fact]
+    public async Task An_accept_or_renew_that_waited_past_its_lease_keeps_nothing_and_revives_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(host);
+        var lease = TimeSpan.FromSeconds(2);
+        var a = (await host.TakeAsync(line, lease: lease))!;
+        var (connection, transaction) = await BlockAsync(db);
+        Task<SocketAnswer> accepting;
+        await using (connection)
+        {
+            accepting = host.AcceptAsync(a, "l1");
+            await WaitingAsync(db, "levee_inbound_socket_accept");
+            await Task.Delay(lease + TimeSpan.FromMilliseconds(500), Ct);
+            await transaction.CommitAsync(Ct);
+        }
+        Assert.Equal(SocketAnswer.Superseded, await accepting);
+
+        var b = (await host.TakeAsync(line, lease: lease))!;
+        (connection, transaction) = await BlockAsync(db);
+        Task<bool> renewing;
+        await using (connection)
+        {
+            renewing = host.Holder.RenewAsync(b, Lease, Ct);
+            await WaitingAsync(db, "levee_inbound_socket_renew");
+            await Task.Delay(lease + TimeSpan.FromMilliseconds(500), Ct);
+            await transaction.RollbackAsync(Ct);
+        }
+
+        Assert.False(await renewing);
+        Assert.Equal("", await ReceiptsAsync(db));
+        Assert.Equal("False", (string)(await OwnerAsync(db.Owner, "select (claimed_until > clock_timestamp())::text from levee_inbound_socket"))!, ignoreCase: true);
+    }
+
     [Fact]
     public async Task A_claim_held_is_taken_only_over_its_own_token_and_one_released_or_lapsed_by_anyone()
     {
@@ -507,7 +607,7 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
             insert into levee_inbound (id, source, namespace, key_kind, event_key, connection, subject, max_attempts, via)
               values (gen_random_uuid(), 'old', 'ns', 'vendor', 'old_webhook', 'c', 's', 5, 'webhook'),
                      (gen_random_uuid(), 'old', 'ns', 'vendor', 'old_poll', 'c', 's', 5, 'poll');
-            drop function {string.Join(", ", LeveeSchema.InboundSocketFunctions("public"))}, levee_inbound_socket_guard();
+            drop function {string.Join(", ", LeveeSchema.InboundSocketFunctions("public"))}, levee_inbound_socket_guard(), levee_inbound_socket_held(text, text, uuid);
             drop table levee_inbound_socket;
             alter table levee_inbound drop constraint {LeveeSchema.InboundViaCheck};
             alter table levee_inbound add constraint levee_inbound_via_check check (via in ('webhook', 'poll'));
@@ -515,8 +615,9 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(LeveeSchema.LegacyInboundViaCheck, (string)(await OwnerAsync(db.Owner,
             "select pg_get_constraintdef(oid) from pg_constraint where conname = 'levee_inbound_via_check'"))!);
 
-        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
-        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        // Deparsed with every identifier quoted, the old check still reads as 0.9.0's.
+        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, "set quote_all_identifiers = on;\n" + LeveeSchema.Upgrade());
 
         await using (var host = await StartAsync(db))
         {

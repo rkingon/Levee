@@ -61,7 +61,12 @@ internal sealed class SocketHold
 
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
-    internal bool Spent { get; set; }
+    private int _spent;
+
+    /// <summary>Once spent, never held again: a release, or an accept that wasn't acknowledged, racing one that was, still ends it.</summary>
+    internal bool Spent => Volatile.Read(ref _spent) == 1;
+
+    internal void Spend() => Volatile.Write(ref _spent, 1);
 }
 
 /// <summary>
@@ -121,7 +126,16 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
         var (jobs, seal) = root.GetService<IInboundQueue>() is { Seal: { } sealing } queue
             ? (queue.Table, sealing)
             : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
-        await hold.Gate.WaitAsync(ct);
+        try
+        {
+            await hold.Gate.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Never kept, so no envelope after it may be: the next would move the cursor past it.
+            hold.Spend();
+            throw;
+        }
         try
         {
             if (hold.Spent)
@@ -136,9 +150,12 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
             finally
             {
                 // Thrown or cancelled too: whether it committed isn't known.
-                hold.Spent = answer is not (SocketAnswer.Accepted or SocketAnswer.Duplicate);
+                if (answer is not (SocketAnswer.Accepted or SocketAnswer.Duplicate))
+                {
+                    hold.Spend();
+                }
             }
-            if (!hold.Spent && cursor is not null)
+            if (answer is SocketAnswer.Accepted or SocketAnswer.Duplicate && cursor is not null)
             {
                 hold.Cursor = cursor;
             }
@@ -186,7 +203,7 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
     /// <summary>The hold's end with no successor: its claim given up, so the next holder needn't wait for it to lapse. Best effort.</summary>
     public async Task ReleaseAsync(SocketHold hold, CancellationToken ct)
     {
-        hold.Spent = true;
+        hold.Spend();
         try
         {
             await OwnAsync(async (inbox, token) =>

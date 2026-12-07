@@ -2,6 +2,10 @@
 bump: minor
 ---
 
+## Levee
+- **A delivery from a vendor's socket held open is processed as a poll's is**, with its connection's root and `where`
+  but no webhook key.
+
 ## Levee.EntityFrameworkCore
 - **The inbox keeps a vendor's socket held open by one holder at a time** (what a held connection, Slack's Socket Mode or
   Discord's gateway, is accepted under): `levee_inbound_socket` keeps each connection's claim and the cursor its envelopes
