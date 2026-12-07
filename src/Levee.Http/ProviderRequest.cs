@@ -147,7 +147,7 @@ public sealed class ProviderRequest
     /// <summary>
     /// A request someone else built (a vendor's SDK, handed the provider's pipeline), as a request of the provider's: its
     /// method, its address, its headers as they're set, and its body read once, its bytes and content headers kept as they
-    /// are. Sent through <c>ProviderClient</c>'s entry as a declared action or <see cref="ProviderAction.Bounded"/>, so it's
+    /// are. Sent through <c>ProviderClient</c>'s entry as the declared action it's made in, so it's
     /// held to everything a typed send is before anything leaves; its address to the provider's origin, its key read from
     /// where its action declares it.
     /// </summary>

@@ -18,10 +18,6 @@ internal sealed partial class Vendor
     public async Task<Result<Quote>> TakenReadAsync(HttpRequestMessage message, CancellationToken ct) =>
         await vendor.SendAsync(await ProviderRequest.TakenAsync(message, ct), ProviderActions<Vendor>.Find(nameof(TakenReadAsync)), Quoted, ct);
 
-    /// <summary>A request a vendor's SDK built that no action declares, held to the bound.</summary>
-    public async Task<Result<Quote>> BoundedAsync(HttpRequestMessage message, CancellationToken ct) =>
-        await vendor.SendAsync(await ProviderRequest.TakenAsync(message, ct), ProviderAction.Bounded("sdk.op"), Quoted, ct);
-
     [ProviderAction("sdk.order", Acts.ByKey, KeyHeader = "X-Sdk-Key")]
     public async Task<Result<Quote>> TakenOrderAsync(HttpRequestMessage message, string? key, CancellationToken ct)
     {
@@ -103,42 +99,6 @@ public sealed partial class ProviderTests
         Assert.True(quote.IsSuccess, quote.IsSuccess ? null : quote.Error.Message);
         Assert.Equal(["""{"q":"p"}""", """{"q":"p"}"""], _transport.Sent.Select(s => s.Body));
         Assert.Equal(["application/vnd.sdk+json; v=2", "application/vnd.sdk+json; v=2"], types);
-    }
-
-    [Fact]
-    public async Task A_bounded_send_is_tried_again_after_a_failure_before_the_wire_and_never_after_it_reached_the_vendor()
-    {
-        var failing = 1;
-        _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, Part);
-
-        var quote = await Charging(() => Vendor(client: c => c.AddHttpMessageHandler(() => new FailsBeforeTheWire(() => failing-- > 0)))
-            .BoundedAsync(Sdk("https://vendor.test/v1/things", """{"a":1}"""), Ct));
-
-        Assert.Equal(LeveeErrors.ProviderUnavailable, quote.Error?.Code);
-        Assert.Single(_transport.Sent);
-    }
-
-    [Fact]
-    public async Task A_bounded_send_is_held_to_an_external_operation_and_never_sent_from_a_discard()
-    {
-        _transport.Then(HttpStatusCode.OK, Part);
-        var vendor = Vendor();
-
-        var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.BoundedAsync(Sdk("https://vendor.test/v1/things"), Ct));
-        var discard = Running("probe.charge");
-        typeof(OperationContext).GetProperty("Discarding", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(discard, true);
-        InvalidOperationException fromDiscard;
-        using (AmbientOperation.Enter(discard))
-        {
-            fromDiscard = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.BoundedAsync(Sdk("https://vendor.test/v1/things"), Ct));
-        }
-        Assert.Empty(_transport.Sent);
-        var sent = await Charging(() => vendor.BoundedAsync(Sdk("https://vendor.test/v1/things"), Ct));
-
-        Assert.Contains("vendor sdk.op changes the vendor's state (Acts.Idempotently), and is sent outside any operation's handler", outside.Message, StringComparison.Ordinal);
-        Assert.Contains("is sent from a job's discard", fromDiscard.Message, StringComparison.Ordinal);
-        Assert.True(sent.IsSuccess);
-        Assert.Single(_transport.Sent);
     }
 
     [Fact]

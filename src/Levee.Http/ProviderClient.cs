@@ -109,6 +109,68 @@ public sealed class ProviderClient<TClient>
         return SendAsync(request.Probed(new OnceRun<TResponse>(landed)), Probed(ProviderActions<TClient>.Find(action)), read, ct);
     }
 
+    /// <summary>
+    /// The provider's pipeline as an <see cref="HttpClient"/>, for its vendor's SDK alone: handed straight to the SDK (its
+    /// constructor, or returned from its HTTP client factory), never kept or sent through. Each request the SDK makes goes
+    /// through this client as the action whose SDK call is running (<see cref="SendAsync{T}(Func{CancellationToken, Task{Result{T}}}, CancellationToken, string)"/>),
+    /// with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no
+    /// connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
+    /// </summary>
+    public HttpClient Transport() => new(new SdkTransport(_provider)) { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>
+    /// Makes <paramref name="call"/>, one call of the vendor's SDK over <see cref="Transport"/>, as the action it's called from:
+    /// the one request it sends is that action's, sent and retried as a typed request is. Whatever Levee doesn't answer (a 2xx,
+    /// a 4xx but 401) is the SDK's to read, its exceptions the call's to map; what Levee answers (a rate limit, the vendor
+    /// unavailable, a refused credential, a redirect) is the send's answer, whatever the SDK made of it.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<T>> SendAsync<T>(Func<CancellationToken, Task<Result<T>>> call, CancellationToken ct, [CallerMemberName] string action = "") =>
+        SdkAsync(call, null, ProviderActions<TClient>.Find(action), ct);
+
+    /// <summary>
+    /// Makes <paramref name="call"/> as the <see cref="Acts.ByKey"/> action it's called from, as the overload without a key
+    /// does: the SDK is handed <paramref name="key"/> as its idempotency key, and its request is held to carry it, once, where
+    /// the action declares it goes.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<T>> SendAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string key, CancellationToken ct, [CallerMemberName] string action = "")
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return SdkAsync(call, key, ProviderActions<TClient>.Find(action), ct);
+    }
+
+    private async Task<Result<T>> SdkAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string? key, ProviderAction action, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        if (action.Acts == Acts.Once)
+        {
+            throw new InvalidOperationException(SdkChecks.Once.Format(_provider.Name, action.Name));
+        }
+        if (action.Acts == Acts.ByKey && key is null)
+        {
+            throw new InvalidOperationException(SdkChecks.KeyMissing.Format(_provider.Name, action.Name));
+        }
+        if (action.Acts != Acts.ByKey && key is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
+        }
+        var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t));
+        Result<T> made;
+        using (sdk.Enter())
+        {
+            try
+            {
+                made = await call(ct);
+            }
+            catch (Exception e) when (sdk.Answered is not null && !(e is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                return sdk.Answered;
+            }
+        }
+        return sdk.Answered ?? made;
+    }
+
     private ProviderAction Unprobed(ProviderAction action) =>
         action.Acts == Acts.Once ? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : action;
 
@@ -131,7 +193,7 @@ public sealed class ProviderClient<TClient>
 
     /// <summary>
     /// Every send's one way in, a typed action's and a request taken from what isn't one (<see cref="ProviderRequest.TakenAsync"/>,
-    /// as <paramref name="action"/>, declared or <see cref="ProviderAction.Bounded"/>): held to reads where a once marker's read
+    /// as the declared <paramref name="action"/> it's sent in): held to reads where a once marker's read
     /// is running, then routed, recorded, sent and told as every send is; for an <see cref="Acts.Once"/> action, its marker
     /// ended once as the call ends, from what the wire said of its last send. Each request a taken send's maker makes is a
     /// call of its own, so a maker that retries (an SDK's own policy) is set not to: Levee's retries are the call's.
@@ -460,7 +522,7 @@ public sealed class ProviderClient<TClient>
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
             {
-                Answer = request.StreamCap is { } cap ? AnswerRead.Stream(cap) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes),
+                Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
                 Deadline = deadline,
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,

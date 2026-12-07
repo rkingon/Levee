@@ -381,11 +381,21 @@ internal sealed record AnswerRead(bool Streamed, long Cap)
     public static AnswerRead Stream(long cap) => new(true, cap);
 
     /// <summary>
+    /// An answer to HEAD, which has no body: its <c>Content-Length</c> is what a GET would answer (an object's size, which an
+    /// SDK reads), so it's neither held to the cap nor taken off.
+    /// </summary>
+    public bool Bodiless { get; init; }
+
+    /// <summary>
     /// The answer held as it's read: buffered whole, or a streamed 2xx's first bytes kept and the rest capped; over the cap,
     /// thrown. Any other answer of a streamed call is read whole within its attempt too, so its timeout covers a refusal's body.
     /// </summary>
     public async Task HoldAsync(HttpResponseMessage response, CancellationToken ct)
     {
+        if (Bodiless)
+        {
+            return;
+        }
         if (!Streamed || !response.IsSuccessStatusCode)
         {
             await AnswerBody.HoldAsync(response, Cap, ct);
@@ -403,7 +413,7 @@ internal sealed record AnswerRead(bool Streamed, long Cap)
     }
 
     /// <summary>The body read whole, up to the cap; null past it.</summary>
-    public Task<byte[]?> ReadAsync(HttpContent content, CancellationToken ct) => AnswerBody.ReadAsync(content, Cap, ct);
+    public Task<byte[]?> ReadAsync(HttpContent content, CancellationToken ct) => Bodiless ? Task.FromResult<byte[]?>([]) : AnswerBody.ReadAsync(content, Cap, ct);
 }
 
 /// <summary>How a streamed answer's read ended: at its end, by its reader's cancellation, or by a failure.</summary>

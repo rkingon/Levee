@@ -105,6 +105,30 @@ public sealed class ProviderReply
     /// more, which this read then reads.
     /// </summary>
     public Error CredentialRefused(string? why = null) => _call.CredentialRefused(Status, why);
+
+    /// <summary>
+    /// The answer as a response of its own, to hand back to the vendor's SDK that made the request: its status, its headers and
+    /// the body read whole within the attempt, so its call has ended once the SDK reads it.
+    /// </summary>
+    internal HttpResponseMessage Handed()
+    {
+        var body = _body ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name}'s answer is streamed: an SDK is handed one read whole.");
+        var handed = new HttpResponseMessage(_response.StatusCode)
+        {
+            ReasonPhrase = _response.ReasonPhrase,
+            Version = _response.Version,
+            Content = new ByteArrayContent(body),
+        };
+        foreach (var (name, values) in _response.Headers)
+        {
+            handed.Headers.TryAddWithoutValidation(name, values);
+        }
+        foreach (var (name, values) in _response.Content.Headers)
+        {
+            handed.Content.Headers.TryAddWithoutValidation(name, values);
+        }
+        return handed;
+    }
 }
 
 /// <summary>

@@ -3,8 +3,8 @@ bump: patch
 ---
 
 ## Levee.Http
-- **An attempt is a call's one hand-off where its action may not be sent again:** a billed action, one done once, and,
-  new, a request no action declared are retried only before the wire, and a handler that hands one attempt to the wire
+- **An attempt is a call's one hand-off where its action may not be sent again:** a billed action and one done once are
+  retried only before the wire, and a handler that hands one attempt to the wire
   twice is refused there; what's read whole, a streamed answer, a request someone else built and what each send did at
   the wire are one send path's, settled before streaming, a vendor's SDK and OAuth's grants build on it.
 

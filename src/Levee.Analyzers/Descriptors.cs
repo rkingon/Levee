@@ -275,15 +275,15 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeyFresh = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also take the action's other parameters, their members, constants, and + or interpolation of those");
+        "{0} sends an idempotency key made of {1}, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId), or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also take the action's other parameters, their members, constants, and + or interpolation of those");
 
     public static readonly DiagnosticDescriptor KeyRewritten = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; compute anything in the caller, in a parameter's place, the key made of the parameters as handed (WithIdempotencyKey({1}))");
+        "{0} sends an idempotency key made of its parameter {1}, which it {2}: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; compute anything in the caller, in a parameter's place, the key made of the parameters as handed (WithIdempotencyKey({1}), or SendAsync(<yourSdkCall>, {1}, ct) for an SDK's call)");
 
     public static readonly DiagnosticDescriptor KeyShared = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} sends an idempotency key made of {1}, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string sendId), or read it through members that keep what they were made with: a record's positional members (public sealed record {2}(string {3})), get-only or init auto-properties, readonly fields, so {1} reads one (WithIdempotencyKey({1}))");
+        "{0} sends an idempotency key made of {1}, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string sendId), or read it through members that keep what they were made with: a record's positional members (public sealed record {2}(string {3})), get-only or init auto-properties, readonly fields, so {1} reads one (WithIdempotencyKey({1}), or SendAsync(<yourSdkCall>, {1}, ct) for an SDK's call)");
 
     public static readonly DiagnosticDescriptor KeyCulture = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -292,6 +292,23 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor KeyUnmarked = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} sends an idempotency key made of {1}, which reads no parameter marked as a send id, so nothing holds its callers to carry one made where the send is decided. Fix: mark the parameter the key is made of, {2}, and the port's the adapter passes it from");
+
+    public static readonly DiagnosticDescriptor TransportKept = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} keeps or uses the transport ProviderClient<{1}>.Transport() makes, which is its vendor's SDK's alone: kept, it's an HttpClient of the adapter's own, and whatever it sends is sent around the typed client's actions. Fix: hand it straight to the SDK: new <YourSdkClient>(<yourClient>.Transport()), or => <yourClient>.Transport() from the SDK's HTTP client factory");
+
+    public static readonly DiagnosticDescriptor SdkKeyMissing = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand the SDK and Levee one send id, a [SendId] parameter: {1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads");
+
+    public static readonly DiagnosticDescriptor SdkOnce = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey and hand both one send id, {1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
+
+    public static readonly DiagnosticDescriptor SdkReadTransient = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0}'s SDK call answers Error.Unavailable, which says the same call may succeed later, and whatever its SDK read came after Levee answered what's transient itself (a rate limit, a 408, a 5xx, a refused credential): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: Error.Validation(\"<your-area>.<your-reason>\", \"<your-message>\") for input the vendor can't serve; Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>) for a wait the vendor names",
+        WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor MissingHandler = Rule(
         "LEVEE101", "Every operation has a handler",

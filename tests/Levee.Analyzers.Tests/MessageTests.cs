@@ -170,8 +170,8 @@ public sealed class MessageTests
         var missing = Fix("LEVEE023", "isn't written in the send with one");
 
         // A key of the thing's id alone makes every send about it one act: the second is answered as the first.
-        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId))", made, StringComparison.Ordinal);
-        Assert.Contains("([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
+        Assert.StartsWith("Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)", made, StringComparison.Ordinal);
+        Assert.Contains("or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends", made, StringComparison.Ordinal);
         Assert.Contains("the entity's id alone only for an action meant once per entity, ever", made, StringComparison.Ordinal);
         Assert.Contains("the action's other parameters", made, StringComparison.Ordinal);
         Assert.Contains("{1}.SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct)", missing, StringComparison.Ordinal);
@@ -226,7 +226,7 @@ public sealed class MessageTests
         var fix = Fix("LEVEE023", "which it {2}");
 
         Assert.StartsWith("Fix: take a key's parameters by value and never write them or their members in the action", fix, StringComparison.Ordinal);
-        Assert.Contains("WithIdempotencyKey({1})", fix, StringComparison.Ordinal);
+        Assert.Contains("(WithIdempotencyKey({1}), or SendAsync(<yourSdkCall>, {1}, ct) for an SDK's call)", fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -236,7 +236,24 @@ public sealed class MessageTests
 
         Assert.StartsWith("Fix: take the stable key as a parameter", fix, StringComparison.Ordinal);
         Assert.Contains("public sealed record {2}(string {3})", fix, StringComparison.Ordinal);
-        Assert.Contains("so {1} reads one (WithIdempotencyKey({1}))", fix, StringComparison.Ordinal);
+        Assert.Contains("so {1} reads one (WithIdempotencyKey({1}), or SendAsync(<yourSdkCall>, {1}, ct) for an SDK's call)", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_vendors_sdk_is_told_to_take_the_transport_straight_and_to_key_and_read_its_calls_in_an_action()
+    {
+        var kept = Fix("LEVEE023", "keeps or uses the transport");
+        var keyless = Fix("LEVEE023", "makes its SDK call with none");
+        var once = Fix("LEVEE023", "makes its call through its vendor's SDK");
+        var transient = Fix("LEVEE023", "'s SDK call answers Error.Unavailable");
+
+        Assert.Contains("new <YourSdkClient>(<yourClient>.Transport())", kept, StringComparison.Ordinal);
+        Assert.Contains("=> <yourClient>.Transport() from the SDK's HTTP client factory", kept, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
+        Assert.Contains("declare it Acts.ByKey and hand both one send id, {1}.SendAsync<<YourSdkResult>>(", once, StringComparison.Ordinal);
+        Assert.Contains("Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)", transient, StringComparison.Ordinal);
+        // The SDK's call is handed no reply: a refusal it reads is answered by what it is.
+        Assert.DoesNotContain("reply.", transient, StringComparison.Ordinal);
     }
 
     [Fact]

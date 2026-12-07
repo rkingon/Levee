@@ -32,7 +32,7 @@ consent.
   ([its decision](decisions/a-vendors-answer-streamed.md)).
 - **A vendor's SDK on a provider's pipeline.** The provider's pipeline handed to an SDK as its transport, so a vendor
   reached only by its SDK has the provider client's timeouts, retries, failures and logs
-  ([its decision](decisions/vendor-sdk-that-takes-an-httpclient.md)).
+  ([its decision](decisions/a-vendors-sdk-on-a-providers-pipeline.md)).
 - **A vendor's connection held open.** A socket a vendor pushes over, held by a job per connection for a bounded time,
   started again by a supervisor, its envelopes into the inbox with their acceptance fenced, so a superseded holder's is
   refused and never acknowledged ([its decision](decisions/a-vendors-held-connection.md)).
