@@ -23,26 +23,29 @@ public sealed class DevEnvironmentTests : IDisposable
         "DefineConstants", "SolutionDir", "ProjectDir", "UseArtifactsOutput", "ArtifactsPath",
     ];
 
-    /// <summary>What dev's command for a web sets that it doesn't inherit.</summary>
-    private static Dictionary<string, string> Set()
+    /// <summary>dev's commands for a Host and its web.</summary>
+    private static IReadOnlyList<(Dev.Runnable Runnable, System.Diagnostics.ProcessStartInfo Start)> Commands()
     {
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
-        var web = Dev.Commands([host, site], ports, "/app", _ => null)[1].Start;
-        return web.Environment
-            .Where(v => v.Value is not null && Environment.GetEnvironmentVariable(v.Key) != v.Value)
-            .ToDictionary(v => v.Key, v => v.Value!, StringComparer.Ordinal);
+        return Dev.Commands([host, site], ports, "/app", _ => null, webs: Dev.WebUrls([host, site], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null));
     }
 
+    /// <summary>What dev's command for a web (or its Host) sets that it doesn't inherit.</summary>
+    private static Dictionary<string, string> Set(bool host = false) => Commands()[host ? 0 : 1].Start.Environment
+        .Where(v => v.Value is not null && Environment.GetEnvironmentVariable(v.Key) != v.Value)
+        .ToDictionary(v => v.Key, v => v.Value!, StringComparer.Ordinal);
+
     [Fact]
-    public void Dev_gives_a_web_the_Hosts_url_under_Levees_name_and_sets_nothing_named_as_what_steers_a_build()
+    public void Dev_gives_a_web_the_Hosts_url_and_the_Host_the_webs_under_Levees_name_and_sets_nothing_named_as_what_steers_a_build()
     {
         var set = Set();
 
         Assert.Equal("http://localhost:5100", set[Dev.PlatformVariable]);
         // MSBuild's property names ignore case, and its own (MSBuildProjectFile, MSBuildExtensionsPath...) are all MSBuild's.
-        Assert.DoesNotContain(set.Keys, name => Steering.Contains(name, StringComparer.OrdinalIgnoreCase) || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("http://localhost:5101", Commands()[0].Start.Environment[Dev.WebVariable("Site")]);
+        Assert.DoesNotContain(set.Keys.Union(Set(host: true).Keys), name => Steering.Contains(name, StringComparer.OrdinalIgnoreCase) || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -82,7 +85,7 @@ public sealed class DevEnvironmentTests : IDisposable
     public async Task No_variable_dev_sets_is_a_property_msbuild_or_the_sdk_defines_and_a_web_built_with_them_lands_in_its_usual_bin()
     {
         var project = Web();
-        var set = Set();
+        var set = new Dictionary<string, string>(Set().Concat(Set(host: true)).DistinctBy(v => v.Key), StringComparer.Ordinal);
         // A Host that doesn't listen is given its generic host's environment instead.
         string[] names = [.. set.Keys.Union(Dev.Variables(new Dev.Runnable("Worker", "/app/src/Acme.Worker/Acme.Worker.csproj", Web: false, Listens: false), _ => null).Keys)];
 

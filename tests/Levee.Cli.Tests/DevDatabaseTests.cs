@@ -355,6 +355,21 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task The_Tool_dev_provisions_with_is_given_each_webs_url()
+    {
+        var owner = new Owner(OwnerState.Empty);
+        ProcessStartInfo? tool = null;
+
+        await DevDatabase.ProvisionAsync(App(), Defaults, owner, Connection, "/app", (start, _, _) =>
+        {
+            tool = start;
+            return Task.FromResult((0, "Migrated."));
+        }, Ct, webs: new Dictionary<string, string> { [Dev.WebVariable("Site")] = "http://localhost:5101" });
+
+        Assert.Equal("http://localhost:5101", tool!.Environment["Levee__Webs__Site"]);
+    }
+
+    [Fact]
     public async Task Run_again_on_what_it_made_it_runs_the_same_steps_which_make_only_whats_missing_and_grants_again()
     {
         var owner = new Owner(OwnerState.Empty);
