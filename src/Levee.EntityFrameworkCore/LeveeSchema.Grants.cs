@@ -75,6 +75,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_quota_take(text, text, text, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer) to {role}';
               end if;
+              -- An installation from before 0.10.0 counts no member's value until the owner upgrades it, and such a quota's operation is refused.
+              if to_regprocedure('{schema}.levee_quota_take_value(text, text, bytea, integer, integer)') is not null then
+                execute 'grant execute on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) to {role}';
+              end if;
               -- An installation from before alpha.5.1 records no billed send until the owner upgrades it, and refuses one. Its
               -- record is read by the role and written only through the writers: its policies are its own, not an app table's.
               if to_regclass('{schema}.{BilledSendTable}') is not null then

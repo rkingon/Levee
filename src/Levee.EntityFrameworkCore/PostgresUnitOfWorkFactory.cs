@@ -629,6 +629,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
                 }
+                if (catalog?.All.Where(o => o.Quota?.By == QuotaBy.Member).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } byMember
+                    && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+                        select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_quota_take_value(text, text, bytea, integer, integer)'), 'execute'), false) as "Value"
+                        """)).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.QuotaByMemberNotInstalled.Format(string.Join(", ", byMember), byMember.Count == 1 ? "is" : "are", Schema));
+                }
                 return problems;
             }
             finally

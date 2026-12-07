@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
@@ -30,7 +32,7 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<StampsDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
-        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddSingleton<IAccessPolicy, QuotaAccess>();
         return builder.Build();
     }
 
@@ -143,6 +145,176 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         Assert.Equal(LeveeErrors.Contention, nested.Error?.Code);
     }
+    private static string NewAddress() => $"ada.{Guid.CreateVersion7():N}@example.com";
+
+    private static SystemPrincipal Caller() => new($"caller-{Guid.CreateVersion7():N}");
+
+    [Fact]
+    public async Task A_member_is_counted_by_its_value_whoever_sends_it_and_another_value_has_its_own_count()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = NewAddress();
+
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
+        var third = await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct);
+
+        Assert.Equal(LeveeErrors.QuotaExceeded, third.Error?.Code);
+        Assert.DoesNotContain(address, third.Error!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(NewAddress())), Caller(), Ct)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Wire_values_that_read_as_one_value_share_its_count()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = NewAddress();
+        // Escaped on the wire, and upper case where the value object's parse lower-cases it: the same address each time.
+        var escaped = JsonDocument.Parse($$"""{"address":"\u0061{{address[1..]}}"}""").RootElement;
+        var shouted = JsonDocument.Parse($$"""{"address":"{{address.ToUpperInvariant()}}"}""").RootElement;
+
+        Assert.True((await dispatcher.SendJsonAsync(Entry.App, "probe.sign_up", escaped, Caller(), Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendJsonAsync(Entry.App, "probe.sign_up", shouted, Caller(), Ct)).IsSuccess);
+
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_member_left_out_is_refused_before_anything_is_counted()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var missing = await dispatcher.SendJsonAsync(Entry.App, "probe.sign_up", JsonDocument.Parse("{}").RootElement, Caller(), Ct);
+        var unset = await dispatcher.SendAsync(new SignUpProbe(null!), Caller(), Ct);
+
+        Assert.Equal(LeveeErrors.InvalidInput, missing.Error?.Code);
+        Assert.Equal(LeveeErrors.InvalidInput, unset.Error?.Code);
+    }
+
+    [Fact]
+    public async Task Two_Hosts_count_one_value_together_and_at_its_last_slot_one_call_passes()
+    {
+        using var one = await BuildAsync();
+        using var other = await BuildAsync();
+        var address = NewAddress();
+        Assert.True((await one.Services.GetRequiredService<Dispatcher>().SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
+
+        var both = await Task.WhenAll(
+            one.Services.GetRequiredService<Dispatcher>().SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct),
+            other.Services.GetRequiredService<Dispatcher>().SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct));
+
+        Assert.Single(both, r => r.IsSuccess);
+        Assert.Single(both, r => r.Error?.Code == LeveeErrors.QuotaExceeded);
+    }
+
+    [Fact]
+    public async Task A_rolled_back_write_gives_its_value_back_and_a_repeat_its_key_answers_is_not_counted()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = new ProbeAddress(NewAddress());
+        var caller = Caller();
+
+        Assert.Equal("sign_up.refused", (await dispatcher.SendAsync(new SignUpProbe(address, Fail: true), caller, Ct)).Error?.Code);
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(address), caller, "key-1", Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(address), caller, "key-1", Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(address), Caller(), Ct)).IsSuccess);
+
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new SignUpProbe(address), Caller(), Ct)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_scoped_member_is_counted_in_each_scope_apart_and_a_kept_answer_is_counted_too()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (other, alan) = NewTenant();
+        var invitee = NewAddress();
+        var before = LookupRuns.Of(tenant);
+
+        Assert.True((await dispatcher.SendAsync(new LookUpInvitee(tenant, invitee), ada, Ct)).IsSuccess);
+        Assert.True((await dispatcher.SendAsync(new LookUpInvitee(tenant, invitee), ada, Ct)).IsSuccess);
+        var third = await dispatcher.SendAsync(new LookUpInvitee(tenant, invitee), ada, Ct);
+
+        // The second was the kept answer, its handler not run, and still counted.
+        Assert.Equal(1, LookupRuns.Of(tenant) - before);
+        Assert.Equal(LeveeErrors.QuotaExceeded, third.Error?.Code);
+        Assert.True((await dispatcher.SendAsync(new LookUpInvitee(other, invitee), alan, Ct)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task The_value_is_kept_only_under_a_keyed_digest_whose_secret_the_runtime_role_cant_read_and_an_upgrade_keeps()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = NewAddress();
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
+        var rows = await postgres.CountAsync("select count(*) from levee_quota where name = 'probe.sign_ups'");
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
+
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).Error?.Code);
+        Assert.Equal(rows, await postgres.CountAsync("select count(*) from levee_quota where name = 'probe.sign_ups' and key ~ '^v:[0-9a-f]{64}$'"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_quota where position($1 in key) > 0", address.Split('@')[0]));
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand("select secret from levee_quota_secret", app);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
+    [Fact]
+    public async Task Before_its_upgrade_a_Host_counting_by_a_member_doesnt_start_and_a_count_by_subject_spent_before_it_stays_spent()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        // A schema from before 0.10.0: no count by a member's value.
+        await postgres.ExecuteAsync("drop function levee_quota_take_value(text, text, bytea, integer, integer)");
+        try
+        {
+            var before = await ProblemsAsync(host);
+            Assert.True((await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).IsSuccess);
+
+            Assert.Contains(before, p => p.StartsWith("probe.invitee_lookup, probe.sign_up are counted by a member of its input", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        }
+
+        Assert.DoesNotContain(await ProblemsAsync(host), p => p.Contains("QuotaBy.Member", StringComparison.Ordinal));
+        Assert.True((await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).IsSuccess);
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_count_0_9_0_kept_is_read_by_the_upgraded_schema_as_it_kept_it()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        // As 0.9.0's levee_quota_take wrote it: s:<subject>, in the window on the epoch's multiples of its length.
+        await postgres.ExecuteAsync($"""
+            insert into levee_quota (name, key, window_start, expires_at, count)
+            select 'probe.stamps', 's:{ada.Subject}', w, w + interval '3600 seconds', 1
+            from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s;
+            {LeveeSchema.Upgrade()}
+            {LeveeSchema.Grants("app")}
+            """);
+
+        Assert.True((await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).IsSuccess);
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new PutStamp(tenant, Guid.CreateVersion7()), ada, Ct)).Error?.Code);
+    }
+
+    private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await new IsolationAtStart<StampsDb>().ProblemsAsync(scope.ServiceProvider, Ct);
+    }
 }
 
 public sealed class Stamp(Guid id, string tenant) : IAggregateRoot
@@ -239,4 +411,63 @@ internal sealed class CountStampsHandler(IStamps stamps) : IOperationHandler<Cou
 internal sealed class CountStampsUncountedHandler(IStamps stamps) : IOperationHandler<CountStampsUncounted, int>
 {
     public async Task<Result<int>> HandleAsync(CountStampsUncounted operation, OperationContext context, CancellationToken ct) => await stamps.CountAsync(ct);
+}
+
+/// <summary>Anyone signs up, in no scope; everything else is the tenant's.</summary>
+internal sealed class QuotaAccess : IAccessPolicy
+{
+    private readonly TenantAccess _tenants = new();
+
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        request.Operation.Access == "anyone" && request.Scope.Unscoped ? ValueTask.FromResult<Error?>(null) : _tenants.AuthorizeAsync(request, ct);
+}
+
+/// <summary>An address, lower-cased by its parse: the value its quota counts is the one the app normalized.</summary>
+[JsonConverter(typeof(ProbeAddressJson))]
+[ValueObject(typeof(string), Format = "email")]
+public sealed record ProbeAddress
+{
+    public ProbeAddress(string value) => Value = value.ToLowerInvariant();
+
+    public string Value { get; }
+}
+
+public sealed class ProbeAddressJson : JsonConverter<ProbeAddress>
+{
+    public override ProbeAddress Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetString()!);
+
+    public override void Write(Utf8JsonWriter writer, ProbeAddress value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
+}
+
+[Operation("probe.sign_up", "anyone", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["sign_up.refused"])]
+[Quota("probe.sign_ups", By = QuotaBy.Member, Member = nameof(Address), Limit = 2, WindowSeconds = 3600)]
+public sealed record SignUpProbe([property: Personal] ProbeAddress Address, bool Fail = false) : IOperation<Unit>;
+
+[Operation("probe.invitee_lookup", "member", Summary = "Looks up an invitee.")]
+[Cached(Seconds = 60)]
+[Quota("probe.invitee_lookups", By = QuotaBy.Member, Member = nameof(Invitee), Limit = 2, WindowSeconds = 3600)]
+public sealed record LookUpInvitee(string Tenant, [property: Personal] string Invitee) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal static class LookupRuns
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Runs = new(StringComparer.Ordinal);
+
+    public static int Of(string tenant) => Runs.GetValueOrDefault(tenant);
+
+    public static int Next(string tenant) => Runs.AddOrUpdate(tenant, 1, (_, n) => n + 1);
+}
+
+internal sealed class SignUpProbeHandler : IOperationHandler<SignUpProbe, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SignUpProbe operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(operation.Fail ? Error.Conflict("sign_up.refused", "Refused after its count.") : Result<Unit>.Success(Unit.Value));
+}
+
+internal sealed class LookUpInviteeHandler : IOperationHandler<LookUpInvitee, int>
+{
+    public Task<Result<int>> HandleAsync(LookUpInvitee operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<int>>(LookupRuns.Next(operation.Tenant));
 }
