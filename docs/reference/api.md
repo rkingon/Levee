@@ -406,6 +406,12 @@ there to write it with.
 - `ReadRootId { get; } -> TId`: The id of the one root the write was derived from.
 - `ReadVersion { get; } -> uint`: The root's version as it was read: its `Version`.
 
+**`Levee.IRegisteredClients`**: The OAuth clients registered in the operation's scope: Levee's one table, each bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write; the Host's identity provider takes a client's token request against its row, and every token it was issued against it as it's used, so a client revoked stops at once.
+
+- `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than registering a second. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold, as `IApiKeys.IssueAsync` is. The client is pending until its first token.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.RegisteredClient!>!>!`: The scope's clients, never their secret or its hash. From an operation in the scope, never a [Cached] one.
+- `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the scope's client `id` at once: no token is issued to it again, and none it holds is honored again. False when the scope has no such client unrevoked. From a scope's write.
+
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
 **`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
@@ -610,6 +616,13 @@ there to write it with.
 - `IssuedApiKey(System.Guid Id, string! Prefix, string! Key) -> void`
 - `Key { get; init; } -> string!`: The key itself, the caller's to keep.
 - `Prefix { get; init; } -> string!`: Its public id, what the audit names a caller with it by.
+
+**`Levee.IssuedClient`**: A client as it's issued: `IssuedClient.Secret` is answered this once, and kept nowhere but its hash.
+
+- `ClientId { get; init; } -> string!`: Its OAuth `client_id`, what it asks for a token with and the audit names it by.
+- `Id { get; init; } -> System.Guid`: The client's id, the one the issuing write gave.
+- `IssuedClient(System.Guid Id, string! ClientId, string! Secret) -> void`
+- `Secret { get; init; } -> string!`: Its `client_secret`, the caller's to hand to the server it's for.
 
 **`Levee.JobDiscarded`**: How a job ended without its success, as Levee recorded it once: why, the last failure's code and kind (codes only, never a message, which is whatever a handler wrote), how many attempts ran its operation, and whether a billed send of the job's may have reached its vendor (one with no outcome, or one handed to the wire, its credential not refused).
 
@@ -1163,6 +1176,24 @@ there to write it with.
 - `Codes { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
 - `RefusesAttribute(params string![]! codes) -> void`
 
+**`Levee.RegisteredClient`**: A client of the scope, as listed: never its secret. `RegisteredClient.ActivatedAt` is its first token request that was authenticated, admitted and recorded; null while it's pending.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ActivatedAt { get; init; } -> System.DateTimeOffset?`
+- `ClientId { get; init; } -> string!`
+- `Id { get; init; } -> System.Guid`
+- `IssuedAt { get; init; } -> System.DateTimeOffset`
+- `IssuedBy { get; init; } -> string!`
+- `RegisteredClient(System.Guid Id, string! ClientId, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ActivatedAt, System.DateTimeOffset? RevokedAt) -> void`
+- `RevokedAt { get; init; } -> System.DateTimeOffset?`
+- `State { get; } -> Levee.RegisteredClientState`: Pending until its first token, active from then, revoked once it is.
+
+**`Levee.RegisteredClientState`**: Where a registered client is in its life.
+
+- `Active = 1 -> Levee.RegisteredClientState`: It has taken a token with its secret.
+- `Pending = 0 -> Levee.RegisteredClientState`: Issued, and no token taken with it yet.
+- `Revoked = 2 -> Levee.RegisteredClientState`: Revoked: no token is issued to it, and none it holds is honored.
+
 **`Levee.Result<T>`**
 
 - `Bind<TOut>(System.Func<T, Levee.Result<TOut>>! next) -> Levee.Result<TOut>`
@@ -1417,7 +1448,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, and the once markers past their keeping that no job's end still waits on, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, and who belongs to each parent and the invitations to it. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, and who belongs to each parent and the invitations to it, and the OAuth clients registered in each scope. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
@@ -1479,6 +1510,13 @@ there to write it with.
 
 ## Levee.Identity
 
+**`Levee.Identity.ClientAttempt`**: A scope's client asking for a token, as the app's admission (`SignInMethods.AdmitsClients`) is asked it: its `client_id`, the full scope key it's bound to (mode and all), and the access words it was issued.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
+- `Client { get; init; } -> string!`
+- `ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
+- `ScopeKey { get; init; } -> string!`
+
 **`Levee.Identity.ExternalSignIn`**: The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and value alone, issued by the scheme, as they were at that sign-in.
 
 - `Claims { get; init; } -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!`
@@ -1537,6 +1575,7 @@ there to write it with.
 
 **`Levee.Identity.SignInMethods`**: How the app's people sign in, each method declared, none assumed: Levee composes only what's declared (its pages, its token providers, what it writes), so a method left out has no page, no endpoint and nothing stored. An app that declares no password stores no password's hash.
 
+- `AdmitsClients<TOperation>(System.Func<Levee.Identity.ClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!`
 - `CodesPerAddressPerHour { get; set; } -> int`: How many codes one address (an email, a phone) is sent in an hour; past it, the page answers the same and sends none.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`

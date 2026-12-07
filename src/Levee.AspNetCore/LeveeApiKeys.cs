@@ -126,9 +126,3 @@ internal sealed class HttpRequestCredential(IHttpContextAccessor accessor) : IRe
     public async Task<bool> RefusedAsync() =>
         accessor.HttpContext is { } http && await LeveeEndpointRouteBuilderExtensions.CredentialRefusedAsync(http);
 }
-
-/// <summary>A credential the request authenticated with that a long-lived response (a stream) asks again whether it still holds.</summary>
-internal interface IRecheckedCredential
-{
-    Task<bool> HoldsAsync(CancellationToken ct);
-}

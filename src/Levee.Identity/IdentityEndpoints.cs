@@ -165,12 +165,13 @@ public static class IdentityEndpoints
 
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
         IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions,
-        IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, LeveeIdentityOptions options)
+        IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, LeveeIdentityOptions options, RegisteredClientUnit registered,
+        ClientAdmissions admissions)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         if (request.IsClientCredentialsGrantType())
         {
-            return await ClientAsync(applications, request);
+            return await ClientAsync(applications, registered, admissions, request, http.RequestAborted);
         }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
@@ -265,14 +266,31 @@ public static class IdentityEndpoints
         return new ClaimsPrincipal(claims);
     }
 
-    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token.
-    private static async Task<IResult> ClientAsync(IOpenIddictApplicationManager applications, OpenIddictRequest request)
+    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token. A
+    // client a scope registered is its row's: read, admitted, then activated, and only what the activation answers is its token.
+    private static async Task<IResult> ClientAsync(IOpenIddictApplicationManager applications, RegisteredClientUnit registered, ClientAdmissions admissions,
+        OpenIddictRequest request, CancellationToken ct)
     {
-        if (request.ClientId is not { } id || await applications.FindByClientIdAsync(id) is not { } application)
+        if (request.ClientId is not { } id || await applications.FindByClientIdAsync(id, ct) is not { } application)
         {
             return Refused(Errors.InvalidClient, "The client isn't registered.");
         }
-        var properties = await applications.GetPropertiesAsync(application);
+        var properties = await applications.GetPropertiesAsync(application, ct);
+        if (RegisteredClientUnit.CopyOf(properties) is { } row)
+        {
+            if (await registered.ResolveAsync(id, ct) is not { } live || live.Id != row)
+            {
+                return Refused(Errors.InvalidClient, "The client isn't registered.");
+            }
+            // Admitted before it's activated, so a client refused stays pending.
+            if (Refusal(await admissions.AdmitAsync(new(id, live.ScopeKey, live.Access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refusal)
+            {
+                return refusal;
+            }
+            return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row
+                ? ClientToken(id, Caller.Client, bound.ScopeKey, bound.Access, bound.Id, request)
+                : Refused(Errors.InvalidClient, "The client isn't registered.");
+        }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
         var platform = properties.TryGetValue(PlatformProperty, out var flag) && flag.ValueKind == JsonValueKind.True;
         string[] access = properties.TryGetValue(AccessProperty, out var words) && words.ValueKind == JsonValueKind.Array
@@ -282,10 +300,26 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.UnauthorizedClient, "The client is registered for neither one scope nor the platform, or for no access.");
         }
+        if (!platform && Refusal(await admissions.AdmitAsync(new(id, scope!, access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refused)
+        {
+            return refused;
+        }
+        return ClientToken(id, platform ? Caller.Platform : Caller.Client, platform ? null : scope, access, null, request);
+    }
+
+    private static IResult? Refusal(ClientAdmissions.Admitted admitted) => admitted switch
+    {
+        ClientAdmissions.Admitted.No => Refused(Errors.UnauthorizedClient, "The client isn't issued a token here just now."),
+        ClientAdmissions.Admitted.Unanswered => Refused(Errors.TemporarilyUnavailable, "Whether the client is issued a token couldn't be decided just now; try again."),
+        _ => null,
+    };
+
+    private static IResult ClientToken(string id, Caller kind, string? scope, IEnumerable<string> access, Guid? row, OpenIddictRequest request)
+    {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, id)
-            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(platform ? Caller.Platform : Caller.Client));
-        if (!platform)
+            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(kind));
+        if (scope is not null)
         {
             claims.SetClaim(LeveeClaims.Scope, scope);
         }
@@ -293,8 +327,14 @@ public static class IdentityEndpoints
         {
             claims.AddClaim(LeveeClaims.Access, word);
         }
+        if (row is { } registered)
+        {
+            // What the Host and introspection read the row by as the token is used.
+            claims.SetClaim(RegisteredClientUnit.RegisteredProperty, registered.ToString());
+        }
         claims.SetScopes(request.GetScopes()).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
-        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access ? [Destinations.AccessToken] : []);
+        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access or RegisteredClientUnit.RegisteredProperty
+            ? [Destinations.AccessToken] : []);
         return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

@@ -224,3 +224,19 @@ internal sealed class MyPlacesHandler(IMemberships memberships, IInvitations inv
         Result<IReadOnlyList<string>>.Success([.. (await memberships.MineAsync(ct)).Select(m => $"{m.Level}:{m.Partition}:{m.Role}"),
             .. (await invitations.MineAsync(ct)).Select(i => $"invited {i.Level}:{i.Partition}:{i.Role}")]);
 }
+
+/// <summary>A client registered in a project, bounded by what its issuer holds there, an organization's role included.</summary>
+[Operation("org_probe.register_client", "project.billing", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record RegisterProjectClient(Guid Id, string Project, IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class RegisterProjectClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterProjectClient, Guid>
+{
+    public async Task<Result<Guid>> HandleAsync(RegisterProjectClient operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await clients.IssueAsync(operation.Id, operation.Access, ct);
+        return issued.IsSuccess ? issued.Value.Id : issued.Error;
+    }
+}

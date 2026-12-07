@@ -27,6 +27,8 @@ public sealed class SignInMethods
 
     internal SignInDecider? Decider { get; private set; }
 
+    internal ClientAdmitter? ClientAdmission { get; private set; }
+
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
     /// made is the app's to keep or sweep.
@@ -119,9 +121,25 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// Whether a scope's client is issued a token now (its project suspended, its mode not served): <paramref name="admit"/> makes
+    /// the app's internal read in the client's scope from each attempt, which Levee sends as the system in that scope key, whole,
+    /// and which answers whether to issue it. Asked for every client-credentials token of a client bound to a scope (one a scope
+    /// registered, or the Tool's), never the platform's: false refuses that token, and the next request asks again. What each
+    /// call may do is the operations' <c>IAdmission</c>, as for any caller. Undeclared, every client is issued its token.
+    /// </summary>
+    public SignInMethods AdmitsClients<TOperation>(Func<ClientAttempt, TOperation> admit) where TOperation : IOperation<bool>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(admit);
+        ClientAdmission = new(typeof(TOperation), attempt => admit(attempt));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
 
     internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
+
+    internal sealed record ClientAdmitter(Type Operation, Func<ClientAttempt, IOperation<bool>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
@@ -153,3 +171,9 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
 /// value alone, issued by the scheme, as they were at that sign-in.
 /// </summary>
 public sealed record ExternalSignIn(string Provider, IReadOnlyList<System.Security.Claims.Claim> Claims);
+
+/// <summary>
+/// A scope's client asking for a token, as the app's admission (<see cref="SignInMethods.AdmitsClients{TOperation}"/>) is asked
+/// it: its <c>client_id</c>, the full scope key it's bound to (mode and all), and the access words it was issued.
+/// </summary>
+public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<string> Access);

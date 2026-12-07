@@ -31,13 +31,15 @@ builder.Services.AddLeveeOpenApi("public");
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
-// they made once they verify, and who signs into which web, as what, the app's to decide.
+// they made once they verify; and who signs into which web, as what, and which tenant's clients are issued a token, the app's
+// to decide.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
-        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest)))
+        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest))
+        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey)))
     .AddLeveeApiKeys();
 // end-snippet
 

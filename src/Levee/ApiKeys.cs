@@ -166,6 +166,15 @@ internal interface IRequestCredential
     Task<bool> RefusedAsync();
 }
 
+/// <summary>
+/// A credential the request authenticated with (a key, a registered client's token) that a long-lived response (a stream) asks
+/// again whether it still holds: a feature of the request, set by the scheme that read it.
+/// </summary>
+internal interface IRecheckedCredential
+{
+    Task<bool> HoldsAsync(CancellationToken ct);
+}
+
 /// <summary>An API key's text: <c>lvk_</c>, its public id, then its secret, of which only a SHA-256 hash is kept.</summary>
 internal static class ApiKeyText
 {

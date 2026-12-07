@@ -91,6 +91,10 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
+        services.AddScoped<ClientAdmissions>();
+        services.TryAddSingleton<RegisteredClientUnit>();
+        services.AddHttpContextAccessor();
+        services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
         services.AddScoped<Accounts>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddHostedService<IdentitySweep>();
@@ -124,6 +128,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
+                o.AddEventHandler(RegisteredClientCopies.Descriptor);
+                o.AddEventHandler(RegisteredClientIntrospection.Descriptor);
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
                     // A refresh token redeemed again this soon (a web's other replica, at the same moment) is honored, not taken for a replay.
@@ -146,6 +152,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddAudiences(Audience);
                 // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
                 o.AddEventHandler(GuestTokens.Descriptor);
+                // A registered client's token is read against its row (those tokens alone), so a client revoked stops at once.
+                o.AddEventHandler(RegisteredClientTokens.Descriptor);
                 o.UseAspNetCore();
             });
 

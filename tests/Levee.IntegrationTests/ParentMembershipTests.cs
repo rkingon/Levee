@@ -342,4 +342,22 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         }
         Assert.Equal("ada:owner", await OrgMembersAsync(db, Acme));
     }
+
+    [Fact]
+    public async Task A_client_registered_in_a_project_is_bounded_by_what_its_issuer_holds_there_an_organizations_role_included()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        // Bo bills every acme project by the organization's role alone: comet grants bo nothing of its own.
+        var billing = await dispatcher.SendAsync(new RegisterProjectClient(Guid.CreateVersion7(), Comet, ["project.billing"]), new Person("bo"), Ct);
+        var writing = await dispatcher.SendAsync(new RegisterProjectClient(Guid.CreateVersion7(), Comet, ["project.write"]), new Person("bo"), Ct);
+        var elsewhere = await dispatcher.SendAsync(new RegisterProjectClient(Guid.CreateVersion7(), Zephyr, ["project.billing"]), new Person("bo"), Ct);
+
+        Assert.True(billing.IsSuccess, billing.Error?.Message);
+        Assert.Equal(Comet, await OwnerScalarAsync(db, $"select scope_key from levee_registered_client where id = '{billing.Value}'"));
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, writing.Error?.Code);
+        Assert.Equal(LeveeErrors.NotAMember, elsewhere.Error?.Code);
+    }
 }

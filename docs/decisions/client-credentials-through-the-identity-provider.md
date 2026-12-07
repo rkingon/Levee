@@ -17,4 +17,5 @@ registered for, and the generated mapping makes the app's `[SignedIn(Caller.Clie
 operation that read its clients and verified a hash in constant time, by hand. OpenIddict already keeps the clients,
 hashes their secrets and verifies them; once Levee composes it, the operation, its timing rule and the hash are a second
 implementation of what's there. Binding a client to a scope key rather than a partition keeps a live credential out of a
-tenant's test mode.
+tenant's test mode. A client the tenant registers itself, in its scope's write, is
+[built](oauth-clients-registered-in-a-scopes-write.md) beside the Tool's.

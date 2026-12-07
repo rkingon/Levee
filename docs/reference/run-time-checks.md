@@ -717,6 +717,12 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
 ```
 
+### Client registered
+
+```text wrap
+The Tool registered the client …, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
+```
+
 ### Found outside parent level
 
 ```text wrap
@@ -777,6 +783,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
+### List cached
+
+```text wrap
+… listed registered clients from a [Cached] read, and a client's activation is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
 ### Mine cached
 
 ```text wrap
@@ -813,6 +825,12 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
+### Outside handler
+
+```text wrap
+IRegisteredClients was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: register, revoke and list clients in the handler of the scope's operation, awaited before it returns.
+```
+
 ### Outside partition
 
 ```text wrap
@@ -823,6 +841,12 @@ IApiKeys was asked to … outside an operation's handler (an access policy, an a
 
 ```text wrap
 … asked IApiKeys to … …: a key is a scope's. Fix: ….
+```
+
+### Outside scope
+
+```text wrap
+… asked IRegisteredClients to … …: a client is a scope's. Fix: ….
 ```
 
 ### Parent level job
