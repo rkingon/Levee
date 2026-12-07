@@ -178,7 +178,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-… reaches Oxbow's client (…), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in its transaction; administering the queue is a Tool's
+… reaches Oxbow's client (…), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process, CancelAsync a job), in its transaction; administering the queue is a Tool's
 ```
 
 ```text wrap
@@ -239,6 +239,10 @@ This SQL names levee_signals, the channel IChangeSignals raises change signals o
 
 ```text wrap
 This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync
+```
+
+```text wrap
+This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from a write's handler. Fix: await jobs.CancelAsync(<yourJobId>, ct) in the handler of the write that makes the job pointless
 ```
 
 ## LEVEE023: A vendor is called only through its typed provider client
@@ -628,7 +632,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE117: A check decides, it doesn't act
 
 ```text wrap
-… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it
+… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
 ```
 
 ```text wrap

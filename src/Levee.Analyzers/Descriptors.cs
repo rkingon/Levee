@@ -92,6 +92,10 @@ internal static class Descriptors
         "LEVEE022", "Change signals go only through IChangeSignals",
         "This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync");
 
+    public static readonly DiagnosticDescriptor CancelByHand = Rule(
+        "LEVEE022", "Change signals go only through IChangeSignals",
+        "This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from a write's handler. Fix: await jobs.CancelAsync(<yourJobId>, ct) in the handler of the write that makes the job pointless");
+
     public static readonly DiagnosticDescriptor ServiceLocation = Rule(
         "LEVEE005", "No service location outside hosts",
         "{0} locates services. Fix: take the dependency through the constructor; to choose an adapter by setting, declare [Port(SelectedBy = \"<YourSection>:<YourKey>\")]; to choose one at run time by name, take IAdapters<TPort>");
@@ -183,7 +187,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor JobQueueReach = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
-        "{0} reaches Oxbow's client ({1}), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in its transaction; administering the queue is a Tool's");
+        "{0} reaches Oxbow's client ({1}), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process, CancelAsync a job), in its transaction; administering the queue is a Tool's");
 
     public static readonly DiagnosticDescriptor OwnerRun = Rule(
         "LEVEE018", "Data is reached only through the operation's unit of work",
@@ -318,7 +322,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it");
+        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
 
     public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
         "LEVEE117", "A check decides, it doesn't act",

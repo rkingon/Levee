@@ -15,6 +15,10 @@ namespace Levee;
     Shape = "One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each a transaction on one aggregate, held to its version, which Oxbow spreads across workers and retries alone. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) first. Not a worker claiming a batch with `for update skip locked`.",
     Index = "one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock",
     Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
+[Brief("A job a later write makes pointless (a newer request, an undo, a stop)",
+    Shape = "await jobs.CancelAsync(<yourAggregate>.Job, ct) in that write's handler, the id its enqueue answered kept by the aggregate: committed with it, held to its scope.",
+    Index = "`IJobs.CancelAsync(jobId, ct)` from the write",
+    Doc = "docs/jobs.md#A job cancelled by a write")]
 public interface IJobs
 {
     /// <returns>The caller's refusal, if the access policy wouldn't let them run it now.</returns>
@@ -27,6 +31,35 @@ public interface IJobs
     /// </summary>
     Task<Enqueued> StartAsync<TInput>(TInput input, JobOptions? options, CancellationToken ct)
         where TInput : notnull;
+
+    /// <summary>
+    /// Cancels the job or process <paramref name="jobId"/> names (an <see cref="Enqueued.JobId"/>), with the write that's
+    /// running: only from that write's handler, and only once it commits; a write that rolls back cancels nothing. Held to
+    /// the jobs of the write's own scope, as each was authorized when it was enqueued or started; the platform's write
+    /// reaches any, and is the only one that reaches a job of no one's scope or of the platform's. A job of another scope's
+    /// answers as one that doesn't exist. A run holding a write of its own open (a job whose operation declares a discard,
+    /// for its whole run; a process, for each write it sends) is cancelled once that write ends: the cancel waits for it.
+    /// </summary>
+    Task<JobCancelled> CancelAsync(long jobId, CancellationToken ct);
+}
+
+/// <summary>What <see cref="IJobs.CancelAsync"/> found, as it will be once the write commits.</summary>
+public enum JobCancelled
+{
+    /// <summary>No job of this scope's still to run has that id: it ended, it's gone, or it's another scope's.</summary>
+    None,
+
+    /// <summary>
+    /// It was waiting to run, for the first time or again after an attempt that failed (a process, after a snooze): it
+    /// doesn't run again.
+    /// </summary>
+    Waiting,
+
+    /// <summary>
+    /// It's running: its run's cancellation token is signalled, on whichever node runs it. A run that ends on it is cancelled,
+    /// or discarded if that was its last attempt; one that finishes anyway (its work done before it heard) completes.
+    /// </summary>
+    Running,
 }
 
 /// <summary>

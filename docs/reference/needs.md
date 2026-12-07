@@ -29,6 +29,7 @@ read the code it's compiled from before inventing:
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
+- [A job a later write makes pointless (a newer request, an undo, a stop)](#a-job-a-later-write-makes-pointless-a-newer-request-an-undo-a-stop) → `IJobs.CancelAsync(jobId, ct)` from the write
 - [A job run as its enqueuer is now (today's roles, not at enqueue)](#a-job-run-as-its-enqueuer-is-now-todays-roles-not-at-enqueue) → an `IJobPrincipals` in Composition
 - [A job's failure recorded (a message marked failed, a hold released)](#a-jobs-failure-recorded-a-message-marked-failed-a-hold-released) → `IDiscardedAs<TDiscard>` on the job's operation
 - [A key, password, token or identifier only the handler reads (a tax id)](#a-key-password-token-or-identifier-only-the-handler-reads-a-tax-id) → `[Secret]` on the property
@@ -134,6 +135,10 @@ read the code it's compiled from before inventing:
 
 - `LeveeResults`: &lt;HxForm Post="@SaveNote.For(Tenant)"> around the fields, posting to a post fragment ([Parameter]s: the route's values, the fields) sending the operation in LoadAsync; refused by the platform (ErrorKind.Validation) or the web (return Refuse("text", "Write something first.")), it renders the form again under @if (Refused is not null), 422, in place, focused, errors beside fields (Refused.For("text"), aria-invalid="true", aria-describedby); other failures fail the render (&lt;levee-failure>). Sending nothing: Http.Refuse("text", "..."); an app's endpoint: LeveeResults.Invalid&lt;TForm>(...). ([Webs: Failures and 422](../web.md#failures-and-422))
 - `dotnet levee generate form`: Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment&lt;TResult>), sending the operation as the page's caller from the route, --set and a field per member the reader types (named by the platform's key, refused beside it unparsed); refused, the form again, 422, input kept, errors beside fields, &lt;levee-focus> on the first; done, NewNoteEvents.Sent (an HxEvent&lt;NewNoteSent>), a toast, a fresh form. The page: &lt;NewNoteForm Tenant="@Tenant" />. ([Webs: Failures and 422](../web.md#failures-and-422))
+
+### A job a later write makes pointless (a newer request, an undo, a stop)
+
+- `IJobs`: await jobs.CancelAsync(&lt;yourAggregate>.Job, ct) in that write's handler, the id its enqueue answered kept by the aggregate: committed with it, held to its scope. ([Jobs & processes: A job cancelled by a write](../jobs.md#a-job-cancelled-by-a-write))
 
 ### A job run as its enqueuer is now (today's roles, not at enqueue)
 

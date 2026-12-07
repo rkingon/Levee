@@ -372,6 +372,7 @@ there to write it with.
 
 **`Levee.IJobs`**: Runs an operation later, as a job. Only from inside an operation: the enqueue is authorized as the current caller, the job is inserted in the current transaction (it commits or rolls back with it), and it runs through the pipeline as a `JobPrincipal` for that caller. Jobs run at least once, so an operation whose repeat isn't safe (`Idempotency.None`) is refused, and so is one carrying a `SecretAttribute` input, at any depth, unless jobs seal their inputs (`AddLeveeJobs(sealSecrets: true)`).
 
+- `CancelAsync(long jobId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.JobCancelled>!`: Cancels the job or process `jobId` names (an `Enqueued.JobId`), with the write that's running: only from that write's handler, and only once it commits; a write that rolls back cancels nothing. Held to the jobs of the write's own scope, as each was authorized when it was enqueued or started; the platform's write reaches any, and is the only one that reaches a job of no one's scope or of the platform's. A job of another scope's answers as one that doesn't exist. A run holding a write of its own open (a job whose operation declares a discard, for its whole run; a process, for each write it sends) is cancelled once that write ends: the cancel waits for it.
 - `EnqueueAsync(Levee.IOperation! operation, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Enqueued>>!`
 - `StartAsync<TInput>(TInput input, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Enqueued>!`
 
@@ -644,6 +645,12 @@ there to write it with.
 - `Id { get; init; } -> System.Guid`: The client's id, the one the issuing write gave.
 - `IssuedClient(System.Guid Id, string! ClientId, string! Secret) -> void`
 - `Secret { get; init; } -> string!`: Its `client_secret`, the caller's to hand to the server it's for.
+
+**`Levee.JobCancelled`**: What `IJobs.CancelAsync` found, as it will be once the write commits.
+
+- `None = 0 -> Levee.JobCancelled`: No job of this scope's still to run has that id: it ended, it's gone, or it's another scope's.
+- `Running = 2 -> Levee.JobCancelled`: It's running: its run's cancellation token is signalled, on whichever node runs it. A run that ends on it is cancelled, or discarded if that was its last attempt; one that finishes anyway (its work done before it heard) completes.
+- `Waiting = 1 -> Levee.JobCancelled`: It was waiting to run, for the first time or again after an attempt that failed (a process, after a snooze): it doesn't run again.
 
 **`Levee.JobDiscarded`**: How a job ended without its success, as Levee recorded it once: why, the last failure's code and kind (codes only, never a message, which is whatever a handler wrote), how many attempts ran its operation, and whether a billed send of the job's may have reached its vendor (one with no outcome, or one handed to the wire, its credential not refused).
 

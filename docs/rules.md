@@ -783,6 +783,21 @@ notifies Oxbow with the operation's transaction (Oxbow's own trust in a control 
 await db.Database.ExecuteSqlAsync($"select pg_notify('public.oxbow_control', {pause})", ct);
 ```
 
+A job is cancelled the same way, through what Levee holds: `levee_oxbow_cancel_job` (at whatever table prefix) cancels a
+job of the transaction's scope and notifies Oxbow when it commits, and only `IJobs.CancelAsync` calls it, from the handler
+of the write that makes the job pointless. Called from SQL of the app's, the database still holds it to the scope, but
+nothing holds it to a write's handler: a check, a read, or a task left running after its handler returned would cancel a
+job for a write that never made it pointless.
+
+```csharp
+// Wrong: a reminder's job cancelled by hand
+await db.Database.SqlQuery<string>($"select public.levee_oxbow_cancel_job({reminder.Job}) as \"Value\"").SingleAsync(ct);
+
+// Right: cancelled by the write that calls it off, committed with it
+await jobs.CancelAsync(reminder.Job, ct);
+reminder.CallOff();
+```
+
 ## LEVEE023: A vendor is called only through its typed provider client
 
 A vendor's call is where an app loses money and data the quiet way: a charge sent again after a timeout runs twice, a
@@ -2241,7 +2256,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
-dispatcher, `IJobs` (a job or a process started), Oxbow's client, or a vendor's typed provider client, in its
+dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its
 constructor, a field or a property, alone or inside another type (`Func<IJobs>`, `Lazy<Dispatcher>`). Nor anything that
 resolves services as it runs (`IServiceProvider`, `IServiceScopeFactory`, a keyed provider, an `ObjectFactory`, a class
 of the app's that is one): what that reaches is whatever is asked for, which the build can't follow.

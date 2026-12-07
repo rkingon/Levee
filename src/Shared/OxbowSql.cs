@@ -18,6 +18,15 @@ internal static class OxbowSql
     /// <summary>Who enqueued a job, in its metadata: what the insert policy holds to the transaction's caller, and the worker to the job's args.</summary>
     public const string EnqueuedBy = "levee:by";
 
+    /// <summary>
+    /// The scope a job was authorized in, in its metadata: a scope's key, <c>""</c> for no one's, null for the platform's.
+    /// What a cancel is held to; who enqueued it is <see cref="EnqueuedBy"/>'s, which needn't be the same scope.
+    /// </summary>
+    public const string Target = "levee:target";
+
+    /// <summary>What Oxbow's own cancel leaves on a job's row: its completer turns a run that didn't finish into a cancelled one.</summary>
+    public const string CancelRequested = "cancel_attempted_at";
+
     /// <summary>A job's place in its insert, for the trigger to name a duplicate the inserting role may not see.</summary>
     public const string Mark = "levee:enqueue";
 
@@ -242,6 +251,51 @@ internal static class OxbowSql
         grant execute on function public.levee_{prefix}admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb),
           public.levee_oxbow_runs_as(text, jsonb, boolean), public.levee_oxbow_caller(text, jsonb, jsonb), public.levee_oxbow_field(jsonb, text) to {app};
         grant execute on function public.levee_{prefix}hold_attempt(bigint, timestamptz) to {app};
+
+        -- A job of Levee's cancelled by the write that runs, committed with it: Oxbow's own cancel, as its client writes it, so its
+        -- notification and its mark land only if that write commits. Held to the jobs of the write's scope as each was
+        -- authorized (the platform's reach any); one of no one's or the platform's, or authorized where its row doesn't say,
+        -- is the platform's to cancel. Another scope's job is looked at, never locked, and answered as none.
+        create or replace function public.levee_{prefix}cancel_job(job bigint) returns text
+          language plpgsql security definer set search_path = pg_catalog, public as $$
+          declare
+            found_job record;
+            target text;
+          begin
+            select j.kind, j.args, j.metadata into found_job from public.{prefix}job j
+              where j.id = job and j.kind in ('levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed');
+            if not found then
+              return null;
+            end if;
+            -- As recorded; for a job queued before it was, a process's scope (where it runs, as its stamp names it), or an
+            -- operation's discard's, which keeps the scope it was authorized in.
+            target := case
+              when found_job.metadata ? '{Target}' then
+                case when jsonb_typeof(found_job.metadata -> '{Target}') = 'string' then found_job.metadata ->> '{Target}' end
+              when found_job.kind in ('levee_process', 'levee_process_sealed') then
+                public.levee_oxbow_caller(found_job.kind, found_job.args, found_job.metadata) ->> 2
+              when found_job.kind = 'levee_operation' then
+                public.levee_oxbow_field(public.levee_oxbow_field(found_job.args, 'ending'), 'target') #>> '{"{}"}'
+              end;
+            if not coalesce({schema}.levee_platform() or (target <> '' and target = {schema}.levee_scope()), false) then
+              return null;
+            end if;
+            -- Waits, as Oxbow's completer does, for a write its run has open (that write holds its row), and for a fetch
+            -- claiming it: what's read is the row as committed.
+            select j.id, j.queue, j.state::text as state, j.finalized_at into found_job from public.{prefix}job j where j.id = job for no key update;
+            if not found or found_job.state in ('cancelled', 'completed', 'discarded') or found_job.finalized_at is not null then
+              return null;
+            end if;
+            perform pg_notify('public.{prefix}control', json_build_object('action', 'cancel', 'job_id', job, 'queue', found_job.queue)::text);
+            update public.{prefix}job j set
+              state = case when j.state = 'running' then j.state else 'cancelled' end,
+              finalized_at = case when j.state = 'running' then j.finalized_at else now() end,
+              metadata = jsonb_set(j.metadata, '{"{"}{CancelRequested}{"}"}', to_jsonb(now()), true)
+              where j.id = job;
+            return case when found_job.state = 'running' then 'running' else 'waiting' end;
+          end $$;
+        revoke all on function public.levee_{prefix}cancel_job(bigint) from public;
+        grant execute on function public.levee_{prefix}cancel_job(bigint) to {app};
         create policy levee_oxbow_enqueue on public.{prefix}job for insert to {app}
           with check (public.levee_{prefix}admits(levee_enqueued_in, state::text, batch_id, sequence_key, sequence_continue_on, partition_key,
             kind, args, metadata));

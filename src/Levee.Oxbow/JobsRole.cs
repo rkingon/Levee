@@ -56,6 +56,11 @@ internal static partial class JobsRoleChecks
         "Job {0} runs as {1}, but was enqueued by {2}, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as "
         + "the transaction's unit of work runs; a job's row is never written by hand.");
 
+    /// <summary>A process whose row names a scope it was started in other than the one its args run it in: written by hand, forged.</summary>
+    public static readonly RunTimeCheck ForgedTarget = new(Area,
+        "Process {0} runs in {1}, but its row says it was started in {2}, so it isn't run. Fix: start it through IJobs.StartAsync, which "
+        + "keeps where it was started as its row is inserted; a job's row is never written by hand.");
+
     public static readonly StartupCheck GuardHoldsNoOperation = new(Area,
         "{0} a discard, and Oxbow's attempt guard holds a process's attempt alone, so such a job's run couldn't hold its own and "
         + "every one would end as superseded. " + GrantsFix);
@@ -411,6 +416,33 @@ internal sealed class LeveeEnqueue(IAmbientTransaction ambient, PlatformEnqueue 
         SealedProcessJob j => new(j.Subject, j.System, j.Scope, j.Unscoped),
         _ => null,
     };
+}
+
+/// <summary>The scope a job was authorized in, as its row keeps it (<see cref="OxbowSql.Target"/>), and what a cancel left there.</summary>
+internal static class JobTarget
+{
+    public static JsonObject Of(WorkScope scope) => new() { [OxbowSql.Target] = scope.LedgerKey };
+
+    /// <summary>Null for a row that names none (queued before it was kept); anything but a key or no one's reads as the platform's.</summary>
+    public static WorkScope? Read(JsonElement metadata) =>
+        metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.Target, out var target)
+            ? target.ValueKind == JsonValueKind.String && target.GetString() is { } key
+                ? key.Length == 0 ? new WorkScope(null, ReadOnly: false) { Unscoped = true } : new WorkScope(key, ReadOnly: false)
+                : new WorkScope(null, ReadOnly: false)
+            : null;
+
+    /// <summary>
+    /// Whether a cancel was asked of the job since it was last made to run again: one a rescue let run again before the cancel
+    /// committed (its decision kept the mark).
+    /// </summary>
+    public static bool Cancelled(JsonElement metadata) =>
+        metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.CancelRequested, out _);
+
+    /// <summary>
+    /// Such a run, not run: a snooze, which Oxbow's completer turns into the cancel its mark asks for whatever attempts are
+    /// left, as it does a run that stopped on its token.
+    /// </summary>
+    public static JobSnoozeException Unrun => new(TimeSpan.Zero);
 }
 
 /// <summary>Who enqueued a job, as its metadata names them: what the insert policy held to the transaction's caller.</summary>
