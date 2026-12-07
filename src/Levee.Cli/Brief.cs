@@ -48,7 +48,8 @@ internal static partial class Brief
     public static string Idiomatic(string source, string api) => $"""
         Write each need in the shape it names, as Levee's own code does: its types, names, project and wiring, never an
         equivalent of your own. The build refuses many wrong shapes, not all: compiling doesn't make it the shape. Every
-        public type and member, with its signature and summary, is on the API page, {api}. Where a page shows too little, read the code it's compiled from before inventing:
+        public type and member, with its signature and summary, is on the API page, {api}. Where a page shows too little,
+        read the code it's compiled from before inventing:
         `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at {source}
         """;
 
@@ -194,7 +195,7 @@ internal static partial class Brief
     }
 
     /// <summary>
-    /// Each paragraph on one line: the lines above the index are lines of it an agent reading <c>head -100</c> never sees.
+    /// Each paragraph on one line: every line above the index is a line of it an agent reading <c>head -100</c> doesn't see.
     /// </summary>
     private static string OneLine(string paragraphs) =>
         string.Join("\n\n", paragraphs.ReplaceLineEndings("\n").Split("\n\n").Select(p => p.Replace('\n', ' ')));
@@ -203,10 +204,10 @@ internal static partial class Brief
     public static IEnumerable<string> Index(IEnumerable<Shape> need) => need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index);
 
     /// <summary>
-    /// A shape's <c>Doc</c> as its entry names it, the command left to the brief's opening, which says it once: on each of
-    /// a hundred entries it was the brief's largest repetition.
+    /// A shape's <c>Doc</c> as its entry names it: the command to read it is said once, in the brief's opening, not on
+    /// every entry.
     /// </summary>
-    public static string Pointer(string doc) =>
+    private static string Pointer(string doc) =>
         IsRule(doc) ? $"`{doc}`" : Where(doc).Replace("`dotnet levee docs ", "`", StringComparison.Ordinal);
 
     /// <summary>
