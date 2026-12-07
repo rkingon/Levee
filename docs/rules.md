@@ -1706,6 +1706,10 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+
+// A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
+[SignedIn(Caller.Delegate)]
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 ```
 <!-- end-snippet -->
 

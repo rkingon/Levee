@@ -21,6 +21,26 @@ public sealed class LeveeThirdPartyClients
 
     internal bool Registers { get; private set; }
 
+    /// <summary>Whether a metadata document may be fetched from loopback: Development's alone.</summary>
+    internal bool Localhost { get; init; }
+
+    internal PartitionNamer? Names { get; private set; }
+
+    /// <summary>
+    /// What the consent page and Connected apps call a partition, where the key alone would mean nothing to its member (a
+    /// workspace's id): <paramref name="name"/> makes the app's internal read in that partition, sent as the system
+    /// (<c>levee.identity</c>) for each partition the member belongs to as the page shows them. The key stands in where
+    /// it answers nothing, or fails.
+    /// </summary>
+    public LeveeThirdPartyClients PartitionNames<TOperation>(Func<string, TOperation> name) where TOperation : IOperation<string>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        Names = new(typeof(TOperation), partition => name(partition));
+        return this;
+    }
+
+    internal sealed record PartitionNamer(Type Operation, Func<string, IOperation<string>> Make);
+
     /// <summary>
     /// Lets any client register itself at <c>connect/register</c> (RFC 7591): off by default, since anyone may then make a client
     /// that names itself whatever it likes; the MCP authorization specification keeps it for clients that have no metadata

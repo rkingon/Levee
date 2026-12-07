@@ -33,7 +33,7 @@ else
             <legend>Where</legend>
             @foreach (var partition in Model.Partitions)
             {
-                <label><input type="radio" name="@ThirdParty.PartitionField" value="@partition" checked="@(partition == Model.Partitions[0])" /> @partition</label>
+                <label><input type="radio" name="@ThirdParty.PartitionField" value="@partition" checked="@(partition == Model.Partitions[0])" /> @Model.Names.GetValueOrDefault(partition, partition)</label>
             }
         </fieldset>
         <button type="submit" name="@ThirdParty.DecisionField" value="allow">Allow</button>

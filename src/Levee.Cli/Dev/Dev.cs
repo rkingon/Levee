@@ -32,6 +32,10 @@ internal static partial class Dev
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
         DevPorts.Remember(root, ports, chosen);
+        foreach (var chose in DevPorts.Chose(ports))
+        {
+            output.WriteLine(chose);
+        }
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
@@ -58,7 +62,7 @@ internal static partial class Dev
             // Before the build, so a Docker that isn't running fails the run at once, and a container just made initializes meanwhile.
             var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
             database = await DevDatabase.StartAsync(new DevDatabase.Cli(), names, args.Flag("reset-database"),
-                moved => DevDatabase.Port(moved ?? remembered, [.. ports.Select(p => p.Port)], DevPorts.Free), ct);
+                moved => DevDatabase.Port(moved ?? remembered, DevPorts.Reserved(ports), DevPorts.Free), ct);
             DevPorts.Remember(root, names.Container, database.Port);
         }
 
@@ -78,8 +82,9 @@ internal static partial class Dev
         var solution = Files.Solution(root);
         if (!args.Flag("no-build"))
         {
-            output.WriteLine($"dotnet build {Path.GetFileName(solution)}");
-            var built = await Child.RunAsync(Child.Dotnet(["build", solution, "-nologo", "-v:q", .. Child.NoBuildServers], root), Child.Build, stop.Token,
+            // A line per project as it's built: a first build with no build server takes minutes, and silence reads as a hang.
+            output.WriteLine($"dotnet build {Path.GetFileName(solution)} (a project at a time; the first build takes a few minutes)");
+            var built = await Child.RunAsync(Child.Dotnet(BuildArguments(solution), root), Child.Build, stop.Token,
                 line => Say(output, line), line => Say(error, line));
             if (built.Code != 0)
             {
@@ -114,6 +119,9 @@ internal static partial class Dev
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
+
+    /// <summary>The solution's build, at minimal verbosity.</summary>
+    internal static string[] BuildArguments(string solution) => ["build", solution, "-nologo", "-v:m", .. Child.NoBuildServers];
 
     internal const string AspNetCoreEnvironment = "ASPNETCORE_ENVIRONMENT";
 
@@ -201,7 +209,7 @@ internal static partial class Dev
                 List<string> watch = ["watch", "--project", r.Project, "--non-interactive"];
                 if (ports.FirstOrDefault(p => p.Runnable == r) is { } port)
                 {
-                    watch.AddRange(["--", "--urls", port.Url]);
+                    watch.AddRange(["--", "--urls", string.Join(';', port.Urls)]);
                 }
                 return (r, Child.Dotnet(watch, root, set));
             }),
@@ -225,7 +233,7 @@ internal static partial class Dev
     {
         var width = chosen.Max(r => r.Name.Length);
         return "Listening (Ctrl+C stops them all):" + string.Concat(chosen.Select(r => $"\n  {r.Name.PadRight(width)}  " + (ports.FirstOrDefault(p => p.Runnable == r) is { } p
-            ? $"{p.Url}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"
+            ? $"{string.Join(", ", p.Urls)}{(p.Moved is { } moved ? $"  (moved: {moved.ToString(CultureInfo.InvariantCulture)}, its port last time, was taken)" : "")}"
             : "running (no HTTP)")));
     }
 

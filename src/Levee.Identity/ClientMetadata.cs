@@ -179,7 +179,8 @@ internal sealed class ClientMetadataDocuments(ClientMetadataWire wire, ThirdPart
         }
         catch (Exception e) when (DestinationRefusedException.In(e) is { } refused)
         {
-            return (null, default, $"its host resolved to an address that's {refused.Why}");
+            return (null, default, $"its host resolved to an address that's {refused.Why}"
+                + (refused.Why == "loopback" ? ". Fix: in Development, with the issuer on this machine, take documents from it: o.ThirdPartyClients(localhost: true)" : ""));
         }
         catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException && !ct.IsCancellationRequested)
         {

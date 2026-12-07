@@ -1,0 +1,16 @@
+---
+status: built
+release: next
+from: the maintainer
+---
+
+# A local MCP client that listens on a different port each run
+
+Built: a third-party client's loopback redirect (`http://127.0.0.1`, `http://[::1]`, `http://localhost`) matches on any
+port, as RFC 8252 §7.3 has it: the port is the only part that may differ from the one its document or registration names,
+read from the text as sent. Every other redirect is held exactly, and so is every redirect of the Tool's own clients. The
+code is still bound to the redirect it was sent to, so it's redeemed from that port alone.
+
+**Why:** a CLI or a desktop app listens wherever a port is free, so a redirect held to the port it first named fails the
+next run. Loosening only the port, only on loopback, only for clients that consent stands between, keeps everything else
+an exact match.

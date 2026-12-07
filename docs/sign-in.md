@@ -22,8 +22,8 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // Sign-in, composed the same way in every app: Identity's users and OpenIddict's tokens, their tables on a role of their own
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, and guests who keep
-// what they made once they verify.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+// what they made once they verify; and the third-party clients a member lets act for them (Connectors.cs).
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
@@ -70,6 +70,10 @@ internal sealed record BackOffice(string Subject, IReadOnlySet<string> Access) :
 
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+
+// A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
+[SignedIn(Caller.Delegate)]
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 ```
 <!-- end-snippet -->
 
@@ -231,7 +235,8 @@ A code is six random digits, kept as an HMAC under a key of its own that the Hos
 an address the only one live, five tries each, and a wrong one counts towards the account's lockout as a wrong password
 does. An address is sent five an hour and a client address twenty (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on
 every replica. The page answers the same whether the address has an account, has had its hour's codes, or the send failed,
-so it says nothing of who's signed up; a failed send is logged and in the audit.
+so it says nothing of who's signed up, and it says the hourly cap to everyone; a failed send is logged and in the audit,
+and a send the cap refused is logged at Warning, naming which cap and never the address.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), and
 a second factor's code only for the password it follows. The operation that sends it is the app's: the code in a
@@ -503,7 +508,8 @@ spent by each refresh, which answers the next.
 
 **Its guest.** With `guests: true` and `Guests(...)` declared, a person builds something in the app before signing in. The
 app starts its guest at the token endpoint, no browser, and gets the guest's tokens: the same guest as a web's, its own
-partition, `GuestLifetime` unused, the same sweep and the same promotion.
+partition, `GuestLifetime` unused, the same sweep and the same promotion. It asks `offline_access`, for the refresh token
+that keeps the guest; `openid` is the sign-in's, asked at the authorization request where the app wants an identity token.
 
 ```http
 POST /connect/token
@@ -552,8 +558,90 @@ is asked.
 An app that serves MCP lets Claude's and ChatGPT's connectors, and any MCP client, act for a member, as the [MCP
 authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) has it. It's
 opt-in: `o.ThirdPartyClients()` on `AddLeveeIdentity`, with `o.Issuer` set to the Host's public origin, and a mark on
-each endpoint a client may be issued a token for, `app.MapMcp("/mcp").LeveeResource("<YourName>", "<your.access>")`. An app
-that takes none has no consent page, no metadata route and no client but the Tool's.
+each endpoint a client may be issued a token for. An app that takes none has no consent page, no metadata route and no
+client but the Tool's. Where the Host composes sign-in:
+
+<!-- snippet: third-party-clients -->
+```csharp
+// Third-party clients (an MCP connector) a member lets act for them: every URL they're told is the Host's public https
+// origin (Identity:Issuer; in Development, its https launch URL), a tenant is named on the consent page by the app's own
+// read, and in Development a connector's metadata document may be served from this machine.
+public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
+{
+    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
+    return o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
+}
+```
+<!-- end-snippet -->
+
+Its MCP server runs over HTTP, each call as its own request's caller, made from the token as `/ops` makes it, and is
+marked a resource after `UseAuthentication`:
+
+<!-- snippet: mcp-http-server -->
+```csharp
+// MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
+// delegate among them), through the pipeline.
+builder.Services.AddMcpServer().WithHttpTransport()
+    .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+```
+<!-- end-snippet -->
+
+<!-- snippet: mcp-http-resource -->
+```csharp
+// A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken here alone.
+app.MapMcp("/mcp").LeveeResource("Examples", "member");
+```
+<!-- end-snippet -->
+
+The token's caller is the app's `[SignedIn(Caller.Delegate)]` record, beside its others ([You write](#you-write)), named for
+what it is (`ConnectedApp`): never `Delegate`, which `System`, in every file's implicit usings, already names. A Host that
+takes third-party clients and marks no such record doesn't start. A person's consents are theirs to list and revoke from
+their own unscoped operations, and a partition is named on the consent page by the app's own read, sent as the system in
+that partition:
+
+<!-- snippet: consents-contract -->
+```csharp
+// The apps a person has let act for them, across every tenant: theirs to list and revoke, in no one's scope.
+[Operation("consents.mine", "person", Summary = "The apps the caller has let act for them.", Unscoped = true)]
+public sealed record MyConnectedApps : IOperation<IReadOnlyList<ConnectedAppView>>;
+
+[Operation("consents.revoke", "person", Summary = "Revokes an app's access, and every token it holds, at once.", Unscoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RevokeConnectedApp(Guid Id) : IOperation<bool>;
+
+public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+```
+<!-- end-snippet -->
+
+<!-- snippet: consents-handlers -->
+```csharp
+internal sealed class MyConnectedAppsHandler(IConsents consents) : IOperationHandler<MyConnectedApps, IReadOnlyList<ConnectedAppView>>
+{
+    public async Task<Result<IReadOnlyList<ConnectedAppView>>> HandleAsync(MyConnectedApps operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<ConnectedAppView>>.Success([.. (await consents.MineAsync(ct))
+            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt))]);
+}
+
+internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperationHandler<RevokeConnectedApp, bool>
+{
+    // The identity store's: revoked at once, its tokens with it, whether or not this write commits; repeated, it's false.
+    public async Task<Result<bool>> HandleAsync(RevokeConnectedApp operation, OperationContext context, CancellationToken ct) =>
+        await consents.RevokeAsync(operation.Id, ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: partition-name-contract -->
+```csharp
+// What a tenant is called where its member picks one (the consent page, Connected apps): sent by sign-in as the system, in
+// the tenant it names, for each tenant the member belongs to.
+[Operation("tenants.name", "sign-in", Summary = "What a tenant is called: its first team's name, as its founder named it.", Internal = true)]
+public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
 
 - **The resource:** a request on a marked endpoint with no credential the Host takes is 401, `WWW-Authenticate` naming
   its metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`); every URL there and in discovery (RFC 8414 and
@@ -563,23 +651,38 @@ that takes none has no consent page, no metadata route and no client but the Too
   Levee's own tokens are taken on a marked endpoint as everywhere.
 - **The client:** a client id that's an `https` URL is its metadata document, fetched as [a tenant's
   endpoint](connections.md#a-tenants-endpoint) is sent to (no private address, judged as it connects; no redirect; 5 KB at
-  most) and kept while its cache allows. Its `redirect_uris` are held exactly; it authenticates with PKCE (S256) alone.
+  most) and kept while its cache allows. Its `redirect_uris` are held exactly, but for a loopback one (`http://127.0.0.1`,
+  `http://[::1]`, `http://localhost`), which matches on any port, as RFC 8252 has it: a local client listens wherever is
+  free each run. It authenticates with PKCE (S256) alone.
   `t.DynamicRegistration()` lets a client register itself at `connect/register` (RFC 7591), off by default: anyone may
   then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
   `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
 - **The consent:** the member signs in as the app signs people in, and Levee's consent page (on `_LeveeIdentityLayout`)
   names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none),
-  each as its operations' summaries say, and the member's partitions to choose from. It grants only words the member's
-  role there grants (`access.beyond_issuer` otherwise, as `invalid_scope`), and is answered once.
+  each as its operations' summaries say, and the member's partitions to choose from, each by the name
+  `t.PartitionNames(...)` gives it, asked only of partitions the member belongs to as the page shows them, its key where
+  the app names none. It grants only words the member's role there grants (`access.beyond_issuer` otherwise, as
+  `invalid_scope`), and is answered once.
 - **The token:** the app's `[SignedIn(Caller.Delegate)]` record, `(string Subject, string ScopeKey, string Client,
   IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
-  and still to their membership. The audit names the member and, in `client`, the client. An MCP tool it wasn't consented
-  to is 403 `insufficient_scope`, naming the word. Without the record, a delegate's token is no one.
+  and still to their membership. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
+  reaches none of its sub-scopes (`acme:live`), whatever the member does there
+  ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
+  wasn't consented to is 403 `insufficient_scope`, naming the word.
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
   unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write): its tokens are
-  refused from then on, its refresh tokens with them. A member removed from the partition is refused there at once, and
-  their consent goes as its refresh token is next presented.
+  refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
+  the write commits, and a second one answers false: the write is idempotent. A member removed from the partition is
+  refused there at once, and their consent goes as its refresh token is next presented.
+
+**In development**, a connector needs the https issuer it's told: the Host's launch profile names an https URL
+(`"applicationUrl": "https://localhost:5443"`, which `dotnet levee dev` serves, on ASP.NET Core's development certificate,
+trusted once with `dotnet dev-certs https --trust`, apart from Identity's token certificates) and `Identity:Issuer` the same
+origin. A connector developed beside the Host serves its metadata document from this machine with
+`ThirdPartyClients(..., localhost: builder.Environment.IsDevelopment())`: Development's alone, with the issuer and every
+address the Host listens on loopback, refused at start anywhere else. A client with no document registers itself where
+`t.DynamicRegistration()` allows it.
 
 ## Resource servers
 
@@ -617,10 +720,32 @@ What a token carries lives out its lifetime at the Host, which validates it loca
 `dotnet levee dev` makes the identity role for a Host that references Levee.Identity, as it makes the app's
 (`Postgres:Logins:identity:Username` where a Host names one, `identity` where none does), gives the Host and the Tool its
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
-dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http `dev` serves the Host on, which a
+dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
+as the Host's launch profile names) `dev` serves the Host on, which a
 web's `AddLeveeSignIn` takes in Development alone; Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
 whose people sign in with an external provider.
+
+## From the scaffold
+
+`dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to Levee.Identity is these
+steps, in this order, each building:
+
+1. **The package:** `Levee.Identity` in `Directory.Packages.props`, at Levee's version, referenced by the Host, the Tool and
+   the tests.
+2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)), beside the scaffold's
+   `Member` for now, and the membership's roles on `AddLeveeOperations`
+   ([Operations](operations.md#you-write)).
+3. **The Host:** `AddLeveeIdentity` with the methods it declares, then `UseAuthentication`, `UseAuthorization`,
+   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` ([You write](#you-write)); its MCP
+   takes `LeveeSignIn.Principal(request.User)` where it took `Authentication.Principal(request.User)`
+   ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
+4. **The policy:** grants by the roles' words to the person record, `Member` gone with its grants, and its tests with them
+   ([Security](security.md#you-write)).
+5. **The Tool:** the store migrated and granted every deploy ([You write](#you-write)).
+6. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
+
+`dotnet levee dev` then makes the identity role and gives the Host its login.
 
 ## An external provider
 
@@ -705,8 +830,9 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
-- **At start:** third-party clients with no https issuer, a resource marked for a word no operation declares, or marked
-  where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
+- **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
+  machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
+  declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it
@@ -734,8 +860,9 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
-- **Third-party clients:** whether to take them, the resources marked and their words, dynamic registration, and their
-  limits and lifetime (`LeveeThirdPartyClients`).
+- **Third-party clients:** whether to take them, the resources marked and their words, dynamic registration, what a
+  partition is called (`PartitionNames`), documents on this machine in Development (`localhost`), and their limits and
+  lifetime (`LeveeThirdPartyClients`).
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
   `GuestsPerDevicePerHour`, `GuestLifetime`.
 - **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none.
@@ -757,3 +884,6 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   password, or a passkey.
 - [An MCP server on a Host apart from the identity provider](decisions/an-mcp-server-apart-from-the-identity-provider.md):
   mark it on the Host that runs Levee.Identity.
+- [A third-party client acting in a partition's sub-scopes](decisions/a-delegate-in-a-sub-scope.md): consented in the key it
+  acts in.
+- [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).

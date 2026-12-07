@@ -127,6 +127,10 @@ internal static partial class GenerateOperation
         var own = named.Where(n => char.IsUpper(n[0]) && !Known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
         var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Regex.IsMatch(text, $@"\b(record|class|struct|interface|enum)\s+{Regex.Escape(n)}\b")),
             StringComparer.Ordinal);
+        if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null)]) is { } keyword)
+        {
+            throw new CliException(keyword);
+        }
         // Declared in another area: the files that name it need that area's namespace.
         var resultNamespaces = declaredIn.Values.OfType<string>()
             .Select(text => Regex.Match(text, @"^\s*namespace\s+([\w.]+)", RegexOptions.Multiline))
@@ -317,6 +321,48 @@ internal static partial class GenerateOperation
     /// <summary>The name's first segment as a folder and namespace: <c>user_profiles.create</c> is UserProfiles.</summary>
     private static string Area(string name) =>
         string.Concat(name.Split('.')[0].Split('_', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpper(w[0], CultureInfo.InvariantCulture) + w[1..]));
+
+    /// <summary>
+    /// Why a name it would write is a language's keyword, which the scaffold's analyzers refuse as a public name (CA1716): the
+    /// area's namespace, the operation's type, a result type it declares. Null when none is.
+    /// </summary>
+    private static string? Keyword(string name, string area, string contractsNamespace, string type, IReadOnlyList<string> results)
+    {
+        if (Keywords.Contains(area))
+        {
+            var dot = name.IndexOf('.', StringComparison.Ordinal);
+            return $"'{name}' would put it in the namespace {contractsNamespace}, and {area} is a keyword (Visual Basic's), which the build refuses as "
+                + $"a namespace (CA1716). Fix: name it for the area it's about, <your_area>.{name[(dot + 1)..]}.";
+        }
+        if (Keywords.Contains(type))
+        {
+            return $"{type} is a keyword (Visual Basic's), which the build refuses as a type's name (CA1716). Fix: name the operation for what it does, <YourOperation>.";
+        }
+        return results.FirstOrDefault(Keywords.Contains) is { } result
+            ? $"--result {result} is a keyword (Visual Basic's), which the build refuses as a type's name (CA1716). Fix: name it for what it holds, --result {result}View."
+            : null;
+    }
+
+    /// <summary>
+    /// Visual Basic's keywords as CA1716 lists them (without those it omits, as FxCop did), compared without case, as Visual Basic
+    /// does. C#'s are lowercase, and every name the generator writes is PascalCase, so none of theirs can match.
+    /// </summary>
+    private static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AddHandler", "AddressOf", "Alias", "And", "AndAlso", "As", "Boolean", "ByRef", "Byte", "ByVal", "Call", "Case", "Catch",
+        "CBool", "CByte", "CChar", "CDate", "CDbl", "CDec", "Char", "CInt", "Class", "CLng", "CObj", "Const", "Continue", "CSByte",
+        "CShort", "CSng", "CStr", "CType", "CUInt", "CULng", "CUShort", "Date", "Decimal", "Declare", "Default", "Delegate", "Dim",
+        "DirectCast", "Do", "Double", "Each", "Else", "ElseIf", "End", "Enum", "Erase", "Error", "Event", "Exit", "False",
+        "Finally", "For", "Friend", "Function", "Get", "GetType", "Global", "GoTo", "Handles", "If",
+        "Implements", "Imports", "In", "Inherits", "Integer", "Interface", "Is", "IsNot", "Lib", "Like", "Long", "Loop", "Me",
+        "Mod", "Module", "MustInherit", "MustOverride", "MyBase", "MyClass", "Namespace", "Narrowing", "New", "Next", "Not",
+        "Nothing", "NotInheritable", "NotOverridable", "Object", "Of", "On", "Operator", "Option", "Optional", "Or", "OrElse",
+        "Overloads", "Overridable", "Overrides", "ParamArray", "Partial", "Private", "Property", "Protected", "Public", "RaiseEvent",
+        "ReadOnly", "ReDim", "REM", "RemoveHandler", "Resume", "Return", "SByte", "Select", "Set", "Shadows", "Shared", "Short",
+        "Single", "Static", "Step", "Stop", "String", "Structure", "Sub", "SyncLock", "Then", "Throw", "To", "True", "Try", "TryCast",
+        "TypeOf", "UInteger", "ULong", "UShort", "Using", "When", "While", "Widening", "With", "WithEvents",
+        "WriteOnly", "Xor",
+    };
 
     private static string Literal(string value) =>
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)

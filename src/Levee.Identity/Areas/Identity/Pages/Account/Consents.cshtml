@@ -13,7 +13,7 @@ else
         @foreach (var consent in Model.Consents)
         {
             <li>
-                <strong>@consent.ClientName</strong> (<code>@consent.Client</code>) on @consent.Resource, in @consent.Scope:
+                <strong>@consent.ClientName</strong> (<code>@consent.Client</code>) on @consent.Resource, in @Model.Names.GetValueOrDefault(consent.Scope, consent.Scope):
                 @string.Join(", ", consent.Access). Allowed @consent.GrantedAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture).
                 <form method="post" asp-page-handler="Revoke">
                     <input type="hidden" name="Id" value="@consent.Id" />

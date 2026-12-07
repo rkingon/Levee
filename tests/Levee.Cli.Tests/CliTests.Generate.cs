@@ -41,6 +41,35 @@ public sealed partial class CliTests
     }
 
     [Fact]
+    public async Task Generate_refuses_a_name_the_scaffolds_analyzers_refuse_as_a_keyword_and_writes_nothing()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (area, _, areaError) = await Run(app, "generate", "operation", "me.who", "WhoAmI", "--access", "member", "--summary", "Who calls.", "--unscoped");
+        var (type, _, typeError) = await Run(app, "generate", "operation", "callers.next", "Next", "--access", "member", "--summary", "The next.", "--unscoped");
+        var (result, _, resultError) = await Run(app, "generate", "operation", "callers.me", "WhoAmI", "--access", "member", "--summary", "Who calls.",
+            "--unscoped", "--result", "Me");
+        var (fine, _, fineError) = await Run(app, "generate", "operation", "callers.me", "WhoAmI", "--access", "member", "--summary", "Who calls.",
+            "--unscoped", "--result", "CallerView");
+
+        Assert.NotEqual(0, area);
+        Assert.Contains("the namespace Acme.Contracts.Me, and Me is a keyword", areaError, StringComparison.Ordinal);
+        Assert.Contains("Fix: name it for the area it's about, <your_area>.who.", areaError, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(app, "src", "Acme.Contracts", "Me")));
+        Assert.NotEqual(0, type);
+        Assert.Contains("Next is a keyword", typeError, StringComparison.Ordinal);
+        Assert.NotEqual(0, result);
+        Assert.Contains("--result Me is a keyword", resultError, StringComparison.Ordinal);
+        Assert.Contains("Fix: name it for what it holds, --result MeView.", resultError, StringComparison.Ordinal);
+        Assert.Equal((0, ""), (fine, fineError));
+        // C#'s lowercase words aren't, nor one CA1716 leaves out.
+        var (near, _, nearError) = await Run(app, "generate", "operation", "events.unsafe", "Unsafe", "--access", "member", "--summary", "Near.",
+            "--unscoped", "--result", "Variant");
+        Assert.Equal((0, ""), (near, nearError));
+    }
+
+    [Fact]
     public async Task Generate_answers_with_a_generic_of_the_apps_types_declaring_only_what_isnt_there()
     {
         await Run(_dir, "new", "Acme", "--no-build");
