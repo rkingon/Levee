@@ -459,7 +459,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
-    public async Task A_partitions_line_is_bound_in_its_partition_never_a_subscope_and_a_malformed_owner_is_no_connection()
+    public async Task A_partitions_line_writes_in_any_scope_of_its_partition_and_no_other_and_a_malformed_owner_is_no_connection()
     {
         var db = await DatabaseAsync();
         await using var host = await StartAsync(db);
@@ -469,12 +469,51 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         await ChangeAsync(host, new ChangeHookLine("mode", malformed, "connect", "t1:live", text));
 
         Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d1", new HookBody("t1", null, "the partition")));
-        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d2", new HookBody("t1:live", null, "a subscope")));
-        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "modes", malformed, bytes, "d3", new HookBody("t1:live", null, "malformed")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d2", new HookBody("t1:test", null, "a subscope")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d3", new HookBody(null, null, "the hook's own")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d4", new HookBody("t1:test", null, "later")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d5", new HookBody("t2:live", null, "another partition")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "modes", line, bytes, "d6", new HookBody("t10", null, "a partition it prefixes")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "modes", malformed, bytes, "d7", new HookBody("t1:live", null, "malformed")));
 
         Assert.Equal("processed", await SettledAsync(db, "d1"));
-        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "d2"));
-        Assert.Equal("t1:modes:d1", await HooksAsync(db));
+        Assert.Equal("processed", await SettledAsync(db, "d2"));
+        Assert.Equal("processed", await SettledAsync(db, "d3"));
+        Assert.Equal("processed", await SettledAsync(db, "d4"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "d5"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "d6"));
+        Assert.Equal("t1", (string?)await OwnerAsync(db.Owner, "select string_agg(distinct bound_partition, ',') from levee_inbound where bound_scope is null"));
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!(await HooksAsync(db)).Contains("d4", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        Assert.Equal("t1:modes:d1,t1:test:modes:d2,t1:live:modes:d3,t1:test:modes:d4", await HooksAsync(db));
+    }
+
+    /// <summary>
+    /// A delivery accepted before a partition's root bound the partition whole, bound to the partition's own key: processed
+    /// after the upgrade as it was accepted, in that key alone.
+    /// </summary>
+    [Fact]
+    public async Task A_delivery_kept_bound_to_a_partitions_own_key_stays_held_to_that_key()
+    {
+        var db = await DatabaseAsync();
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await using (var accepting = await StartAsync(db, works: false))
+        {
+            await ChangeAsync(accepting, new ChangeHookLine("mode", line, "connect", "t1", text));
+            Assert.Equal(HttpStatusCode.OK, await PostAsync(accepting, "modes", line, bytes, "k1", new HookBody("t1", null, "its own key")));
+            Assert.Equal(HttpStatusCode.OK, await PostAsync(accepting, "modes", line, bytes, "k2", new HookBody("t1:live", null, "a subscope")));
+        }
+        await OwnerAsync(db.Owner, "update levee_inbound set bound_scope = bound_partition, bound_partition = null");
+
+        await using var host = await StartAsync(db);
+
+        Assert.Equal("processed", await SettledAsync(db, "k1"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "k2"));
+        Assert.Equal("t1:modes:k1", await HooksAsync(db));
     }
 
     [Fact]

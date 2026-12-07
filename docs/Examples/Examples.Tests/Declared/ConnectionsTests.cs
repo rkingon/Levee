@@ -70,4 +70,19 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
         Assert.Equal(ErrorKind.Forbidden, refused.Error?.Kind);
     }
+
+    [Fact]
+    public async Task An_acme_payment_is_kept_in_any_mode_of_its_tenant_and_refused_in_another_tenant()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-payments", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+
+        var live = await Dispatcher.SendAsync(new KeepAcmePayment(WorkScope.Partitioned(ada.Tenant, "live"), Guid.CreateVersion7(), 12m), connection, Ct);
+        var test = await Dispatcher.SendAsync(new KeepAcmePayment(WorkScope.Partitioned(ada.Tenant, "test"), Guid.CreateVersion7(), 12m), connection, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new KeepAcmePayment(WorkScope.Partitioned(NewMember().Tenant, "live"), Guid.CreateVersion7(), 12m), connection, Ct);
+
+        Assert.True(live.IsSuccess, live.Error?.Message);
+        Assert.True(test.IsSuccess, test.Error?.Message);
+        Assert.Equal(ErrorKind.Forbidden, elsewhere.Error?.Kind);
+    }
 }

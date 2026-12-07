@@ -13,6 +13,13 @@ public sealed record VendorEvents(IReadOnlyList<VendorEvent> Events, string? Nex
 [Operation("probe.vendor_events", "root.hook", CallerScoped = true)]
 public sealed record ReadVendorEvents(Guid Connection, string? Cursor) : IOperation<VendorEvents>;
 
+/// <summary>The vendor's list of a connection's events since a cursor, read in the scope it's billed in.</summary>
+[Operation("probe.vendor_events_in", "root.hook")]
+public sealed record ReadVendorEventsIn(Guid Connection, string? Cursor, string Scope) : IOperation<VendorEvents>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
 /// <summary>A vendor's events per connection, read by cursor (an index into the list): what a test holds open, refuses or extends.</summary>
 internal sealed class FakeVendor
 {
@@ -35,6 +42,9 @@ internal sealed class FakeVendor
     public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public Error? Refuse { get; set; }
+
+    /// <summary>Set, the scope a partition's poll reads in, in place of its partition's live one.</summary>
+    public string? ReadIn { get; set; }
 
     public async Task<Result<VendorEvents>> ReadAsync(string? cursor, string? scope, CancellationToken ct)
     {
@@ -71,6 +81,26 @@ internal sealed class HookPoll : IInboundPoll<HookBody>
     public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct)
     {
         var read = await poll.ReadAsync(new ReadVendorEvents(poll.Connection, poll.Cursor), ct);
+        return read.IsSuccess
+            ? Result<InboundPage<HookBody>>.Success(new InboundPage<HookBody>(
+                [.. read.Value.Events.Select(e => new InboundPolled<HookBody>(e.Id, new HookBody(e.Project, null, e.Text)))], read.Value.Next))
+            : read.Error;
+    }
+}
+
+internal sealed class ReadVendorEventsInHandler : IOperationHandler<ReadVendorEventsIn, VendorEvents>
+{
+    public Task<Result<VendorEvents>> HandleAsync(ReadVendorEventsIn operation, OperationContext context, CancellationToken ct) =>
+        FakeVendor.Of(operation.Connection).ReadAsync(operation.Cursor, context.Scope.Key, ct);
+}
+
+/// <summary>A partition's vendor, read as the connection in the scope it bills: the partition's live one, unless a test names another.</summary>
+internal sealed class ModePoll : IInboundPoll<HookBody>
+{
+    public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct)
+    {
+        var scope = FakeVendor.Of(poll.Connection).ReadIn ?? WorkScope.Partitioned(poll.Partition!, "live");
+        var read = await poll.ReadAsync(new ReadVendorEventsIn(poll.Connection, poll.Cursor, scope), ct);
         return read.IsSuccess
             ? Result<InboundPage<HookBody>>.Success(new InboundPage<HookBody>(
                 [.. read.Value.Events.Select(e => new InboundPolled<HookBody>(e.Id, new HookBody(e.Project, null, e.Text)))], read.Value.Next))

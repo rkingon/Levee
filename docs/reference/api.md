@@ -441,7 +441,7 @@ there to write it with.
 - `Namespace { get; } -> string!`: The connection's deliveries for as long as one owner holds it: the same through a rotated secret, new once it's reassigned, so an event id its last owner's vendor account used is another delivery under the new one.
 - `Parent { get; } -> string?`: The parent its writes run under (an organization's connection, its texts routed to a project); null otherwise.
 - `static Platform(string! namespace) -> Levee.InboundBinding!`: A vendor account the platform itself holds (its CMS, its own payments account): processed as the system (`SystemPrincipal`), in no tenant's scope and at no parent's level, so it sends only operations that are `Platform` or `Unscoped`.
-- `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, or at the platform's level.
+- `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, in a partition's scopes, or at the platform's level.
 - `static UnderParent(string! namespace, string! parent) -> Levee.InboundBinding!`: Processed in partitions of `parent`, as a caller held to it (`IParentScopedPrincipal`).
 
 **`Levee.InboundConnection`**: A connection as the app keeps it, from one lookup: who its deliveries run as, where, and what verifies them. Made where the app composes (`InboundOptions.Connect`), which alone makes a principal.
@@ -458,6 +458,7 @@ there to write it with.
 - `EventId { get; init; } -> string!`
 - `Id { get; init; } -> System.Guid`
 - `InboundDelivery(System.Guid Id, string! Source, string! Connection, string! EventId, int Attempt, System.DateTimeOffset ReceivedAt) -> void`
+- `Partition { get; init; } -> string?`: The partition its connection's root is bound to (a table `EnableScopePartitionIsolation` isolates): the hook sends into whichever of its scopes it means, `WorkScope.Partitioned(delivery.Partition, "live")`, and no other partition. Null for a connection bound otherwise.
 - `ReceivedAt { get; init; } -> System.DateTimeOffset`
 - `Source { get; init; } -> string!`
 
@@ -522,6 +523,7 @@ there to write it with.
 
 - `Connection { get; } -> System.Guid`: The root's key: the connection being polled.
 - `Cursor { get; } -> string?`: Where the last page accepted ended, as its `InboundPage.Cursor` named it; null before the first.
+- `Partition { get; } -> string?`: The partition the connection's root is bound to, as `InboundDelivery.Partition`: a read names whichever of its scopes it's billed in. Null for a connection bound otherwise.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 
 **`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.
@@ -1244,7 +1246,7 @@ there to write it with.
 - `Unit() -> void`
 - `static readonly Value -> Levee.Unit`
 
-**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. Property-only, on a numeric member: `[property: Unit("USD")]` on a positional record. The vocabulary is the app's.
+**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. On a contract record's numeric member or list of numbers, `[property: Unit("USD")]`, counting its items; or on a value object written as a number, `[Unit("USD")]`, counting it wherever it's carried. The vocabulary is the app's.
 
 - `Name { get; } -> string!`
 - `UnitAttribute(string! name) -> void`

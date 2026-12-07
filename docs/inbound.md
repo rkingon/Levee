@@ -179,11 +179,12 @@ own isolation" before it's found. In that transaction it:
 - **proves the table's isolation** from its policies, once per database: row-level security forced, and exactly the
   policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
   Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
-  `EnableScopePartitionIsolation` the same, in the partition, never one of its subscopes; `EnableScopeParentIsolation`
-  `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated any other way doesn't start;
+  `EnableScopePartitionIsolation` to the owner's partition, its own key or any of its subscopes, since the row is every
+  subscope's; `EnableScopeParentIsolation` `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated
+  any other way doesn't start;
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
   the model makes of it;
-- **makes the caller:** a `ConnectionInScope` or a `ConnectionUnderParent` (each naming the source and the row, sealed,
+- **makes the caller:** a `ConnectionInScope` (its scope the partition, for a partition's root) or a `ConnectionUnderParent` (each naming the source and the row, sealed,
   so nothing outside Levee makes or derives one), or, for a root every scope shares, a `SystemPrincipal` named the same
   way. The app's access policy grants it by its source. Each is no one's account, so its writes are recorded as the
   platform acting (`SubjectKind.System`), and a [drain](events.md) counts none of them as a customer's; a scope's or a
@@ -219,6 +220,51 @@ still processes in it.
 [Operation("acme.event", "acme-events", Summary = "Keeps an event Acme sent for the tenant's account.", Internal = true, CallerScoped = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+**A partition's** (a tenant whose live and test modes share one connection, its root isolated by the tenant): the hook
+sends into whichever scope of the partition the event belongs to, named from `InboundDelivery.Partition` (a poll's read,
+from `InboundPoll.Partition`), and Levee refuses any other partition `scope.violation`. Which subscope is "live" is the
+app's: name it from the record, so every attempt names the same one, or record it with `DecideAsync` when it's read from
+state that may change, since a write sent to another scope on a later attempt is another write. The access policy grants
+the connection where `request.Scope.Partition == c.Scope`. A delivery accepted before 0.10.0 stays bound to the
+partition's own key, as it was accepted, and its `Partition` is null.
+
+<!-- snippet: connection-partition-contract -->
+```csharp
+// A payment Acme made for a tenant's account, kept in the mode it was made in: the scope the hook names, one of the tenant's
+// own, which Levee holds the tenant's connection to.
+[Operation("acme.payment", "acme-payments", Summary = "Keeps a payment Acme made for the tenant's account.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record KeepAcmePayment(string Scope, Guid Payment, decimal Amount) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-partition-source -->
+```csharp
+// Acme's payments for a tenant whose live and test modes share one connection, its root isolated by the tenant: each kept in
+// the mode Acme made it in, named from the event, so every attempt names the same one. Levee holds it to the tenant.
+public sealed class AcmePaymentsInbound : IInboundSource<AcmePayment>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(AcmePayment payment, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        // Null only for a delivery kept before its root bound the tenant whole: held, as it was accepted, to the tenant's own key.
+        if (delivery.Partition is not { } tenant)
+        {
+            return Error.Forbidden("acme.unbound", "The payment was accepted for the tenant's own key, not one of its modes.");
+        }
+        var kept = await send.WriteAsync("keep", new KeepAcmePayment(WorkScope.Partitioned(tenant, payment.Live ? "live" : "test"), payment.Id, payment.Amount), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
 ```
 <!-- end-snippet -->
 
@@ -478,7 +524,7 @@ refused `inbound.binding_changed`, never processed as whoever holds it now. A co
 a new namespace, so an event id its last owner's vendor account used is another delivery under the new one.
 
 Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
-before its handler reads anything: its scope, a partition of its parent, which the unit of work pins, or, bound to the
+before its handler reads anything: its scope, a scope of its partition, a partition of its parent, which the unit of work pins, or, bound to the
 platform, no tenant's scope; so is every job its handlers enqueue and every stream they open, what its items send
 included, whatever the policy would let the caller reach. A payload naming another tenant is refused `scope.violation`.
 Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, and the hook itself,
@@ -571,8 +617,9 @@ no protector doesn't start.
 `IInboundDeliveries`, from an operation's handler, in its own transaction and scope: `ListAsync` reads what a source
 received and how each ended, never a payload; `ReplayAsync`, from a write's handler, processes one that failed, was
 refused or was rejected again, with a new budget of attempts and what its writes committed and what it decided kept, so
-it resumes where it was. A tenant's operation reaches its own; a delivery bound under a parent is replayed by a platform
-operation, since a parent's own level writes nothing.
+it resumes where it was. A tenant's operation reaches its own, and any scope of a partition reaches the partition's,
+as its connection is every subscope's; a delivery bound under a parent is replayed by a platform operation, since a
+parent's own level writes nothing.
 
 <!-- snippet: inbound-replay-contract -->
 ```csharp
@@ -732,8 +779,8 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
 
 - **The database:** the inbox is Levee's table, reached only through its functions. A job that processes a delivery is
   made by the inbox's accept alone, as its owner, so no caller queues processing of a delivery it didn't accept. A
-  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (no tenant's, as the
-  system, for the platform's), so a superseded worker's
+  delivery's write is held to its job's attempt and to the subject and scope it was accepted under (a scope of its
+  partition, for a partition's; no tenant's, as the system, for the platform's), so a superseded worker's
   write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
   held. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
