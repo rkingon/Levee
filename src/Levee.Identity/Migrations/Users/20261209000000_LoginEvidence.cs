@@ -6,11 +6,11 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Levee.Identity.Migrations.Users
 {
     /// <summary>
-    /// A provider's last answer for each login, where the app trusts some provider to vouch for an email: its claims (null
-    /// where they vouch for nothing: its scheme isn't trusted, the answer was too large, or two answers of the same moment
-    /// disagree), when the provider issued it, so a late one never overwrites a newer, and when the login was attached, so
-    /// no answer issued before belongs to it. Kept with the login row itself, so it ends with it (unlinked, stripped from a
-    /// guest, its account removed) and never outlives it to name someone else.
+    /// Each login's attachment and, where the app trusts its provider to vouch for an email, the provider's last answer: its
+    /// claims (null where they vouch for nothing: its scheme isn't trusted, the answer was too large, or two answers that
+    /// can't be ordered disagree), when the provider issued it, so a late one never overwrites a newer, and when the login was
+    /// attached, so no answer issued before belongs to it. Kept with the login row itself, so it ends with it (unlinked,
+    /// stripped from a guest, its account removed) and never outlives it to name someone else.
     /// </summary>
     [DbContext(typeof(LeveeUsersDb))]
     [Migration("20261209000000_LoginEvidence")]

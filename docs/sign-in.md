@@ -330,8 +330,9 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
 
 The provider's last answer is kept with the login it came with and ends with it (removed, or stripped from a guest that
 became someone else), and the app's delegate judges it each time an invitation is matched, so trust withdrawn or narrowed
-holds at once. What the provider says is learned when the login signs in: a later answer replaces the one kept, and one
-issued before the login was attached, or in the same second as another that disagrees, vouches for nothing. A scheme
+holds at once. What the provider says is learned when the login signs in: a later answer replaces the one kept, one
+issued before the login was attached never does, and one that can't be told apart from the answer kept or from the
+attachment (a ticket's time is whole seconds) and disagrees vouches for nothing. A scheme
 names one provider for good (Identity's logins are keyed by it), so a different provider is a new scheme. Two accounts
 can each be vouched for the same address (one by a code and one by a provider, or two providers): trusting a provider is
 letting it say who an invitation is for.

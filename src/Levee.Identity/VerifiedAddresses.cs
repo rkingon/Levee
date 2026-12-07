@@ -61,10 +61,9 @@ internal sealed record LoginAnswer(LoginAnswer.Identity[]? Identities, DateTimeO
 }
 
 /// <summary>
-/// The provider's last answer for each login, in <c>identity.levee_login_evidence</c>, once the app trusts any provider to
-/// vouch for an email: kept with the login row, so it ends with it, ordered by when the provider issued it, and judged by
-/// the app's delegate only when an address is asked for, so what's vouched is the app's current trust applied to the
-/// provider's latest word.
+/// The provider's last answer for each login, in <c>identity.levee_login_evidence</c>, and when the login was attached: kept
+/// with the login row, so it ends with it, ordered by when the provider issued it, and judged by the app's delegate only
+/// when an address is asked for, so what's vouched is the app's current trust applied to the provider's latest word.
 /// </summary>
 internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods methods, TimeProvider time, ILogger<LoginEvidence> log)
 {
@@ -79,17 +78,16 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
 
     /// <summary>
     /// <paramref name="login"/> just attached to <paramref name="subject"/>, in the caller's transaction: the answer it came with
-    /// is its first, and only an answer issued after this moment refreshes it. Nothing is kept where no provider vouches.
+    /// is its first, and only an answer issued after this moment refreshes it. The moment is kept even where no provider
+    /// vouches (with no claims), so trust given later never takes an answer issued before this attachment as the login's.
     /// </summary>
-    public async Task AttachedAsync(string subject, UserLoginInfo login, LoginAnswer answer, CancellationToken ct)
+    public Task AttachedAsync(string subject, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
     {
-        if (methods.Vouches.Count == 0)
-        {
-            return;
-        }
-        await db.Database.ExecuteSqlAsync($"""
+        var now = time.GetUtcNow();
+        return db.Database.ExecuteSqlAsync($"""
             insert into identity.levee_login_evidence as e (login_provider, provider_key, claims, answered_at, attached_at)
-            select l."LoginProvider", l."ProviderKey", {Json(answer)}::jsonb, {answer.IssuedAt}, {time.GetUtcNow()} from identity."AspNetUserLogins" l
+            select l."LoginProvider", l."ProviderKey", {(answer is null ? null : Json(answer))}::jsonb, {answer?.IssuedAt ?? now}, {now}
+            from identity."AspNetUserLogins" l
             where l."LoginProvider" = {login.LoginProvider} and l."ProviderKey" = {login.ProviderKey} and l."UserId" = {subject}
             on conflict (login_provider, provider_key) do update
             set claims = excluded.claims, answered_at = excluded.answered_at, attached_at = excluded.attached_at
@@ -98,8 +96,9 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
 
     /// <summary>
     /// A sign-in with a login <paramref name="subject"/> holds: the provider's word kept if it's the latest, issued after
-    /// the login was attached, while the login is still theirs; two of the same second that disagree keep neither until a
-    /// later one. Where no provider vouches now, an answer already kept is still replaced, so trust given again starts
+    /// the login was attached, while the login is still theirs. A ticket's issue time is whole seconds, so one in the same
+    /// second as the answer kept or as the attachment can't be ordered against it: if they disagree, neither vouches until
+    /// a later one. Where no provider vouches now, an answer already kept is still replaced, so trust given again starts
     /// from the provider's latest word.
     /// </summary>
     public async Task AnsweredAsync(string subject, ExternalLoginInfo info, CancellationToken ct)
@@ -110,10 +109,10 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             if (methods.Vouches.Count > 0)
             {
-                // A login attached before any provider vouched has no row yet: its first answer makes one.
+                // A login attached before Levee kept attachments has no row: this answer makes one, and is its first.
                 var made = await db.Database.ExecuteSqlAsync($"""
                     insert into identity.levee_login_evidence (login_provider, provider_key, claims, answered_at, attached_at)
-                    select l."LoginProvider", l."ProviderKey", {claims}::jsonb, {answer.IssuedAt}, '-infinity' from identity."AspNetUserLogins" l
+                    select l."LoginProvider", l."ProviderKey", {claims}::jsonb, {answer.IssuedAt}, {time.GetUtcNow()} from identity."AspNetUserLogins" l
                     where l."LoginProvider" = {info.LoginProvider} and l."ProviderKey" = {info.ProviderKey} and l."UserId" = {subject}
                     on conflict (login_provider, provider_key) do nothing
                     """, ct);
@@ -124,12 +123,15 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
             }
             await db.Database.ExecuteSqlAsync($"""
                 update identity.levee_login_evidence e
-                set claims = case when {answer.IssuedAt} > e.answered_at or {claims}::jsonb is not distinct from e.claims then {claims}::jsonb end,
+                set claims = case
+                      when {answer.IssuedAt} > e.answered_at and {answer.IssuedAt} > e.attached_at then {claims}::jsonb
+                      when {claims}::jsonb is not distinct from e.claims then e.claims
+                    end,
                     answered_at = {answer.IssuedAt}
                 from identity."AspNetUserLogins" l
                 where e.login_provider = {info.LoginProvider} and e.provider_key = {info.ProviderKey}
                   and l."LoginProvider" = e.login_provider and l."ProviderKey" = e.provider_key and l."UserId" = {subject}
-                  and {answer.IssuedAt} >= e.answered_at and {answer.IssuedAt} > e.attached_at
+                  and {answer.IssuedAt} >= e.answered_at and {answer.IssuedAt} >= date_trunc('second', e.attached_at)
                 """, ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ForeignKeyViolation)

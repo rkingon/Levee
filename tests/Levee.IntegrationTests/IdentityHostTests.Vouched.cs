@@ -319,6 +319,61 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_answer_held_across_an_attachment_made_before_any_trust_is_not_that_logins()
+    {
+        var db = await DatabaseAsync();
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var time = new SetTime(start);
+        Action<IServiceCollection> services = s =>
+        {
+            TestProviderAdded(s);
+            s.AddSingleton<TimeProvider>(time);
+        };
+        var (key, address) = (Guid.NewGuid().ToString("N"), Address());
+        string subject, back, ticket;
+        await using (var untrusting = await HostAsync(db, m => Codes(m.ExternalLogins()), services: services))
+        {
+            // One browser is sent to the provider (verified), and comes back only once the app trusts it.
+            using var held = ExternalClient(untrusting, key, $"Ada|{address}|true");
+            using var challenged = await PostAsync(held, "Identity/Account/ExternalLogin", null, ("Provider", "Test"), ("ReturnUrl", "/"));
+            back = challenged.Headers.Location!.ToString().TrimStart('/');
+            ticket = string.Join("; ", challenged.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
+            time.Now = start.AddSeconds(10);
+            subject = await NewAccountAsync(untrusting, key, $"Ada|{address}|false");
+        }
+        await using var trusting = await HostAsync(db, Vouching, services: services);
+        using var late = Client(trusting);
+        using var request = new HttpRequestMessage(HttpMethod.Get, back);
+        request.Headers.Add("Cookie", ticket);
+        using var answered = await late.SendAsync(request, Ct);
+
+        Assert.Equal("/", answered.Headers.Location?.ToString());
+        Assert.Empty(await VerifiedOfAsync(trusting, subject));
+    }
+
+    [Fact]
+    public async Task An_answer_in_the_same_second_as_its_logins_attachment_that_disagrees_vouches_for_nothing()
+    {
+        var db = await DatabaseAsync();
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var time = new SetTime(start.AddMilliseconds(200));
+        await using var app = await HostAsync(db, Vouching, services: s =>
+        {
+            TestProviderAdded(s);
+            s.AddSingleton<TimeProvider>(time);
+        });
+        var (key, address) = (Guid.NewGuid().ToString("N"), Address());
+
+        var subject = await NewAccountAsync(app, key, $"Ada|{address}|true");
+        var attached = await VerifiedOfAsync(app, subject);
+        time.Now = start.AddMilliseconds(800);
+        await SignInWithAsync(app, key, $"Ada|{address}|false");
+
+        Assert.Equal([address.ToUpperInvariant()], attached);
+        Assert.Empty(await VerifiedOfAsync(app, subject));
+    }
+
+    [Fact]
     public async Task A_large_answer_still_links_and_one_too_large_to_keep_vouches_for_nothing()
     {
         var db = await DatabaseAsync();

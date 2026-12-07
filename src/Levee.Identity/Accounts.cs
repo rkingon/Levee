@@ -323,10 +323,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return false;
         }
-        if (answer is not null)
-        {
-            await evidence.AttachedAsync(user.Id, login, answer, ct);
-        }
+        await evidence.AttachedAsync(user.Id, login, answer, ct);
         await transaction.CommitAsync(ct);
         return true;
     }
