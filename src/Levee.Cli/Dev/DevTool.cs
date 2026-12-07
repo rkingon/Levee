@@ -16,7 +16,7 @@ internal static class DevTool
             throw new CliException($"dotnet levee dev tool passes the Tool what follows --, and {string.Join(' ', stray)} came before it. "
                 + $"Fix: dotnet levee dev tool -- {string.Join(' ', stray)}.");
         }
-        var root = Check.RealPath(Files.AppRoot(workingDirectory));
+        var root = DevDatabase.Root(workingDirectory);
         var app = DevDatabase.Read(root);
         var tool = app.Tools switch
         {
@@ -34,9 +34,10 @@ internal static class DevTool
                 + "Fix: run the Tool with that database's owner settings (Postgres__Logins__owner__Username and __Password, with the server's).");
         }
         var roles = DevDatabase.Named(given.Keys, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
-        var names = DevDatabase.For(app.Name);
+        var names = DevDatabase.For(root);
+        var image = await DevDatabase.ImageAsync(given.Keys, ct);
         var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
-        var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, moved => DevDatabase.Port(moved ?? remembered, [], DevPorts.Free), ct);
+        var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, image, moved => DevDatabase.Port(moved ?? remembered, [], DevPorts.Free), ct);
         DevPorts.Remember(root, names.Container, started.Port);
         var webs = Webs(root, all);
         var owner = DevDatabase.Connection(names, started.Port);

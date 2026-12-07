@@ -9,16 +9,20 @@ namespace Levee.Cli;
 
 /// <summary>
 /// The database <c>dotnet levee dev</c> provisions for the Hosts it runs in Development with no <c>Postgres:Host</c> of their
-/// own: a Postgres in Docker named for the app (<c>levee-&lt;app&gt;-dev</c>), its data in a volume of that name, kept between
-/// runs on a port remembered as dev's others are; set up as production's owner sets one up, by the steps Levee.Testing runs
+/// own: a Postgres in Docker of the checkout's own (<c>levee-&lt;app&gt;-dev-&lt;checkout&gt;</c>), on the image the app names
+/// (<see cref="ImageProperty"/>), its data in a volume of that name, kept between runs on a port remembered as dev's others
+/// are; set up as production's owner sets one up, by the steps Levee.Testing runs
 /// (<see cref="OwnerSetup"/>), the app's migrations applied as the app applies them; and each Host given the Postgres settings
 /// <c>LeveeDataSource.Create</c> reads, with the logins of the app's role and the jobs role (the roles the Hosts name),
 /// never the owner's. A database a Host names is always its own.
 /// </summary>
 internal static partial class DevDatabase
 {
-    /// <summary>As Levee.Testing runs it, so dev and the pipeline test see one Postgres.</summary>
-    public const string Image = "postgres:17-alpine";
+    /// <summary>As Levee.Testing runs it, so dev and the pipeline test see one Postgres where the app names none.</summary>
+    public const string DefaultImage = "postgres:17-alpine";
+
+    /// <summary>The MSBuild property an app names its development Postgres's image by (an extension's, pgvector's), as its Hosts evaluate it.</summary>
+    public const string ImageProperty = "LeveeDevPostgresImage";
 
     /// <summary>The app's role where no Host names one.</summary>
     public const string AppRole = "app";
@@ -53,14 +57,63 @@ internal static partial class DevDatabase
 
     private const int LastPort = 5499;
 
-    /// <summary>The container and its volume, named for the app, and the database in it.</summary>
-    internal sealed record Names(string Container, string Database);
-
-    internal static Names For(string app)
+    /// <summary>
+    /// The checkout's container and its volume (one name), the database in it, the app and the checkout they're made for,
+    /// and the app-wide container dev made before a checkout had its own.
+    /// </summary>
+    /// <param name="Machine">Whose checkout it is: a path names a checkout on one machine alone, and a daemon may serve several.</param>
+    internal sealed record Names(string Container, string Database, string App, string Checkout, string Machine)
     {
-        var words = Regex.Split(app.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0).ToList();
-        return new($"levee-{string.Join('-', words)}-dev", string.Join('_', words) is { Length: > 0 } db && char.IsAsciiLetter(db[0]) ? db : $"app_{string.Join('_', words)}");
+        public string Volume => Container;
+
+        public string Legacy => $"levee-{Slug(App, '-')}-dev";
     }
+
+    /// <summary>
+    /// The names of the checkout at <paramref name="root"/> (its real path, as <see cref="Root"/> reads it): the app's, and a
+    /// hash of the path, so two checkouts of one app never share a database and the same checkout always finds its own.
+    /// </summary>
+    internal static Names For(string app, string root, string? machine = null)
+    {
+        var words = Slug(app, '_');
+        var checkout = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root)))[..12];
+        return new($"levee-{Slug(app, '-')}-dev-{checkout}", words.Length > 0 && char.IsAsciiLetter(words[0]) ? words : $"app_{words}", app, root, machine ?? Machine());
+    }
+
+    /// <summary>
+    /// This machine's id for dev's labels, made once per user: its host name isn't one, since two machines on one Docker
+    /// daemon can share it.
+    /// </summary>
+    internal static string Machine()
+    {
+        var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "levee", "dev-machine");
+        if (File.Exists(file) && File.ReadAllText(file).Trim() is { Length: > 0 } kept)
+        {
+            return kept;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var made = Path.Combine(Path.GetDirectoryName(file)!, $"dev-machine.{Guid.NewGuid():N}");
+        File.WriteAllText(made, Guid.NewGuid().ToString("N") + "\n");
+        try
+        {
+            // Never over one another run published first: what it labeled must stay this machine's.
+            File.Move(made, file, overwrite: false);
+        }
+        catch (IOException) when (File.Exists(file))
+        {
+            File.Delete(made);
+        }
+        return File.ReadAllText(file).Trim();
+    }
+
+    private static string Slug(string app, char separator) =>
+        string.Join(separator, Regex.Split(app.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0));
+
+    /// <summary>The checkout a command runs in: its app root's real path, the one identity dev, dev tool, down and prune share.</summary>
+    internal static string Root(string workingDirectory) => Check.RealPath(Files.AppRoot(workingDirectory));
+
+    /// <summary>The names of the checkout at <paramref name="root"/>, for the app its solution names.</summary>
+    internal static Names For(string root) => For(Path.GetFileNameWithoutExtension(Files.Solution(root)), root);
 
     /// <summary>A migration of the app's: its id, the project it's in, and whether it makes what dev otherwise makes before it.</summary>
     internal sealed record Migration(string Id, string Project, bool AddsLeveeSchema, bool InstallsJobs);
@@ -400,8 +453,24 @@ internal static partial class DevDatabase
         Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct);
     }
 
-    /// <summary>A container as <c>docker inspect</c> says it is: running or not, and the host port its Postgres is published on.</summary>
-    internal sealed record Container(bool Running, int? Port);
+    /// <summary>What says a container or volume is dev's, and whose: the app's, the checkout's and the machine's it was made on.</summary>
+    internal const string Label = "levee.dev";
+
+    internal const string AppLabel = "levee.dev.app";
+
+    internal const string CheckoutLabel = "levee.dev.checkout";
+
+    internal const string MachineLabel = "levee.dev.machine";
+
+    /// <summary>On the volume alone: the image whose Postgres wrote its data, which another image's isn't held to read.</summary>
+    internal const string ImageLabel = "levee.dev.image";
+
+    private const string Data = "/var/lib/postgresql/data";
+
+    /// <summary>A container as <c>docker inspect</c> says it is: running or not, the host port its Postgres is published on, its labels, and the volume at its data.</summary>
+    internal sealed record Container(bool Running, int? Port, IReadOnlyDictionary<string, string> Labels, string? Volume = null, string? Name = null);
+
+    internal sealed record Volume(IReadOnlyDictionary<string, string> Labels);
 
     internal static Container? Inspected(int code, string said)
     {
@@ -415,7 +484,80 @@ internal static partial class DevDatabase
         int? port = container.GetProperty("HostConfig").TryGetProperty("PortBindings", out var bindings) && bindings.ValueKind == JsonValueKind.Object
             && bindings.TryGetProperty("5432/tcp", out var postgres) && postgres.ValueKind == JsonValueKind.Array && postgres.GetArrayLength() > 0
             && int.TryParse(postgres[0].GetProperty("HostPort").GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p : null;
-        return new(running, port);
+        var volume = container.TryGetProperty("Mounts", out var mounts) && mounts.ValueKind == JsonValueKind.Array
+            ? mounts.EnumerateArray().Where(m => m.TryGetProperty("Type", out var t) && t.GetString() == "volume" && m.TryGetProperty("Destination", out var d) && d.GetString() == Data)
+                .Select(m => m.GetProperty("Name").GetString()).FirstOrDefault()
+            : null;
+        var labels = container.TryGetProperty("Config", out var config) ? Labels(config) : new Dictionary<string, string>();
+        return new(running, port, labels, volume, container.TryGetProperty("Name", out var name) ? name.GetString()?.TrimStart('/') : null);
+    }
+
+    private static Dictionary<string, string> Labels(JsonElement owner) =>
+        owner.TryGetProperty("Labels", out var labels) && labels.ValueKind == JsonValueKind.Object
+            ? labels.EnumerateObject().Where(l => l.Value.ValueKind == JsonValueKind.String).ToDictionary(l => l.Name, l => l.Value.GetString()!, StringComparer.Ordinal)
+            : new(StringComparer.Ordinal);
+
+    /// <summary>A container, by name or id: null when there's none; refused when docker couldn't say.</summary>
+    private static async Task<Container?> ContainerAsync(IDocker docker, string container, CancellationToken ct)
+    {
+        var (code, said) = await docker.RunAsync(["container", "inspect", container], ct);
+        return code == 0 ? Inspected(code, said) : said.Contains($"No such container: {container}", StringComparison.Ordinal) || said.Contains($"No such object: {container}", StringComparison.Ordinal) ? null
+            : throw new CliException($"docker couldn't say what {container} is (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\nFix: correct what it says, then run it again.");
+    }
+
+    private static async Task<Volume?> VolumeAsync(IDocker docker, string volume, CancellationToken ct)
+    {
+        var (code, said) = await docker.RunAsync(["volume", "inspect", volume], ct);
+        if (code != 0)
+        {
+            // Its own words for a volume that isn't there, by name: a socket that went away says "no such file" too.
+            return said.Contains($"No such volume: {volume}", StringComparison.Ordinal) || said.Contains($"get {volume}: no such volume", StringComparison.Ordinal) ? null
+                : throw new CliException($"docker couldn't say what the volume {volume} is (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\nFix: correct what it says, then run it again.");
+        }
+        using var json = JsonDocument.Parse(said);
+        return new(Labels(json.RootElement[0]));
+    }
+
+    /// <summary>Whether its labels say dev made it on this machine for this checkout of this app.</summary>
+    private static bool Ours(IReadOnlyDictionary<string, string> labels, Names names) =>
+        labels.GetValueOrDefault(Label) == "postgres" && labels.GetValueOrDefault(AppLabel) == names.App && labels.GetValueOrDefault(CheckoutLabel) == names.Checkout
+        && labels.GetValueOrDefault(MachineLabel) == names.Machine;
+
+    /// <summary>This checkout's container, or null; one of its name that dev didn't make for it is refused, never used or removed.</summary>
+    private static async Task<Container?> OursAsync(IDocker docker, Names names, CancellationToken ct)
+    {
+        var container = await ContainerAsync(docker, names.Container, ct);
+        return container is null || (Ours(container.Labels, names) && container.Volume == names.Volume) ? container
+            : throw new CliException(NotOurs($"A container named {names.Container}", names));
+    }
+
+    private static async Task<Volume?> OursAsync(IDocker docker, Names names, string volume, CancellationToken ct)
+    {
+        var found = await VolumeAsync(docker, volume, ct);
+        return found is null || Ours(found.Labels, names) ? found : throw new CliException(NotOurs($"A volume named {volume}", names));
+    }
+
+    private static string NotOurs(string what, Names names) =>
+        $"{what} is there, and dev didn't make it for this checkout ({names.Checkout}), so it neither uses nor removes it. "
+        + "Fix: rename or remove it yourself (docker rename, docker rm, docker volume rm), then run dotnet levee dev again.";
+
+    /// <summary>Runs a docker command that must succeed: what dev does next depends on it.</summary>
+    private static async Task MustAsync(IDocker docker, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        var (code, said) = await docker.RunAsync(args, ct);
+        if (code != 0)
+        {
+            throw new CliException($"docker {string.Join(' ', args)} failed (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\nFix: correct what it says, then run it again.");
+        }
+    }
+
+    private static async Task RunningAsync(IDocker docker, Func<string, string> down, CancellationToken ct)
+    {
+        var (info, said) = await docker.RunAsync(["info", "--format", "{{.ServerVersion}}"], ct);
+        if (info != 0)
+        {
+            throw new CliException(down(said));
+        }
     }
 
     /// <summary>The port a new container is published on: the one remembered while it's free, else the first free one from <see cref="FirstPort"/>.</summary>
@@ -427,68 +569,90 @@ internal static partial class DevDatabase
     /// <summary>What the container did as dev started it, and the port it's on.</summary>
     internal sealed record Started(int Port, string Did);
 
+    /// <summary>How many ports dev tries when another checkout's run takes each between its look and docker's bind.</summary>
+    private const int Tries = 5;
+
     /// <summary>
-    /// The app's container, running: made (its volume with it) when there's none, started when it's stopped, made again on
-    /// another port, its volume kept, when the port it was published on is taken. With <paramref name="reset"/>, the
-    /// container and its volume are removed first, so it starts empty.
+    /// The checkout's container, running on <paramref name="image"/>: made (its volume with it) when there's none, started
+    /// when it's stopped, made again on another port, its volume kept, when the port it was published on is taken. With
+    /// <paramref name="reset"/>, the container and its volume are removed first, so it starts empty. Each is checked to be
+    /// this checkout's before it's used or removed, and a volume another image wrote is refused, not opened.
     /// </summary>
-    internal static async Task<Started> StartAsync(IDocker docker, Names names, bool reset, Func<int?, int> port, CancellationToken ct)
+    internal static async Task<Started> StartAsync(IDocker docker, Names names, string image, bool reset, Func<int?, int> port, CancellationToken ct)
     {
-        var (info, said) = await docker.RunAsync(["info", "--format", "{{.ServerVersion}}"], ct);
-        if (info != 0)
-        {
-            throw new CliException(DockerDown(said));
-        }
+        await RunningAsync(docker, DockerDown, ct);
+        var container = await OursAsync(docker, names, ct);
+        var volume = await OursAsync(docker, names, names.Volume, ct);
         if (reset)
         {
-            await docker.RunAsync(["rm", "--force", names.Container], ct);
-            await docker.RunAsync(["volume", "rm", "--force", names.Container], ct);
+            if (container is not null)
+            {
+                await MustAsync(docker, ["rm", "--force", "--volumes", names.Container], ct);
+            }
+            if (volume is not null)
+            {
+                await MustAsync(docker, ["volume", "rm", names.Volume], ct);
+            }
+            (container, volume) = (null, null);
         }
-        // A container's alone: the volume of the same name outlives it, and docker inspect would answer with the volume.
-        var inspected = await docker.RunAsync(["container", "inspect", names.Container], ct);
-        var container = Inspected(inspected.Code, inspected.Said);
+        if (volume is not null)
+        {
+            Wrote(volume, names, image);
+        }
         if (container is { Running: true, Port: { } running })
         {
             return new(running, "running");
         }
         if (container is { Port: { } stopped })
         {
-            var start = await docker.RunAsync(["start", names.Container], ct);
-            if (start.Code == 0)
+            var (code, said) = await docker.RunAsync(["start", names.Container], ct);
+            if (code == 0)
             {
                 return new(stopped, "started");
             }
-            // The port it was made with is taken now: a container's port is fixed when it's made, and its volume outlives it.
-            await docker.RunAsync(["rm", "--force", names.Container], ct);
-            var moved = port(stopped);
-            await RunAsync(docker, names, moved, ct);
+            if (!PortTaken(said))
+            {
+                throw new CliException($"docker couldn't start {names.Container} (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\nFix: correct what it says, then run dotnet levee dev again.");
+            }
+            // A container's port is fixed when it's made, and its volume outlives it.
+            await MustAsync(docker, ["rm", "--force", "--volumes", names.Container], ct);
+            var moved = await RunAsync(docker, names, image, port, stopped, ct);
             return new(moved, $"made again on {moved.ToString(CultureInfo.InvariantCulture)}, its data kept, since {stopped.ToString(CultureInfo.InvariantCulture)} was taken");
         }
         if (container is not null)
         {
-            throw new CliException($"A container named {names.Container} is there, but its Postgres isn't published on a port. Fix: dotnet levee dev --reset-database "
-                + "removes it and its volume and starts the app's afresh; or rename that one (docker rename).");
+            throw new CliException($"{names.Container} is there, but its Postgres isn't published on a port. Fix: dotnet levee dev --reset-database "
+                + "removes it and its volume and starts this checkout's afresh.");
         }
-        var chosen = port(null);
-        await RunAsync(docker, names, chosen, ct);
+        if (volume is null)
+        {
+            await MustAsync(docker, CreateVolume(names, image), ct);
+            // docker volume create answers with one that's there, made meanwhile by another run, whoever's it is.
+            Wrote(await OursAsync(docker, names, names.Volume, ct) ?? throw new CliException($"docker volume create {names.Volume} made nothing. Fix: run dotnet levee dev again."), names, image);
+        }
+        var chosen = await RunAsync(docker, names, image, port, null, ct);
         return new(chosen, reset ? "made afresh" : "made");
     }
 
-    /// <summary>
-    /// The app's container as dev left it, running: started when it's stopped (made again on another port, its volume kept,
-    /// when its own is taken), and never made, since a database dev hasn't made has nothing for the Tool to run against.
-    /// </summary>
-    internal static async Task<Started> StartKeptAsync(IDocker docker, Names names, Func<int?, int> port, CancellationToken ct)
+    private static void Wrote(Volume volume, Names names, string image)
     {
-        var (info, said) = await docker.RunAsync(["info", "--format", "{{.ServerVersion}}"], ct);
-        if (info != 0)
+        if (volume.Labels.GetValueOrDefault(ImageLabel) is var made && made != image)
         {
-            throw new CliException(DockerDown(said));
+            throw new CliException($"{names.Volume} holds data {made ?? "an image dev didn't record"} wrote, and the app's Hosts now name {image} ({ImageProperty}): "
+                + $"one image's Postgres isn't held to read another's. Fix: dotnet levee dev --reset-database, which makes it afresh on {image}; or name {made ?? DefaultImage} again.");
         }
-        var inspected = await docker.RunAsync(["container", "inspect", names.Container], ct);
-        return Inspected(inspected.Code, inspected.Said) is null
-            ? throw new CliException($"There's no {names.Container}: dotnet levee dev hasn't made the app's database yet. Fix: run dotnet levee dev first, which makes it and runs the Tool's owner setup.")
-            : await StartAsync(docker, names, reset: false, port, ct);
+    }
+
+    /// <summary>
+    /// The checkout's container as dev left it, running: started when it's stopped (made again on another port, its volume
+    /// kept, when its own is taken), and never made, since a database dev hasn't made has nothing for the Tool to run against.
+    /// </summary>
+    internal static async Task<Started> StartKeptAsync(IDocker docker, Names names, string image, Func<int?, int> port, CancellationToken ct)
+    {
+        await RunningAsync(docker, DockerDown, ct);
+        return await OursAsync(docker, names, ct) is null
+            ? throw new CliException($"There's no {names.Container}: dotnet levee dev hasn't made this checkout's database yet. Fix: run dotnet levee dev first, which makes it and runs the Tool's owner setup.")
+            : await StartAsync(docker, names, image, reset: false, port, ct);
     }
 
     /// <summary>
@@ -510,29 +674,196 @@ internal static partial class DevDatabase
         }
     }
 
-    private static async Task RunAsync(IDocker docker, Names names, int port, CancellationToken ct)
+    /// <summary>
+    /// Makes the container on a free port. Two checkouts started together can both find a port free before either binds
+    /// it: the one docker refuses goes on to the next, its half-made container removed and its volume kept.
+    /// </summary>
+    private static async Task<int> RunAsync(IDocker docker, Names names, string image, Func<int?, int> port, int? avoid, CancellationToken ct)
     {
-        var (code, said) = await docker.RunAsync(Create(names, port), ct);
-        if (code != 0)
+        for (var tried = 1; ; tried++)
         {
-            throw new CliException($"docker couldn't start {names.Container} (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\n"
-                + "Fix: correct what it says (a port another container holds, an image it couldn't pull), then run dotnet levee dev again; or set Postgres:Host (with Postgres:Database and Postgres:Logins:app) for the Host.");
+            var chosen = port(avoid);
+            var (code, said) = await docker.RunAsync(Create(names, image, chosen), ct);
+            if (code == 0)
+            {
+                return chosen;
+            }
+            if (!PortTaken(said) || tried == Tries)
+            {
+                throw new CliException($"docker couldn't start {names.Container} (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\n"
+                    + "Fix: correct what it says (a port another container holds, an image it couldn't pull), then run dotnet levee dev again; or set Postgres:Host (with Postgres:Database and Postgres:Logins:app) for the Host.");
+            }
+            // docker run makes the container before it publishes the port, and that's what refused.
+            await MustAsync(docker, ["rm", "--force", "--volumes", names.Container], ct);
+            avoid = chosen;
         }
     }
 
+    private static bool PortTaken(string said) =>
+        said.Contains("port is already allocated", StringComparison.OrdinalIgnoreCase) || said.Contains("address already in use", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> Labeled(Names names) =>
+    [
+        "--label", $"{Label}=postgres", "--label", $"{AppLabel}={names.App}", "--label", $"{CheckoutLabel}={names.Checkout}",
+        "--label", $"{MachineLabel}={names.Machine}",
+    ];
+
+    /// <summary>The checkout's volume, made before its container so it carries whose it is and the image that writes it.</summary>
+    internal static IReadOnlyList<string> CreateVolume(Names names, string image) =>
+        ["volume", "create", .. Labeled(names), "--label", $"{ImageLabel}={image}", names.Volume];
+
     /// <summary>
-    /// The container's <c>docker run</c>: published on the loopback alone, its data in a volume named for it, the owner's
-    /// password the development one, since nothing off the machine reaches it.
+    /// The container's <c>docker run</c>: published on the loopback alone, its data in the checkout's volume (PGDATA there,
+    /// where Postgres 18's images keep it elsewhere by default), the owner's password the development one, since nothing
+    /// off the machine reaches it.
     /// </summary>
-    internal static IReadOnlyList<string> Create(Names names, int port) =>
+    internal static IReadOnlyList<string> Create(Names names, string image, int port) =>
     [
         "run", "--detach", "--name", names.Container,
         "--publish", $"127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}:5432",
-        "--volume", $"{names.Container}:/var/lib/postgresql/data",
-        "--env", $"POSTGRES_PASSWORD={OwnerSetup.Password}", "--env", $"POSTGRES_DB={names.Database}",
-        "--label", "levee.dev=postgres",
-        Image,
+        "--volume", $"{names.Volume}:{Data}",
+        "--env", $"POSTGRES_PASSWORD={OwnerSetup.Password}", "--env", $"POSTGRES_DB={names.Database}", "--env", $"PGDATA={Data}",
+        .. Labeled(names),
+        image,
     ];
+
+    /// <summary>
+    /// The image the app names for its Hosts' database, from each Host's evaluated <see cref="ImageProperty"/>: one for the
+    /// database, which a Host naming none takes, <see cref="DefaultImage"/> where none does.
+    /// </summary>
+    internal static string Image(IReadOnlyList<(Dev.Runnable Host, string? Image)> evaluated)
+    {
+        var named = evaluated.Where(e => !string.IsNullOrWhiteSpace(e.Image)).Select(e => (e.Host, Image: e.Image!.Trim())).ToList();
+        var images = named.Select(n => n.Image).Distinct(StringComparer.Ordinal).ToList();
+        if (images.Count > 1)
+        {
+            throw new CliException($"The Hosts dotnet levee dev gives its database name different images as {ImageProperty}: "
+                + $"{string.Join(", ", named.Select(n => $"{n.Host.Name} {n.Image}"))}, and the database runs on one. "
+                + $"Fix: name it once, in the app's Directory.Build.props: <{ImageProperty}>{images[0]}</{ImageProperty}>.");
+        }
+        var image = images.Count == 1 ? images[0] : DefaultImage;
+        return ImageReference().IsMatch(image) ? image
+            : throw new CliException($"{ImageProperty} is {image}, which isn't an image docker pulls by name. Fix: name one as docker run takes it, such as pgvector/pgvector:pg17.");
+    }
+
+    [GeneratedRegex(@"^[a-z0-9][a-zA-Z0-9._/:@-]*$")]
+    private static partial Regex ImageReference();
+
+    /// <summary>Each Host's <see cref="ImageProperty"/>, as MSBuild evaluates it: from the app's Directory.Build.props, an import, or the Host's own project.</summary>
+    internal static async Task<string> ImageAsync(IEnumerable<Dev.Runnable> hosts, CancellationToken ct) =>
+        Image(await Task.WhenAll(hosts.Select(async h =>
+        {
+            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", h.Project, .. Child.NoNodeReuse, $"-getProperty:{ImageProperty}", "-nologo"]), Child.Evaluate, ct);
+            return ran.Code == 0 ? (h, (string?)ran.Output.Trim())
+                : throw new CliException($"Reading {h.Name}'s {ImageProperty} (dotnet msbuild -getProperty) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
+                    + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(h.Project)} or what it imports, then run it again.");
+        })));
+
+    /// <summary>
+    /// <c>dotnet levee dev down</c>: stops the checkout's container, its data kept, and says what it did. Nothing else's: a
+    /// container of its name dev didn't make for the checkout is refused.
+    /// </summary>
+    internal static async Task<string> DownAsync(IDocker docker, Names names, CancellationToken ct)
+    {
+        await RunningAsync(docker, said => Unreachable("down", said), ct);
+        var container = await OursAsync(docker, names, ct);
+        if (container is null)
+        {
+            return $"There's no {names.Container}: dotnet levee dev hasn't made this checkout's database, so there's nothing to stop.";
+        }
+        if (!container.Running)
+        {
+            return $"{names.Container} isn't running: nothing to stop.";
+        }
+        await MustAsync(docker, ["stop", names.Container], ct);
+        return $"{names.Container} stopped, its data kept: dotnet levee dev starts it again.";
+    }
+
+    /// <summary>
+    /// <c>dotnet levee dev prune</c>: removes the app's containers and volumes dev made for a checkout that's gone, its
+    /// directory deleted (a worktree removed), on this machine. Each is read whole (<c>inspect</c>) just before it's removed,
+    /// never judged by its name; a checkout that's still there keeps its own, stopped or not, and so does this one.
+    /// The app-wide one from before a checkout had its own is named, never removed: an earlier Levee's checkouts still use it.
+    /// </summary>
+    /// <returns>A line for each removed, and one for the app-wide one if it's there.</returns>
+    /// <param name="gone">Whether a checkout's directory is confirmed not there: one that can't be read is kept.</param>
+    internal static async Task<IReadOnlyList<string>> PruneAsync(IDocker docker, Names names, Func<string, bool> gone, CancellationToken ct)
+    {
+        await RunningAsync(docker, said => Unreachable("prune", said), ct);
+        bool Gone(IReadOnlyDictionary<string, string> labels) =>
+            labels.GetValueOrDefault(Label) == "postgres" && labels.GetValueOrDefault(AppLabel) == names.App && labels.GetValueOrDefault(MachineLabel) == names.Machine
+            && labels.GetValueOrDefault(CheckoutLabel) is { Length: > 0 } checkout && checkout != names.Checkout && gone(checkout);
+        var filters = new[] { "--filter", $"label={Label}=postgres", "--filter", $"label={AppLabel}={names.App}" };
+        List<string> said = [];
+        foreach (var id in await ListAsync(docker, ["container", "ls", "--all", "--quiet", "--no-trunc", .. filters], ct))
+        {
+            // Its data its own volume, as dev makes it: --volumes takes whatever else it mounts anonymously.
+            if (await ContainerAsync(docker, id, ct) is { } container && Gone(container.Labels) && container.Volume is { } data && data == container.Name)
+            {
+                await MustAsync(docker, ["rm", "--force", "--volumes", id], ct);
+                said.Add($"Removed {container.Name ?? id}, the container of {container.Labels[CheckoutLabel]}, which is gone.");
+            }
+        }
+        foreach (var volume in await ListAsync(docker, ["volume", "ls", "--quiet", .. filters], ct))
+        {
+            if (await VolumeAsync(docker, volume, ct) is { } found && Gone(found.Labels))
+            {
+                await MustAsync(docker, ["volume", "rm", volume], ct);
+                said.Add($"Removed {volume}, the data of {found.Labels[CheckoutLabel]}, which is gone.");
+            }
+        }
+        if (said.Count == 0)
+        {
+            said.Add($"Nothing to prune: every database dev made for {names.App} on this machine is a checkout's that's still there.");
+        }
+        if (await LegacyAsync(docker, names, ct) is { } legacy)
+        {
+            said.Add(legacy);
+        }
+        return said;
+    }
+
+    /// <summary>Whether nothing is at <paramref name="path"/>, as the file system says so: a path it can't read (access, I/O) isn't gone.</summary>
+    internal static bool Gone(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> ListAsync(IDocker docker, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        var (code, said) = await docker.RunAsync(args, ct);
+        return code == 0 ? said.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : throw new CliException($"docker {string.Join(' ', args)} failed (exit {code.ToString(CultureInfo.InvariantCulture)}): {said.Trim()}\nFix: correct what it says, then run it again.");
+    }
+
+    /// <summary>
+    /// The app-wide container dev made before a checkout had its own, with how to retire it, or null: it's that only when
+    /// its name is the app's and dev's label is on it with no checkout's. Its volume is named for removal only when the
+    /// container's data is that volume, as dev made it; a volume left alone carries nothing that says it's dev's.
+    /// </summary>
+    internal static async Task<string?> LegacyAsync(IDocker docker, Names names, CancellationToken ct) =>
+        await ContainerAsync(docker, names.Legacy, ct) is { } legacy && legacy.Labels.GetValueOrDefault(Label) == "postgres" && !legacy.Labels.ContainsKey(CheckoutLabel)
+            ? $"{names.Legacy}, the one database every checkout of {names.App} shared before each had its own, is kept: a checkout on an earlier Levee still uses it. "
+                + (legacy.Volume == names.Legacy
+                    ? $"Once none does: docker rm --force --volumes {names.Legacy} && docker volume rm {names.Legacy}"
+                    // Without --volumes: an anonymous volume it mounts could be where its data is.
+                    : $"Its data isn't in the volume {names.Legacy}, as dev made it, so dev names none to remove. Once no checkout uses it: docker rm --force {names.Legacy}")
+            : null;
+
+    private static string Unreachable(string verb, string said) =>
+        $"dotnet levee dev {verb} reads what dev made in Docker, and Docker isn't running ({said.Trim()}). Fix: start Docker (Docker Desktop, or colima start) and run it again.";
 
     internal const string DockerFix = "Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set the Postgres settings "
         + "(Postgres:Host, Postgres:Database, Postgres:Logins:app and, with jobs, Postgres:Logins:jobs) for the Host, as the app's role (dotnet levee db schema, the app's migrations, dotnet levee db grants), "
@@ -560,7 +891,8 @@ internal static partial class DevDatabase
             }
             // An image pulled for the first time is the slow one.
             var ran = await Child.RunAsync(start, Child.Build, ct);
-            return (ran.Code, args is ["container", "inspect", ..] ? ran.Output : ran.Said);
+            // What's read back is stdout alone, which a warning on stderr would break; a failure is told by what it said.
+            return (ran.Code, ran.Code == 0 && args is ["container" or "volume", "inspect" or "ls", ..] ? ran.Output : ran.Said);
         }
 
         private static bool? _available;
@@ -893,7 +1225,7 @@ internal static partial class DevDatabase
         var line = $"Postgres: {names.Container} on 127.0.0.1:{started.Port.ToString(CultureInfo.InvariantCulture)}, database {names.Database}, {started.Did}, migrated ({string.Join(", ", provisioned.Did)}); "
             + $"{string.Join(" and ", hosts.Select(h => h.Name))} connect{(hosts.Count == 1 ? "s" : "")} as {roles.App}{(roles.Jobs is { } jobs ? $", {(hosts.Count == 1 ? "its" : "their")} jobs as {jobs}" : "")}{(roles.Identity is { } signs ? $", sign-in's store as {signs}" : "")}{(roles.Drain is { } drains ? $", the drains as {drains}" : "")}. "
             + $"Its owner is {Owner}, password {OwnerSetup.Password}{(tool is null ? "" : $"; dotnet levee dev tool -- <args> runs {Path.GetFileNameWithoutExtension(tool)} as it")}. "
-            + "dotnet levee dev --reset-database starts it empty.";
+            + "dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.";
         if (provisioned.Unheld.Count == 0)
         {
             return line;

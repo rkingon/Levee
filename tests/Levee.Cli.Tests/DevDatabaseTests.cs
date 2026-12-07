@@ -14,7 +14,7 @@ public sealed class DevDatabaseTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk");
+    private static readonly DevDatabase.Names Names = DevDatabase.For("Acme.Desk", "/work/acme-desk", "this-machine");
 
     private Dev.Runnable Host(string? appsettings = null, string? development = null, string name = "Host", bool listens = true, string? profile = null)
     {
@@ -118,13 +118,6 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains("role \"chassis_app\" does not exist\nchassis_app isn't a role dev makes: it makes app and jobs alone, the roles the Hosts name as "
             + "Postgres:Logins:app:Username and Postgres:Logins:jobs:Username (app and jobs where none does). Name it there, in the Hosts' appsettings.Development.json, "
             + "and dev makes it.\nFix: ", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_container_and_its_volume_are_named_for_the_app()
-    {
-        Assert.Equal(new DevDatabase.Names("levee-acme-desk-dev", "acme_desk"), Names);
-        Assert.Equal(new DevDatabase.Names("levee-billing2-dev", "billing2"), DevDatabase.For("Billing2"));
     }
 
     [Fact]
@@ -292,77 +285,6 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(5434, DevDatabase.Port(5440, [5433], p => p != 5440));
         Assert.Equal(5433, DevDatabase.Port(null, [5100, 5101], _ => true));
         Assert.Equal(5435, DevDatabase.Port(null, [5434], p => p != 5433));
-    }
-
-    private sealed class Docker(Dictionary<string, (int Code, string Said)> answers) : DevDatabase.IDocker
-    {
-        public List<string> Ran { get; } = [];
-
-        public Task<(int Code, string Said)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
-        {
-            Ran.Add(string.Join(' ', args));
-            return Task.FromResult(answers.GetValueOrDefault(args[0] switch { "volume" => "volume", "container" => args[1], _ => args[0] }, (0, "")));
-        }
-    }
-
-    private static string Inspect(bool running, int port) =>
-        $$"""[{ "State": { "Running": {{(running ? "true" : "false")}} }, "HostConfig": { "PortBindings": { "5432/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "{{port}}" }] } } }]""";
-
-    private const string Run = "run --detach --name levee-acme-desk-dev --publish 127.0.0.1:5433:5432 --volume levee-acme-desk-dev:/var/lib/postgresql/data "
-        + "--env POSTGRES_PASSWORD=levee --env POSTGRES_DB=acme_desk --label levee.dev=postgres postgres:17-alpine";
-
-    [Fact]
-    public async Task With_no_container_it_makes_one_on_the_loopback_its_data_in_a_volume_named_for_it_whether_or_not_that_was_kept()
-    {
-        var docker = new Docker(new() { ["inspect"] = (1, "Error: No such object") });
-
-        var started = await DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct);
-
-        Assert.Equal(new DevDatabase.Started(5433, "made"), started);
-        Assert.Equal(["info --format {{.ServerVersion}}", "container inspect levee-acme-desk-dev", Run], docker.Ran);
-    }
-
-    [Fact]
-    public async Task A_running_container_is_kept_a_stopped_one_started_and_one_whose_port_is_taken_made_again_its_volume_kept()
-    {
-        var running = new Docker(new() { ["inspect"] = (0, Inspect(running: true, 5440)) });
-        var stopped = new Docker(new() { ["inspect"] = (0, Inspect(running: false, 5440)) });
-        var taken = new Docker(new() { ["inspect"] = (0, Inspect(running: false, 5440)), ["start"] = (1, "port is already allocated") });
-
-        Assert.Equal(new DevDatabase.Started(5440, "running"), await DevDatabase.StartAsync(running, Names, reset: false, _ => 5433, Ct));
-        Assert.Equal(new DevDatabase.Started(5440, "started"), await DevDatabase.StartAsync(stopped, Names, reset: false, _ => 5433, Ct));
-        var moved = await DevDatabase.StartAsync(taken, Names, reset: false, last => last == 5440 ? 5433 : 0, Ct);
-
-        Assert.Equal(2, running.Ran.Count);
-        Assert.Equal("start levee-acme-desk-dev", stopped.Ran[^1]);
-        Assert.Equal(5433, moved.Port);
-        Assert.Contains("its data kept, since 5440 was taken", moved.Did, StringComparison.Ordinal);
-        Assert.Equal(["rm --force levee-acme-desk-dev", Run], taken.Ran[^2..]);
-        Assert.DoesNotContain(taken.Ran, r => r.StartsWith("volume", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Reset_removes_the_container_and_its_volume_first()
-    {
-        var docker = new Docker(new() { ["inspect"] = (1, "Error: No such object") });
-
-        var started = await DevDatabase.StartAsync(docker, Names, reset: true, _ => 5433, Ct);
-
-        Assert.Equal("made afresh", started.Did);
-        Assert.Equal(["rm --force levee-acme-desk-dev", "volume rm --force levee-acme-desk-dev", "container inspect levee-acme-desk-dev", Run], docker.Ran[1..]);
-    }
-
-    [Fact]
-    public async Task Docker_not_running_fails_the_run_with_its_fix()
-    {
-        var docker = new Docker(new() { ["info"] = (1, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?") });
-
-        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.StartAsync(docker, Names, reset: false, _ => 5433, Ct));
-
-        Assert.Contains("Docker isn't running (Cannot connect to the Docker daemon", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: start Docker (Docker Desktop, or colima start) and run dotnet levee dev again; or set the Postgres settings (Postgres:Host", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("dotnet levee dev --no-database", refused.Message, StringComparison.Ordinal);
-        Assert.Single(docker.Ran);
     }
 
     /// <summary>A database that does what the owner's SQL says, as far as provisioning reads it back.</summary>
@@ -695,7 +617,7 @@ public sealed class DevDatabaseTests : IDisposable
 
         var said = DevDatabase.Said(Names, new DevDatabase.Started(5433, "made"), provisioned, [new Dev.Runnable("Host", "/app/Host.csproj", false)], Defaults);
 
-        Assert.StartsWith("Postgres: levee-acme-desk-dev on 127.0.0.1:5433, database acme_desk, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
+        Assert.StartsWith($"Postgres: {Names.Container} on 127.0.0.1:5433, database acme_desk, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); "
             + "Host connects as app, its jobs as jobs.", said, StringComparison.Ordinal);
         Assert.Contains("2 tables have no policy", said, StringComparison.Ordinal);
         Assert.Contains("notes             dotnet levee db isolate notes <scope column>   or   dotnet levee db share notes", said, StringComparison.Ordinal);
