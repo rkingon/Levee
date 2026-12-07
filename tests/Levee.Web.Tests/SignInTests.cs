@@ -359,14 +359,14 @@ public sealed class SignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_web_reads_its_callers_kind_from_its_cookie_a_person_or_a_guest_and_nothing_else()
+    public async Task A_web_reads_its_callers_kind_from_its_cookie_a_person_staff_or_a_guest_and_nothing_else()
     {
         await WebAsync();
 
-        string[] kinds = [.. await Task.WhenAll(new (string, string)[][] { [("levee_caller", "person")], [("levee_caller", "guest")], [("levee_caller", "client")], [] }
+        string[] kinds = [.. await Task.WhenAll(new (string, string)[][] { [("levee_caller", "person")], [("levee_caller", "guest")], [("levee_caller", "staff")], [("levee_caller", "client")], [] }
             .Select(async claims => await (await SendAsync("/caller", await SessionAsync(TimeSpan.FromMinutes(15), "r", claims))).Content.ReadAsStringAsync(Ct)))];
 
-        Assert.Equal(["Person", "Guest", "none", "none"], kinds);
+        Assert.Equal(["Person", "Guest", "Staff", "none", "none"], kinds);
         Assert.Equal("none", await (await SendAsync("/caller", cookie: null)).Content.ReadAsStringAsync(Ct));
     }
 

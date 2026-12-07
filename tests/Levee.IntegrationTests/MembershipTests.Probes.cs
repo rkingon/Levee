@@ -3,9 +3,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>A person signed in through the provider: who they are, and nothing of where they belong.</summary>
+/// <summary>
+/// A person signed in through the provider: who they are, the sign-in they came from, and nothing of where they belong. The
+/// session is optional where a test makes one directly.
+/// </summary>
 [SignedIn(Caller.Person)]
-public sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+public sealed record Person(string Subject, string? SessionId = null) : Principal(Subject), IMemberPrincipal;
+
+/// <summary>The platform's own staff, signed in as people are where the app's decision says so.</summary>
+[SignedIn(Caller.Staff)]
+public sealed record StaffMember(string Subject, string SessionId) : Principal(Subject)
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 /// <summary>A tenant's server, its client registered for one scope key: one mode of one tenant.</summary>
 [SignedIn(Caller.Client)]

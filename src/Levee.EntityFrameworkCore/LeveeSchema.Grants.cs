@@ -80,6 +80,15 @@ public static partial class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              -- An installation from before 0.10.0 names no billed send's endpoint origin until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)') is not null then
+                execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text), '
+                  || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
+              end if;
+              if to_regprocedure('{JobBilledSendFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {JobBilledSendFunctions(schema)[0]} to {role}';
+              end if;
+              -- 0.9.0's writer, which forwards to this release's: granted where it's there, so an instance of 0.9.0 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';

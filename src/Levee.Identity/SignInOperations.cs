@@ -127,14 +127,21 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, promoter.Operation, "Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
         }
+        if (methods.Decider is { } decider)
+        {
+            // Asked at every issuance, so a kept answer would outlive the standing it read.
+            Held(catalog, known, decider.Operation, "Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
+                d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(SignInAs));
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private static void Held(OperationCatalog? catalog, IServiceProviderIsService? known, Type operation, string method, string shape, Func<OperationDescriptor, bool> fits)
+    private static void Held(OperationCatalog? catalog, IServiceProviderIsService? known, Type operation, string method, string shape, Func<OperationDescriptor, bool> fits,
+        Type? result = null)
     {
         var descriptor = catalog?.Find(operation);
-        var handled = known is null || known.IsService(typeof(IOperationHandler<,>).MakeGenericType(operation, typeof(Unit)));
+        var handled = known is null || known.IsService(typeof(IOperationHandler<,>).MakeGenericType(operation, result ?? typeof(Unit)));
         if (descriptor is null || !handled)
         {
             throw new InvalidOperationException(SignInChecks.OperationUnknown.Format(operation.Name, method, shape));
