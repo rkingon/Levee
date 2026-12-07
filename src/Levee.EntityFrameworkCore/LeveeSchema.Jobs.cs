@@ -287,16 +287,22 @@ public static partial class LeveeSchema
                   || 'and not exists (select 1 from {{schema}}.{{JobEndTable}} e where e.job_table = r.job_table and e.job_id = r.job_id and e.state = ''pending_discard'')',
                   p_jobs) using p_jobs;
               end $$;
-            -- A billed send made in a job's run, naming the job; alpha.6.5's writer beside it, for an instance that names none.
+            -- A billed send made in a job's run, naming the job; alpha.6.5's writer beside it, for an instance that names none, and
+            -- 0.9.0's, for one that names no endpoint's origin.
             create or replace function {{schema}}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
-              p_connection text, p_retry_of uuid, p_job_table regclass, p_job bigint)
+              p_connection text, p_retry_of uuid, p_origin text, p_job_table regclass, p_job bigint)
               returns uuid language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
-              declare v_id uuid := {{schema}}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of);
+              declare v_id uuid := {{schema}}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of, p_origin);
               begin
                 update {{schema}}.{{BilledSendTable}} set job_table = p_job_table, job_id = p_job where id = v_id;
                 return v_id;
               end $$;
+            drop function if exists {{schema}}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint);
+            create function {{schema}}.levee_billed_send_begin(p_id uuid, p_scope text, p_subject text, p_operation text, p_provider text, p_action text,
+              p_connection text, p_retry_of uuid, p_job_table regclass, p_job bigint)
+              returns uuid language sql
+              as $$ select {{schema}}.levee_billed_send_begin(p_id, p_scope, p_subject, p_operation, p_provider, p_action, p_connection, p_retry_of, null, p_job_table, p_job) $$;
             revoke all on function {{schema}}.levee_job_end_hold_of(regclass) from public;
             revoke all on function {{schema}}.levee_job_end_hold(regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_job_end_caller({{schema}}.{{JobEndTable}}) from public;
@@ -313,11 +319,12 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_job_end_refuse(regclass, bigint, timestamptz, text, text, boolean, text, boolean, text, text, text, text, text, integer) from public;
             revoke all on function {{schema}}.levee_job_end_stranded(regclass) from public;
             revoke all on function {{schema}}.levee_job_end_sweep(regclass) from public;
+            revoke all on function {{schema}}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text, regclass, bigint) from public;
             revoke all on function {{schema}}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint) from public;
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", JobEndFunctions(schema).Concat(JobReachFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", JobEndFunctions(schema).Concat(JobReachFunctions(schema)).Concat(JobBilledSendFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -343,4 +350,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_job_end_sweep(regclass)",
         $"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, regclass, bigint)",
     ];
+
+    /// <summary>What the runtime role is granted of a job's billed send that names its endpoint's origin (0.10.0), apart, as an earlier installation has none.</summary>
+    internal static string[] JobBilledSendFunctions(string schema) => [$"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text, regclass, bigint)"];
 }

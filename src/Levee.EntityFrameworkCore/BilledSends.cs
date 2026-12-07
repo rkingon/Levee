@@ -30,11 +30,11 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                 await connection.OpenAsync(ct);
                 await using var tx = await connection.BeginTransactionAsync(ct);
                 await ScopeAsync(connection, tx, call!.Scope, target, ct);
-                // Named only in a job whose end reads it, so a Host with none needs no writer of this release.
+                // The job named only from a job's run, whose end reads it.
                 var job = (call as OperationContext)?.Job;
                 await using var begin = new NpgsqlCommand(job is null
-                    ? $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8)"
-                    : $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9::regclass, $10)", connection, tx)
+                    ? $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+                    : $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::regclass, $11)", connection, tx)
                 {
                     Parameters =
                     {
@@ -42,6 +42,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                         new() { Value = call.Principal.Subject }, new() { Value = call.Descriptor.Name }, new() { Value = send.Provider }, new() { Value = send.Action },
                         new() { Value = (object?)send.Connection ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                         new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
+                        new() { Value = (object?)send.Origin ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
                     },
                 };
                 if (job is not null)
@@ -183,6 +184,7 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
         var rows = await db.Database.SqlQuery<Row>(FormattableStringFactory.Create($$"""
             select id as "Id", at as "At", provider as "Provider", action as "Action", operation as "Operation", subject as "Subject",
               outcome as "Outcome", status as "Status", failure as "Failure", may_have_reached as "MayHaveReached", connection as "Connection", retry_of as "RetryOf",
+              origin as "Origin",
               (extract(epoch from ended_at - at) * 1000)::bigint as "ElapsedMs"
             from {{schema}}.{{LeveeSchema.BilledSendTable}}
             where at >= {0} and at < {1} {{scoped}}
@@ -190,11 +192,11 @@ internal sealed class PostgresBilledSends<TContext>(TContext db, CurrentOperatio
             """, from.ToUniversalTime(), to.ToUniversalTime(), scope.Key ?? "")).ToListAsync(ct);
         return [.. rows.Select(r => new BilledSend(r.Id, r.At, r.Provider, r.Action, r.Operation, r.Subject,
             r.Outcome switch { "answered" => BilledOutcome.Answered, "failed" => BilledOutcome.Failed, "unsent" => BilledOutcome.Unsent, _ => BilledOutcome.Unknown },
-            r.Status, r.Failure, r.Outcome is null || (r.MayHaveReached ?? true), r.ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null) { Connection = r.Connection, RetryOf = r.RetryOf })];
+            r.Status, r.Failure, r.Outcome is null || (r.MayHaveReached ?? true), r.ElapsedMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null) { Connection = r.Connection, RetryOf = r.RetryOf, Origin = r.Origin })];
     }
 
     internal sealed record Row(Guid Id, DateTimeOffset At, string Provider, string Action, string Operation, string Subject, string? Outcome, int? Status,
-        string? Failure, bool? MayHaveReached, string? Connection, Guid? RetryOf, long? ElapsedMs);
+        string? Failure, bool? MayHaveReached, string? Connection, Guid? RetryOf, string? Origin, long? ElapsedMs);
 }
 
 internal static class BilledSendChecks
@@ -233,13 +235,17 @@ internal static class BilledSendChecks
             return null;
         }
         var schema = db.LeveeSchemaName();
-        var (begin, end) = ($"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid)", $"{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer)");
+        var (begin, end) = ($"{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)", $"{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer)");
+        // A job's writer, made by the same upgrade as the begin: a send from a job's run is recorded by it.
+        var job = LeveeSchema.JobBilledSendFunctions(schema)[0];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}') is null or to_regprocedure('{{begin}}') is null or to_regprocedure('{{end}}') is null
+                or to_regprocedure('{{job}}') is null
                 then 'missing'
               when not (has_table_privilege(to_regclass('{{schema}}.{{LeveeSchema.BilledSendTable}}'), 'select')
-                and has_function_privilege(to_regprocedure('{{begin}}'), 'execute') and has_function_privilege(to_regprocedure('{{end}}'), 'execute'))
+                and has_function_privilege(to_regprocedure('{{begin}}'), 'execute') and has_function_privilege(to_regprocedure('{{end}}'), 'execute')
+                and has_function_privilege(to_regprocedure('{{job}}'), 'execute'))
                 then 'ungranted'
               -- Written only through its writers: a grant of more (an earlier release's grants, read as an app table's) writes past them.
               -- A column's grant writes past them too: an update of one outcome's column rewrites a closed send.
@@ -251,7 +257,7 @@ internal static class BilledSendChecks
         var named = actions.Count == 1 ? $"{actions[0]} is" : $"{string.Join(", ", actions)} are";
         return found switch
         {
-            "missing" => BilledSendChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.BilledSendTable} or its writers as this release writes them (an installation from before 0.0.1-alpha.6.2)"),
+            "missing" => BilledSendChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.BilledSendTable} or its writers as this release writes them (an installation from before 0.10.0)"),
             "ungranted" => BilledSendChecks.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.BilledSendTable}'s read and its writers"),
             "excess" => BilledSendChecks.Overgranted.Format(named, $"{schema}.{LeveeSchema.BilledSendTable}"),
             _ => null,

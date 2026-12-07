@@ -31,6 +31,8 @@ Levee.ApiKey.Prefix.get -> string!
 Levee.ApiKey.Prefix.init -> void
 Levee.ApiKey.RevokedAt.get -> System.DateTimeOffset?
 Levee.ApiKey.RevokedAt.init -> void
+Levee.BilledSend.Origin.get -> string?
+Levee.BilledSend.Origin.init -> void
 Levee.Caller
 Levee.Caller.Client = 1 -> Levee.Caller
 Levee.Caller.Guest = 3 -> Levee.Caller
