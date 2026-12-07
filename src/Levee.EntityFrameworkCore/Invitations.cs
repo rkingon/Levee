@@ -41,32 +41,38 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         {
             return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't invite as {role}, which does.");
         }
+        var parent = context.Scope.Parent;
         var id = await db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_invitation_slot({{0}}) as \"Value\"", canonical)).SingleAsync(ct) ?? context.NewId();
+            $"select {Schema}.{(parent is null ? "levee_invitation_slot" : "levee_parent_invitation_slot")}({{0}}) as \"Value\"", canonical)).SingleAsync(ct)
+            ?? context.NewId();
         var trimmed = address.Trim();
-        // Before the row: a delivery the queue refuses leaves no invitation it would have announced.
-        if (options.Roles.Delivery is { } delivery)
+        // Before the row: a delivery the queue refuses leaves no invitation it would have announced. A parent's is delivered
+        // only through the delivery declared for parents, never as a partition's.
+        if ((parent is null ? options.Roles.Delivery : options.Roles.ParentDelivery) is { } delivery)
         {
             var jobs = services.GetService<IPlatformJobs>() ?? throw new InvalidOperationException(InvitationChecks.DeliveryWithoutJobs.Format(context.Descriptor.Name, delivery.Operation.Name));
             // As the platform: the inviter's membership, or their account, may be gone by the time it's sent.
             var enqueued = await jobs.EnqueueAsAsync(InvitationSender.Principal,
-                delivery.Make(new InvitationDelivery(id, trimmed, context.Scope.Partition!, role, expiresAt, context.Principal.Subject)), null, ct);
+                delivery.Make(new InvitationDelivery(id, trimmed, parent ?? context.Scope.Partition!, role, expiresAt, context.Principal.Subject)
+                {
+                    Level = parent is null ? ScopeLevel.Partition : ScopeLevel.Parent,
+                }), null, ct);
             if (!enqueued.IsSuccess)
             {
                 return enqueued.Error;
             }
         }
         var row = await db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
-            $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.levee_invitation_invite({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
+            $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.{(parent is null ? "levee_invitation_invite" : "levee_parent_invitation_invite")}({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
             id, trimmed, canonical, role, expiresAt.ToUniversalTime())).SingleAsync(ct);
         return new Invitation(row.Id, trimmed, role, context.Principal.Subject, row.InvitedAt, expiresAt, InvitationState.Pending, null);
     }
 
     public async Task<bool> RevokeAsync(Guid id, CancellationToken ct)
     {
-        InPartition("revoke an invitation", write: true);
-        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_invitation_revoke({{0}}) as \"Value\"", id))
-            .SingleAsync(ct);
+        var context = InPartition("revoke an invitation", write: true);
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.{(context.Scope.Parent is null ? "levee_invitation_revoke" : "levee_parent_invitation_revoke")}({{0}}) as \"Value\"", id)).SingleAsync(ct);
     }
 
     public async Task<IReadOnlyList<Invitation>> ListAsync(CancellationToken ct)
@@ -80,7 +86,8 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         context.ReadsBeyondEveryPartition();
         var rows = await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", address as \"Address\", role as \"Role\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
-            + $"expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\" from {Schema}.levee_invitation_list()")).ToListAsync(ct);
+            + $"expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\" from {Schema}.{(context.Scope.Parent is null ? "levee_invitation_list" : "levee_parent_invitation_list")}()"))
+            .ToListAsync(ct);
         return [.. rows.Select(r => new Invitation(r.Id, r.Address, r.Role, r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
     }
 
@@ -96,15 +103,24 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         var rows = await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", partition as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_invitation_mine({{0}})",
             (object)addresses)).ToListAsync(ct);
-        return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt))];
+        var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
+            ? await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
+                $"select id as \"Id\", parent as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {Schema}.levee_parent_invitation_mine({{0}})",
+                (object)addresses)).ToListAsync(ct)
+            : [];
+        return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt)),
+            .. parents.Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt) { Level = ScopeLevel.Parent })];
     }
 
     public async Task<bool> DeclineAsync(Guid id, CancellationToken ct)
     {
         var context = Own("decline an invitation", write: true);
         var addresses = await VerifiedAddresses.OfAsync(services, context.Principal, context.Descriptor.Name, ct);
+        // An id is one invitation's, a partition's or a parent's.
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct);
+            $"select {Schema}.levee_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct)
+            || (await ParentMembership.InstalledAsync(db, Schema, ct) && await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select {Schema}.levee_parent_invitation_decline({{0}}, {{1}}) as \"Value\"", id, addresses)).SingleAsync(ct));
     }
 
     private static InvitationState StateOf(string state) => state switch
@@ -119,11 +135,16 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
     private OperationContext InPartition(string what, bool write)
     {
         var context = Running(what);
-        if (context.Scope.Key is null || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && context.Scope.Parent is null) || (write && context.Scope.ReadOnly))
         {
             throw new InvalidOperationException(InvitationChecks.InvitationOutsidePartition.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null ? "in no partition" : "in a read, which commits nothing",
-                write ? "invite and revoke in a partition's write (IScopedOperation, Effects.Write)" : "list invitations from an operation in the partition (IScopedOperation)"));
+                context.Scope.Key is null && context.Scope.Parent is null ? "in no partition" : "in a read, which commits nothing",
+                write ? "invite and revoke in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
+                    : "list invitations from an operation in the partition (IScopedOperation), or an organization's from a member's operation at its level"));
+        }
+        if (write && context.Descriptor.Joins == Join.Invited)
+        {
+            throw new InvalidOperationException(InvitationChecks.InvitationByJoin.Format(context.Descriptor.Name, what));
         }
         return context;
     }

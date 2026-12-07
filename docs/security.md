@@ -456,7 +456,8 @@ public sealed class TextsInbound : IInboundSource<VendorText>
   the parent), and a stream (it opens no transaction). Each is refused as it's asked.
 - **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
   ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
-  ([LEVEE124](rules.md#levee124-a-parents-level-only-reads)), run only by a caller held to a parent. Its transaction is
+  ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), run by a caller held to a parent (or a
+  member of the parent its input names, [below](#membership-at-a-parents-level)). Its transaction is
   read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
   scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
 - **Two claims, two lifetimes.** An event's claim is the parent's: kept when the partition that made it moves, so a
@@ -759,9 +760,114 @@ No operation is needed to learn who's signed in. A web reads its cookie's user: 
 read, answering from `context.Principal` (`context.Principal.Subject`, `context.Principal is IGuestPrincipal`), granted to
 the kinds that may ask. Nobody needs their subject to be added to a tenant: an invitation is by address.
 
-Writes at a parent's level stay a partition's or the platform's
-([settled by membership](decisions/a-scope-at-the-parent-level.md)): inviting someone to an organization is membership,
-written in a partition, by a member whose role grants it.
+
+## Membership at a parent's level
+
+Where projects are under an organization ([a parent](postgres.md)), the organization has members of its own, with the same
+declared roles: a role there reaches every project under it, and is changed, listed and invited at the organization's
+level, by its own members. An operation names its organization (`IParentScopedOperation`) and runs at its level
+(`Level = ScopeLevel.Parent`, [LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)):
+
+<!-- snippet: organization-membership-contract -->
+```csharp
+// An organization's own membership, at its level: its members name it, and the database pins their membership there as each
+// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+[Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
+public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+    Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The invitee's write at the organization's level, which makes them its member.
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// The platform's write that makes an organization: its first owner commits with it.
+[Operation("organizations.create", "system", Summary = "Creates an organization, its first owner with it.", Platform = true, Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-membership-handlers -->
+```csharp
+internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOperationHandler<OrganizationMembers, IReadOnlyList<OrganizationMember>>
+{
+    // At the organization's level, its members: a project's are listed from the project.
+    public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(OrganizationMembers operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+}
+
+internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) : IOperationHandler<GrantOrganizationMember, Unit>
+{
+    // The same call as a tenant's: at the organization's level, it's the organization's membership.
+    public async Task<Result<Unit>> HandleAsync(GrantOrganizationMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class AcceptOrganizationInvitationHandler : IOperationHandler<AcceptOrganizationInvitation, MyTenant>
+{
+    public Task<Result<MyTenant>> HandleAsync(AcceptOrganizationInvitation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, context.Role!));
+}
+
+internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOperationHandler<CreateOrganization, Unit>
+{
+    // Refused where the organization has a member already (scope.taken).
+    public async Task<Result<Unit>> HandleAsync(CreateOrganization operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.FoundParentAsync(operation.Organization, operation.Owner, ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Held to the organization's own membership.** As the unit of work opens, the database pins the caller to their
+  membership of the organization the input names, or refuses it (`scope.member`); their role there must grant the access
+  (`scope.role`). A project's role never reaches the organization: owning one project is no authority over its siblings
+  or over who belongs to the organization. A read sees the organization's own rows and no project's; a credential bound to
+  a scope, a guest and the platform are refused, and a caller held to the organization (`IParentScopedPrincipal`) reads at
+  its level by that hold and changes nothing there.
+- **A write that changes its memberships, and nothing else.** `IMemberships` and `IInvitations`, at the organization's
+  level, are the organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per
+  organization, none leaving it without a holder of the top role (`scope.last_owner`). Such a write saves, signals, sends,
+  enqueues and starts nothing (refused as a bug, with the fix), so no record of it is kept under the organization: its audit
+  is no one's scope, naming the organization in its own column, from the pin.
+- **Reaching every project.** In a project, a member is held to what their own role there and their organization's grant
+  together; `context.Role` is their own role there, else the organization's, and `context.ParentRole` the organization's.
+  A project's `ListAsync` lists its own members; a project whose owners are all the organization's needs none of its own.
+  A write holds the project's mapping row and the organization's membership row for share, so a move or a revoke waits for
+  its commit, and a read sees one snapshot of both. A project under an organization is the organization's: founding it is
+  `scope.taken`.
+- **Invited at its level.** An invitation made at the organization's level is to the organization; the invitee accepts it
+  with their own write there, `Joins = Join.Invited` on an `IParentScopedOperation`, which joins and does nothing more (an
+  accepting write that grants or invites fails, at a tenant's level too). `MineAsync` lists invitations to both, each with
+  its `Level`. Its email is the app's, declared apart, `o.Membership(m => m....ParentInvitations(invite => new
+  <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization.
+- **Its own, apart from a tenant's.** `MineAsync` lists the caller's organizations beside their tenants, each with its
+  `Level` (`ScopeLevel.Parent`), so an organization and a tenant with the same key are told apart; a project reached
+  through an organization is listed once, as the organization.
+- **The first.** An organization's row is the platform's to write, so its first owner commits with that write:
+  `IMemberships.FoundParentAsync(organization, subject)`, from the platform operation that creates it, `scope.taken` where
+  it has a member already. A key is compared as the declared parent column spells it (`'01'` and `1` are one integer
+  organization); a column whose values have more than one spelling (a `numeric`, a nondeterministic collation) is refused.
+- **Upgrading.** Every Host and worker runs this release before an organization's first member is granted: an earlier one
+  pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
 
 ## What holds it
 
@@ -837,6 +943,8 @@ How each decision is enforced (once, before the handler; isolation by the databa
 
 - [A rule that refuses a grant not comparing the caller's tenant with the scope](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md):
   the policy is the app's; the scaffold tests its default, and the app tests each grant it adds.
+- [A member's read across their organizations, run across every scope](decisions/a-members-read-across-every-scope.md): one
+  read per organization, at its level ([above](#membership-at-a-parents-level)).
 
 - [Sign-in endpoints that run internal operations as a principal taken from the request](decisions/sign-in-endpoints-stay-in-the-host.md):
   in the Host, which authenticates.

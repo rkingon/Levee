@@ -25,7 +25,7 @@ internal static class ContractChecks
         + "idempotency key taken from this operation's input (LEVEE105).");
 
     public static readonly StartupCheck ParentLevelActs = new(Area,
-        "{0} runs at its caller's parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2} (LEVEE124).");
+        "{0} runs at a parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2} (LEVEE124).");
 
     public static readonly StartupCheck JoinUnfit = new(Area,
         "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3} (LEVEE129).");

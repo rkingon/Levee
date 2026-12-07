@@ -298,7 +298,7 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ### Parent level acts
 
 ```text wrap
-… runs at its caller's parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
+… runs at a parent's level (Level = ScopeLevel.Parent) and …. Fix: … (LEVEE124).
 ```
 
 ### Read answers secret
@@ -742,19 +742,19 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Membership's …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
 ```
 
 ### Delivery unknown
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
+…, named by LeveeOptions.Membership's …, isn't an operation of the catalog with a handler, so no invitation is delivered. Fix: declare it in Contracts, [Operation("<your.name>", "<your-access>", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)], and its handler in Application.
 ```
 
 ### Delivery unmarked
 
 ```text wrap
-…, named by LeveeOptions.Membership's Invitations, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+…, named by LeveeOptions.Membership's …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
 ```
 
 ### Delivery without jobs

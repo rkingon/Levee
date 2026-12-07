@@ -21,3 +21,38 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
         Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
 }
 // end-snippet
+
+// begin-snippet: organization-membership-handlers
+internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOperationHandler<OrganizationMembers, IReadOnlyList<OrganizationMember>>
+{
+    // At the organization's level, its members: a project's are listed from the project.
+    public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(OrganizationMembers operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+}
+
+internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) : IOperationHandler<GrantOrganizationMember, Unit>
+{
+    // The same call as a tenant's: at the organization's level, it's the organization's membership.
+    public async Task<Result<Unit>> HandleAsync(GrantOrganizationMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        return Unit.Value;
+    }
+}
+
+internal sealed class AcceptOrganizationInvitationHandler : IOperationHandler<AcceptOrganizationInvitation, MyTenant>
+{
+    public Task<Result<MyTenant>> HandleAsync(AcceptOrganizationInvitation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, context.Role!));
+}
+
+internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOperationHandler<CreateOrganization, Unit>
+{
+    // Refused where the organization has a member already (scope.taken).
+    public async Task<Result<Unit>> HandleAsync(CreateOrganization operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.FoundParentAsync(operation.Organization, operation.Owner, ct);
+        return Unit.Value;
+    }
+}
+// end-snippet
