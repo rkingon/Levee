@@ -46,7 +46,7 @@ internal static partial class Quotas
 
     /// <summary>
     /// Each quota several operations name, declared differently by any of them. By member, they count one value alike only
-    /// of one type, and in a scope or in none alike: a count kept per tenant can't be one kept across the platform.
+    /// of one type, in one kind of place: a count kept per tenant can't be one kept across the platform.
     /// </summary>
     public static IEnumerable<string> Disagreeing(IEnumerable<OperationDescriptor> operations) =>
         operations.Where(o => o.Quota is not null).GroupBy(o => o.Quota!.Name, StringComparer.Ordinal)
