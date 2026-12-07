@@ -478,6 +478,27 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
     }
 
+    /// <summary>
+    /// The call counted against its quota, or refused: past the limit, until the window ends; a read's count that can't be
+    /// taken (it's apart from the read's transaction) as the operation declares.
+    /// </summary>
+    private async Task<Error?> QuotaAsync(OperationDescriptor descriptor, QuotaAttribute quota, Principal principal, IUnitOfWork unit, CancellationToken ct)
+    {
+        TimeSpan? wait;
+        try
+        {
+            wait = await unit.TakeQuotaAsync(quota, principal.Subject, ct);
+        }
+        catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
+        {
+            LogUncounted(log, e, descriptor.Name, quota.Name);
+            return null;
+        }
+        return wait is { } until
+            ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
+            : null;
+    }
+
     private static bool IsKey(string key) => key.Length is > 0 and <= 255 && !key.Any(char.IsControl);
 
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
@@ -541,6 +562,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
+            // A read's call counts once its admissions let it through, a kept answer's too.
+            if (scope.ReadOnly && descriptor.Quota is { } readQuota && await QuotaAsync(descriptor, readQuota, principal, unit, ct) is { } spent)
+            {
+                return spent;
+            }
             // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
             if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, ct) is { } answered)
             {
@@ -593,11 +619,24 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 return Error.Conflict(LeveeErrors.Taken, "The partition has its members already.");
             }
+            // A write's call counts in its own transaction, after every answer its key gives: a repeat isn't counted, and a rollback gives it back.
+            if (!scope.ReadOnly && descriptor.Quota is { } writeQuota && await QuotaAsync(descriptor, writeQuota, principal, unit, ct) is { } exceeded)
+            {
+                return exceeded;
+            }
             // Held to the versions it names from here, a fresh request's alone: a key's repeat answers what it did, whose own write
             // may have moved one. What an admission read of a root is held as it was read; what loads after, as it loads.
             if (operation is IVersionedOperation || ReadVersioned.Is(operation.GetType()))
             {
                 unit.Expect();
+            }
+            if (operation is IVersionedOperation)
+            {
+                await unit.HoldNamedAsync(ct);
+            }
+            if (descriptor.Idempotency == Idempotency.Conflicts && !scope.ReadOnly)
+            {
+                unit.HoldConflicts(descriptor.Name, context.Minted);
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
@@ -778,6 +817,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return "\"[unredactable]\"";
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} ran uncounted: its quota {Quota}'s count couldn't be taken, and it declares WhenUncounted = Allow")]
+    private static partial void LogUncounted(ILogger logger, Exception exception, string operation, string quota);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Denied {Operation}: {Reason}")]
     private static partial void LogDenied(ILogger logger, string operation, string reason);

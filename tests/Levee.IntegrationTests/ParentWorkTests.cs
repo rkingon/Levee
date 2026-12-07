@@ -431,7 +431,7 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.6.5");
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
-        await OwnerAsync(owner, Sample.Adapters.SampleDbContext.Sql);
+        await OwnerAsync(owner, Sample.Adapters.SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var db = new Database(name, owner, new NpgsqlConnectionStringBuilder(postgres.App) { Database = name }.ConnectionString,
             new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);

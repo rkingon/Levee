@@ -206,6 +206,9 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
             grant usage on schema alternate to app;
             create table if not exists alternate.notes (id uuid primary key, tenant text not null, text text not null, created_at timestamptz not null);
             {LeveeSchema.Isolation("alternate.notes", "tenant")}
+            set search_path = alternate, public;
+            {PostgresFixture.SampleHeld}
+            reset search_path;
             """);
         var (tenant, ada) = NewTenant();
         var alternate = new NpgsqlConnectionStringBuilder(postgres.App) { SearchPath = "alternate,public" }.ConnectionString;
@@ -320,6 +323,53 @@ public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixt
 
         Assert.Equal(ErrorKind.Internal, written.Error?.Kind);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where id = any($1)", new[] { note, companion }));
+    }
+
+    [Fact]
+    public async Task With_EFs_savepoints_off_an_update_of_a_row_raw_SQL_inserted_in_the_same_transaction_is_named()
+    {
+        await TableAsync("tallies", "id uuid primary key, tenant text not null, label text not null");
+        using var host = Build<SavepointTalliesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var tally = Guid.CreateVersion7();
+
+        Assert.True((await dispatcher.SendAsync(new InsertThenRelabelTally(tenant, tally), ada, Ct)).IsSuccess);
+
+        // The save is a subtransaction of Levee's own, so the update moves the row's version past the insert's.
+        Assert.Equal("tracked", await postgres.TextAsync("select label from tallies where id = $1", tally));
+        Assert.Equal(1, await NamingAsync("tallies", tally, "probe.tally_insert_relabel"));
+    }
+
+    [Fact]
+    public async Task A_flush_a_change_detection_callback_runs_fails_the_operation()
+    {
+        await TableAsync("tallies", "id uuid primary key, tenant text not null, label text not null");
+        using var host = Build<SavepointTalliesDb>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var tally = Guid.CreateVersion7();
+
+        var written = await dispatcher.SendAsync(new InsertThenRelabelTally(tenant, tally, FlushAsItDetects: true), ada, Ct);
+
+        Assert.Equal(ErrorKind.Internal, written.Error?.Kind);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from tallies where id = $1", tally));
+    }
+
+    [Fact]
+    public async Task A_flush_refused_in_the_saves_own_bookkeeping_and_swallowed_fails_the_save_that_ran_it()
+    {
+        await TableAsync("tallies", "id uuid primary key, tenant text not null, label text not null");
+        using var host = Build<LateFlushTalliesDb>();
+        var (tenant, ada) = NewTenant();
+        var tally = Guid.CreateVersion7();
+
+        var written = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new LateFlushTally(tenant, tally), ada, Ct);
+
+        // The handler's own flush is refused, so nothing after it runs on a save whose bookkeeping failed.
+        Assert.Equal(ErrorKind.Internal, written.Error?.Kind);
+        Assert.False(LateFlushTallyHandler.FlushAnswered.ContainsKey(tally));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from tallies where id = $1", tally));
     }
 
     [Fact]

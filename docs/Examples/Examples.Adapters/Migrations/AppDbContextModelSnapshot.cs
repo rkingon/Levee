@@ -50,22 +50,19 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("bills", (string)null);
                 });
 
-            modelBuilder.Entity("Examples.Domain.Household", b =>
+            modelBuilder.Entity("Examples.Domain.Plan", b =>
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("InputsVersion")
-                        .HasColumnType("integer");
-
-                    b.Property<decimal>("MonthlySavings")
+                    b.Property<decimal>("Budget")
                         .HasColumnType("numeric");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<decimal>("Savings")
+                    b.Property<decimal>("Rate")
                         .HasColumnType("numeric");
 
                     b.Property<string>("Tenant")
@@ -80,7 +77,7 @@ namespace Examples.Adapters.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("households", (string)null);
+                    b.ToTable("plans", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.Member", b =>

@@ -8,11 +8,11 @@ using Npgsql;
 namespace Examples.Tests;
 
 /// <summary>
-/// The forecast backfill through the Host's own composition and access policy: started by the platform, its pages and each
-/// household's recompute run as the system job it continues as.
+/// The estimate backfill through the Host's own composition and access policy: started by the platform, its pages and each
+/// plan's recompute run as the system job it continues as.
 /// </summary>
 [Collection(PipelineFixture.Name)]
-public sealed class ForecastBackfillTests(PipelineFixture pipeline)
+public sealed class EstimateBackfillTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,37 +34,36 @@ public sealed class ForecastBackfillTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_backfill_recomputes_a_household_with_no_forecast_of_this_engine_in_its_own_tenant()
+    public async Task A_backfill_recomputes_a_plan_with_no_estimate_of_this_engine_in_its_own_tenant()
     {
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
-        var household = Guid.CreateVersion7();
-        // A household from before forecasts: no forecast of any engine yet.
+        var plan = Guid.CreateVersion7();
+        // A plan from before estimates: no estimate of any engine yet.
         await OwnerAsync($"""
-            insert into households ("Id", "Tenant", "Name", "MonthlySavings", "Savings", "InputsVersion")
-            values ('{household}', '{ada.Tenant}', 'the Lovelaces', 100, 1000, 1)
+            insert into plans ("Id", "Tenant", "Name", "Rate", "Budget") values ('{plan}', '{ada.Tenant}', 'the roof', 100, 1000)
             """);
 
-        var started = await Dispatcher.SendAsync(new StartForecastBackfill(), new SystemPrincipal("forecast-backfill"), Ct);
+        var started = await Dispatcher.SendAsync(new StartEstimateBackfill(), new SystemPrincipal("estimate-backfill"), Ct);
         Assert.True(started.IsSuccess, started.Error?.Message);
-        await Until(async () => (await Dispatcher.SendAsync(new CurrentForecast(household, ada.Tenant), ada, Ct)).IsSuccess);
+        await Until(async () => (await Dispatcher.SendAsync(new CurrentEstimate(plan, ada.Tenant), ada, Ct)).IsSuccess);
 
-        var forecast = await Dispatcher.SendAsync(new CurrentForecast(household, ada.Tenant), ada, Ct);
-        Assert.Equal(new ForecastView(forecast.Value.InTenYears, 1, Quick: false, Stale: false), forecast.Value);
-        Assert.Equal($"{ForecastEngine.Version}/{ForecastEngine.Policy}", await OwnerAsync(
-            $"select engine || '/' || policy from household_forecasts where household_id = '{household}' and not quick"));
+        var estimate = await Dispatcher.SendAsync(new CurrentEstimate(plan, ada.Tenant), ada, Ct);
+        Assert.Equal(new EstimateView(estimate.Value.Cost, Quick: false, Stale: false), estimate.Value);
+        Assert.Equal($"{EstimateEngine.Version}/{EstimateEngine.Policy}", await OwnerAsync(
+            $"select engine || '/' || policy from plan_estimates where plan_id = '{plan}' and not quick"));
     }
 
     [Fact]
     public async Task A_system_job_is_granted_the_backfills_reads_and_publish_and_no_other_members_operation()
     {
-        var system = new JobPrincipal("forecast-backfill", System: true);
+        var system = new JobPrincipal("estimate-backfill", System: true);
         var tenant = $"acme-{Guid.NewGuid():N}";
 
-        var read = await Dispatcher.SendAsync(new ReadHousehold(Guid.CreateVersion7(), tenant), system, Ct);
-        var revised = await Dispatcher.SendAsync(new ReviseHousehold(Guid.CreateVersion7(), tenant, 100, 1000), system, Ct);
+        var read = await Dispatcher.SendAsync(new ReadPlan(Guid.CreateVersion7(), tenant), system, Ct);
+        var revised = await Dispatcher.SendAsync(new RevisePlan(Guid.CreateVersion7(), tenant, 100, 1000), system, Ct);
 
-        // Let through, to find no such household; refused before anything runs.
-        Assert.Equal("household.missing", read.Error?.Code);
+        // Let through, to find no such plan; refused before anything runs.
+        Assert.Equal("plan.missing", read.Error?.Code);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (revised.Error!.Kind, revised.Error.Code));
     }
 

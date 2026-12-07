@@ -26,6 +26,9 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
 {
     public const string VersionName = "Version";
 
+    /// <summary>What Levee names the savepoint it takes around each save.</summary>
+    private const string Savepoint = "levee_save";
+
     public static readonly Aggregates Instance = new();
 
     private static readonly ConditionalWeakTable<DbContext, Unit> Units = [];
@@ -78,6 +81,9 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
 
         public uint ReadVersion { get; set; }
 
+        /// <summary>The fingerprint of the read root's inputs it was derived from, where it names one: what it's held to in place of the version.</summary>
+        public string? ReadInputs { get; set; }
+
         /// <summary>The operation held to <see cref="Read"/>, by its type's name, for a refusal to name.</summary>
         public string? ReadBy { get; set; }
 
@@ -85,11 +91,34 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
 
         public ExceptionDispatchInfo? Failure { get; set; }
 
+        /// <summary>A <see cref="Idempotency.Conflicts"/> operation's name, and the ids its call made; null for any other.</summary>
+        public string? Conflicts { get; set; }
+
+        public Func<Guid, bool>? Minted { get; set; }
+
+        /// <summary>The rows its saves inserted keyed by an id its call made, by type and key as stored, until a save deletes one.</summary>
+        public HashSet<(IEntityType Type, string Key)> CreatedMinted { get; } = [];
+
+        /// <summary>
+        /// The rows its saves inserted, by type and key as stored, each with whether a unique key of its own would refuse it again,
+        /// as the last save that wrote it left it.
+        /// </summary>
+        public Dictionary<(IEntityType Type, string Key), bool> CreatedNatural { get; } = [];
+
+        /// <summary>What the save running now inserts, changes and deletes, judged once it has written; null outside one.</summary>
+        public List<(EntityEntry Entry, EntityState State, (IEntityType Type, string Key) Deleted)>? Creating { get; set; }
+
         /// <summary>
         /// Granted by <see cref="SaveAsync"/> for its one EF save, and spent as that save begins: a save inside it (a callback's)
         /// finds none, as any save around the unit of work does.
         /// </summary>
         public bool Ticket { get; set; }
+
+        /// <summary>
+        /// From <see cref="SaveAsync"/>'s entry to its end: a flush then (a change-detection callback's, before Levee's interceptor
+        /// has taken what the save writes) is one inside the save.
+        /// </summary>
+        public bool InSave { get; set; }
 
         /// <summary>
         /// What the save running now writes, as EF began writing it: its roots, and its child rows with what the save does to
@@ -415,65 +444,97 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
         unit.Failure?.Throw();
         try
         {
-            if (unit.Writing is not null)
+            if (unit.InSave)
             {
                 throw new InvalidOperationException(
-                    "A flush ran inside the unit of work's own save (a save callback's), so what the outer save wrote can't be told. Fix: flush in the "
+                    "A flush ran inside the unit of work's own save (a save or change-detection callback's), so what the outer save wrote can't be told. Fix: flush in the "
                     + "handler; what follows a save is a job the operation enqueues.");
             }
-            unit.Ticket = true;
-            List<Seen> written;
-            List<Seen> saved;
-            List<PartWrite> parts;
-            List<Locked> holding;
+            unit.InSave = true;
             try
             {
-                await db.SaveChangesAsync(ct);
-                // A save a callback made inside this one, refused and caught there, fails this one too; so does a root a callback moved.
-                unit.Failure?.Throw();
-                saved = [.. (unit.Writing ?? []).Values];
-                written = [.. saved.Where(w => w.Wrote)];
-                parts = unit.Saving ?? [];
-                holding = unit.Holding ?? [];
+                await SavedAsync(db, unit, ct);
             }
             finally
             {
-                unit.Ticket = false;
-                unit.Writing = null;
-                unit.WritingParts = null;
-                unit.Saving = null;
-                unit.Holding = null;
-            }
-            await TouchAsync(db, holding, ct);
-            await ReadBackAsync(db, parts, ct);
-            Refresh(db, unit, saved.Select(w => w.Entry));
-            foreach (var root in written)
-            {
-                // The named root's new version is the one this unit holds it to from here.
-                if (unit.Named is { } named && named.Same(root.Identity) && root.State != EntityState.Deleted)
-                {
-                    unit.Expected = (uint)Token(root.Entry).CurrentValue!;
-                }
-                if (AuditedAggregate.Of(root.Entry) is { } audited)
-                {
-                    unit.Written.Add(audited);
-                    uint? to = root.State == EntityState.Deleted ? null : (uint)Token(root.Entry).CurrentValue!;
-                    unit.Versions[audited] = unit.Versions.TryGetValue(audited, out var first)
-                        ? (first.From, to)
-                        : (root.State == EntityState.Added ? null : root.Version, to);
-                }
-            }
-            unit.PartsWritten.AddRange(parts.Select(Audited).OfType<AuditedPart>());
-            // What this unit wrote is as the store holds it, so a later save of it is from known values.
-            foreach (var part in parts.Where(p => p.State != EntityState.Deleted && p.Entry.State != EntityState.Detached))
-            {
-                unit.Loaded.Add(part.Entry.Entity);
+                unit.InSave = false;
             }
         }
         catch (Exception e)
         {
             unit.Failure ??= ExceptionDispatchInfo.Capture(e);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The save itself, and what it settles after EF wrote (each root's touch, each child read back, the tracker refreshed),
+    /// all while the unit is marked saving, inside a savepoint of Levee's whether or not EF takes its own: each save, its roots'
+    /// touch included, is a subtransaction of its own, so every row it writes takes a new xmin, even one this transaction wrote
+    /// before (a raw insert, an earlier flush's touch), and the write counts in the history.
+    /// </summary>
+    private static async Task SavedAsync(DbContext db, Unit unit, CancellationToken ct)
+    {
+        var own = db.Database.CurrentTransaction;
+        if (own is not null)
+        {
+            await own.CreateSavepointAsync(Savepoint, ct);
+        }
+        unit.Ticket = true;
+        List<Seen> written;
+        List<Seen> saved;
+        List<PartWrite> parts;
+        List<Locked> holding;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            // A save a callback made inside this one, refused and caught there, fails this one too; so does a root a callback moved.
+            unit.Failure?.Throw();
+            Settled(unit);
+            saved = [.. (unit.Writing ?? []).Values];
+            written = [.. saved.Where(w => w.Wrote)];
+            parts = unit.Saving ?? [];
+            holding = unit.Holding ?? [];
+        }
+        finally
+        {
+            unit.Ticket = false;
+            unit.Writing = null;
+            unit.WritingParts = null;
+            unit.Saving = null;
+            unit.Holding = null;
+        }
+        await TouchAsync(db, holding, ct);
+        await SavedMarkAsync(db, holding, ct);
+        await ReadBackAsync(db, parts, ct);
+        if (own is not null)
+        {
+            await own.ReleaseSavepointAsync(Savepoint, ct);
+        }
+        Refresh(db, unit, saved.Select(w => w.Entry));
+        // Refreshing enumerates the tracker, which detects changes: a callback's flush refused there, and caught, fails this save too.
+        unit.Failure?.Throw();
+        foreach (var root in written)
+        {
+            // The named root's new version is the one this unit holds it to from here.
+            if (unit.Named is { } named && named.Same(root.Identity) && root.State != EntityState.Deleted)
+            {
+                unit.Expected = (uint)Token(root.Entry).CurrentValue!;
+            }
+            if (AuditedAggregate.Of(root.Entry) is { } audited)
+            {
+                unit.Written.Add(audited);
+                uint? to = root.State == EntityState.Deleted ? null : (uint)Token(root.Entry).CurrentValue!;
+                unit.Versions[audited] = unit.Versions.TryGetValue(audited, out var first)
+                    ? (first.From, to)
+                    : (root.State == EntityState.Added ? null : root.Version, to);
+            }
+        }
+        unit.PartsWritten.AddRange(parts.Select(Audited).OfType<AuditedPart>());
+        // What this unit wrote is as the store holds it, so a later save of it is from known values.
+        foreach (var part in parts.Where(p => p.State != EntityState.Deleted && p.Entry.State != EntityState.Detached))
+        {
+            unit.Loaded.Add(part.Entry.Entity);
         }
     }
 

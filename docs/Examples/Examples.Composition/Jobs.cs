@@ -22,18 +22,18 @@ internal static class Processes
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
                 o.Queues["mail"] = new QueueOptions { MaxWorkers = 2 };
-                o.WorkForecasts();
+                o.WorkEstimates();
             })
             .AddLeveeJobs();
     // end-snippet
 
     // begin-snippet: backfill-queues
-    // A household's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up
-    // the household whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more
-    // than two a second across them all, whatever the walk queued.
-    public static void WorkForecasts(this OxbowOptions o)
+    // A plan's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the plan
+    // whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more than two a second
+    // across them all, whatever the walk queued.
+    public static void WorkEstimates(this OxbowOptions o)
     {
-        o.Queues["forecasts"] = new QueueOptions { MaxWorkers = 4 };
+        o.Queues["estimates"] = new QueueOptions { MaxWorkers = 4 };
         o.Queues["backfill"] = new QueueOptions { MaxWorkers = 2, RateLimit = new RateLimit(120, TimeSpan.FromMinutes(1)) };
     }
     // end-snippet

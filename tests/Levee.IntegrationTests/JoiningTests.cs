@@ -181,6 +181,26 @@ public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<Postg
     }
 
     [Fact]
+    public async Task A_row_of_a_table_only_the_platform_reaches_takes_no_partition_whatever_it_holds()
+    {
+        var db = await DatabaseAsync();
+        var lookalike = $"w{Guid.CreateVersion7():N}";
+        // Its column holds the partition's key, but the table is the platform's, not a partition's: nothing written in it.
+        await OwnerAsync(db.Owner, $"""
+            create table staff_reasons (id uuid primary key, workspace text not null, reason text not null);
+            {LeveeSchema.PlatformOnly("staff_reasons")}
+            select set_config('levee.platform', 'on', true);
+            insert into staff_reasons values (gen_random_uuid(), '{lookalike}', 'looked into it');
+            """);
+        using var host = Build(db);
+
+        var founded = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new FoundWorkspace(lookalike, "first"), new Person("zed"), Ct);
+
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Assert.Equal("zed:owner", await MembersAsync(db, lookalike));
+    }
+
+    [Fact]
     public async Task The_probe_reads_as_the_platform_for_itself_alone_whether_it_answers_or_fails()
     {
         var db = await DatabaseAsync();

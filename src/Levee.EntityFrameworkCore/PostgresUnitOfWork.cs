@@ -91,6 +91,49 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public void Expect() => Aggregates.Expect(db);
 
+    public Task HoldNamedAsync(CancellationToken ct) => Aggregates.HoldNamedAsync(db, ct);
+
+    public void HoldConflicts(string operation, Func<Guid, bool> minted) => Aggregates.HoldConflicts(db, operation, minted);
+
+    /// <summary>
+    /// A write's call counted in its own transaction; a read's, which may not write there, in a transaction of its own on a
+    /// connection beside it, in the read's scope, where the read's resolve, committed before its handler runs.
+    /// </summary>
+    public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(quota);
+        await using var beside = scope.ReadOnly ? await BesideConnectionAsync(db, ct) : null;
+        await using var counting = beside is null ? null : await OpenScopedAsync(beside, ct);
+        await using var command = new NpgsqlCommand($"select {Schema}.levee_quota_take($1, $2, $3, $4, $5)",
+            beside ?? (NpgsqlConnection)db.Database.GetDbConnection(), counting ?? (NpgsqlTransaction)tx.GetDbTransaction())
+        {
+            Parameters = { new() { Value = quota.Name }, new() { Value = quota.By == QuotaBy.Scope ? "scope" : "subject" }, new() { Value = subject },
+                new() { Value = quota.Limit }, new() { Value = quota.WindowSeconds } },
+        };
+        object? wait;
+        try
+        {
+            wait = await command.ExecuteScalarAsync(ct);
+        }
+        catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.InsufficientPrivilege)
+        {
+            throw new InvalidOperationException(PostgresChecks.QuotaUncounted.Format(quota.Name, Schema), e);
+        }
+        if (counting is not null)
+        {
+            await counting.CommitAsync(ct);
+        }
+        return wait is double seconds ? TimeSpan.FromSeconds(Math.Max(1, Math.Ceiling(seconds))) : null;
+    }
+
+    private async Task<NpgsqlTransaction> OpenScopedAsync(NpgsqlConnection beside, CancellationToken ct)
+    {
+        await beside.OpenAsync(ct);
+        var counting = await beside.BeginTransactionAsync(ct);
+        await PostgresBilledSendLedger.ScopeAsync(beside, counting, scope, target, ct);
+        return counting;
+    }
+
     private string Schema => db.LeveeSchemaName();
 
     // Installations whose schema keeps a key with no lifetime, by model and target, once seen: checked before a step's claim, so
@@ -241,6 +284,8 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         await Aggregates.SaveAsync(db, ct);
         // After the last save, so a write of the root it read is held too; before the audit, so a refusal records nothing.
         await Aggregates.HoldReadAsync(db, ct);
+        // After the last save, so every create the operation made is judged together.
+        Aggregates.HoldCreates(db);
         // After the last save, so it names every aggregate the operation wrote.
         if (_audit is { } audit)
         {

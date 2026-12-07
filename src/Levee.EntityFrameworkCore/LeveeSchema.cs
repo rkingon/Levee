@@ -73,7 +73,7 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, and in 0.9.0 each quota's count. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -82,7 +82,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // Membership first, since it defines levee_scope() as every later part reads it; parents before what reads a
         // transaction's parent (idempotency keys, generations); generations before the billed sends' writers, which count in them.
-        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + Joins(schema);
+        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + Joins(schema) + "\n" + Quotas(schema) + "\n" + AggregateFunctions(schema);
     }
 
     /// <summary>
@@ -372,6 +372,42 @@ public static partial class LeveeSchema
             alter table {table} force row level security;
             create policy levee_shared_read on {table} for select using (true);
             create policy levee_shared_write on {table} for all
+              using ({schema}.levee_platform()) with check ({schema}.levee_platform());
+            {Admit(table, schema, "select, insert, update, delete")}
+            """;
+    }
+
+    /// <summary>
+    /// Row-level security on a table no tenant reaches (secrets, staff, a challenge sent before anyone exists): only a platform
+    /// operation reads or writes it, and every other operation sees no row and writes none. Forced, granted and checked at
+    /// start as <see cref="Isolation"/> and <see cref="Shared"/> are, where a policy of the app's own is neither granted nor vouched for.
+    /// </summary>
+    public static string PlatformOnly(string table, string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        table = Relation(table, nameof(table));
+        var literal = table.Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            declare v_other text;
+            begin
+              -- Levee's own isolations give way, so no permissive policy of theirs is left beside it to read the table open.
+              execute format('drop policy if exists levee_scope on %s', v_table);
+              execute format('drop policy if exists levee_shared_read on %s', v_table);
+              execute format('drop policy if exists levee_shared_write on %s', v_table);
+              execute format('drop policy if exists levee_parent_read on %s', v_table);
+              execute format('drop policy if exists levee_parent_write on %s', v_table);
+              execute format('drop policy if exists levee_platform_only on %s', v_table);
+              select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
+              if v_other is not null then
+                raise exception '% has policies of its own (%), which would read beside the platform''s', v_table, v_other
+                  using hint = 'Drop them first: a table only the platform reaches has Levee''s policy alone.';
+              end if;
+            end $levee$;
+            alter table {table} enable row level security;
+            alter table {table} force row level security;
+            create policy levee_platform_only on {table}
               using ({schema}.levee_platform()) with check ({schema}.levee_platform());
             {Admit(table, schema, "select, insert, update, delete")}
             """;

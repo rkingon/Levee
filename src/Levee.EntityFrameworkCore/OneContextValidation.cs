@@ -160,7 +160,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         {
             return PostgresChecks.SaveInterceptorAfter.Format(name, after.GetType().Name);
         }
-        if (AggregateLanguage.Problem(db.Model) is { } aggregates)
+        if ((AggregateLanguage.Problem(db.Model) ?? Inputs.Of(db.Model).Problem) is { } aggregates)
         {
             return $"{name}: {aggregates}";
         }

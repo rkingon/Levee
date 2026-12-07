@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Levee.EntityFrameworkCore;
@@ -97,6 +98,31 @@ public static class LeveeMigrationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql(LeveeSchema.Shared(table, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>In the migration that creates <paramref name="table"/>: see <see cref="LeveeSchema.PlatformOnly"/>.</summary>
+    public static MigrationBuilder EnablePlatformOnly(this MigrationBuilder migrationBuilder, string table, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.PlatformOnly(table, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
+    /// <see cref="LeveeSchema.HoldAggregates"/> for every aggregate <typeparamref name="TContext"/> maps, read from the context's
+    /// own model: built with its constructor that takes its options, as EF's tools do, and no connection. In the migration that
+    /// creates an aggregate's tables, or a child table, or renames one of their columns.
+    /// </summary>
+    public static MigrationBuilder HoldAggregates<TContext>(this MigrationBuilder migrationBuilder, string schema = "public")
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        var options = new DbContextOptionsBuilder<TContext>().UseNpgsql().Options;
+        using var db = typeof(TContext).GetConstructor([typeof(DbContextOptions<TContext>)]) is { } made
+            ? (TContext)made.Invoke([options])
+            : throw new InvalidOperationException(PostgresChecks.HoldUnbuildable.Format(typeof(TContext).Name));
+        migrationBuilder.Sql(LeveeSchema.HoldAggregates(db.Model, schema));
         return migrationBuilder;
     }
 

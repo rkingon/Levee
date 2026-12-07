@@ -60,7 +60,7 @@ internal static partial class AggregateCases
             "A_member_changed_apart_from_its_team_is_refused", "A_member_moved_to_another_team_is_refused_before_anything_is_written"),
         new("raw-before", "Raw SQL inserts or deletes a member and commits before the operation loads the team", Answer.Succeeds, Retry.None,
             "Raw_sql_on_a_child_table_is_loaded_when_it_commits_first_and_found_at_the_save_when_it_lands_during_a_load"),
-        new("raw-insert-during", "Raw SQL inserts a member, committing after the operation loads the team and before its save checks the members", Answer.Internal, Retry.FreshCallSucceeds,
+        new("raw-insert-during", "Raw SQL inserts a member, committing after the operation loads the team and before its save checks the members", Answer.Stale, Retry.FreshCallSucceeds,
             "Raw_sql_on_a_child_table_is_loaded_when_it_commits_first_and_found_at_the_save_when_it_lands_during_a_load"),
         new("raw-delete-during", "Raw SQL deletes a member, committing after the operation loads the team and before its save checks the members", Answer.Stale, Retry.FreshCallSucceeds,
             "Raw_sql_on_a_child_table_is_loaded_when_it_commits_first_and_found_at_the_save_when_it_lands_during_a_load"),

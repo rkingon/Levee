@@ -69,8 +69,8 @@ public interface IVersionedOperation<TId> : IVersionedOperation
 /// an operation that writes (LEVEE114).
 /// </summary>
 [Brief("A write derived from a root it only read (a summary, a recompute), which an older one mustn't land over",
-    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and at what version (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as it commits, and nothing it wrote commits.",
-    Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`)",
+    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and at what version (ReadVersion, the root's Version): moved since, the call is refused store.stale as the root loads or as it commits, and nothing it wrote commits. Derived from some of the root's members only: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the read's adapter answering await db.InputsOfAsync(root, \"<name>\", ct), carried as ReadInputs, so a change it didn't read (a rename) doesn't refuse it; never a counter of the app's own.",
+    Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`)",
     Doc = "docs/aggregates.md#A write held to a root it only read")]
 public interface IReadVersionedOperation<TId>
     where TId : notnull
@@ -80,6 +80,13 @@ public interface IReadVersionedOperation<TId>
 
     /// <summary>The root's version as it was read: its <c>Version</c>.</summary>
     uint ReadVersion { get; }
+
+    /// <summary>
+    /// The fingerprint of the root's inputs as it was read (the adapter's <c>InputsOfAsync</c>, over the members its model names
+    /// with <c>HasInputs</c>), or null: set, a root moved since <see cref="ReadVersion"/> holds the write only if those inputs
+    /// moved, so a write of the root that changes nothing it was derived from (a rename) doesn't make it stale.
+    /// </summary>
+    string? ReadInputs => null;
 }
 
 /// <summary>Whether an operation is an <see cref="IReadVersionedOperation{TId}"/>, and what it read: by reflection, as its id's type is its own.</summary>
@@ -92,12 +99,13 @@ internal static class ReadVersioned
 
     public static bool Is(Type operation) => IdsOf(operation).Length > 0;
 
-    /// <summary>The root's id and the version read, of an operation that names one root.</summary>
-    public static (object Id, uint Version) Read(object operation)
+    /// <summary>The root's id, the version read and its inputs' fingerprint (null where none), of an operation that names one root.</summary>
+    public static (object Id, uint Version, string? Inputs) Read(object operation)
     {
         var named = typeof(IReadVersionedOperation<>).MakeGenericType(IdsOf(operation.GetType()).Single());
         return (named.GetProperty(nameof(IReadVersionedOperation<>.ReadRootId))!.GetValue(operation)!,
-            (uint)named.GetProperty(nameof(IReadVersionedOperation<>.ReadVersion))!.GetValue(operation)!);
+            (uint)named.GetProperty(nameof(IReadVersionedOperation<>.ReadVersion))!.GetValue(operation)!,
+            (string?)named.GetProperty(nameof(IReadVersionedOperation<>.ReadInputs))!.GetValue(operation));
     }
 }
 
@@ -241,6 +249,57 @@ public sealed class CachedAttribute : Attribute
     /// is their own.
     /// </summary>
     public bool Shared { get; set; }
+}
+
+/// <summary>
+/// How many calls of an operation (and of every operation naming the same quota) one subject, or one scope, may make in a
+/// window: <see cref="Limit"/> per <see cref="WindowSeconds"/>, in fixed windows. A write's call is counted in its own transaction,
+/// after its admissions and its idempotency key's claim, so a repeat its key answers isn't counted and a rollback gives the call
+/// back; a read's is counted apart, before its kept answer or its handler, and stays counted. Past it, the call is refused
+/// <see cref="LeveeErrors.QuotaExceeded"/>, with the time until the window ends.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[OperationMetadata]
+[Brief("A limit on how often something is done (lookups per hour, invitations per day)",
+    Shape = "[Quota(\"lookups\", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation: counted atomically with its write, refused quota.exceeded past the limit. Never a count then an insert, nor a reservation in an admission.",
+    Index = "`[Quota(name, By, Limit, WindowSeconds)]` on the operation",
+    Doc = "docs/operations.md#A quota")]
+public sealed class QuotaAttribute(string name) : Attribute
+{
+    /// <summary>Lowercase and dotted (<c>lookups</c>, <c>invitations.sent</c>): operations naming one quota share its count, and declare it alike.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>What a count is kept for: each subject, or each scope.</summary>
+    public QuotaBy By { get; set; }
+
+    /// <summary>How many calls a window allows, at least 1.</summary>
+    public int Limit { get; set; }
+
+    /// <summary>How long a window is, from 1 second to 31 days; windows start on the epoch's multiples of it, by the database's clock.</summary>
+    public int WindowSeconds { get; set; }
+
+    /// <summary>What a read does when its count can't be taken (the count is apart from its transaction): refused, unless declared <see cref="Uncounted.Allow"/>.</summary>
+    public Uncounted WhenUncounted { get; set; }
+}
+
+/// <summary>What a <see cref="QuotaAttribute"/> counts by.</summary>
+public enum QuotaBy
+{
+    /// <summary>Each caller's own count (<see cref="Principal.Subject"/>), wherever it calls.</summary>
+    Subject,
+
+    /// <summary>Each scope's count, whoever calls in it.</summary>
+    Scope,
+}
+
+/// <summary>What a read whose <see cref="QuotaAttribute"/> count can't be taken does.</summary>
+public enum Uncounted
+{
+    /// <summary>Refused, <see cref="LeveeErrors.StoreUnavailable"/>: no call goes uncounted.</summary>
+    Refuse,
+
+    /// <summary>Let through, uncounted, and logged.</summary>
+    Allow,
 }
 
 /// <summary>

@@ -368,12 +368,20 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unauthenticated, Client = true)]
     public const string DeviceExpired = "device.expired";
 
+    /// <summary>
+    /// The operation's <see cref="QuotaAttribute"/> is spent for this window: try again after the error's <see cref="Error.RetryAfter"/>,
+    /// when the window ends.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string QuotaExceeded = "quota.exceeded";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundAttemptsSpent,
+        QuotaExceeded,
     };
 }
 
@@ -460,11 +468,14 @@ public readonly struct Result<T>
 /// </summary>
 internal sealed class RepeatedBugException(string message) : InvalidOperationException(message)
 {
+    /// <summary>On an exception's <see cref="Exception.Data"/>: a store's refusal that's such a bug (a write past the one aggregate an operation is held to).</summary>
+    public const string Marker = "levee.repeats";
+
     public static bool In(Exception? exception)
     {
         for (var e = exception; e is not null; e = e.InnerException)
         {
-            if (e is RepeatedBugException)
+            if (e is RepeatedBugException || e.Data.Contains(Marker))
             {
                 return true;
             }

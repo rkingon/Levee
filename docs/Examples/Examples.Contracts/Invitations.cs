@@ -14,9 +14,11 @@ public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTena
 // end-snippet
 
 // begin-snippet: invitation-contract
-// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it.
+// An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
+// at most 50 a day, counted with the invitation's own write.
 [Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
+[Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
 public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

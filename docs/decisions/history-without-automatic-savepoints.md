@@ -1,14 +1,14 @@
 ---
-status: open
-release: 0.8.0
+status: built
+release: next
 from: an audit
 ---
 
 # An aggregate's history without EF's automatic savepoints
 
-Slotted into 0.9.0, among the gaps an audit found: EF's automatic savepoints turned off (`Database.AutoSavepointsEnabled = false`) is refused at start, or the history
-reads the update another way, so no update goes unnamed.
+Built, read another way: every save of the unit of work runs in a savepoint of Levee's own, whether or not EF's automatic
+savepoints are on, so each save is a subtransaction and every row it writes takes a new `xmin`. Nothing is refused at start.
 
-**Why:** An update counts only if its row's version moved, and with `Database.AutoSavepointsEnabled` off, a
-tracked update after raw SQL inserted the same row in the same transaction leaves `xmin` where the insert put it, so the
-update names no aggregate in [the history](aggregate-history.md).
+**Why:** An update counts only if its row's version moved, and with `Database.AutoSavepointsEnabled` off, a tracked update after
+raw SQL inserted the same row in the same transaction left `xmin` where the insert put it, so the update named no aggregate in
+the history. The same savepoint covers a save's own write of its roots, so two flushes of one operation leave two versions.

@@ -94,7 +94,23 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
         bytes[9] = (byte)(sequence >> 16);
         bytes[10] = (byte)(sequence >> 8);
         bytes[11] = (byte)sequence;
-        return new Guid(bytes, bigEndian: true);
+        var id = new Guid(bytes, bigEndian: true);
+        lock (_ids)
+        {
+            _minted.Add(id);
+        }
+        return id;
+    }
+
+    private readonly HashSet<Guid> _minted = [];
+
+    /// <summary>Whether <paramref name="id"/> is one <see cref="NewId"/> made for this call: a create keyed by it isn't the caller's to repeat.</summary>
+    internal bool Minted(Guid id)
+    {
+        lock (_ids)
+        {
+            return _minted.Contains(id);
+        }
     }
 
     /// <summary>
@@ -604,6 +620,25 @@ internal interface IUnitOfWork : IAsyncDisposable
     /// since it was named, or loaded at one now, fails the unit as stale.
     /// </summary>
     void Expect();
+
+    /// <summary>
+    /// Names the one aggregate a versioned operation is held to, and its caller's version, to the store, after <see cref="Expect"/>:
+    /// what it writes past the unit of work (raw SQL, a set-based write) is held there as its saves are.
+    /// </summary>
+    Task HoldNamedAsync(CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
+    /// Holds a <see cref="Idempotency.Conflicts"/> write to what it declares: as it commits, a create keyed by an id
+    /// <paramref name="minted"/> says this call made, with no unique key among what it added to refuse a repeat, fails the unit.
+    /// </summary>
+    void HoldConflicts(string operation, Func<Guid, bool> minted) { }
+
+    /// <summary>
+    /// Counts one call against <paramref name="quota"/>: in this transaction for a write, so its rollback gives the call back; on
+    /// a connection of its own for a read, committed before the handler. Null when it's within the limit, otherwise how long
+    /// until its window ends.
+    /// </summary>
+    Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
 
     /// <summary>
     /// Records the entry in this transaction as it commits, after its last save, with every aggregate its saves wrote: it

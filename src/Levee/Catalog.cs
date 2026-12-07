@@ -216,6 +216,9 @@ public abstract class OperationDescriptor
     /// <summary>The handler <see cref="HandlerOf"/> resolves, by its type: what a kept result's build is told by.</summary>
     internal virtual Type HandlerType(IServiceProvider services) => throw new InvalidOperationException($"{Name} streams: subscribe to it.");
 
+    /// <summary>What it's counted against (<see cref="QuotaAttribute"/>), or null where it isn't.</summary>
+    internal QuotaAttribute? Quota => Get<QuotaAttribute>();
+
     /// <summary>How its result is kept (<see cref="CachedAttribute"/>), or null where it isn't.</summary>
     internal CachedAttribute? Cached => Get<CachedAttribute>();
 
@@ -298,6 +301,7 @@ public sealed class OperationCatalog
         RefuseReadSecrets(list);
         RefuseUnheldExternal(list);
         RefuseUncacheable(list);
+        RefuseUnfitQuotas(list);
         RefuseParentLevelEffects(list);
         RefuseUnfitJoins(list);
         RefuseUndiscardable(list);
@@ -353,6 +357,16 @@ public sealed class OperationCatalog
         if (refused.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused.Select(o => ReadCacheChecks.Uncacheable.Format(o.Name, o.Why!.Value.Why, o.Why.Value.Fix))));
+        }
+    }
+
+    /// <summary>A quota that can't be counted as declared, or one quota declared two ways.</summary>
+    private static void RefuseUnfitQuotas(IReadOnlyList<OperationDescriptor> operations)
+    {
+        var refused = operations.Select(Quotas.Unfit).OfType<string>().Concat(Quotas.Disagreeing(operations)).ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
         }
     }
 

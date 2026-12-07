@@ -1,17 +1,16 @@
 ---
-status: open
-release: 0.8.0
+status: built
+release: next
 from: the maintainer
 ---
 
 # Raw SQL against a child table
 
-Slotted into 0.9.0, with every write past the unit of work ([one aggregate per
-transaction](one-aggregate-per-transaction-in-the-database.md)): a raw write of a child's row moves its root's version.
-Until then it's outside the version, as against a root's table, and said in [aggregates.md](../aggregates.md#bypasses);
-`ExecuteUpdate` and `ExecuteDelete`, which the model sees, are refused against a child table.
+Built: each child table's triggers (`HoldAggregates`) write its root's row after every statement that inserts, updates or
+deletes its rows, so a raw write of a child moves its root's version as a save through the root does. A row moved to another
+root, or a root's write a trigger of the app's drops, is refused. `ExecuteUpdate` and `ExecuteDelete` against a child table
+stay refused as they're compiled, where the message can name the root to go through.
 
-**Why:** An `update` of a root's row moves its `xmin`, so EF's next write of it is stale, but a raw `insert`, `update`
-or `delete` of a child's row moves no version at all. A trigger per child table writing its root's row would close it;
-that's alpha.3's design taken out (see [one aggregate per
-transaction](one-aggregate-per-transaction-in-the-database.md)).
+**Why:** An `update` of a root's row moves its `xmin`, but a raw `insert`, `update` or `delete` of a child's row moved no
+version at all, so an edit held to the version from before it committed over it. Levee's own save locks and writes the root
+once, and tells the trigger which roots it holds, so a child's write under one isn't a second write of its root.

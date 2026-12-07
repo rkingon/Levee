@@ -104,6 +104,10 @@ public static partial class LeveeSchema
                   using 'process' || chr(31) || v_table || chr(31);
                 delete from {schema}.{IdempotencyTable} i
                   where ({schema}.levee_platform() or i.scope = {schema}.levee_scope()) and i.expires_at <= v_now;
+                -- Quotas' windows long ended (0.9.0), where the schema keeps any and this function's owner may remove them.
+                if to_regclass('{schema}.levee_quota') is not null and has_table_privilege('{schema}.levee_quota', 'delete') then
+                  delete from {schema}.levee_quota q where q.expires_at <= v_now;
+                end if;
                 -- Invitations long ended go with them, where the schema keeps any.
                 if {schema}.levee_platform() and to_regprocedure('{schema}.levee_invitation_sweep()') is not null then
                   perform {schema}.levee_invitation_sweep();
@@ -167,6 +171,9 @@ public static partial class LeveeSchema
             begin
               perform set_config('levee.platform', 'on', true);
               delete from {schema}.{IdempotencyTable} where expires_at <= clock_timestamp();
+              if to_regclass('{schema}.levee_quota') is not null then
+                delete from {schema}.levee_quota where expires_at <= clock_timestamp();
+              end if;
             end $levee$;
             """;
     }
