@@ -10,7 +10,7 @@ internal static class PostgresChecks
         + "migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a {0} made as the app makes it.");
 
     public static readonly RunTimeCheck QuotaUncounted = new(Area,
-        "The quota {0} can't be counted: {1}'s Levee schema has no levee_quota_take the runtime role may run. Fix: "
+        "The quota {0} can't be counted: {1}'s Levee schema has no {2} the runtime role may run. Fix: "
         + "migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.");
 
     public static readonly StartupCheck AnotherContext = new(Area,
@@ -85,6 +85,11 @@ internal static class PostgresChecks
         + "ShareAcrossScopes(table) for rows every scope reads and only platform operations write, EnableScopeParentIsolation(table, column) "
         + "for a parent's rows its partitions read (an organization's, read by its projects); create a view with "
         + "(security_invoker = true); read a materialized view's data through a table instead.");
+
+    public static readonly StartupCheck QuotaByMemberNotInstalled = new(Area,
+        "{0} {1} counted by a member of its input (By = QuotaBy.Member), and {2}'s Levee schema can't count one (an installation from "
+        + "before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, "
+        + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
