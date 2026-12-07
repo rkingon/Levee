@@ -97,7 +97,7 @@ When you need them:
 
 - **A sibling app,** by the tool this one pins, written, restored and built: `dotnet levee new Acme.Ops --output ../Acme.Ops`.
 - **A vendor's adapter** starts from the port it implements, declared first in Application
-  ([Vendor calls](providers.md#you-write)); then `dotnet levee generate adapter AcmePrices --port IHomePrices --transport http --acts reads`
+  ([Vendor calls](providers.md#you-write)); then `dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads`
   previews it, and `--write` writes it.
 - **A web** (a site, an admin): `dotnet levee generate web Site` writes one, reaching the platform only through its typed
   client, with its Vite project, its pages and their tests (`--public` for a site no one signs in to); then

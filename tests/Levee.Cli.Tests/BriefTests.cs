@@ -32,7 +32,6 @@ public sealed class BriefTests
     {
         ["Levee.IOperation"] = "The base IOperation<TResult> and ISubscription<TItem> share, for code over any operation (a request a policy is asked about, a job's input); an app declares one of those.",
         ["Levee.IVersionedOperation"] = "The base IVersionedOperation<TId> shares, which an app implements beside it.",
-        ["Levee.UnitAttribute"] = "A mark on a contract member beside its [Description], read where the catalog's guide says how a member is published; the brief's index is full.",
         ["Levee.LeveeRoleAttribute"] = Generated,
         ["Levee.LeveeRegistrationAttribute"] = Generated,
         ["Levee.LeveeHandlesAttribute"] = Generated,
@@ -214,7 +213,7 @@ public sealed class BriefTests
             ("Work after a commit", "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()`"),
             ("Agents calling the platform's operations as tools", "`.WithLeveeOperations()`"),
             ("A record that outlives the operation's rollback", "an internal operation a Composition class sends through the `Dispatcher`"),
-            ("A record of each billed vendor call", "Levee.Http records each billed send itself"),
+            ("A vendor call that's billed per request, and a record of each", "Levee.Http records each billed send itself"),
             ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {

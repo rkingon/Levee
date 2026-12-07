@@ -27,7 +27,7 @@ public sealed class VendorAnswersTests : IAsyncDisposable
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Providers:HomePrices"] = "embedded",
+            ["Providers:ShippingRates"] = "embedded",
             ["AcmeAuth:Url"] = "https://auth.acme.test/",
             ["AcmeLookups:Url"] = "https://api.acme.test/",
             ["AcmeReports:Url"] = "https://api.acme.test/",

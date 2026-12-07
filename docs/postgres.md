@@ -52,7 +52,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
-        modelBuilder.MapPlans();
+        modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
@@ -593,7 +593,7 @@ An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct
 so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
 `uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
 never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
-history under the old name. Records from before an installation's upgrade to alpha.5 name no aggregate.
+history under the old name.
 
 ## Outside an operation
 

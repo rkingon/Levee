@@ -27,7 +27,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasFeed(); // read in pages past a cursor (A feed, below)
         });
         modelBuilder.MapTeams();
-        modelBuilder.MapPlans();
+        modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
@@ -93,17 +93,17 @@ internal sealed class FixedTenants : ITenants
 // begin-snippet: adapters
 // Where it comes from: each adapter named, the setting choosing one.
 [Adapter("embedded")]
-internal sealed class EmbeddedHomePrices : IHomePrices
+internal sealed class EmbeddedShippingRates : IShippingRates
 {
-    public Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<HomePrice>>(new HomePrice(area, 350_000m));
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(new ShippingRate(area, 12.50m));
 }
 
 [Adapter("fixed")]
-internal sealed class FixedHomePrices : IHomePrices
+internal sealed class FixedShippingRates : IShippingRates
 {
-    public Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<HomePrice>>(Error.NotFound("prices.unknown", $"No prices for {area.Value}."));
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(Error.NotFound("rates.unknown", $"No rates for {area.Value}."));
 }
 // end-snippet
 

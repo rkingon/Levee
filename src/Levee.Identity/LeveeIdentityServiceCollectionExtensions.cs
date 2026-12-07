@@ -23,7 +23,7 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(), the principal app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)) from [SignedIn] records; the Tool runs LeveeIdentitySetup as owner (migrations, grants, the web's client). Or an external provider: JwtBearer and the app's delegate.",
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
     Index = "`AddLeveeIdentity` and `MapLeveeIdentity` in the Host",
     Doc = "docs/sign-in.md")]
 public static class LeveeIdentityServiceCollectionExtensions

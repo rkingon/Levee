@@ -16,7 +16,7 @@ namespace Levee;
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
-    /// The setting whose value names the adapter that serves this port (<c>Providers:HomePrices</c> = <c>s3</c>), so
+    /// The setting whose value names the adapter that serves this port (<c>Providers:ShippingRates</c> = <c>s3</c>), so
     /// which source answers is configuration, never code. Without it, the port has exactly one adapter.
     /// </summary>
     public string? SelectedBy { get; set; }
@@ -82,7 +82,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
 [Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
-    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name: never a service locator. Where a deployment offers only some (no account with a vendor), [Port(Many = true, OfferedBy = \"Texting:Offered\")] and that setting lists them (sandbox, acme): one not offered isn't registered nor its [Settings(Adapter = ...)] record asked for, so never a dummy key or nullable setting to get started.",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name: never a service locator. A deployment offering only some lists them in [Port(Many = true, OfferedBy = \"<Your:Setting>\")], never a dummy key or nullable setting.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
     Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>

@@ -47,5 +47,5 @@ bump: minor
 - **`dotnet levee db platform <table>`:** prints `EnablePlatformOnly`'s SQL.
 
 ## Docs
-- **[A value derived from an aggregate](docs/derived.md)** rewritten around a plan's estimate held to its inputs, with no
+- **[A value derived from an aggregate](docs/derived.md)** rewritten around a campaign's estimate held to its inputs, with no
   read-again loop; **[Operations](docs/operations.md#a-quota)** gains a quota.

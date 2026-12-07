@@ -73,7 +73,7 @@ public sealed record LeveePostgresOptions
 /// context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 /// </summary>
 [Brief("A test of the pipeline as production runs it",
-    Shape = "The scaffold's PipelineFixture: the Host's composition (WebApplicationFactory<Entry>) on LeveePostgres.StartAsync, migrated as owner, connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in its own tenant; an adapter is tested over a fake of its vendor's wire. The Host's logs go to the test's output (TestOutputLogs), showing what threw. A vendor a job or process calls is faked in the fixture's Host, which works the queue; a process's test interrupts it (a vendor waiting on one step) and asserts it resumed there.",
+    Shape = "The scaffold's PipelineFixture: the Host's composition (WebApplicationFactory<Entry>) on LeveePostgres.StartAsync, migrated as owner, connected as the app's role, held to row-level security. Each test sends operations through the Dispatcher as a principal in its own tenant; an adapter is tested over a fake of its vendor's wire. The Host's logs go to the test's output (TestOutputLogs). A vendor a job or process calls is faked in the fixture's Host, which works the queue; a process's test interrupts it and asserts it resumed there.",
     Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
     Doc = "docs/testing.md")]
 public sealed class LeveePostgres : IAsyncDisposable

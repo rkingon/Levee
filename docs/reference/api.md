@@ -401,7 +401,7 @@ there to write it with.
 
 **`Levee.IRepository<TAggregate>`**: A repository exists only for an aggregate root. It's a port: declared in Application, implemented by an adapter.
 
-**`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
+**`Levee.IScopedOperation`**: An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees only that scope's rows. Every operation is scoped or declares `OperationAttribute.Platform` (LEVEE106).
 
 - `ScopeKey { get; } -> string!`: Never null or blank: the dispatcher refuses an operation without its scope.
 
@@ -734,9 +734,9 @@ there to write it with.
 - `const ParentElsewhere = "scope.parent" -> string!`: A caller held to a parent (`IParentScopedPrincipal`) sent work to a partition that isn't under its parent as the unit of work opened (another's, moved since, or one with none), or ran where no parent holds it: nothing was read.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the credential the call was sent with (a key revoked, a client disabled, a token refused again after it was had afresh): repeating it can't help until the connection's credential is fixed, which is the platform's to do.
 - `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring couldn't reach the key the connection's sealed credential is sealed under (its store, or the KMS protecting it, didn't answer): nothing was sent, and the call may be tried again once the ring's store answers.
-- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied from another, altered, its key gone from the ring), or opens without a member the send puts on the wire, or with one the wire can't carry: nothing was sent, and repeating it can't help until the credential is taken in again (the tenant enters it once more), never copied.
+- `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The connection's sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send puts on the wire: nothing was sent, and nothing helps until the tenant enters it again.
 - `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, the cloud's metadata): nothing was sent, and repeating it can't help until the tenant's endpoint points elsewhere.
-- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A URL taken as a tenant's endpoint (`TenantEndpoint.Of`) isn't one the platform sends to: not https, user info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
+- `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A URL taken as a tenant's endpoint (`TenantEndpoint.Of(url)`) isn't one the platform sends to: not https, user info or a fragment in it, or an IP literal a tenant may not reach. The tenant gives another.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit refused the call (429): try again after the error's `Error.RetryAfter`, when it said.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor couldn't be reached, never had the request whole (408), failed (5xx), or didn't answer in time: try again, after the error's `Error.RetryAfter` when the vendor said. Every action of a vendor's is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body that isn't its record): repeating it can't help.
@@ -992,7 +992,7 @@ there to write it with.
 - `Many { get; set; } -> bool`: A set, not a choice: every adapter serves it, and the application takes them all (`IEnumerable<TPort>`): integrations, channels, modules. Whatever routes among them is the application's.
 - `OfferedBy { get; set; } -> string?`: For a set (`PortAttribute.Many`) of named adapters: the setting listing those this deployment offers (`Texting:Offered` = `sandbox, acme`, or an array), so one it doesn't offer is neither registered nor asked for its settings, and `IAdapters` names only those offered. Unset, it offers none. A name the set doesn't have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
 - `PortAttribute() -> void`
-- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:HomePrices` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
+- `SelectedBy { get; set; } -> string?`: The setting whose value names the adapter that serves this port (`Providers:ShippingRates` = `s3`), so which source answers is configuration, never code. Without it, the port has exactly one adapter.
 
 **`Levee.PortSelection`**: Called by the generated composition for every port bound by a setting. The setting is read as the port is first resolved, so a process that never uses a port (a Tool reusing the app's composition) needn't set it; a Host checks every one as it starts.
 

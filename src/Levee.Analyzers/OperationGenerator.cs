@@ -657,7 +657,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         return friends ? $"global using global::{name};\n" : "";
     }
 
-    /// <summary>A port's name as its setting's key says it: IHomePrices is chosen by Providers:HomePrices.</summary>
+    /// <summary>A port's name as its setting's key says it: IShippingRates is chosen by Providers:ShippingRates.</summary>
     private static string Short(INamedTypeSymbol port) =>
         port.Name.Length > 1 && port.Name[0] == 'I' && char.IsUpper(port.Name[1]) ? port.Name.Substring(1) : port.Name;
 

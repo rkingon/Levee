@@ -6,7 +6,7 @@ namespace Levee;
 /// own transaction, so a membership commits or rolls back with the write that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships, taken by the handler of the partition's write (IScopedOperation, Effects.Write): GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one, in the operation's transaction; leaving no holder of the partition's top role is refused scope.last_owner. MineAsync() from an unscoped read lists the caller's partitions.",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one, in the operation's transaction; leaving no holder of the partition's top role is refused scope.last_owner. MineAsync() from an unscoped read lists the caller's partitions.",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
@@ -102,8 +102,8 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (staff, members, customers: a password, a passkey, an external login)",
-    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); internal in Composition, or public in the Host if none; the Host maps app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
-    Index = "`[SignedIn(Caller.Person)]` on the app's principal records, `LeveeSignIn.Principal`",
+    Shape = "The app's principal records: [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)); internal in Composition, or public in the Host if none, mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Index = "`[SignedIn]` on the app's principal records",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute
 {

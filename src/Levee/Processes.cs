@@ -14,7 +14,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes, or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "A process: an IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes. Each step sends an operation, committed alone under a key Levee makes of the process, step and write, so a rerun gets back what it committed rather than rerunning its handler, in any order (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler reruns if the run ends before it commits.",
+    Shape = "A process: an IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes. Each step's write commits alone under a key of the process, step and write, so a rerun gets back what it committed (the same write twice in one run is refused); a vendor's send is an Effects.External operation the step sends, keyed from the process's input, since its handler reruns if the run ends before it commits.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows",
@@ -208,7 +208,7 @@ public sealed class ProcessContext
 /// it with its own members (<c>record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
 /// </summary>
 [Brief("Recompute or migrate every row, without flooding the queue",
-    Shape = "A process walking the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> record (Queued, Next, Done). The queue's MaxWorkers sets each node's rate, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, nor jobs enqueued from a loop outside a step.",
+    Shape = "A process walking the rows a page at a time: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an app operation reading the roots past the cursor (keyset, its own order) and enqueues one job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> record (Queued, Next, Done), the queue's MaxWorkers capping each node's concurrency, Oxbow's QueueOptions.RateLimit the whole's rate. Never one operation reading every row, nor jobs enqueued from a loop outside a step.",
     Index = "`context.EachPageAsync(...)` in a process, each page an operation answering an `IPageQueued<TCursor>`",
     Doc = "docs/jobs.md#A backfill, a page at a time")]
 public interface IPageQueued<out TCursor>

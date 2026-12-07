@@ -98,6 +98,7 @@ An agent reads them from the tool, as markdown, at the version the app pins: `do
 - [Quickstart](docs/quickstart.md) and [the shape of an app](docs/shape.md)
 - [The rules](docs/rules.md), each with why, the shape it refuses and the one to write
 - [Decisions](docs/decisions/): what apps asked for, what Levee did, and why, including what it declined
+- [The changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md), its earlier releases in [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog)
 - [Working on Levee](https://github.com/rkingon/Levee/blob/main/AGENTS.md), [writing its docs](https://github.com/rkingon/Levee/blob/main/docs/contributing.md), [releasing](https://github.com/rkingon/Levee/blob/main/RELEASING.md)
 
 ```sh

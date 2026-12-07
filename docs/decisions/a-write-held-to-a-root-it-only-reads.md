@@ -14,7 +14,7 @@ the root `for share` and compares its `xmin` again: moved, gone, or not the oper
 discard. It declares a write (LEVEE114); its id keys one root, checked at start; and one operation may also be an
 `IVersionedOperation<TId>` of another root.
 
-**Why:** a value derived from an aggregate (a plan's projection, a team's roster) is computed from one version of it,
+**Why:** a value derived from an aggregate (a campaign's projection, a team's roster) is computed from one version of it,
 sometimes slowly, by a job each change enqueues. Two such jobs run at once, and the one that started from the older
 version can commit last. Nothing held it: a versioned edit holds the root it writes, and a recompute writes another
 table, so nothing locked or compared the root at its save. What an app writes by hand, a check of the version just

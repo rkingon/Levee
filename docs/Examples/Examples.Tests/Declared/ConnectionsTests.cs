@@ -37,7 +37,7 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         var connection = Guid.CreateVersion7();
 
         var checkedOut = await Dispatcher.SendAsync(new CheckAcmeConnection(connection, ada.Tenant), ada, Ct);
-        var price = await Dispatcher.SendAsync(new FindAccountPrice(connection, ada.Tenant, "100"), ada, Ct);
+        var price = await Dispatcher.SendAsync(new FindAccountRate(connection, ada.Tenant, "100"), ada, Ct);
         var balance = await Dispatcher.SendAsync(new FindTenantBalance(connection, ada.Tenant, "ledger-1"), ada, Ct);
 
         Outcomes.Failed(checkedOut, ErrorKind.NotFound, "acme.unknown_connection");

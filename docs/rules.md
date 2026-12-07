@@ -313,12 +313,12 @@ registration. Reference Levee plainly.
 ## LEVEE010: Ports are declared in Application
 
 A port is what the application needs from outside, so it lives with the application: named for the need
-(`IHomePrices`), not for the vendor or the transport (`IZillowClient`, `IS3Reader`).
+(`IShippingRates`), not for the vendor or the transport (`IAcmeClient`, `IS3Reader`).
 
 ```csharp
 // Application
-[Port(SelectedBy = "Providers:HomePrices")]
-public interface IHomePrices { Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct); }
+[Port(SelectedBy = "Providers:ShippingRates")]
+public interface IShippingRates { Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct); }
 ```
 
 A repository is a port too: `IRepository<T>` for an aggregate root, declared in Application.
@@ -330,7 +330,7 @@ An adapter is the only place a port meets the outside, and the only thing an Ada
 ```csharp
 // Adapters
 [Adapter("s3")]
-internal sealed class S3HomePrices(IAmazonS3 s3) : IHomePrices { ... }
+internal sealed class S3ShippingRates(IAmazonS3 s3) : IShippingRates { ... }
 ```
 
 Wrong: Application implements its own port (that's not a port; drop `[Port]`). Wrong: an adapter implements an
@@ -1376,10 +1376,10 @@ Wrong: an adapter that keeps a vendor's answer by a string.
 
 <!-- snippet: levee038-wrong -->
 ```csharp
-internal sealed class AcmeHomePrices(AcmeApi acme, IMemoryCache cache)
+internal sealed class AcmeShippingRates(AcmeApi acme, IMemoryCache cache)
 {
-    public Task<decimal> PriceAsync(string postcode, CancellationToken ct) =>
-        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.PriceAsync(postcode, ct))!;
+    public Task<decimal> RateAsync(string postcode, CancellationToken ct) =>
+        cache.GetOrCreateAsync($"price:{postcode}", _ => acme.RateAsync(postcode, ct))!;
 }
 ```
 <!-- end-snippet -->
@@ -1896,7 +1896,7 @@ Scope is whose rows an operation may see; Postgres holds it with row-level secur
 widen access, so each operation declares exactly one of five.
 
 ```csharp
-// Scoped: the tenant (household, account) whose rows it touches
+// Scoped: the tenant (team, account) whose rows it touches
 public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -2407,8 +2407,8 @@ Right: partial, its adapter named.
 <!-- snippet: provider-settings -->
 ```csharp
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 ```
 <!-- end-snippet -->

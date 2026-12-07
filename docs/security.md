@@ -78,10 +78,10 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
-            // The estimate backfill's runs, as the platform that started it: its pages, then each plan's read and publish in that
-            // plan's tenant, and nothing else a member may do.
+            // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
+            // campaign's tenant, and nothing else a member may do.
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
-            ("member", JobPrincipal { System: true }) when request.Input is ReadPlan or PublishEstimate => null,
+            ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
@@ -242,20 +242,20 @@ A denial's log names the operation and the reason, never the caller.
 
 ### An input only the handler reads
 
-A sensitive identifier the handler sends on and nothing else may keep (a tax id for a credit pull) is `[property: Secret]`
+A sensitive identifier the handler sends on and nothing else may keep (a tax id for an identity check) is `[property: Secret]`
 on the input member, whatever its type:
 
 <!-- snippet: secret-input -->
 ```csharp
-// The handler reads the tax id and sends it on to the bureau; nothing else keeps it.
-[Operation("credit.pull", "member", Summary = "Pulls an applicant's credit file.", Effects = Effects.Write,
+// The handler reads the tax id and sends it on to the verifier; nothing else keeps it.
+[Operation("identity.verify", "member", Summary = "Verifies a person's identity with the provider.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
-public sealed record PullCredit(Guid Applicant, string Tenant, [property: Secret] TaxId TaxId) : IOperation<CreditPulled>, IScopedOperation
+public sealed record VerifyIdentity(Guid Person, string Tenant, [property: Secret] TaxId TaxId) : IOperation<IdentityVerified>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-public sealed record CreditPulled(Guid Applicant, string LastFour);
+public sealed record IdentityVerified(Guid Person, string LastFour);
 ```
 <!-- end-snippet -->
 

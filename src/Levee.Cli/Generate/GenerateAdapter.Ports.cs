@@ -11,8 +11,8 @@ internal static partial class GenerateAdapter
         public bool Selected => SelectedBy is not null;
     }
 
-    /// <param name="Returns">As C# writes it: <c>Task&lt;Result&lt;HomePrice&gt;&gt;</c>.</param>
-    /// <param name="Result">What its <c>Result</c> carries: <c>HomePrice</c>.</param>
+    /// <param name="Returns">As C# writes it: <c>Task&lt;Result&lt;ShippingRate&gt;&gt;</c>.</param>
+    /// <param name="Result">What its <c>Result</c> carries: <c>ShippingRate</c>.</param>
     internal sealed record PortMethod(string Name, string Returns, bool ValueTask, string Result, IReadOnlyList<PortParameter> Parameters)
     {
         /// <summary>The parameter the port marks <c>[SendId]</c>, which a keyed or once action's key is.</summary>
@@ -39,7 +39,7 @@ internal static partial class GenerateAdapter
         {
             [var port] => port,
             [] => throw new CliException($"No Application project declares a port named {name}. "
-                + "Fix: name an interface in Application marked [Port], by its name or its full name (Acme.Application.IHomePrices)."),
+                + "Fix: name an interface in Application marked [Port], by its name or its full name (Acme.Application.IShippingRates)."),
             _ => throw new CliException($"{found.Count} ports are named {name}: {string.Join(", ", found.Select(p => $"{p.Namespace}.{p.Name}"))}. Fix: name one by its full name (--port {found[0].Namespace}.{found[0].Name})."),
         };
     }

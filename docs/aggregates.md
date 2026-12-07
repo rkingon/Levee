@@ -374,7 +374,7 @@ it again.
 
 ## A write held to a root it only read
 
-A write derived from an aggregate it doesn't change (a note of a team's roster, a recompute of a plan's projection) is
+A write derived from an aggregate it doesn't change (a note of a team's roster, a recompute of a campaign's projection) is
 right for the version it was derived from. Two can run at once, and the older, slower one can commit last, over the
 newer. Nothing held it: a versioned edit holds the root it writes, and this writes another table. An
 `IReadVersionedOperation<TId>` names the root it read and the version it read it at, as the root's view carries it

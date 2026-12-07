@@ -279,7 +279,7 @@ An adapter that calls a vendor is tested as the app composes it, with the vendor
 keeping what it was sent, and everything above it (the typed client, its retries, its reading of the answer, the
 adapter's mapping) is production's ([Vendor calls](providers.md#testing-an-adapter)). A pipeline test that reaches an
 adapter fakes the same wire, in the Host's composition (`ConfigureTestServices`). A port with several adapters is
-pointed at one by its setting, as a deployment would (`UseSetting("Providers:HomePrices", "fixed")`).
+pointed at one by its setting, as a deployment would (`UseSetting("Providers:ShippingRates", "fixed")`).
 
 A vendor action that changes the vendor's state (`Acts.ByKey`, `Acts.Idempotently`) is sent only from an External
 operation's handler, and a billed one only from an operation's, so a test of the adapter alone runs its call inside

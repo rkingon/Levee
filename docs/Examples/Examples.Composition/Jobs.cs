@@ -28,7 +28,7 @@ internal static class Processes
     // end-snippet
 
     // begin-snippet: backfill-queues
-    // A plan's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the plan
+    // A campaign's own recompute and the backfill's, each on a queue of its own, so a backlog of a million never holds up the campaign
     // whose inputs just changed. The backfill's pace is its queue's: two at a time on each node, and no more than two a second
     // across them all, whatever the walk queued.
     public static void WorkEstimates(this OxbowOptions o)

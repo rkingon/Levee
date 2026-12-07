@@ -13,30 +13,30 @@ namespace Examples.Adapters;
 [Provider("acme", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
 internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
 {
-    [ProviderAction("prices.find", Acts.Reads)]
-    public Task<Result<AcmePrice>> PriceAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"prices/{Uri.EscapeDataString(zip3)}"), ct);
+    [ProviderAction("rates.find", Acts.Reads)]
+    public Task<Result<AcmeRate>> RateAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"rates/{Uri.EscapeDataString(zip3)}"), ct);
 }
 
-internal sealed record AcmePrice(string Zip3, decimal MedianPrice);
+internal sealed record AcmeRate(string Zip3, decimal Cost);
 // end-snippet
 
 // begin-snippet: provider-adapter
 // The anti-corruption layer: the app's value in, the vendor's record mapped into the app's own type.
 [Adapter("acme")]
-internal sealed class AcmeHomePrices(AcmeApi acme) : IHomePrices
+internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 {
-    public async Task<Result<HomePrice>> FindAsync(Zip3 area, CancellationToken ct) =>
-        (await acme.PriceAsync(area.Value, ct)).Bind<HomePrice>(price => price.MedianPrice > 0
-            ? new HomePrice(area, price.MedianPrice)
-            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a median price of zero."));
+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        (await acme.RateAsync(area.Value, ct)).Bind<ShippingRate>(rate => rate.Cost > 0
+            ? new ShippingRate(area, rate.Cost)
+            : Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, "Acme answered a rate of zero."));
 }
 // end-snippet
 
 // begin-snippet: provider-settings
 // Acme's address and key, its schema: checked with every setting as the Host starts, and asked for only where
-// Providers:HomePrices chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
-[Settings("Acme", Adapter = typeof(AcmeHomePrices))]
+// Providers:ShippingRates chooses Acme. The key is a secret, so it prints as one and no committed file may set it (LEVEE037).
+[Settings("Acme", Adapter = typeof(AcmeShippingRates))]
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 // end-snippet
 
@@ -89,8 +89,8 @@ internal sealed class AcmeQuotesApi(ProviderClient<AcmeQuotesApi> acme)
 {
     // begin-snippet: provider-billed
     [ProviderAction("prices.quote", Acts.Reads, Billed = true, SendIdHeader = "X-Request-Id")]
-    public Task<Result<AcmePrice>> QuoteAsync(string zip3, CancellationToken ct) =>
-        acme.SendAsync<AcmePrice>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
+    public Task<Result<AcmeRate>> QuoteAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"quotes/{Uri.EscapeDataString(zip3)}"), ct);
     // end-snippet
 }
 

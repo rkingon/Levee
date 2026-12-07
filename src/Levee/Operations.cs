@@ -16,10 +16,10 @@ public interface IOperation<TResult> : IOperation;
 public interface ISubscription<TItem> : IOperation;
 
 /// <summary>
-/// An operation that acts inside one scope (a tenant, a household: whatever the app isolates by). Its unit of work sees
+/// An operation that acts inside one scope (a tenant, a team: whatever the app isolates by). Its unit of work sees
 /// only that scope's rows. Every operation is scoped or declares <see cref="OperationAttribute.Platform"/> (LEVEE106).
 /// </summary>
-[Brief("Data that belongs to one tenant (a team, a household, an account)",
+[Brief("Data that belongs to one tenant (a team, an account)",
     Shape = "An operation whose input names its scope (IScopedOperation.ScopeKey), each table it reads held to that scope by row-level security (LeveeSchema.Isolation). One over every tenant is Platform = true; over none, Unscoped = true.",
     Index = "`IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`",
     Doc = "LEVEE106")]
@@ -321,7 +321,7 @@ public enum Uncounted
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("A key, a password, a token, or an identifier only the handler reads (a tax id)",
-    Shape = "[Secret] on the property ([property: Secret] on a positional record), on an input of any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest kept, a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = Convert.FromBase64String(settings.UniqueKeySecret)), over a Data Protection key ring every node shares, the secret 32+ random bytes, a settings record's [Secret]: the Host won't start without it), and answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
+    Shape = "[Secret] on the property ([property: Secret] on a positional record), on an input of any type, value objects included: the handler reads it as sent; write-only in every schema, [secret] in the audit, outcomes and events, no unkeyed digest kept, a job or step carrying one sealed (AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = ...), over a key ring every node shares, UniqueKeySecret 32+ random bytes from a [Secret] setting: the Host won't start without it), and answered only by the write issuing it. Its value object's converter is unchanged; the mark is the member's.",
     Index = "`[Secret]` on the property",
     Doc = "docs/security.md#Redaction")]
 public sealed class SecretAttribute : Attribute;
@@ -372,7 +372,7 @@ public sealed class RetiredAttribute(string name) : Attribute
 /// </summary>
 /// <param name="terms">The static class of terms: <c>typeof(Terms)</c>.</param>
 [AttributeUsage(AttributeTargets.Assembly)]
-[Brief("Field descriptions kept in one vocabulary, not repeated on each member",
+[Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
     Shape = "[assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings, each named as the member it describes, saying what it is (public const string LastName = \"Surname as on record.\"): it describes every member written lastName in catalog.json and every schema, no [Description] needed. Required = true refuses a member with no term.",
     Index = "`[assembly: Vocabulary(typeof(Terms))]` in Contracts",
     Doc = "docs/clients.md#Field descriptions")]
@@ -391,7 +391,7 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 [Brief("Data about a person (a name, a phone number, an email)",
-    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer is kept for the key's lifetime (24 hours, until Levee's jobs sweep it, or the owner's SweepExpiredKeys where no process works a queue), so a retry gets it back: a write that needn't answer a personal value answers its id; the caller reads the rest.",
+    Shape = "[Personal] on the property ([property: Personal] on a positional record): answered, but kept out of the audit, outcomes and events. A keyed write's answer is kept past its key's lifetime (24 hours) until swept: by Levee's jobs, or the owner's SweepExpiredKeys where no process works a queue; a write that needn't answer a personal value answers its id.",
     Index = "`[Personal]` on the property",
     Doc = "LEVEE116")]
 public sealed class PersonalAttribute : Attribute;
@@ -401,6 +401,10 @@ public sealed class PersonalAttribute : Attribute;
 /// value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
 /// Property-only, on a numeric member: <c>[property: Unit("USD")]</c> on a positional record. The vocabulary is the app's.
 /// </summary>
+[Brief("Field descriptions kept in one vocabulary, not repeated on each member, and a number's unit",
+    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member, published as its unit in catalog.json and held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
+    Index = "`[property: Unit(\"USD\")]` on a number",
+    Doc = "docs/events.md#In the catalog")]
 [AttributeUsage(AttributeTargets.Property)]
 public sealed class UnitAttribute(string name) : Attribute
 {

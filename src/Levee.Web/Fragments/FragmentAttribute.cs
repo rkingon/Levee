@@ -7,8 +7,8 @@ namespace Levee.Web;
 /// <see cref="HxButton"/> take. What it shows of the platform it loads before it renders, deriving
 /// <see cref="Fragment{TData}"/>; a fragment that sends nothing is a plain component.
 /// </summary>
-[Brief("A part of a page htmx fetches, posts to or refreshes",
-    Shape = "A Razor component marked @attribute [Fragment(\"/{tenant}/notes/list\")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter] of that name; it loads before rendering (@inherits Fragment<TData>, LoadAsync sending through an @inject'ed LeveeClient, the markup reading Data); MapLeveeWeb maps it. Levee.Web's components wire it to the build's URL, NoteList.For(tenant): <HxRegion Get=\"@NoteList.For(Tenant)\" Live=\"@NoteEvents.Changed\"> fetches into itself, <HxForm Post=\"@SaveNote.For(Tenant)\"> posts, answered in place, <HxButton Post=\"@...\"> sends one thing, morphing its region. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand.",
+[Brief("A part of a page that shows what the platform answers, which htmx fetches, posts to or refreshes",
+    Shape = "A Razor component marked @attribute [Fragment(\"/{tenant}/notes/list\")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter] of that name; it loads before rendering, as Fragment<TData> above, through an @inject'ed LeveeClient Platform; MapLeveeWeb maps it. Levee.Web's components wire it to the build's URL, NoteList.For(tenant): <HxRegion Get=\"@NoteList.For(Tenant)\" Live=\"@NoteEvents.Changed\"> fetches into itself, <HxForm Post=\"@SaveNote.For(Tenant)\"> posts, answered in place, <HxButton Post=\"@...\"> sends one thing, morphing its region. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand.",
     Index = "`[Fragment(\"/{tenant}/notes/list\")]` on a component; `<HxRegion Get=\"@NoteList.For(tenant)\">`",
     Doc = "docs/web.md#Fragments")]
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]

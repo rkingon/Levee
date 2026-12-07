@@ -125,7 +125,8 @@
         "planned-001-alpha4": "decisions/#built",
         "planned-001-alpha5": "decisions/#built",
         "planned-001-alpha6": "decisions/#built",
-        "open": "decisions/#built"
+        "open": "decisions/#built",
+        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
       }
     },
     "reference/needs": {
@@ -134,7 +135,19 @@
         "a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted": "reference/needs/#a-fact-the-operation-itself-doesnt-say-a-trial-converted-a-quota-crossed",
         "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-in-the-same-operation-must-see-its-own-pending-writes-or-a-handler-answers-what-the-save-writes-a-roots-new-version",
         "a-key-a-password-or-a-token": "reference/needs/#a-key-a-password-a-token-or-an-identifier-only-the-handler-reads-a-tax-id",
-        "signing-people-in-in-production-staff-members-customers-a-password-single-sign-on": "reference/needs/#signing-people-in-in-production-staff-members-customers-a-password-a-passkey-an-external-login"
+        "signing-people-in-in-production-staff-members-customers-a-password-single-sign-on": "reference/needs/#signing-people-in-in-production-staff-members-customers-a-password-a-passkey-an-external-login",
+        "a-part-of-a-page-htmx-fetches-posts-to-or-refreshes": "reference/needs/#a-part-of-a-page-that-shows-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes",
+        "a-part-of-a-page-that-shows-what-the-platform-answers": "reference/needs/#a-part-of-a-page-that-shows-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes",
+        "a-record-of-each-billed-vendor-call-to-reconcile-against-the-vendors-invoice": "reference/needs/#a-vendor-call-thats-billed-per-request-and-a-record-of-each-to-reconcile-against-the-vendors-invoice",
+        "a-vendor-call-thats-billed-per-request": "reference/needs/#a-vendor-call-thats-billed-per-request-and-a-record-of-each-to-reconcile-against-the-vendors-invoice",
+        "a-vendor-credential-chosen-per-call-a-tenants-own-key-the-platforms-where-the-vendor-reads-it-a-bearer-token-a-header-the-query-or-a-segment-of-the-urls-path": "reference/needs/#a-vendor-credential-chosen-per-call-a-tenants-own-key-the-platforms-where-the-vendor-reads-it-a-bearer-token-a-header-or-several-together-the-query-or-a-segment-of-the-urls-path",
+        "a-vendor-credential-read-from-several-headers-together-an-accounts-id-and-its-key-chosen-per-call": "reference/needs/#a-vendor-credential-chosen-per-call-a-tenants-own-key-the-platforms-where-the-vendor-reads-it-a-bearer-token-a-header-or-several-together-the-query-or-a-segment-of-the-urls-path",
+        "a-vendors-deliveries-kept-before-theyre-answered-then-processed-as-the-connection-each-write-once": "reference/needs/#a-vendors-deliveries-kept-before-theyre-answered-processed-as-the-connection-each-write-once-and-replayed-when-they-didnt-process",
+        "a-vendors-deliveries-that-didnt-process-looked-at-and-processed-again": "reference/needs/#a-vendors-deliveries-kept-before-theyre-answered-processed-as-the-connection-each-write-once-and-replayed-when-they-didnt-process",
+        "data-that-belongs-to-one-tenant-a-team-a-household-an-account": "reference/needs/#data-that-belongs-to-one-tenant-a-team-an-account",
+        "field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member": "reference/needs/#field-descriptions-kept-in-one-vocabulary-not-repeated-on-each-member-and-a-numbers-unit",
+        "signing-in-while-developing-with-no-web-curl-an-mcp-client-a-test-over-http": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http",
+        "signing-in-while-developing-before-the-apps-identity-provider-is-wired": "reference/needs/#signing-in-while-developing-before-the-apps-identity-provider-is-wired-a-web-curl-an-mcp-client-a-test-over-http"
       }
     },
     "reference/run-time-checks": {
@@ -165,7 +178,16 @@
         "testing": "decisions/#built",
         "containerized": "decisions/#built",
         "housekeeping": "decisions/#built",
-        "identity": "decisions/#built"
+        "identity": "decisions/#built",
+        "090": "decisions/#built",
+        "pipeline": "decisions/#built",
+        "sign-in-whats-left": "decisions/#built",
+        "postgres": "decisions/#built",
+        "vendors": "decisions/#built",
+        "a-tenants-endpoint": "decisions/#built",
+        "jobs": "decisions/#built",
+        "product-events": "decisions/#built",
+        "gaps-the-audits-and-trials-found": "decisions/#built"
       }
     },
     "sign-in": {
@@ -173,6 +195,11 @@
         "the-provider": "sign-in/#whats-composed",
         "development": "sign-in/#in-development",
         "what-it-isnt": "sign-in/#levee-decides"
+      }
+    },
+    "decisions/why-not": {
+      "fragments": {
+        "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast"
       }
     }
   }
