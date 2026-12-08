@@ -546,8 +546,9 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
   internal operation. Over stdio that's the session's one caller (above); over HTTP, each request's own, made from its
   token as `/ops` makes it ([Sign-in](sign-in.md#third-party-clients) has the server). A failure answers as a tool error holding the problem body HTTP sends.
 - **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
-  them, so an agent holding one narrow grant isn't handed every tool it can never call. It only hides: a hidden tool
-  called anyway is refused as before ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
+  them, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
+  handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
+  ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`.
 
 ### Options
@@ -588,7 +589,7 @@ LEVEE104's message, not startup checks of their own.
 
 ## Your choice
 
-Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's `ListsAsync`), the
+Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's and the admissions' `ListsAsync`), the
 client's retries and window (`LeveeClientOptions`), the authentication on each surface, and when to strand a client:
 recording a breaking change is the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
 

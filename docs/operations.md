@@ -97,7 +97,8 @@ stay the app's.
   reads through a port lives in Application beside the port, internal, and Composition registers it
   (`services.AddScoped<IAdmission, ...>()`, Application's `InternalsVisibleTo` naming Composition), since Composition
   calls no port (LEVEE015); one that reads nothing of the app's lives in Composition. Either way their `[Refuses]` codes
-  reach every client. A caller with no credentials is an
+  reach every client, and one that refuses a caller whatever the input answers `ListsAsync` too, so a listing doesn't
+  show them what they can't call ([Security](security.md#through-the-apps-admissions)). A caller with no credentials is an
   `AnonymousPrincipal`, for what anyone may do.
 - An operation declares only reads unless it says otherwise, and runs in a `read only` transaction: an undeclared write
   is `effects.undeclared`, refused by Postgres. What it sends from its handler is what it does: an operation sent there

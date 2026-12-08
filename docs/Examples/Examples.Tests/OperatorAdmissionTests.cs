@@ -37,3 +37,29 @@ public sealed class OperatorAdmissionTests(PipelineFixture pipeline)
         Assert.True(admitted.IsSuccess, admitted.Error?.Message);
     }
 }
+
+/// <summary>What a listing shows an operator: none of the catalog once the platform no longer keeps them.</summary>
+public sealed class OperatorListingTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class Kept(string subject) : Examples.Application.IOperatorAccounts
+    {
+        public Task<bool> HoldsAsync(string candidate, CancellationToken ct) => Task.FromResult(candidate == subject);
+    }
+
+    [Fact]
+    public async Task An_operator_the_platform_no_longer_keeps_is_listed_nothing()
+    {
+        IAdmission admission = new Examples.Application.OperatorAdmission(new Kept("ops-1"));
+        var shared = new WorkScope(null, ReadOnly: true) { Unscoped = true };
+        OperationDescriptor[] catalog = [.. new[] { "platform-admin", "member" }
+            .Select(a => Levee.Testing.AccessRequests.For(a, new AnonymousPrincipal(), shared).Operation)];
+
+        var kept = await admission.ListsAsync(catalog, new ListingContext(new Operator("ops-1"), shared), Ct);
+        var dropped = await admission.ListsAsync(catalog, new ListingContext(new Operator("ops-2"), shared), Ct);
+
+        Assert.Equal(catalog, kept);
+        Assert.Empty(dropped);
+    }
+}

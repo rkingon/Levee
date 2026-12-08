@@ -303,7 +303,7 @@ read the code it's compiled from before inventing:
 
 ### Agents calling the platform's operations as tools
 
-- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per callable operation, through the dispatcher, as the principal it resolves; tools/list shows what IAccessPolicy.ListsAsync lists the caller; a hidden tool called anyway is refused as before. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
+- `LeveeMcpBuilderExtensions`: WithLeveeOperations on the app's MCP server: a tool per callable operation, through the dispatcher, as the principal it resolves; tools/list shows what IAccessPolicy.ListsAsync and each IAdmission.ListsAsync list the caller; a hidden tool called anyway is judged as before. ([Clients, catalog & MCP: MCP](../clients.md#mcp))
 
 ### An adapter's own setup (a typed client, its options, a vendor's SDK)
 
@@ -311,7 +311,7 @@ read the code it's compiled from before inventing:
 
 ### An agent's tools or a client's operations, listing only what its caller may call
 
-- `IAccessPolicy`: ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants: each call is still AuthorizeAsync's. ([Security: What a caller is shown](../security.md#what-a-caller-is-shown))
+- `IAccessPolicy`: ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list, and what an IAdmission's ListsAsync refuses the caller whatever the input; it never grants: each call is still judged as before. ([Security: What a caller is shown](../security.md#what-a-caller-is-shown))
 
 ### An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite
 

@@ -271,27 +271,70 @@ retried. What it prints is the value object's own (`ToString`), for a log line o
 
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
 input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
-would grant the operation to them, by the same access words `AuthorizeAsync` grants. A policy that doesn't answer it
-lists every operation, as before, and `Levee.Mcp` asks no one who's listing.
+would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
+out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
+every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
 
-It hides; it never grants. Every call is still `AuthorizeAsync`'s: an operation listed and refused in the scope the call
-names answers the policy's refusal, and one hidden and called anyway answers exactly as it would listed, never as an
-unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
+It hides; it never grants. Every call is still `AuthorizeAsync`'s and its admissions': an operation listed and refused
+in the scope the call names answers their refusal, and one hidden and called anyway is judged exactly as it would be
+listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** Where the policy answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
+- **Each caller's own.** Where the policy or an admission answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
   request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
   doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
   directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
   never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** Where the policy answers `ListsAsync`, a `Principal` that answers null is shown none of the
+- **No caller, no tools.** Where the policy or an admission answers `ListsAsync`, a `Principal` that answers null is shown none of the
   catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** Where the policy answers `ListsAsync`, a lookup or a policy that throws answers an
-  error (`caller.unconfirmed`, `internal`), never every operation.
+- **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
+  admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
   leaves.
+
+### Through the app's admissions
+
+A caller an admission refuses every call (a suspended tenant's key, an operator the platform no longer keeps) isn't shown
+them either: the admission answers `ListsAsync` too, handed every operation the policy listed and answering the ones it
+leaves shown. It can't be asked `AdmitAsync`, which judges a call's input, and a listing has none to judge.
+
+<!-- snippet: operator-admission -->
+```csharp
+// An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
+// after, says whether they still are. Checked in the operation's transaction, before its handler runs, and once per
+// listing: an operator it would refuse every call is shown none of them.
+[Refuses("access.not_an_operator")]
+internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        await RefusedAsync(context.Principal, ct)
+            ? Error.Forbidden("access.not_an_operator", "This operator isn't one of the platform's.")
+            : null;
+
+    public async ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context,
+        CancellationToken ct) =>
+        await RefusedAsync(context.Principal, ct) ? [] : operations;
+
+    private async Task<bool> RefusedAsync(Principal principal, CancellationToken ct) =>
+        principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(principal.Subject, ct);
+}
+```
+<!-- end-snippet -->
+
+- **Once per listing.** Every admission that answers is asked once, with the whole list, all of them in one read-only
+  unit of work of their own: a long catalog is one transaction and one question each, never one per operation.
+- **At the caller's own scope.** A listing has no input to name a scope, so its admissions read at the caller's own: an
+  `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (only what every scope shares, as the
+  operators table is). Never every scope's. A caller the store refuses its own scope (a member no longer one there) is
+  answered that refusal, never the catalog.
+- **A read.** A write there fails at the database (`effects.undeclared`), and what an admission sends is held to a
+  read's (LEVEE117). A listing is no operation, so what reads only within one (`IBilledSends`) fails it.
+- **Only what holds whatever the input.** An admission that decides by what's asked (a lease, a note's state) leaves
+  `ListsAsync` unimplemented, and its operations stay listed: their calls are refused as before.
+- **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
+  still runs when called.
 
 ## Work handed from a parent to one of its partitions
 
