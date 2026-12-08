@@ -5,8 +5,10 @@ bump: minor
 ## Levee.Http
 - **`StreamAsync<T>(request, ct)`: a vendor's answer read as it arrives**, its server-sent events each read into the
   vendor's record, answered as a `ProviderStream<T>` to enumerate once. `StreamAsync(request, read, ct)` with
-  `reply.Events(e => ...)` reads events by name: `e.Read<T>()`, `e.Skip()`, `e.End()`, `e.BrokeOff(why)`, `e.DataIs("[DONE]")`,
-  and `endsWithEvent: true` for a vendor that always ends with a last word.
+  `reply.Events(e => ...)` reads events by name, each answering an `EventRead<T>`: an item (`e.Read<T>()`, with `Map` and
+  `Bind`, or `EventRead<T>.Item(value)`), `e.Skip()`, `e.End()`, or a failure, any `Error` (`e.BrokeOff(why)`,
+  `e.Unexpected()`); `e.DataIs("[DONE]")` compares a sentinel, and `endsWithEvent: true` is for a vendor that always ends
+  with a last word.
 - **A streamed answer is sent again only before its first byte**, by Levee's retries, a handler of the provider's or a
   credential had again alike, then held to `ProviderOptions.StreamIdleTimeout` (30 s)
   and `MaxStreamBytes` (16 MiB) in place of the call's total timeout and `MaxAnswerBytes`, which still bound its refusals.

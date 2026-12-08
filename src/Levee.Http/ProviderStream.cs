@@ -11,10 +11,6 @@ namespace Levee.Http;
 /// </summary>
 public sealed class ProviderEvent
 {
-    // Answered by a read and consumed by its stream, never surfaced: an event passed over, and the answer's last word.
-    internal static readonly Error Skipped = Error.Conflict("provider.event_skipped", "The event was passed over.");
-    internal static readonly Error Last = Error.Conflict("provider.event_last", "The event was the answer's last.");
-
     private readonly ProviderCall _call;
     private readonly byte[] _data;
 
@@ -33,7 +29,7 @@ public sealed class ProviderEvent
     /// that isn't one is <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Whatever reading a vendor's data throws is its answer refused, never text to repeat.")]
-    public Result<T> Read<T>()
+    public EventRead<T> Read<T>()
         where T : notnull
     {
         VendorRecords.Hold(typeof(T));
@@ -48,7 +44,7 @@ public sealed class ProviderEvent
             _call.Unread(typeof(T), e);
             return Unexpected($"a {Name} event that isn't {typeof(T).Name}");
         }
-        return value is null ? Unexpected($"a {Name} event that's null, not {typeof(T).Name}") : value;
+        return value is null ? Unexpected($"a {Name} event that's null, not {typeof(T).Name}") : EventRead<T>.Item(value);
     }
 
     /// <summary>Whether its data is exactly <paramref name="sentinel"/> (a vendor's <c>[DONE]</c>): compared, never read as text.</summary>
@@ -60,11 +56,11 @@ public sealed class ProviderEvent
 
     /// <summary>The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Said of the event the read is handed: e.Skip().")]
-    public Error Skip() => Skipped;
+    public EventRead Skip() => new(EventWord.Skip);
 
     /// <summary>The event is the answer's last word (a vendor's <c>[DONE]</c>): the stream ends there, whatever follows it.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Said of the event the read is handed: e.End().")]
-    public Error End() => Last;
+    public EventRead End() => new(EventWord.End);
 
     /// <summary>An event the action doesn't read: <see cref="LeveeErrors.ProviderUnexpectedResponse"/>, ending the stream.</summary>
     public Error Unexpected(string? why = null) => _call.UnexpectedEvent(why ?? $"a {Name} event it doesn't read");
@@ -98,7 +94,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
 
     private readonly ProviderCall _call;
     private readonly OpenAnswer _answer;
-    private readonly Func<ProviderEvent, Result<TEvent>> _read;
+    private readonly Func<ProviderEvent, EventRead<TEvent>> _read;
     private readonly bool _endsWithEvent;
     private readonly TimeSpan _idleAfter;
     private readonly CancellationTokenSource _stop = new();
@@ -113,7 +109,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
     private int _told;
     private int _disposed;
 
-    internal ProviderStream(ProviderCall call, OpenAnswer answer, Func<ProviderEvent, Result<TEvent>> read, bool endsWithEvent)
+    internal ProviderStream(ProviderCall call, OpenAnswer answer, Func<ProviderEvent, EventRead<TEvent>> read, bool endsWithEvent)
     {
         _call = call;
         _answer = answer;
@@ -208,7 +204,7 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
                     throw new OperationFailedException(Volatile.Read(ref _reason) ?? _call.Failure(new OperationCanceledException(reading.Token))!);
                 }
                 Interlocked.Increment(ref _events);
-                Result<TEvent> read;
+                EventRead<TEvent> read;
                 try
                 {
                     read = _read(new ProviderEvent(_call, events.Current.Name, events.Current.Data));
@@ -219,22 +215,22 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
                     Tell(new AnswerEnd(e));
                     throw;
                 }
-                if (read.IsSuccess)
+                switch (read.Word)
                 {
-                    yield return read.Value;
-                    continue;
+                    case EventWord.Skip:
+                        continue;
+                    case EventWord.End:
+                        Tell(new AnswerEnd());
+                        yield break;
+                    case EventWord.None when read.Read.IsSuccess:
+                        yield return read.Read.Value;
+                        continue;
+                    case EventWord.None:
+                        Tell(new AnswerEnd(new StreamRefusedException(read.Read.Error)));
+                        throw new OperationFailedException(read.Read.Error);
+                    default:
+                        throw new System.Diagnostics.UnreachableException();
                 }
-                if (ReferenceEquals(read.Error, ProviderEvent.Skipped))
-                {
-                    continue;
-                }
-                if (ReferenceEquals(read.Error, ProviderEvent.Last))
-                {
-                    Tell(new AnswerEnd());
-                    yield break;
-                }
-                Tell(new AnswerEnd(new StreamRefusedException(read.Error)));
-                throw new OperationFailedException(read.Error);
             }
             if (_endsWithEvent)
             {

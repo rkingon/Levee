@@ -60,12 +60,13 @@ public sealed class ProviderReply
     }
 
     /// <summary>
-    /// A streamed send's 2xx as its server-sent events, each handed to <paramref name="read"/> as it arrives: an event's data
-    /// read into one of the vendor's records and mapped, <see cref="ProviderEvent.Skip"/> for one it passes over,
-    /// <see cref="ProviderEvent.End"/> for the answer's last word. With <paramref name="endsWithEvent"/>, the vendor always ends
-    /// its answer with that event, so one that stops before it was cut off (<see cref="LeveeErrors.ProviderUnavailable"/>).
+    /// A streamed send's 2xx as its server-sent events, each handed to <paramref name="read"/> as it arrives, which answers an
+    /// <see cref="EventRead{TEvent}"/>: an event's data read into one of the vendor's records and mapped,
+    /// <see cref="ProviderEvent.Skip"/> for one it passes over, <see cref="ProviderEvent.End"/> for the answer's last word, or a
+    /// failure. With <paramref name="endsWithEvent"/>, the vendor always ends its answer with that event, so one that stops
+    /// before it was cut off (<see cref="LeveeErrors.ProviderUnavailable"/>).
     /// </summary>
-    public Result<ProviderStream<TEvent>> Events<TEvent>(Func<ProviderEvent, Result<TEvent>> read, bool endsWithEvent = false)
+    public Result<ProviderStream<TEvent>> Events<TEvent>(Func<ProviderEvent, EventRead<TEvent>> read, bool endsWithEvent = false)
     {
         ArgumentNullException.ThrowIfNull(read);
         // A whole send's answer is refused by Open, as the bug it is; a streamed one that isn't events is the vendor's.

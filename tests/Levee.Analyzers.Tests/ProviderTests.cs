@@ -909,6 +909,7 @@ public sealed class ProviderTests
             }
             """);
 
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(["ProviderClient.StreamAsync takes string", "ProviderEvent.Read takes string", "ProviderReply.Events takes string"],
             Raw(output).Select(m => m[..m.IndexOf(" as a vendor's body", StringComparison.Ordinal)]).Order(StringComparer.Ordinal));
     }
@@ -926,9 +927,11 @@ public sealed class ProviderTests
                 [ProviderAction("tokens", Acts.Reads)]
                 public Task<Result<ProviderStream<Quote>>> TokensAsync(CancellationToken ct) => other.StreamAsync(ProviderRequest.Post("tokens"), reply => {{events}}, ct);
 
-                private static Result<Quote> Read(ProviderEvent e) => e.Name == "error" ? Error.Unavailable("acme.overloaded", "Overloaded.") : e.Read<Quote>();
+                private static EventRead<Quote> Read(ProviderEvent e) => e.Name == "error" ? Error.Unavailable("acme.overloaded", "Overloaded.") : e.Read<Quote>();
             }
             """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
 
         var transient = Raw(output).Where(m => m.Contains("'s read of an event answers Error.Unavailable", StringComparison.Ordinal)).ToList();
         // The helper's own Error.Unavailable is refused wherever it's written; what each case adds is the read it hands over.
@@ -940,6 +943,20 @@ public sealed class ProviderTests
         }
         Assert.Contains(transient, m => m.StartsWith($"{named}'s read", StringComparison.Ordinal));
         Assert.Contains("<yourEvent>.BrokeOff(\"<your-reason>\")", transient[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_events_skip_or_end_is_no_error_so_no_error_is_taken_for_one()
+    {
+        var output = await Compile("Adapter", """
+            public static class Words
+            {
+                public static Error Skipped(ProviderEvent e) => e.Skip();
+                public static Error Ended(ProviderEvent e) => e.End();
+            }
+            """);
+
+        Assert.Equal(["CS0029", "CS0029"], output.Ids);
     }
 
     /// <summary>A Levee.Http with a send of another shape than today's: an answer streamed, its action named by the compiler as SendAsync's is.</summary>

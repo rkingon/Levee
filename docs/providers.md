@@ -603,8 +603,10 @@ public Task<Result<ProviderStream<AcmeDelta>>> ReplyAsync(AcmePrompt prompt, Can
 ```
 <!-- end-snippet -->
 
-A vendor whose events differ by name reads each itself: `e.Read<T>()` its data, `e.Skip()` one it passes over, `e.End()`
-its last word (`e.DataIs("[DONE]")` compares a sentinel), `e.BrokeOff(why)` an error it sends mid-answer. With
+A vendor whose events differ by name reads each itself, answering an `EventRead<T>`: `e.Read<T>()` its data (`.Map` it, or
+`.Bind` it to what the data says the event is), `e.Skip()` one it passes over, `e.End()` its last word
+(`e.DataIs("[DONE]")` compares a sentinel), or a failure, any `Error`: `e.BrokeOff(why)` an error it sends mid-answer,
+`e.Unexpected()` one it doesn't read. `EventRead<T>.Item(value)` is an item not read from data. With
 `endsWithEvent: true`, an answer that stops before its last word was cut off.
 
 <!-- snippet: provider-stream-events -->
