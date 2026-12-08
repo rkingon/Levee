@@ -116,6 +116,100 @@ public sealed partial class ClientTests : IAsyncDisposable
         Assert.Equal(lost.Keys[0], lost.Keys[1]);
     }
 
+    [Fact]
+    public async Task A_write_whose_answer_was_lost_sent_again_under_the_callers_key_answers_the_first()
+    {
+        var lost = new LoseFirstAnswer();
+        var client = Client(retries: 0, between: lost);
+        var name = $"n{Guid.NewGuid():N}";
+
+        var first = await client.SendAsync(new Count("acme", name), "form-1", Ct);
+        var again = await client.SendAsync(new Count("acme", name), "form-1", Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, first.Error!.Code);
+        Assert.Equal(1, again.Value);
+        Assert.Equal(1, Counted.Runs[name]);
+        Assert.Equal(["form-1", "form-1"], lost.Keys);
+    }
+
+    [Fact]
+    public async Task A_write_sent_under_another_key_writes_again()
+    {
+        var client = Client();
+        var name = $"n{Guid.NewGuid():N}";
+
+        var first = await client.SendAsync(new Count("acme", name), "form-1", Ct);
+        var other = await client.SendAsync(new Count("acme", name), "form-2", Ct);
+
+        Assert.Equal((1, 2), (first.Value, other.Value));
+        Assert.Equal(2, Counted.Runs[name]);
+    }
+
+    [Fact]
+    public async Task Other_input_under_a_key_that_committed_is_refused_not_written()
+    {
+        var client = Client();
+        var name = $"n{Guid.NewGuid():N}";
+        await client.SendAsync(new Count("acme", name), "form-1", Ct);
+
+        var edited = await client.SendAsync(new Count("acme", $"{name}-edited"), "form-1", Ct);
+
+        Assert.Equal(LeveeErrors.IdempotencyMismatch, edited.Error!.Code);
+        Assert.False(Counted.Runs.ContainsKey($"{name}-edited"));
+    }
+
+    [Fact]
+    public async Task The_clients_own_retry_keeps_the_callers_key()
+    {
+        var lost = new LoseFirstAnswer();
+        var name = $"n{Guid.NewGuid():N}";
+
+        var counted = await Client(between: lost).SendAsync(new Count("acme", name), "form-1", Ct);
+
+        Assert.Equal(1, counted.Value);
+        Assert.Equal(1, Counted.Runs[name]);
+        Assert.Equal(["form-1", "form-1"], lost.Keys);
+    }
+
+    [Fact]
+    public async Task A_read_sends_no_key_however_it_was_given_one()
+    {
+        var sent = new Recording();
+
+        var said = await Client(between: sent).SendAsync(new Echo("hi"), "form-1", Ct);
+
+        Assert.Equal("hi", said.Value.Said);
+        Assert.Equal([null], sent.Keys);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("a\nb", true)]
+    [InlineData("café", true)]
+    [InlineData(" form-1", true)]
+    [InlineData("form-1", false)]
+    public async Task A_key_the_platform_would_refuse_is_refused_before_anything_is_sent(string key, bool keys)
+    {
+        var sent = new Recording();
+
+        var refused = await Client(between: sent, keys: keys).SendAsync(new Count("acme", $"n{Guid.NewGuid():N}"), key, Ct);
+
+        Assert.Equal((ErrorKind.Validation, LeveeErrors.InvalidIdempotencyKey), (refused.Error!.Kind, refused.Error.Code));
+        Assert.Empty(sent.Keys);
+    }
+
+    /// <summary>Keeps each request's key and passes it on.</summary>
+    private sealed class Recording : DelegatingHandler
+    {
+        public List<string?> Keys { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Keys.Add(request.Headers.TryGetValues("Idempotency-Key", out var key) ? key.Single() : null);
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
     /// <summary>The platform answered, and the body broke off on the way: the status said it was coming.</summary>
     private sealed class CutOffFirstAnswer : DelegatingHandler
     {

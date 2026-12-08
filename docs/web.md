@@ -979,6 +979,8 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
 - **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")">`,
   at the end of each row of `NotesList`: its URL is the row's, so each push renders it with the version the row has now,
   and the next press sends that one; its id is the row's and its own, so focus on it stays on it as rows come and go.
+- **A button carries no idempotency key:** pressed again after its answer was lost, a versioned action is a stale
+  version, below; one that isn't versioned is done again.
 - **A stale version** (`store.stale`: the note changed since the reader saw it) changes nothing, and is answered as the
   list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
   returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
@@ -1006,9 +1008,10 @@ dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web S
   member the reader types, by its type: text an input, a number one of `type="number"`, a date, a time or an instant
   their own (a `datetime-local` read as UTC), a `bool` a checkbox, an enum a select, a value object that parses text
   (`static bool TryParse(string? text, out T value)`, an `email` or `uri` `Format` its input's type) an input. A
-  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a form sent twice is the
-  operation's own conflict. A member with a default no field takes is left to it; any other member is refused, with
-  its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action sends one).
+  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a note sent again under
+  another key is the operation's own conflict. A member with a default no field takes is left to it; any other member
+  is refused, with its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action
+  sends one).
 - **Each field read as text,** then as its member's type: one that doesn't read is refused beside it, with what was
   typed kept, before anything is sent.
 - **The form,** `NewNoteForm` (an `HxForm`), each field named by the key the platform names its member by, so a
@@ -1072,7 +1075,7 @@ else
 ```razor
 @* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
 <HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
-    @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
+    @* The note's id, kept across a 422: sent again under another key, it conflicts rather than writes a second note. *@
     <input type="hidden" name="id" value="@Id" />
     <label for="note-text" class="text-sm font-medium">Note</label>
     <textarea id="note-text" name="text" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="note-text-error"
@@ -1112,10 +1115,14 @@ else
   alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
   answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
-- **A form sent twice is written once:** the note's id is the form's, rendered with it and kept across a 422, so a
-  second submit of the same note is the operation's own conflict. A transient failure is the `LeveeClient`'s to retry,
-  under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
-  around it sends the write again under another key.
+- **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
+  across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
+  `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`).
+  So the form sent again after its answer was lost (the network dropped, the reader pressed again) gets the first
+  answer, within the platform's key lifetime; edited in between, it's `idempotency.mismatch`. A visitor who isn't signed
+  in has no key the platform holds, so their write is sent as any other. The note's id is the form's too, so the same
+  note sent under another key (the page loaded again) is the operation's own conflict. A transient failure is the
+  `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
 ## Signing in
 

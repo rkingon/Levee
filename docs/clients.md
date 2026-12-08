@@ -86,7 +86,18 @@ across its retries, so what it commits in its own transaction, and each write it
 ([A record that outlives its operation's rollback](operations.md#a-record-that-outlives-its-operations-rollback)), is
 written once; with keys off, a write is sent once,
 never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
-an anonymous caller's key is `idempotency.invalid_key`. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
+an anonymous caller's key is `idempotency.invalid_key`.
+
+A caller that sends a write again itself, after its answer was lost, gives the key: `SendAsync(operation, key, ct)`,
+kept across the client's own retries too. Sent again with that key by the same caller, in the same scope, with the same
+input, within the platform's `IdempotencyKeyLifetime` (24 hours), it answers what the first committed rather than
+writing twice; one whose answer carried a `[Secret]` is `idempotency.replayed`. Other input under a key that committed
+is `idempotency.mismatch` (a change only to a `[Secret]` member isn't other input); under a key whose write was refused,
+nothing was kept, so it's a new write. A key that isn't 1 to 255 visible ASCII characters, which a header carries
+intact, or any key on a client with `IdempotencyKeys` off, is `idempotency.invalid_key` before anything is sent. A web's
+form needs none of this: its post's writes go under the form's own key ([Failures and 422](web.md#failures-and-422)).
+
+It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
 client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).

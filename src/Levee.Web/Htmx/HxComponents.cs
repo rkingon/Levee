@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Http;
 
 namespace Levee.Web;
 
@@ -170,10 +171,13 @@ public sealed class HxFeed : ComponentBase
 /// <summary>
 /// A form that posts to a fragment and is answered in its own place: the answer replaces it (<c>outerHTML</c>), a refusal
 /// (422, the form again, each error by its field, <c>aria-invalid="true"</c>) as a success is, and focus goes to the first
-/// field the new form marks invalid.
+/// field the new form marks invalid. It carries an idempotency key, fresh as it's shown and kept across its refusal, which
+/// its post fragment's write is sent under for a signed-in visitor: sent again after its answer was lost, it gets the first.
 /// </summary>
 public sealed class HxForm : ComponentBase
 {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+
     /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@SaveNote.For(Tenant)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
 
@@ -203,7 +207,12 @@ public sealed class HxForm : ComponentBase
         // Static rendering gives a form without one the page's own URL, which no fragment is.
         builder.AddAttribute(5, "method", "post");
         builder.AddAttribute(6, "action", url);
-        builder.AddContent(7, ChildContent);
+        builder.OpenElement(7, "input");
+        builder.AddAttribute(9, "type", "hidden");
+        builder.AddAttribute(10, "name", PostedKey.Field);
+        builder.AddAttribute(11, "value", PostedKey.For(Http, Post));
+        builder.CloseElement();
+        builder.AddContent(12, ChildContent);
         builder.CloseElement();
     }
 }

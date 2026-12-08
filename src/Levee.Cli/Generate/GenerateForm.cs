@@ -276,7 +276,7 @@ internal static partial class GenerateForm
                 "DateOnly" => ("date", null),
                 "TimeOnly" => ("time", null),
                 "DateTimeOffset" or "DateTime" => ("datetime", null),
-                // The form's own id, rendered with it and kept across a 422: sent twice, the operation's own conflict.
+                // The form's own id, rendered with it and kept across a 422: sent again under another key, the operation's own conflict.
                 "Guid" when member.Name == "Id" && !member.Type.EndsWith('?') => ("id", null),
                 _ when declared?.Kind == "enum" && declared.Values.Count > 0 => ("enum", null),
                 _ when declared is not null && TextValue().IsMatch(declared.Attributes)
@@ -579,7 +579,7 @@ internal static partial class GenerateForm
             if (f.Hidden)
             {
                 return $"""
-                        @* Its own id, kept across a 422: sent twice, it's the operation's own conflict rather than a second write. *@
+                        @* Its own id, kept across a 422: sent again under another key, it's the operation's own conflict rather than a second write. *@
                         <input type="hidden" name="{f.Name}" value="@{f.Member.Name}" />
 
                     """;
