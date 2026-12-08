@@ -273,7 +273,7 @@ internal static partial class GenerateAdapter
             var sendId = id is null ? "" : $"\n        var sendId = {(id.Clr == "System.String" ? "\"send-1\"" : $"{Q("System.Guid")}.CreateVersion7()")};";
             var enter = acts == Acting.Reads ? ""
                 : $"\n        // Sent from an External operation's handler, as production sends it.\n        using var handler = {Q("Levee.Testing.AdapterOperation")}.Enter();";
-            var asserted = (acts == Acting.ByKey ? $"\n        Assert.Equal({Text(id!, "sendId")}, sent.Key);" : "")
+            var asserted = (acts == Acting.ByKey ? $"\n        Assert.Equal({Text(id!, "sendId")}, sent.SendId);" : "")
                 + (billed ? "\n        Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")
                 + (acts == Acting.Once ? $"\n        var mark = Assert.Single(_once.Marks);\n        Assert.Equal(({Text(id!, "sendId")}, \"landed\"), (mark.Key, mark.State));" : "");
             var acted = $$"""

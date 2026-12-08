@@ -28,3 +28,4 @@ Levee.Testing.VendorSocketServiceCollectionExtensions
 static Levee.Testing.VendorSocket.StartAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.VendorSocket!>!
 static Levee.Testing.VendorSocketServiceCollectionExtensions.AddLeveeVendorSocket(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VendorSocket!
 static Levee.Testing.VendorSocketServiceCollectionExtensions.AddLeveeVendorSocket(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.Testing.VendorSocket! socket) -> Levee.Testing.VendorSocket!
+Levee.Testing.VendorSend.SendId.get -> string?

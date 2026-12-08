@@ -133,12 +133,12 @@ internal static class SdkChecks
 
     public static readonly RunTimeCheck Once = new("Vendor calls",
         "{0} {1} acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. "
-        + "Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{1}\", Acts.ByKey)] and hand the SDK and Levee one send id, "
-        + "<yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its read, "
+        + "Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{1}\", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, "
+        + "<yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, "
         + "SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).");
 
     public static readonly RunTimeCheck KeyMissing = new("Vendor calls",
         "{0} {1} is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
-        + "Fix: hand the SDK the send id as its idempotency key, and Levee the same, <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct), "
+        + "Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), "
         + "the send id taken from what the operation was asked (its job's input).");
 }

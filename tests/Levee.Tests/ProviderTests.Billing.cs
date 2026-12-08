@@ -36,7 +36,7 @@ public sealed partial class ProviderTests
         var reserved = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(new Ledger(_transport))).ReserveAsync(Ordered, "k1", Ct));
 
         Assert.Equal(LeveeErrors.ProviderUnavailable, reserved.Error!.Code);
-        Assert.Equal(["k1"], _transport.Sent.Select(s => s.Key));
+        Assert.Equal([KeyIn("acme", "k1")], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace Levee.Http;
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, HeldKey? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null,
-    string? connection = null, OpenedEndpoint? endpoint = null, TakenMessage? taken = null)
+    string? connection = null, OpenedEndpoint? endpoint = null, TakenMessage? taken = null, string? handed = null)
 {
     public HttpMethod Method => method;
 
@@ -44,8 +44,11 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// </summary>
     public string? Connection => credential?.Connection ?? connection;
 
-    /// <summary>A keyed action's key and where it goes, or null for an action that sends none.</summary>
+    /// <summary>A keyed action's key as the vendor is sent it and where it goes, or null for an action that sends none.</summary>
     public HeldKey? Key => key;
+
+    /// <summary>The key the action was handed (<c>WithIdempotencyKey</c>), which the vendor's is made of; an <see cref="Acts.Once"/> action's marker's.</summary>
+    public string? Handed => handed;
 
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;

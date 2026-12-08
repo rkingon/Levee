@@ -307,11 +307,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SdkKeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand the SDK and Levee one send id, a [SendId] parameter: {1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads");
+        "{0} is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: {1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads");
 
     public static readonly DiagnosticDescriptor SdkOnce = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey and hand both one send id, {1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
+        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
 
     public static readonly DiagnosticDescriptor SdkReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

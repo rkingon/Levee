@@ -42,7 +42,7 @@ public sealed partial class ProviderTests
         var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal("o-1", order.Value.Id);
-        Assert.Equal(["k1", "k1"], _transport.Sent.Select(s => s.Key));
+        Assert.Equal([KeyIn("acme", "k1"), KeyIn("acme", "k1")], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public sealed partial class ProviderTests
         var order = await Charging(() => Vendor().OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal("o-1", order.Value.Id);
-        Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Select(s => s.Key));
+        Assert.Equal([KeyIn("acme", "k1"), KeyIn("acme", "k1"), KeyIn("acme", "k1")], _transport.Sent.Select(s => s.Key));
     }
 
     [Theory]
@@ -172,7 +172,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal((LeveeErrors.ProviderUnavailable, 3), (safe.Error!.Code, tried));
         Assert.Equal(LeveeErrors.ProviderUnavailable, keyed.Error!.Code);
-        Assert.Equal(["k1", "k1", "k1"], _transport.Sent.Skip(tried).Select(s => s.Key));
+        Assert.Equal([KeyIn("acme", "k1"), KeyIn("acme", "k1"), KeyIn("acme", "k1")], _transport.Sent.Skip(tried).Select(s => s.Key));
     }
 
     /// <summary>On a clock the test moves: the second attempt starts as the first times out, and the total ends it.</summary>
@@ -278,7 +278,7 @@ public sealed partial class ProviderTests
         var order = await Charging(() => Vendor(more: s => s.ConfigureHttpClientDefaults(d => d.AddHttpMessageHandler(() => new Resend()))).OrderAsync(Ordered, "k1", Ct));
 
         Assert.Equal("o-1", order.Value.Id);
-        Assert.Equal(["k1", "k1"], _transport.Sent.Select(s => s.Key));
+        Assert.Equal([KeyIn("acme", "k1"), KeyIn("acme", "k1")], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]

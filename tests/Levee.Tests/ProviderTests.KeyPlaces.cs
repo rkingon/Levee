@@ -18,7 +18,7 @@ public sealed partial class ProviderTests
         var charged = await Charging(() => vendor.ChargeQueriedAsync("charges?mode=live", "sub-1:2026 11", Ct));
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
-        Assert.Equal(["https://vendor.test/v1/charges?mode=live&idempotency_key=sub-1%3A2026%2011", "https://vendor.test/v1/charges?mode=live&idempotency_key=sub-1%3A2026%2011"],
+        Assert.Equal([$"https://vendor.test/v1/charges?mode=live&idempotency_key={KeyIn("acme", "sub-1:2026 11")}", $"https://vendor.test/v1/charges?mode=live&idempotency_key={KeyIn("acme", "sub-1:2026 11")}"],
             _transport.Sent.Select(s => s.Uri.AbsoluteUri));
         Assert.All(_transport.Sent, s => Assert.Null(s.Key));
     }
@@ -55,8 +55,9 @@ public sealed partial class ProviderTests
 
         Assert.True(json.IsSuccess, json.Error?.Message);
         Assert.True(form.IsSuccess, form.Error?.Message);
-        Assert.Equal(["""{"part_number":"p-1","request_id":"sub-1:2026-11"}""", "part_number=p-1&request_id=sub-1%3A2026-11",
-            "part_number=p-1&request_id=sub-1%3A2026-11"], _transport.Sent.Select(s => s.Body));
+        var key = KeyIn("acme", "sub-1:2026-11");
+        Assert.Equal([$$"""{"part_number":"p-1","request_id":"{{key}}"}""", $"part_number=p-1&request_id={key}", $"part_number=p-1&request_id={key}"],
+            _transport.Sent.Select(s => s.Body));
         Assert.All(_transport.Sent, s => Assert.Equal(("https://vendor.test/v1/charges", null), (s.Uri.AbsoluteUri, s.Key)));
     }
 
@@ -103,7 +104,7 @@ public sealed partial class ProviderTests
         var charged = await Charging(() => signed.ChargeQueriedAsync("charges", "k-1", Ct));
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
-        Assert.Equal("https://vendor.test/v1/charges?idempotency_key=k-1&sig=abc", Assert.Single(_transport.Sent).Uri.AbsoluteUri);
+        Assert.Equal($"https://vendor.test/v1/charges?idempotency_key={KeyIn("acme", "k-1")}&sig=abc", Assert.Single(_transport.Sent).Uri.AbsoluteUri);
     }
 
     [Fact]

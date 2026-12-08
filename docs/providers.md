@@ -147,7 +147,8 @@ An action declares what it does at the vendor, as one of four kinds:
 - **`Acts.ByKey`** changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of it is
   one act there (a charge, a message). It takes the key as a parameter and sends what `.WithIdempotencyKey(key)` returns, in
   the IETF's `Idempotency-Key` header, the one it names (`KeyHeader = "X-Request-Key"`), or
-  [wherever else the vendor reads it](#where-the-key-goes).
+  [wherever else the vendor reads it](#where-the-key-goes), made of the key and the operation's scope
+  ([A vendor account tenants share](#a-vendor-account-tenants-share)).
 - **`Acts.Once`** changes the vendor's state, and the vendor holds it to no key (a letter, a call to a legacy API): Levee
   holds it to one send per key instead, by a marker of its own ([An action the vendor holds to no key](#an-action-the-vendor-holds-to-no-key)).
 
@@ -184,7 +185,8 @@ taken with, so a handler that rewrites or drops it is thrown, since each attempt
 A key goes where the vendor reads it on that endpoint, one place of three the action declares: a header
 (`Idempotency-Key`, or `KeyHeader`); a query parameter, `KeyQuery`, which `.WithIdempotencyKey(key)` adds after the
 path's own query; or a top-level member of the body, `KeyMember`, named as the wire writes it (the provider's `Naming`),
-which the body carries itself, equal to the key `.WithIdempotencyKey(key)` is handed, as JSON text or a form's field.
+which the body carries itself, equal to the key `.WithIdempotencyKey(key)` is handed, as JSON text or a form's field, and
+which Levee sends carrying the vendor's key in its place, every other byte as written.
 Name the place the vendor's reference documents for that endpoint: a vendor ignores a key where it doesn't read one,
 and every send is a new act there. More than one place fails the build
 ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)) and stops the app as it
@@ -280,6 +282,38 @@ retry under a live key gets the committed answer back, and a run rolled back too
 again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the
 caller read (an `IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: two sends one edit
 decides share it, and Postgres's `xmin` wraps.
+
+### A vendor account tenants share
+
+A send id is unique in its scope, made of the app's own ids (`order-paid:{order.Id}`), so two tenants sending through one
+vendor account (the platform's) can make the same one, and the vendor would answer the second tenant's charge with the
+first's. So the key the vendor is sent is never the send id itself: it's an HMAC of the send id and the operation's scope
+(a tenant's `acme:live` and `acme:test` are two), under a secret Levee makes once with its schema
+(`levee_vendor_key_secret`) and never changes, written as a UUID. Two scopes' equal send ids are two keys; one send id in
+one scope is the same key on every node, every run and every release. The key says nothing of the scope or the send id to
+the vendor, or anyone it's shown to, and is 36 characters whatever the send id's length, within every vendor's limit and
+taken where a vendor wants a UUID.
+
+It's every `Acts.ByKey` send: to the provider's own address, with its own credentials or one chosen per call, and to a
+tenant's endpoint alike, since Levee can't tell a connection the platform holds from a tenant's own, and two tenants can
+name one endpoint. The connection isn't part of it: a tenant that connects one vendor account again, under a new
+connection, sends its retries under the same key. An `Acts.Once` action's key is its marker's, kept per scope already,
+and its `webhook-id` is the send id it's handed, which its landed read looks it up by.
+
+A keyed send reads the secret once per database, beside the operation's unit as a billed send's record is, and keeps it;
+a send whose secret can't be read isn't sent (`store.unavailable`, transient). A Host that registers a keyed action
+doesn't start against an installation from before 0.11.0, or a runtime role not granted `levee_vendor_key_secret()`, until
+its owner upgrades it ([startup checks](reference/startup-checks.md#vendor-calls)). A billed send's record keeps its scope
+and connection, as before, and no key: the vendor names a request on its invoice by `SendIdHeader`, the record's own id.
+
+#### Upgrading to scoped keys
+
+Every keyed send's key changes once, as the app upgrades: a send made under the send id and sent again under the new key
+is a new act at the vendor. `ProviderOptions.UnscopedKeys = true`, where the provider's options are set, sends the send id
+itself as before, so the upgrade's deploy changes no key. Then, to switch: pause what decides keyed sends (the jobs and
+processes that send them, an operator's reruns), let every send already started finish, reconcile or retire every intent
+already sent that could be sent again (a job that failed, a run an operator may repeat), set it off on every node, and
+resume. Rolling back past 0.11.0 is the same switch the other way.
 
 ### An action the vendor holds to no key
 
@@ -777,9 +811,9 @@ unavailable, [Failures](#failures), a 401 as `provider.credential_refused`, a re
 is the call's answer, whatever the SDK made of it. An answer to HEAD keeps its `Content-Length`, the object's, past
 `MaxAnswerBytes`; a body past it (a large object's GET) is `provider.unexpected_response`, since an SDK's answer isn't streamed.
 
-A keyed SDK call hands the SDK the send id as its idempotency key and Levee the same, `SendAsync(t => <the SDK's call with
-sendId>, sendId, ct)`: the request the SDK built must carry that key, once, where the action says, or it's refused before
-anything leaves. An SDK has no read of the vendor's Levee can run first, so an action done once (`Acts.Once`) is never an
+A keyed SDK call hands Levee the send id and the SDK the key its call is handed, `SendAsync(async (key, t) => <the SDK's
+call with key>, sendId, ct)`: Levee makes the vendor's key before the SDK builds its request, which it may sign, and the
+request must carry that key, once, where the action says, or it's refused before anything leaves. An SDK has no read of the vendor's Levee can run first, so an action done once (`Acts.Once`) is never an
 SDK's call.
 
 What the SDK sends is never sent undeclared: a request made outside any of its typed client's actions (an SDK call in the
@@ -1090,7 +1124,8 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
-    Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
+    Assert.Equal([1, 2], _acme.Sent.Select(s => s.Attempt));
+    Assert.Single(_acme.Sent.Select(s => s.Key).Distinct());
     Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
 }
 ```
@@ -1127,7 +1162,7 @@ public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_r
 
 `Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
 arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`
-(wherever its action sends it), its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
+(wherever its action sends it, as the vendor read it) and the `SendId` it was made of, its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
 What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
 authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire

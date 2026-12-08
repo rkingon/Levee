@@ -281,7 +281,7 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.Contains("_billed = services.AddLeveeBilledSendRecorder();", test, StringComparison.Ordinal);
         Assert.Contains("using var handler = AdapterOperation.Enter();", test, StringComparison.Ordinal);
         Assert.Contains("port.ChargeAsync(default!, sendId, Ct)", test, StringComparison.Ordinal);
-        Assert.Contains("Assert.Equal(sendId, sent.Key);", test, StringComparison.Ordinal);
+        Assert.Contains("Assert.Equal(sendId, sent.SendId);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);", test, StringComparison.Ordinal);
         Assert.Contains("Where AcmePay reads each action's key", output, StringComparison.Ordinal);
     }

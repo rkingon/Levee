@@ -1588,7 +1588,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Key missing
 
 ```text wrap
-… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand the SDK the send id as its idempotency key, and Levee the same, <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
+… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
 ```
 
 ### Key query set by hand
@@ -1601,6 +1601,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … acts …, and was sent with an idempotency key, which it has no place for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
+```
+
+### No keyring
+
+```text wrap
+… … is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. Fix: compose the app with its store, AddLeveePostgres<<YourDbContext>>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
 ```
 
 ### No unit
@@ -1618,7 +1624,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Once
 
 ```text wrap
-… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand the SDK and Levee one send id, <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
+… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
 ```
 
 ### Once handed twice
@@ -1732,7 +1738,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Taken key other
 
 ```text wrap
-… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run. Fix: hand the SDK the send id as its idempotency key, the same <yourSendId> the taken request is sent WithIdempotencyKey(<yourSendId>) under, taken from what the operation was asked.
+… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.
 ```
 
 ### Tenants sent across scopes

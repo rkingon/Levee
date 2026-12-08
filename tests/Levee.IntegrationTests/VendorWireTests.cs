@@ -181,6 +181,9 @@ public sealed class VendorWireTests
         return seen;
     }
 
+    /// <summary>The key the vendor is sent for <paramref name="sendId"/> in an adapter's test, in no one's scope, under the test's fixed secret.</summary>
+    private static string Unscoped(string sendId) => VendorKey.Of(FixedVendorKeyring.Testing.Secret, new WorkScope(null, ReadOnly: false) { Unscoped = true }, sendId);
+
     [Fact]
     public async Task A_streamed_answer_is_its_events_as_the_providers_wire_writes_them_each_send_reading_them_afresh()
     {
@@ -287,7 +290,7 @@ public sealed class VendorWireTests
         var sent = Assert.Single(wire.Sent);
         Assert.Equal("""{"part_number":"p-1","quantity":3}""", sent.Body);
         Assert.Equal(new PartReservation("p-1", 3), sent.Read<PartReservation>());
-        Assert.Equal(("order-7:p-1", "order-7:p-1", AdapterOperation.Name), (sent.Key, sent.Header("Idempotency-Key"), sent.Operation));
+        Assert.Equal(("order-7:p-1", Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), AdapterOperation.Name), (sent.SendId, sent.Key, sent.Header("Idempotency-Key"), sent.Operation));
     }
 
     [Fact]
@@ -303,7 +306,7 @@ public sealed class VendorWireTests
 
             Assert.True(reserved.IsSuccess, reserved.Error?.Message);
         }
-        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-7:p-1"], wire.Sent.Select(s => s.Key));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), Unscoped("order-7:p-1")], wire.Sent.Select(s => s.Key));
     }
 
     [Fact]
@@ -412,9 +415,10 @@ public sealed class VendorWireTests
             Assert.True(queried.IsSuccess, queried.Error?.Message);
             Assert.True(membered.IsSuccess, membered.Error?.Message);
         }
-        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-8:p-1", "order-8:p-1"], wire.Sent.Select(s => s.Key));
-        Assert.Equal(["order-7:p-1", "order-7:p-1", null, null], wire.Sent.Select(s => s.Query("idempotency_key")));
-        Assert.Equal(["order-8:p-1", "order-8:p-1"], wire.Sent.Skip(2).Select(s => s.Read<KeyedReservation>().ReservationId));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), Unscoped("order-8:p-1"), Unscoped("order-8:p-1")], wire.Sent.Select(s => s.Key));
+        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-8:p-1", "order-8:p-1"], wire.Sent.Select(s => s.SendId));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), null, null], wire.Sent.Select(s => s.Query("idempotency_key")));
+        Assert.Equal([Unscoped("order-8:p-1"), Unscoped("order-8:p-1")], wire.Sent.Skip(2).Select(s => s.Read<KeyedReservation>().ReservationId));
         Assert.All(wire.Sent, s => Assert.Null(s.Header("Idempotency-Key")));
     }
 

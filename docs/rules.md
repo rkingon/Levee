@@ -1005,8 +1005,9 @@ as the argument of a vendor's own parameter of exactly `HttpClient` (the SDK's c
 member overriding or implementing a vendor's that returns exactly one (AWS's `HttpClientFactory.CreateHttpClient`). A
 vendor's is a referenced assembly that isn't the app's (built with Levee), Levee's or .NET's. Kept anywhere (a field, a
 local, a lambda, a sink taking `object`, a helper of the app's) it's an `HttpClient` of the adapter's own, and refused. Each
-SDK call is a send, made in an action (`SendAsync(t => <the SDK's call>, ct)`), held as one: a keyed action's hands the SDK
-and Levee one key in the key language (`SendAsync(..., sendId, ct)`), an action done once makes none, and its call
+SDK call is a send, made in an action (`SendAsync(t => <the SDK's call>, ct)`), held as one: a keyed action's hands Levee
+one key in the key language and the SDK the key its call is handed (`SendAsync((key, t) => ..., sendId, ct)`), an action
+done once makes none, and its call
 answers `Error.Unavailable` only with the vendor's wait, as a read does
 ([a vendor reached by its SDK](providers.md#a-vendor-reached-by-its-sdk)).
 

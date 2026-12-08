@@ -329,7 +329,7 @@ public async Task A_charge_is_sent_once_under_its_send_id()
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
     var sent = Assert.Single(_acme.Sent);
-    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
+    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.SendId));
 }
 ```
 <!-- end-snippet -->

@@ -732,14 +732,19 @@ public sealed partial class ProviderTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <param name="ledger">Whether billed sends are recorded, as a test's recorder does unless <paramref name="more"/> registers another.</param>
+    /// <param name="keyring">Whether a keyed action's key is made under a secret, as a test's fixed one unless <paramref name="more"/> registers another.</param>
     private ServiceProvider Services(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
-        bool ledger = true)
+        bool ledger = true, bool keyring = true)
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
         if (ledger && !services.Any(d => d.ServiceType == typeof(IBilledSendLedger)))
         {
             services.AddSingleton<IBilledSendLedger>(new Ledger(_transport));
+        }
+        if (keyring && !services.Any(d => d.ServiceType == typeof(IVendorKeyring)))
+        {
+            services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         }
         var builder = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri("https://vendor.test/v1/"), o =>
         {
@@ -751,8 +756,8 @@ public sealed partial class ProviderTests : IDisposable
     }
 
     private Vendor Vendor(Action<ProviderOptions>? options = null, Action<IHttpClientBuilder>? client = null, Action<IServiceCollection>? more = null,
-        bool ledger = true) =>
-        Services(options, client, more, ledger).GetRequiredService<Vendor>();
+        bool ledger = true, bool keyring = true) =>
+        Services(options, client, more, ledger, keyring).GetRequiredService<Vendor>();
 
     private static readonly OrderRequest Ordered = new("p-1", 2, "ada@example.com", "4242424242424242");
 
