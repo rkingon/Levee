@@ -83,14 +83,16 @@ public sealed partial class PipelineTests
         using var host = Build(seal: true);
         var (acme, ada) = NewTenant();
         // A sealed job's tenant isn't readable, and other tests seal jobs into the same table: this one's is the one it adds.
-        const string Sealed = "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text not like '%1234%'";
+        // The secret quoted, as a job's arguments would carry it, its quotes escaped if they're rendered inside a string: the hex
+        // of every job's tenant and ids can hold its digits bare.
+        const string Sealed = "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text !~ '\\\\?\"1234\\\\?\"'";
         var before = await postgres.CountAsync(Sealed);
 
         var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EnqueueUnfit(acme, Unfit.Secret), ada, Ct);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(before + 1, await postgres.CountAsync(Sealed));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind like 'levee_operation%' and args::text like '%1234%'"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind like 'levee_operation%' and args::text ~ '\\\\?\"1234\\\\?\"'"));
     }
 
     [Fact]
@@ -110,9 +112,10 @@ public sealed partial class PipelineTests
         }
         Assert.Equal("123456789", PullCreditHandler.Read[acme]);
         await host.StopAsync(Ct);
+        // The whole tax id, with or without its dashes: the hex of the tenant and every job's ids can hold a part of it.
         Assert.Equal(2, await postgres.CountAsync(
-            "select count(*) from levee_audit where scope = $1 and input->>'taxId' = '[secret]' and input::text not like '%6789%'", acme));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text like '%6789%'"));
+            "select count(*) from levee_audit where scope = $1 and input->>'taxId' = '[secret]' and input::text !~ '123-?45-?6789'", acme));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where args::text ~ '123-?45-?6789'"));
         // The key's hash is the input's with the secret as its marker, never a digest of the tax id.
         var kept = await postgres.TextAsync("select encode(input_hash, 'hex') from levee_idempotency where scope = $1 and key = 'pull-1'", acme);
         var unsecret = LeveeJson.WithoutSecrets(new PullCreditLater(acme, TaxId.Parse("111-22-3333")), typeof(PullCreditLater))!.Value;
