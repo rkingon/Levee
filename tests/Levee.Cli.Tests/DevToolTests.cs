@@ -71,7 +71,7 @@ public sealed class DevToolTests : IDisposable
     }
 
     [Fact]
-    public async Task By_hand_the_Tool_is_given_each_webs_url_where_dev_last_ran_it_over_its_launch_settings()
+    public async Task By_hand_the_Tool_is_given_each_webs_and_Hosts_url_where_dev_last_ran_it_over_its_launch_settings()
     {
         Assert.Equal(0, await Cli.RunAsync(["new", "Acme.Billing", "--web", "Site", "--no-build"], new StringWriter(), new StringWriter(), _dir, ct: Ct));
         var root = Path.Combine(_dir, "Acme.Billing");
@@ -79,14 +79,14 @@ public sealed class DevToolTests : IDisposable
         File.WriteAllText(settings, File.ReadAllText(settings).Replace("http://127.0.0.1:0", "http://127.0.0.1:5101", StringComparison.Ordinal));
         var all = Dev.Find(root);
 
-        Assert.Equal("http://localhost:5101", DevTool.Webs(root, all)[Dev.WebVariable("Site")]);
+        Assert.Equal("http://localhost:5101", DevTool.Urls(root, all)[Dev.WebVariable("Site")]);
         // Run last with --port Site=5300: a verb registering its redirects matches the web dev still runs.
         var site = all.Single(r => r.Web);
-        DevPorts.Remember(root, [new DevPorts.Assigned(site, 5300, DevPorts.Source.Flag)]);
+        DevPorts.Remember(root, [new DevPorts.Assigned(site, 5300, DevPorts.Source.Flag), new DevPorts.Assigned(all.Single(r => !r.Web), 5200, DevPorts.Source.Chosen)]);
         var start = DevDatabase.ToolStart("/app/src/Acme.Billing.Tool/Acme.Billing.Tool.csproj", DevDatabase.Connection(Names, 5433), new DevDatabase.Roles("app", "jobs"), [],
-            build: false, DevTool.Webs(root, all));
+            build: false, DevTool.Urls(root, all));
 
-        Assert.Equal("http://localhost:5300", start.Environment["Levee__Webs__Site"]);
+        Assert.Equal(("http://localhost:5300", "http://localhost:5200"), (start.Environment["Levee__Webs__Site"], start.Environment["Levee__Hosts__Host"]));
     }
 
     [Fact]

@@ -355,7 +355,7 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
-    public async Task The_Tool_dev_provisions_with_is_given_each_webs_url()
+    public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);
         ProcessStartInfo? tool = null;
@@ -364,9 +364,9 @@ public sealed class DevDatabaseTests : IDisposable
         {
             tool = start;
             return Task.FromResult((0, "Migrated."));
-        }, Ct, webs: new Dictionary<string, string> { [Dev.WebVariable("Site")] = "http://localhost:5101" });
+        }, Ct, urls: new Dictionary<string, string> { [Dev.WebVariable("Site")] = "http://localhost:5101", [Dev.HostVariable("Host")] = "http://localhost:5100" });
 
-        Assert.Equal("http://localhost:5101", tool!.Environment["Levee__Webs__Site"]);
+        Assert.Equal(("http://localhost:5101", "http://localhost:5100"), (tool!.Environment["Levee__Webs__Site"], tool.Environment["Levee__Hosts__Host"]));
     }
 
     [Fact]

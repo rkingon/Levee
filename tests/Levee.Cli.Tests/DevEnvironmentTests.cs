@@ -29,7 +29,7 @@ public sealed class DevEnvironmentTests : IDisposable
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
         var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
-        return Dev.Commands([host, site], ports, "/app", _ => null, webs: Dev.WebUrls([host, site], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null));
+        return Dev.Commands([host, site], ports, "/app", _ => null, urls: Dev.Urls([host, site], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null));
     }
 
     /// <summary>What dev's command for a web (or its Host) sets that it doesn't inherit.</summary>
@@ -38,13 +38,14 @@ public sealed class DevEnvironmentTests : IDisposable
         .ToDictionary(v => v.Key, v => v.Value!, StringComparer.Ordinal);
 
     [Fact]
-    public void Dev_gives_a_web_the_Hosts_url_and_the_Host_the_webs_under_Levees_name_and_sets_nothing_named_as_what_steers_a_build()
+    public void Dev_gives_a_web_the_Hosts_url_and_the_Host_the_webs_and_its_own_under_Levees_name_and_sets_nothing_named_as_what_steers_a_build()
     {
         var set = Set();
 
         Assert.Equal("http://localhost:5100", set[Dev.PlatformVariable]);
         // MSBuild's property names ignore case, and its own (MSBuildProjectFile, MSBuildExtensionsPath...) are all MSBuild's.
         Assert.Equal("http://localhost:5101", Commands()[0].Start.Environment[Dev.WebVariable("Site")]);
+        Assert.Equal("http://localhost:5100", Commands()[0].Start.Environment[Dev.HostVariable("Host")]);
         Assert.DoesNotContain(set.Keys.Union(Set(host: true).Keys), name => Steering.Contains(name, StringComparer.OrdinalIgnoreCase) || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase));
     }
 
