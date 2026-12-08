@@ -9,6 +9,23 @@ section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md
 Organizations and identity: what a business-to-business app writes around a parent, its people and its clients, and the
 inbound and data shapes a consumer found still missing.
 
+### Wave 0: firmer ground
+
+Ground 0.11.0 left soft, made firm before the release's features build on it: the brief, Levee's own tests, and a
+connection's consent.
+
+- **The brief restructured:** each rule one line, its number and what it holds, its fix staying in the build's message
+  and `dotnet levee explain`; each need trimmed to its call, its `page#heading` carrying the depth; the stance, the
+  roles, the pipeline and the error codes whole. About 80k under the same 140k budget, proven by fresh agents building from the
+  new brief against the old ([its decision](decisions/the-brief-restructured.md)).
+- **The tests held to what the code promises:** every flake 0.11.0 found was the test's, in four shapes (real time in
+  place of a controlled clock, observation across the process catching another test's output, a substring matched in
+  random hex, an order the code doesn't promise), each fixed everywhere and refused where a check can see it; the CLI
+  and integration suites made faster, and the repository's own test infrastructure, so parallel runs neither starve nor
+  kill each other ([its decision](decisions/the-tests-held-to-what-the-code-promises.md)).
+- **A stale handle sends nothing:** an operation that loaded a connection's row before another removed it or replaced
+  its grant can't consent or send with it ([its decision](decisions/a-stale-connection-handle-sends-nothing.md)).
+
 ### Membership at the parent level
 
 - **The platform administers an organization's membership.** Platform or staff operations that invite by email (a first
