@@ -39,7 +39,7 @@ column needs.
   ([its decision](decisions/vendor-sdk-that-takes-an-httpclient.md)).
 - **A vendor's connection held open.** A socket a vendor pushes over, held by a job per connection for a bounded time,
   started again by a supervisor, its envelopes into the inbox with their acceptance fenced, so a superseded holder's is
-  refused and never acknowledged ([its decision](decisions/a-vendors-held-connection.md)).
+  refused and never acknowledged ([its decision](decisions/a-vendors-socket-held-for-a-term.md)).
 - **OAuth's authorization-code and refresh-token grants.** A user's consent exchanged and its grant kept and refreshed
   between nodes, to what [the first build's reviews](decisions/oauth-authorization-code-and-refresh-token-grants.md)
   found it must hold.

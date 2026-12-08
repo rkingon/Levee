@@ -36,3 +36,11 @@ Levee.ListingContext
 Levee.ListingContext.ListingContext(Levee.Principal! principal, Levee.WorkScope! scope) -> void
 Levee.ListingContext.Principal.get -> Levee.Principal!
 Levee.ListingContext.Scope.get -> Levee.WorkScope!
+Levee.IInboundSocket
+Levee.IInboundSocket.HoldAsync(Levee.InboundSocket! socket, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.InboundOptions.HeldBy<TPort>(System.TimeSpan term, string! queue) -> void
+Levee.InboundOptions.HoldFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void
+Levee.InboundSocket
+Levee.InboundSocket.AcceptAsync(string! eventId, System.ReadOnlyMemory<byte> body, string? cursor, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>? acknowledge, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.InboundSocket.Connection.get -> System.Guid
+Levee.InboundSocket.Cursor.get -> string?

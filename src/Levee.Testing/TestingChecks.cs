@@ -38,6 +38,14 @@ internal static class TestingChecks
         "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
         + "Fix: queue every other answer first, and EveryTime() on the last.");
 
+    internal static readonly RunTimeCheck SocketHoldUnstarted = new(Area,
+        "{0} was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. "
+        + "Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourSocket>.HoldAsync(\"{0}\", <yourConnection>, ct).");
+
+    internal static readonly RunTimeCheck SocketHoldUnknown = new(Area,
+        "No inbound source {0} holds a socket in this Host; those that do: {1}. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        + "<yourSocket>.HoldAsync(\"<your-source>\", <yourConnection>, ct).");
+
     internal static readonly RunTimeCheck WirePollUnstarted = new(Area,
         "{1} was polled through {0}'s wire before the Host it's faked in started, so there's no Host to poll in. "
         + "Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourWire>.PollAsync(\"{1}\", <yourConnection>, ct).");

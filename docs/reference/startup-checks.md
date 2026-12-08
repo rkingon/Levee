@@ -365,6 +365,18 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ## Inbound
 
+### Held port unbound
+
+```text wrap
+The inbound source … is held open by …, but no adapter of it is bound here, so no holder could run. Fix: reference the Adapter project whose [Adapter(TakesCredentials = true)] class implements … where this Host composes, so its generated registration binds it.
+```
+
+### Held under parent
+
+```text wrap
+The inbound source … holds its connections open from …, whose table … is isolated under a parent: a holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, its table isolated by migrationBuilder.EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
 ### Not installed
 
 ```text wrap

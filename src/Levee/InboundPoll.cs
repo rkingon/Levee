@@ -288,7 +288,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         await Roots(unit, source).ReadAsync(source.Name, source.Options.Root!, connection, accepting: false, keyed: false, locking: true, ct) is { } now
         && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject;
 
-    private static IInboundRoots Roots(IServiceProvider unit, InboundSource source) =>
+    internal static IInboundRoots Roots(IServiceProvider unit, InboundSource source) =>
         unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(source.Name, source.Options.Root!.Type.Name));
 
     /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>

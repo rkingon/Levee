@@ -46,6 +46,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public VendorWire DriveTokens { get; private set; } = null!;
 
+    /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
+    public VendorSocket Chat { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -71,8 +74,11 @@ public sealed class PipelineFixture : IAsyncLifetime
             await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
             await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
+        // Listening before the Host is built, so the adapter's setting names where it is.
+        Chat = await VendorSocket.StartAsync(TestContext.Current.CancellationToken);
         Host = _app.WithWebHostBuilder(host =>
         {
+            host.UseSetting("AcmeChat:Gateway", Chat.Url.ToString());
             host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)
@@ -90,6 +96,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
+                services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
@@ -400,6 +407,42 @@ what that commits, as a job's test does.
 A suite that wants the schedule itself (a poll every second, its page answered `EveryTime()`) tells the wire during
 composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
 server](#several-fixtures-one-server)), so its polls take no other fixture's answers.
+
+A socket a vendor pushes over ([A held socket](inbound.md#a-held-socket)) is faked on loopback, `VendorSocket` (`Levee.Testing`),
+started before the Host is built so the adapter's setting names its `Url`, and registered in the Host
+(`services.AddLeveeVendorSocket(socket)`): the Host's holders are held then, as its polls are, and a test holds a connection's
+term when it means to, plays the vendor on what the adapter opens, then ends the term and waits for what processing commits:
+
+<!-- snippet: held-socket-test -->
+```csharp
+[Fact]
+public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before_its_acknowledged()
+{
+    var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+    var connection = Guid.CreateVersion7();
+    Assert.True((await Dispatcher.SendAsync(new ConnectAcme(connection, ada.Tenant, "acct-1", "key-1"), ada, Ct)).IsSuccess);
+
+    // One holder's term, held by the test: the adapter connects to the fake as it would to Acme, and the test plays Acme.
+    using var term = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+    var holding = pipeline.Chat.HoldAsync("acme-chat", connection, term.Token);
+    var acme = await pipeline.Chat.ConnectedAsync(Ct);
+    Assert.Equal("Bearer key-1", acme.Header("Authorization"));
+    var note = Guid.CreateVersion7();
+    await acme.SendAsync($$$"""{"envelope_id":"env-1","event_id":"evt-1","payload":{"note":"{{{note}}}","text":"Hello"}}""", Ct);
+
+    // Acknowledged only once it's kept: then processed on the Host's worker, as the tenant's connection.
+    Assert.Equal("""{"envelope_id":"env-1"}""", await acme.ReceiveAsync(Ct));
+    await term.CancelAsync();
+    Assert.Equal(InboundHoldEnd.Ended, await holding);
+    var deadline = DateTime.UtcNow.AddSeconds(30);
+    while (!(await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).IsSuccess && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(100, Ct);
+    }
+    Assert.Equal("Hello", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

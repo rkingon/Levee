@@ -103,6 +103,12 @@ public sealed class LongStepTests
                 .Replace("    public async Task RunAsync", "    private static Func<string, CancellationToken, Task<Result<string>>> Later(Func<string, CancellationToken, Task<Result<string>>> build) => build;\n    public async Task RunAsync", StringComparison.Ordinal),
             "LEVEE142", "makes IBuilds.BuildAsync a delegate" },
 
+        // A held socket's base is held as its marked port is; its port is the app's, marked, and only Levee's holder calls it.
+        { "[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;", null, null },
+        { "internal sealed class Holder { private IInboundSocket? _socket; }", "LEVEE142", "Holder holds IInboundSocket as a field, _socket" },
+        { "[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;\n"
+            + "internal sealed class Holder(IChatSocket socket) { }", "LEVEE142", "Holder holds IChatSocket as a constructor's parameter, socket" },
+
         // LEVEE143: what a long step calls, and where it's called from.
         { "[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }\npublic sealed record Due(string Repository);\n"
             + Process("""await context.LongStepAsync<IQuotes, string>("quote", (quotes, t) => quotes.QuoteAsync(t), ct);"""),
@@ -119,6 +125,10 @@ public sealed class LongStepTests
             """, "LEVEE143", "Steps isn't a process" },
         { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t), ct);""", "public class Ship : IProcess<Due>"),
             "LEVEE143", "Ship is a public process another project may derive from" },
+
+        { "public sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IInboundSocket, Unit>("hold", (socket, t) => Task.FromResult(Result<Unit>.Success(Unit.Value)), ct);"""),
+            "LEVEE143", "Long step hold calls IInboundSocket, which isn't marked to run long" },
 
         // LEVEE144: a secret answered, sealed process or not.
         { Port + "public sealed record Built(string Artifact, [property: Secret] string Token);\n"
@@ -167,6 +177,36 @@ public sealed class LongStepTests
             """ + adapter, "App.Adapters", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, application.Reference()]);
 
         Holds(adapters, id, saying);
+    }
+
+    [Fact]
+    public async Task A_held_sockets_adapter_serves_the_apps_own_port_over_levees()
+    {
+        var application = await Application("[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;\n"
+            + "[Port(RunsLong = true)] public interface IGatewaySocket : IInboundSocket;");
+        Assert.Empty(application.Errors);
+
+        var adapters = await Probe.CompileAsync("Adapter", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using App;
+            namespace App.Adapters;
+
+            [Adapter(TakesCredentials = true)]
+            internal sealed class ChatSocket : IChatSocket
+            {
+                public Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+
+            [Adapter]
+            internal sealed class GatewaySocket : IGatewaySocket
+            {
+                public Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+            """, "App.Adapters", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, application.Reference()]);
+
+        Holds(adapters, null, null);
     }
 
     [Fact]

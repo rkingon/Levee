@@ -35,7 +35,11 @@ public static class ExamplesComposition
         services.AddLeveePostgres<AppDbContext>();                  // the unit of work
         services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
                 _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
-                o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
+                o =>
+                {
+                    o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+                    o.Queues["acme-chat-sockets"] = new QueueOptions { MaxWorkers = 20 }; // a worker for each chat socket a node may hold
+                })
             .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
             .AddDrains(configuration, environment)                  // product events, to the app's drains
             .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
@@ -50,6 +54,7 @@ public static class ExamplesComposition
         services.AddAcmeStatementsInbox(); // a vendor with no webhook, polled
         services.AddShortCodeInbox(); // the platform's short code, each text handed to its project
         services.AddTelnyxInbox(); // the platform's number on Telnyx, signed with Ed25519
+        services.AddAcmeChatInbox(); // a tenant's chat, pushed over a socket held open
         services.AddRestoreLog(); // a record that outlives its operation's rollback
         services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
         services.AddCredentialOpeningsLog(); // every open of a tenant's sealed credential, off the send's path

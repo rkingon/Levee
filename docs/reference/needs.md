@@ -56,6 +56,7 @@ read the code it's compiled from before inventing:
 - [A vendor send worthless after a time (a reminder after the appointment)](#a-vendor-send-worthless-after-a-time-a-reminder-after-the-appointment) → `new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`
 - [A vendor taking an idempotency key in the query or the body, not a header](#a-vendor-taking-an-idempotency-key-in-the-query-or-the-body-not-a-header) → `[ProviderAction(..., Acts.ByKey, KeyQuery = "...")]` or `KeyMember = "..."`
 - [A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)](#a-vendor-that-acts-for-each-of-the-apps-users-by-their-consent-oauth-20s-authorization-code-a-refresh-token-kept-and-refreshed-on-every-node) → a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `ProviderCredential.Granted`
+- [A vendor that pushes over a socket held open (Slack's Socket Mode, Discord's gateway)](#a-vendor-that-pushes-over-a-socket-held-open-slacks-socket-mode-discords-gateway) → `IInboundSocket`, held by `o.HeldBy<TPort>(term, queue)`
 - [A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused](#a-vendor-token-the-app-exchanges-itself-per-connection-not-one-registrations-client-credentials-had-again-when-refused) → `WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once
 - [A vendor's API over HTTP](#a-vendors-api-over-http) → a tenant's URL: `TenantEndpoint`, sent through `AddLeveeEndpointProvider`; a `[Provider("name")]` class taking `ProviderClient<itself>`; `dotnet levee generate adapter`
 - [A vendor's answer read as it arrives (a model's tokens)](#a-vendors-answer-read-as-it-arrives-a-models-tokens) → `StreamAsync<TEvent>(request, ct)`
@@ -258,6 +259,10 @@ read the code it's compiled from before inventing:
 ### A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)
 
 - `AuthorizationCode<TClient>`: An OAuthGrant on the connection aggregate (Grant = OAuthGrant.New() as it's made); the provider registered .AddLeveeAuthorizationCode&lt;YourSettings>(s => new AuthorizationCodeClient(s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl)); the adapter takes AuthorizationCode&lt;YourApi>: ConsentAsync(connection.Grant, code, ct, verifier) from the callback's External operation, DisconnectAsync(connection.Grant, ct) before the grant's replaced or its row removed; actions send WithCredential(ProviderCredential.Granted(connection.Grant)). Never a refresh token or code exchanged by hand (LEVEE150, LEVEE151). ([A tenant's vendor connection: A user's consent](../connections.md#a-users-consent))
+
+### A vendor that pushes over a socket held open (Slack's Socket Mode, Discord's gateway)
+
+- `IInboundSocket`: [Port(RunsLong = true)] public interface &lt;YourSocket> : IInboundSocket; in Application, its [Adapter(TakesCredentials = true)] opening the credential with handover.OpenAsync(this, socket.Connection, ...) and, in it, connecting, framing each envelope into await socket.AcceptAsync(&lt;eventId>, &lt;body>, &lt;cursor>, t => &lt;YourAck>(t), ct) and reconnecting until ct ends; o.HoldFrom&lt;TRoot>(where) and o.HeldBy&lt;&lt;YourSocket>>(term, "&lt;your-socket-queue>") on AddLeveeInbound. Never a hosted service holding it, or an ack sent before AcceptAsync. ([A vendor's deliveries: A held socket](../inbound.md#a-held-socket))
 
 ### A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused
 

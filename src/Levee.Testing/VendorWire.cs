@@ -522,6 +522,8 @@ public static class VendorWireServiceCollectionExtensions
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
         services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
+        // A holder's adapter would take answers another test queued, as a poll would.
+        services.AddSingleton(new InboundSocketsHeld(() => false));
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(s => new WireAttached(wire, s));
         services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s =>
         {

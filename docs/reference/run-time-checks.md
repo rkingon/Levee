@@ -81,6 +81,12 @@ The … whose inputs are fingerprinted isn't tracked, so the version it was read
 A … handed from … was read after its call ended (its use returned, or its long step ended): what's handed lives only while it's used. Fix: use it inside the call it's handed to, and keep nothing of it.
 ```
 
+### Handed another connection
+
+```text wrap
+… asked for the credential of … … while it holds the socket of … …: a held socket's adapter is handed its own connection's alone. Fix: hand it the connection it holds, handover.OpenAsync(this, socket.Connection, (<YourRoot> r) => r.<YourColumn>, ...).
+```
+
 ### Handed before saved
 
 ```text wrap
@@ -281,6 +287,42 @@ A vendor's delivery bound to a tenant's scope, a partition or a parent was hande
 A vendor's delivery's hook handed it to a partition while it sent …: what a send opens (a stream) would go on where it was opened, on either side of the handoff. Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.
 ```
 
+### Held by body
+
+```text wrap
+The inbound source … is held open, but tells deliveries apart by their body's hash (IdentifyByBody): a socket's envelope is named by the vendor's id for it, so the one it sends again after a holder ends is the same delivery. Fix: drop IdentifyByBody, and name each envelope by the vendor's id in socket.AcceptAsync.
+```
+
+### Held by unmarked
+
+```text wrap
+The inbound source … is held by …, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for minutes outside any transaction, as a long step, bound by the generated composition. Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>").
+```
+
+### Held from settings
+
+```text wrap
+The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.
+```
+
+### Held out of bounds
+
+```text wrap
+The inbound source …'s held socket is out of bounds: its term from a minute to a day, and its holders on a queue named and apart from the source's Queue (…), since each holder takes a worker for its term. Fix: o.HeldBy<…>(TimeSpan.FromHours(1), "<your-socket-queue>"), that queue worked with a worker for each connection a node may hold.
+```
+
+### Held queue shared
+
+```text wrap
+The inbound sources … and … share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), apart from every source's Queue.
+```
+
+### Held under parent
+
+```text wrap
+The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
 ### Key unreachable
 
 ```text wrap
@@ -362,7 +404,7 @@ The inbound source … is polled by …, which isn't an IInboundPoll<…>: what 
 ### Polled by nothing
 
 ```text wrap
-The inbound source … polls from …, but names no poll: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.
+The inbound source … polls or holds from …, but names no poll and no socket: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; or o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>") beside HoldFrom, for a vendor that pushes over a socket.
 ```
 
 ### Read writes
@@ -1177,6 +1219,18 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 
 ```text wrap
 Shared gives each start a database of its own, named by Levee.Testing, and Database names it "…". Fix: where the app's owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name the database as current_database(): do $$ begin execute format('grant connect on database %I to …', current_database()); end $$.
+```
+
+### Socket hold unknown
+
+```text wrap
+No inbound source … holds a socket in this Host; those that do: …. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), <yourSocket>.HoldAsync("<your-source>", <yourConnection>, ct).
+```
+
+### Socket hold unstarted
+
+```text wrap
+… was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourSocket>.HoldAsync("…", <yourConnection>, ct).
 ```
 
 ### Wire after every time

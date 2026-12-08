@@ -110,11 +110,11 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
     public Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct) =>
         PerformAsync("levee_inbound_poll_release({0}, {1}, {2})", [source, @namespace, claim.Token], ct);
 
-    public async Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, CancellationToken ct)
+    public async Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, TimeSpan term, CancellationToken ct)
     {
         var taken = await db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_socket_take({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"", source, @namespace, connection,
-            over is { } claim ? claim : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid }, lease)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_socket_take({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})::text as \"Value\"", source, @namespace, connection,
+            over is { } claim ? claim : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid }, lease, term)).SingleAsync(ct);
         if (taken is null)
         {
             return null;
@@ -155,9 +155,22 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
             var row = document.RootElement;
             DateTimeOffset? At(string name) => row.GetProperty(name).ValueKind == JsonValueKind.String ? row.GetProperty(name).GetDateTimeOffset() : null;
             return new SocketHolder(row.GetProperty("namespace").GetString()!, row.GetProperty("connection").GetString()!,
-                row.GetProperty("claim").ValueKind == JsonValueKind.String ? row.GetProperty("claim").GetGuid() : null, At("taken_at"), At("claimed_until"));
+                row.GetProperty("claim").ValueKind == JsonValueKind.String ? row.GetProperty("claim").GetGuid() : null, At("taken_at"), At("claimed_until"))
+            {
+                Version = row.GetProperty("version").GetString()!,
+            };
         })];
     }
+
+    public Task SocketFenceAsync(string source, string @namespace, Guid claim, CancellationToken ct) =>
+        Held(() => PerformAsync("levee_inbound_socket_fence({0}, {1}, {2})", [source, @namespace, claim], ct));
+
+    public async Task<IReadOnlyList<string>> SocketDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
+        IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct) =>
+        await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select d as \"Value\" from {Schema}.levee_inbound_socket_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}::text[], {{6}}::text[], {{7}}, {{8}}) d",
+            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray(), dead.Select(d => d.Namespace).ToArray(),
+            dead.Select(d => d.Version).ToArray(), lead, stale)).ToListAsync(ct);
 
     // A void function read as a row, since SqlQuery reads one.
     private Task<int> PerformAsync(string call, object[] arguments, CancellationToken ct) =>
@@ -205,9 +218,9 @@ internal static class InboxChecksAtStart
 
     /// <summary>
     /// What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted. A
-    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's.
+    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's, a held socket 0.11.0's.
     /// </summary>
-    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, bool polled, CancellationToken ct)
+    public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, bool polled, bool held, CancellationToken ct)
     {
         if (sources.Count == 0)
         {
@@ -216,6 +229,7 @@ internal static class InboxChecksAtStart
         var schema = db.LeveeSchemaName();
         var functions = LeveeSchema.InboundFunctions(schema);
         string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
+        string[] sockets = held ? LeveeSchema.InboundSocketFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}') is null then 'missing'
@@ -240,10 +254,16 @@ internal static class InboxChecksAtStart
                 or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
                 then 'unpolled'
-              when exists (select 1 from unnest({0}::text[] || {1}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
+              when ({{(held ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundSocketTable}}')
+                  and a.attname = 'held_until' and not a.attisdropped))
+                or exists (select 1 from unnest({2}::text[]) f where to_regprocedure(f) is null)
+                or ({{(held ? "true" : "false")}} and not exists (select 1 from pg_constraint c where c.conrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
+                  and c.conname = '{{LeveeSchema.InboundViaCheck}}'))
+                then 'unheld'
+              when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
-            """, new object[] { functions, polls })).SingleAsync(ct);
+            """, new object[] { functions, polls, sockets })).SingleAsync(ct);
         var named = string.Join(", ", sources);
         return found switch
         {
@@ -251,6 +271,7 @@ internal static class InboxChecksAtStart
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
             "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes, and hands a platform's delivery to one partition"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
+            "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,
         };

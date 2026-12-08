@@ -57,7 +57,11 @@ services.AddLeveeOperations(configuration, o => o // generated: the catalog, the
 services.AddLeveePostgres<AppDbContext>();                  // the unit of work
 services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
-        o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
+        o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.Queues["acme-chat-sockets"] = new QueueOptions { MaxWorkers = 20 }; // a worker for each chat socket a node may hold
+        })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
     .AddDrains(configuration, environment)                  // product events, to the app's drains
     .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares

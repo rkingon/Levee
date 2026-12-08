@@ -3103,6 +3103,9 @@ and is passed the one it was handed (the lambda's, or a helper's own parameter, 
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 
+A held socket's base, `IInboundSocket`, is held the same: its port is the app's, marked, and only Levee's holder calls it
+([A held socket](inbound.md#a-held-socket)).
+
 Wrong: the build in the handler, its transaction held open for minutes.
 
 <!-- snippet: levee142-wrong -->

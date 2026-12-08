@@ -367,6 +367,10 @@ there to write it with.
 
 - `PollAsync(Levee.InboundPoll! poll, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.InboundPage<TRecord!>!>>!`: The connection's events since `InboundPoll.Cursor`, read through `InboundPoll.ReadAsync`, and the cursor the next poll starts from. A refusal (`Error.Transient` false: a credential the vendor refused, its Forbidden) backs the connection off; a failure that may pass is polled again next time. The page's events are kept all together with the cursor it names, or none are and the cursor stays.
 
+**`Levee.IInboundSocket`**: A vendor's push socket (Slack's Socket Mode, Discord's gateway), held open by one node at a time for its source's term (`InboundOptions.HeldBy`): the app's port derives it, marked `[Port(RunsLong = true)]`, and its adapter connects, frames the vendor's envelopes into the inbox through `InboundSocket.AcceptAsync`, and reconnects until its token ends. Levee runs it as a long step, its credential through `ICredentialHandover`.
+
+- `HoldAsync(Levee.InboundSocket! socket, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Holds the vendor's socket for `InboundSocket.Connection` until `ct` ends (its term's end, a holder taking over, its run cancelled): connected with the connection's credential, opened in this adapter's own call, each envelope handed to `InboundSocket.AcceptAsync`, reconnecting when the vendor ends the socket.
+
 **`Levee.IInboundSource<TRecord>`**: A vendor's deliveries to the platform (an inbound text, a payment's event), declared once in a Projection: how one is verified, which event it is, and what it sends through the pipeline. Levee keeps each verified delivery before the vendor is answered, then processes it as the connection it came for, through `IInboundHook.DeliverAsync`, at least once.
 
 - `EventId(Levee.InboundEnvelope! envelope) -> string?`: The vendor's id for the event, read from what its signature covers (a signed header, a member of the raw body), never the bound record: a delivery whose payload doesn't bind still has one. Null when there's none, which keeps the delivery unprocessed, unless the source identifies deliveries by their body (`InboundOptions.IdentifyByBody`).
@@ -550,6 +554,8 @@ there to write it with.
 
 - `Connect { get; set; } -> System.Func<System.IServiceProvider!, string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.InboundConnection?>>?`: The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again).
 - `ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
+- `HeldBy<TPort>(System.TimeSpan term, string! queue) -> void`
+- `HoldFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
 - `IdentifyByBody { get; set; } -> bool`: Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two.
 - `InboundOptions() -> void`
 - `MaxAttempts { get; set; } -> int`: How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.
@@ -610,6 +616,12 @@ there to write it with.
 - `static HmacSha256(byte[]! key, params System.ReadOnlySpan<System.ReadOnlyMemory<byte>> parts) -> byte[]!`: HMAC-SHA256 of `parts`, in order, under `key`.
 - `static StandardWebhooks(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now, System.TimeSpan? tolerance = null) -> bool`: Standard Webhooks (standardwebhooks.com, Svix's scheme): `webhook-id`, `webhook-timestamp` and `webhook-signature`, each signature `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body`; any of several signatures, under any of the connection's keys, verifies it, so a secret rotates with both valid. The keys are the secrets' bytes (a `whsec_` secret base64-decoded).
 - `static StandardWebhooksId(Levee.InboundEnvelope! envelope) -> string?`: The Standard Webhooks event id: `webhook-id`, which its signature covers.
+
+**`Levee.InboundSocket`**: One holder's term on a connection's socket, as its adapter is handed it: which connection, where a resume starts, and the one way an envelope reaches the inbox, acknowledged only once it's kept.
+
+- `AcceptAsync(string! eventId, System.ReadOnlyMemory<byte> body, string? cursor, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>? acknowledge, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: An envelope the vendor pushed, named by the vendor's id for its event, its body the source's record as the vendor wrote it, with `cursor` where a resume would start after it, when the vendor has one. Kept before `acknowledge` runs, which runs only once it's kept or was kept already: false, nothing acknowledged, once the hold has ended (another holder took over, its term ended, its connection changed, an envelope couldn't be kept), when the adapter returns. One at a time: a second waits for the first's acknowledgement.
+- `Connection { get; } -> System.Guid`: The root's key: the connection held, whose credential the adapter opens (`handover.OpenAsync(this, socket.Connection, ...)`).
+- `Cursor { get; } -> string?`: The cursor last kept with an envelope under any holder of the connection (a sequence, a session to resume): where a resume starts; null before the first. The adapter's own, never a credential.
 
 **`Levee.InboundState`**: Where a delivery is.
 
@@ -1999,6 +2011,13 @@ there to write it with.
 - `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope.
 - `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent.
 
+**`Levee.Testing.InboundHoldEnd`**: How a hold a test drove ended.
+
+- `Ended = 0 -> Levee.Testing.InboundHoldEnd`: Its term ended, or the test cancelled it: its claim released, and what it kept is processed on the Host's worker.
+- `Failed = 3 -> Levee.Testing.InboundHoldEnd`: The adapter answered a failure or threw.
+- `Held = 1 -> Levee.Testing.InboundHoldEnd`: Not taken: another holder holds the connection, or its root is gone or left out by `where`.
+- `Superseded = 2 -> Levee.Testing.InboundHoldEnd`: Another holder took over, or its connection changed while it held it.
+
 **`Levee.Testing.InboundPollEnd`**: How a poll a test drove ended.
 
 - `Failed = 4 -> Levee.Testing.InboundPollEnd`: A failure that may pass: nothing kept, polled again from the same cursor.
@@ -2103,6 +2122,30 @@ there to write it with.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`
 - `SignedWith(string! secret) -> bool`: Whether it was signed as Standard Webhooks sign one under `secret` (`whsec_` and base64): one of its `webhook-signature`'s signatures is that secret's over its `webhook-id`, `webhook-timestamp` and the body as it was sent. Compared, never printed.
+
+**`Levee.Testing.VendorSocket`**: A vendor's push socket, faked on this machine's loopback: the app's adapter connects to `VendorSocket.Url` as it would to the vendor (its own `ClientWebSocket`, its own framing and acknowledgements), and the test plays the vendor on each connection it opened (`VendorSocket.ConnectedAsync`). Started alone (`VendorSocket.StartAsync`), the Host's holders run as in production; registered (`services.AddLeveeVendorSocket()`), they're held for the test to drive (`VendorSocket.HoldAsync`).
+
+- `ConnectedAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.VendorSocketConnection!>!`: The next connection the adapter opens, or one it opened and the test hasn't taken yet, in the order they opened.
+- `DisposeAsync() -> System.Threading.Tasks.ValueTask`
+- `HoldAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundHoldEnd>!`: One holder's term on `connection` of `source`, now, in the Host the socket is registered in: its claim taken, the adapter run as production runs it (its credential handed, the vendor connected), each envelope it accepts kept and processed on the Host's worker. Ends as the term does or as `ct` is cancelled, its claim released; so a test starts it, plays the vendor, then cancels it and awaits how it ended.
+- `HoldsInBackground() -> Levee.Testing.VendorSocket!`: The Host's holders run on their own after all, its supervisor starting one for each connection as in production, for a fixture of its own whose tests play the vendor on whatever connects. Told during composition, where the schedule is made.
+- `static StartAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.VendorSocket!>!`: A fake vendor socket listening on loopback, apart from any Host: the Host's own supervisor starts its holders.
+- `Url { get; } -> System.Uri!`: Where the adapter connects, `ws://127.0.0.1:<port>/`: what the vendor's handshake would answer, or its gateway's address.
+
+**`Levee.Testing.VendorSocketConnection`**: One connection the adapter opened to a `VendorSocket`: the test plays the vendor on it.
+
+- `CloseAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The vendor ends the connection, as it does to refresh one: the adapter connects again.
+- `Closed { get; } -> bool`: Whether the adapter or the test has closed it.
+- `Header(string! name) -> string?`: A header the adapter's handshake sent (`Authorization`); null when it sent none.
+- `Path { get; } -> string!`: The path and query the adapter connected to.
+- `ReceiveAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The next frame the adapter sent (an acknowledgement, an identify, a heartbeat), as text; null once it closed. A frame it never sends (an envelope it didn't acknowledge) is a wait that ends with `ct`.
+- `SendAsync(System.ReadOnlyMemory<byte> bytes, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A binary frame, as a vendor that compresses or encodes its frames sends one.
+- `SendAsync(string! text, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A text frame, as the vendor sends one: an envelope, a hello, a request to reconnect.
+
+**`Levee.Testing.VendorSocketServiceCollectionExtensions`**
+
+- `static AddLeveeVendorSocket(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VendorSocket!`: A fake vendor socket for this Host's held sources, listening on loopback, returned to play the vendor on: the Host's holders are held for the test to drive (`VendorSocket.HoldAsync`) unless told otherwise (`VendorSocket.HoldsInBackground`), so one never takes answers another test queued.
+- `static AddLeveeVendorSocket(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.Testing.VendorSocket! socket) -> Levee.Testing.VendorSocket!`: `socket`, started before the Host was built so its `VendorSocket.Url` could be set as the adapter's setting, registered as `VendorSocketServiceCollectionExtensions.AddLeveeVendorSocket` registers one.
 
 **`Levee.Testing.VendorWire`**: One provider's wire, faked: its primary handler, beneath everything production runs above it (the typed client, Levee's timeouts and retries, the provider's own handlers, the record's reading, the adapter's mapping). Each send it's handed takes the next answer the test queued, in order, and is kept to assert. A send with no answer left is thrown, never answered: an answer that repeated unasked would stand in for a send nobody meant (a retry the test didn't count, a billed action sent twice), and the test would pass on an answer queued for another. One that's to repeat says so, `VendorWire.EveryTime`.
 

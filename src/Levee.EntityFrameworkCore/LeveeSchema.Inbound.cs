@@ -143,10 +143,15 @@ public static partial class LeveeSchema
               claim uuid,
               claimed_until timestamptz,
               taken_at timestamptz,
+              held_until timestamptz,
               cursor text,
               at timestamptz not null default clock_timestamp(),
               primary key (source, namespace)
             );
+            -- The end of its holder's term, past which no lease is kept live: added for an install of its first shape, whose live
+            -- claim then ends at its lease, its cursor kept for the next holder.
+            alter table {{schema}}.{{InboundSocketTable}} add column if not exists held_until timestamptz;
+            update {{schema}}.{{InboundSocketTable}} set held_until = claimed_until where held_until is null and claim is not null;
             -- Each transaction a platform's delivery wrote in at the platform's level (0.10.0), kept as long as the delivery, so it's
             -- never handed to a partition after. One kept before 0.10.0 left no such trace (a replay resets its attempts, not its
             -- committed steps), so every one is taken to have written so.
@@ -392,20 +397,29 @@ public static partial class LeveeSchema
               end $$;
             -- A connection's socket claimed by its next holder, in the transaction that holds its root: when no one holds it (none
             -- yet, released, or lapsed), or when the claim held is p_over, the one its successor was started to take over. It
-            -- waits on an accept in flight, so all that commits under a claim commits before the next is taken.
-            create or replace function {{schema}}.levee_inbound_socket_take(p_source text, p_namespace text, p_connection text, p_over uuid, p_lease interval)
+            -- waits on an accept in flight, so all that commits under a claim commits before the next is taken. Its term, p_term,
+            -- runs from once the row is held: no lease, this one or a renewal, is live past it.
+            drop function if exists {{schema}}.levee_inbound_socket_take(text, text, text, uuid, interval);
+            create or replace function {{schema}}.levee_inbound_socket_take(p_source text, p_namespace text, p_connection text, p_over uuid, p_lease interval,
+              p_term interval)
               returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r {{schema}}.{{InboundSocketTable}};
+              declare v_until timestamptz;
               begin
                 perform {{schema}}.levee_inbound_socket_guard();
+                if p_term is null or not isfinite(p_term) or p_term <= interval '0' then
+                  raise exception 'A held socket''s claim is taken for a term' using errcode = '22023';
+                end if;
                 insert into {{schema}}.{{InboundSocketTable}} (source, namespace, connection) values (p_source, p_namespace, p_connection) on conflict do nothing;
                 select * into r from {{schema}}.{{InboundSocketTable}} c where c.source = p_source and c.namespace = p_namespace for update;
                 if r.claim is not null and r.claimed_until > clock_timestamp() and r.claim is distinct from p_over then
                   return null;
                 end if;
-                update {{schema}}.{{InboundSocketTable}} c set connection = p_connection, claim = gen_random_uuid(), claimed_until = clock_timestamp() + p_lease,
-                    taken_at = clock_timestamp(), at = clock_timestamp()
+                v_until := clock_timestamp() + p_term;
+                update {{schema}}.{{InboundSocketTable}} c set connection = p_connection, claim = gen_random_uuid(),
+                    claimed_until = least(clock_timestamp() + p_lease, v_until), taken_at = clock_timestamp(), held_until = v_until,
+                    at = clock_timestamp()
                   where c.source = p_source and c.namespace = p_namespace returning * into r;
                 return jsonb_build_object('claim', r.claim, 'cursor', r.cursor);
               end $$;
@@ -432,7 +446,8 @@ public static partial class LeveeSchema
                 if ({{schema}}.levee_inbound_socket_held(p_source, p_namespace, p_claim)).source is null then
                   return null;
                 end if;
-                update {{schema}}.{{InboundSocketTable}} c set claimed_until = clock_timestamp() + p_lease, at = clock_timestamp()
+                -- Capped once the row is held, on the clock then: a renewal that waited on it extends nothing past the term.
+                update {{schema}}.{{InboundSocketTable}} c set claimed_until = least(clock_timestamp() + p_lease, coalesce(c.held_until, 'infinity')), at = clock_timestamp()
                   where c.source = p_source and c.namespace = p_namespace
                   returning c.claimed_until into v_until;
                 return v_until;
@@ -473,6 +488,55 @@ public static partial class LeveeSchema
                 update {{schema}}.{{InboundSocketTable}} c set claim = null, claimed_until = null, at = clock_timestamp()
                   where c.source = p_source and c.namespace = p_namespace and c.claim = p_claim;
               end $$;
+            -- A holder's claim held for share to the end of this transaction while it's the one held and live: what its credential
+            -- is read under, in the connection's own transaction, so a holder superseded or lapsed opens nothing.
+            create or replace function {{schema}}.levee_inbound_socket_fence(p_source text, p_namespace text, p_claim uuid) returns void
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundSocketTable}};
+              begin
+                perform {{schema}}.levee_inbound_guard();
+                select * into r from {{schema}}.{{InboundSocketTable}} c where c.source = p_source and c.namespace = p_namespace for share;
+                if not found or not coalesce(r.claim = p_claim and r.claimed_until > clock_timestamp(), false) then
+                  raise exception 'The held socket''s claim % is no longer the one held', p_claim using errcode = 'LVJ01';
+                end if;
+              end $$;
+            -- A source's held sockets due a holder, of the connections its roots name now (each namespace with its connection),
+            -- one supervisor of a source at a time. A row is swept only as one its listing saw no root name (p_dead, each at the
+            -- row version p_dead_versions it saw), unchanged since, once its claim is gone or lapsed: a live holder on a root gone is ended by its own renewal,
+            -- which holds the root. Each named one with no claim, a lapsed one, or one whose term ends within p_lead is given a
+            -- holder over that claim (null for none), inserted as the owner, unless one is still to run: a running one counts only
+            -- for p_stale after its attempt began, since a holder takes its claim first, so one that hasn't by then is dead.
+            create or replace function {{schema}}.levee_inbound_socket_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_connections text[],
+              p_dead text[], p_dead_versions text[], p_lead interval, p_stale interval)
+              returns setof text language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r record;
+              declare v_queued boolean;
+              begin
+                perform {{schema}}.levee_inbound_socket_guard();
+                perform {{schema}}.levee_job_end_hold_of(p_jobs);
+                perform pg_advisory_xact_lock(hashtext('{{InboundSocketJobKind}}'), hashtext(p_source));
+                delete from {{schema}}.{{InboundSocketTable}} c using unnest(p_dead, p_dead_versions) as d(namespace, version)
+                  where c.source = p_source and c.namespace = d.namespace and c.xmin::text = d.version and not (c.namespace = any(p_namespaces))
+                    and (c.claim is null or c.claimed_until <= clock_timestamp());
+                for r in select n.namespace, n.connection, c.claim, c.claimed_until, c.held_until
+                    from unnest(p_namespaces, p_connections) as n(namespace, connection)
+                    left join {{schema}}.{{InboundSocketTable}} c on c.source = p_source and c.namespace = n.namespace
+                    order by n.namespace loop
+                  continue when r.claim is not null and r.claimed_until > clock_timestamp() and r.held_until - p_lead > clock_timestamp();
+                  execute format('select true from %s where kind = $1 and args ->> ''source'' = $2 and args ->> ''connection'' = $3 '
+                    || 'and coalesce(args ->> ''over'', '''') = $4 '
+                    || 'and (state::text in (''available'', ''pending'', ''scheduled'', ''retryable'') '
+                    || 'or (state::text = ''running'' and attempted_at > clock_timestamp() - $5)) limit 1', p_jobs)
+                    into v_queued using '{{InboundSocketJobKind}}', p_source, r.connection, coalesce(r.claim::text, ''), p_stale;
+                  if v_queued is null then
+                    execute format('insert into %s (kind, args, queue, max_attempts) values ($1, $2, $3, 1)', p_jobs)
+                      using '{{InboundSocketJobKind}}', jsonb_build_object('source', p_source, 'connection', r.connection, 'over', r.claim), p_queue;
+                  end if;
+                  return next r.namespace;
+                end loop;
+              end $$;
             -- A source's held sockets, each its claim, when it was taken and until when, for whatever starts their holders.
             create or replace function {{schema}}.levee_inbound_socket_holders(p_source text) returns setof jsonb
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
@@ -480,7 +544,7 @@ public static partial class LeveeSchema
               begin
                 perform {{schema}}.levee_inbound_socket_guard();
                 return query select jsonb_build_object('namespace', c.namespace, 'connection', c.connection, 'claim', c.claim, 'taken_at', c.taken_at,
-                    'claimed_until', c.claimed_until)
+                    'claimed_until', c.claimed_until, 'version', c.xmin::text)
                   from {{schema}}.{{InboundSocketTable}} c where c.source = p_source order by c.namespace;
               end $$;
             -- The job p_job's attempt p_attempted, held for share in this transaction, as the delivery's current job; raises
@@ -806,12 +870,17 @@ public static partial class LeveeSchema
     /// <summary>What the runtime role is granted of a vendor's held sockets (0.11.0): every one of their functions it calls.</summary>
     internal static string[] InboundSocketFunctions(string schema) =>
     [
-        $"{schema}.levee_inbound_socket_take(text, text, text, uuid, interval)",
+        $"{schema}.levee_inbound_socket_take(text, text, text, uuid, interval, interval)",
         $"{schema}.levee_inbound_socket_renew(text, text, uuid, interval)",
         $"{schema}.levee_inbound_socket_accept(regclass, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_socket_release(text, text, uuid)",
         $"{schema}.levee_inbound_socket_holders(text)",
+        $"{schema}.levee_inbound_socket_fence(text, text, uuid)",
+        $"{schema}.levee_inbound_socket_due(regclass, text, text, text[], text[], text[], text[], interval, interval)",
     ];
+
+    /// <summary>The job kind a connection's holder runs as, inserted by <c>levee_inbound_socket_due</c> alone.</summary>
+    internal const string InboundSocketJobKind = "levee_inbound_socket_hold";
 
     /// <summary>Oxbow's attempts past a delivery's own, for runs that crash before Levee decides: the delivery's count is what ends it.</summary>
     internal const int InboundAttemptMargin = 3;
