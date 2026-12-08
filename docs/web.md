@@ -333,10 +333,12 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
 variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
-at sign-in, its links, its CORS), and once every process listens, `dev` lists where to open each. A web `dev` doesn't
-run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the one its `launchSettings.json` names, unless `dev` has given that
-port to something else; with neither, `dev` sets none, and what the Host's own settings say stands
-([the decision](decisions/dev-gives-each-host-every-webs-url.md)). The scaffold's
+at sign-in, its links, its CORS) and every listening Host's, its own too, as `Levee:Hosts:<Host>` (`Levee:Hosts:Api`, for
+a gateway calling the API, a worker calling the platform), and once every process listens, `dev` lists where to open
+each. A web or Host `dev` doesn't run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the
+one its `launchSettings.json` names, unless `dev` has given that port to something else; with neither, `dev` sets none,
+and what the Host's own settings say stands ([webs'](decisions/dev-gives-each-host-every-webs-url.md),
+[Hosts'](decisions/dev-gives-each-host-every-hosts-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
 `appsettings.Development.json`) or run `dotnet levee dev`.

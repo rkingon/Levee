@@ -991,11 +991,11 @@ internal static partial class DevDatabase
     /// appsettings.Development.json are read as a Host's are under dotnet watch.
     /// </summary>
     /// <param name="args">What it's run with, after its own: none for its owner setup.</param>
-    /// <param name="webs">Each web's URL (<see cref="Dev.WebUrls"/>), which a Tool registers each web's sign-in redirects at.</param>
-    internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build, IReadOnlyDictionary<string, string>? webs = null)
+    /// <param name="urls">Each web's and listening Host's URL (<see cref="Dev.Urls"/>): a web's is where a Tool registers its sign-in redirects.</param>
+    internal static ProcessStartInfo ToolStart(string tool, string connection, Roles roles, IReadOnlyList<string> args, bool build, IReadOnlyDictionary<string, string>? urls = null)
     {
         var given = new Dictionary<string, string>(Settings(OwnerLogin, connection)) { ["DOTNET_ENVIRONMENT"] = "Development" };
-        foreach (var (name, url) in webs ?? new Dictionary<string, string>())
+        foreach (var (name, url) in urls ?? new Dictionary<string, string>())
         {
             given[name] = url;
         }
@@ -1021,9 +1021,9 @@ internal static partial class DevDatabase
     /// is applied. A kept database granted to other roles is refused: granting these too would leave those reaching it.
     /// </summary>
     /// <param name="toolSaid">Each line the Tool writes, shown as it runs: what it registered, or why it failed.</param>
-    /// <param name="webs">Each web's URL, given to the Tool (<see cref="ToolStart"/>).</param>
+    /// <param name="urls">Each web's and listening Host's URL, given to the Tool (<see cref="ToolStart"/>).</param>
     internal static async Task<Provisioned> ProvisionAsync(App app, Roles roles, IOwner owner, string connection, string root, Runs run, CancellationToken ct,
-        Action<string>? toolSaid = null, IReadOnlyDictionary<string, string>? webs = null)
+        Action<string>? toolSaid = null, IReadOnlyDictionary<string, string>? urls = null)
     {
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
@@ -1058,7 +1058,7 @@ internal static partial class DevDatabase
         }
         if (app.Tool is { } tool)
         {
-            var ran = await run(ToolStart(tool, connection, roles, [], build: false, webs), toolSaid, ct);
+            var ran = await run(ToolStart(tool, connection, roles, [], build: false, urls), toolSaid, ct);
             if (ran.Code != 0)
             {
                 throw new CliException($"{Path.GetFileNameWithoutExtension(tool)}, run as the database's owner to migrate it, failed (exit {ran.Code.ToString(CultureInfo.InvariantCulture)})"
