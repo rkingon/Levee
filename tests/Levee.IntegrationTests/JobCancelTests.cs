@@ -237,6 +237,8 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
         await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "cancelled");
         Assert.True(Cancellable.Cancelled.ContainsKey(id));
         Assert.Equal(1, Cancellable.Runs[id]);
+        // Heard after its first write committed, not by cancelling that write before it could.
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and operation = 'probe.cancellable_step'", ada.Tenant));
         await worker.StopAsync(Ct);
     }
 
