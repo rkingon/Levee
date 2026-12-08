@@ -4,14 +4,14 @@ namespace Examples.Domain;
 
 // begin-snippet: consent-root
 // A tenant member's Acme Drive, by their consent: the grant is Levee's, its tokens kept sealed in Levee's store, never on this
-// row. Each authorization request is an attempt of the member's who started it, so a callback finishes only the one it began.
+// row. It's the member's alone, and each authorization request is an attempt of theirs, so a callback finishes only the one it began.
 public sealed class DriveConnection : IAggregateRoot
 {
-    private DriveConnection(Guid id, string tenant, string startedBy)
+    private DriveConnection(Guid id, string tenant, string member)
     {
         Id = id;
         Tenant = tenant;
-        StartedBy = startedBy;
+        Member = member;
         Grant = OAuthGrant.New();
     }
 
@@ -19,7 +19,7 @@ public sealed class DriveConnection : IAggregateRoot
 
     public string Tenant { get; private set; }
 
-    public string StartedBy { get; private set; }
+    public string Member { get; private set; }
 
     public Guid? Attempt { get; private set; }
 
@@ -29,13 +29,15 @@ public sealed class DriveConnection : IAggregateRoot
 
     public static DriveConnection Start(Guid id, string tenant, string member, Guid attempt) => new(id, tenant, member) { Attempt = attempt };
 
-    // Another authorization request, for the same consent: the one before can no longer finish.
-    public void Restart(string member, Guid attempt) => (StartedBy, Attempt) = (member, attempt);
+    public bool Belongs(string member) => Member == member;
 
-    // The callback's attempt, by the member who started it, once.
+    // Another authorization request, for the same consent: the one before can no longer finish.
+    public void Restart(Guid attempt) => Attempt = attempt;
+
+    // The callback's attempt, by the member it belongs to, once.
     public bool Finish(Guid attempt, string member)
     {
-        if (Attempt != attempt || StartedBy != member)
+        if (Attempt != attempt || !Belongs(member))
         {
             return false;
         }

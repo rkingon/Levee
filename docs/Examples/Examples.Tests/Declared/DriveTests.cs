@@ -51,10 +51,16 @@ public sealed class DriveTests(PipelineFixture pipeline)
         var unconsented = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
         var unknown = await Dispatcher.SendAsync(new CountDriveFiles(Guid.CreateVersion7(), ada.Tenant), ada, Ct);
         var unknownDisconnect = await Dispatcher.SendAsync(new DisconnectDrive(Guid.CreateVersion7(), ada.Tenant), ada, Ct);
+        // Another member of the tenant reaches none of it.
+        var grace = new Member("grace", ada.Tenant);
+        var theirs = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant, Guid.CreateVersion7()), grace, Ct);
+        var theirFiles = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), grace, Ct);
 
         Assert.True(disconnected.IsSuccess, disconnected.Error?.Message);
         Outcomes.Failed(unconsented, ErrorKind.Forbidden, LeveeErrors.ProviderConsentRequired);
         Outcomes.Failed(unknown, ErrorKind.NotFound, "drive.unknown_connection");
         Outcomes.Failed(unknownDisconnect, ErrorKind.NotFound, "drive.unknown_connection");
+        Outcomes.Failed(theirs, ErrorKind.NotFound, "drive.unknown_connection");
+        Outcomes.Failed(theirFiles, ErrorKind.NotFound, "drive.unknown_connection");
     }
 }

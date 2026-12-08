@@ -187,7 +187,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// </summary>
     private static string? GrantType(IInvocationOperation postForm)
     {
-        if (Unwrapped(postForm.Arguments.LastOrDefault()?.Value) is not IObjectCreationOperation made)
+        if (Unwrapped(postForm.Arguments.FirstOrDefault(a => a.Parameter?.Name == "form")?.Value) is not IObjectCreationOperation made)
         {
             return null;
         }

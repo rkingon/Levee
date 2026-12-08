@@ -77,6 +77,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     // Outside a host nothing validates on start: the first operation does.
     private readonly OneContext _one = one.Value;
 
+    private readonly IReadOnlyList<string> _grantProviders = [.. (grants ?? []).Select(g => g.Provider).Distinct(StringComparer.Ordinal)];
+
     /// <summary>
     /// Row-level security holds everything the context reads and writes: a migration that forgot a policy, or a view that reads
     /// around one, would otherwise open its rows to every tenant, since the runtime role is granted every table.
@@ -898,7 +900,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
             var tables = await SealedTablesAsync(target, ct);
-            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target));
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target)
+            {
+                GrantProviders = _grantProviders,
+            });
             return work;
         }
         catch

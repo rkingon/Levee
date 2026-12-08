@@ -206,7 +206,14 @@ internal sealed class ProviderGrants
         if (refused is null)
         {
             using var reading = Within(Left(), ct);
-            pinned = await Grants.ReadAsync(key, call, reading.Token);
+            try
+            {
+                pinned = await Grants.ReadAsync(key, call, reading.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Unavailable(key, action, "its store didn't answer the grant's read in time");
+            }
             if (pinned.Access is not null || pinned.Opened != SealedOutcome.Opened)
             {
                 Tell(grant, call, action, pinned.Opened);
@@ -228,6 +235,8 @@ internal sealed class ProviderGrants
         {
             pinned = new OAuthGrantRead(key, refused.Generation, refused.Issuance, OAuthGrantState.Connected, null, null, started, SealedOutcome.Opened);
         }
+        // Whether the call's first send was refused: kept apart from the issuance pinned, which a newer one may replace.
+        var afterRefusal = refused is not null;
         var wait = TimeSpan.FromMilliseconds(50);
         while (true)
         {
@@ -270,14 +279,16 @@ internal sealed class ProviderGrants
                     pinned = newer;
                     refused = null;
                     continue;
-                case OAuthRefreshFound.InFlight:
+                case OAuthRefreshFound.InFlight when Left() > TimeSpan.Zero:
                     await Task.Delay(Min(wait, Left()), _time, ct);
                     wait = Min(wait * 2, TimeSpan.FromSeconds(1));
                     continue;
+                case OAuthRefreshFound.InFlight:
+                    continue;
                 case OAuthRefreshFound.Changed:
-                    return refused is not null ? Result<GrantToken?>.Success(null) : Superseded(key, action);
+                    return afterRefusal ? Result<GrantToken?>.Success(null) : Superseded(key, action);
                 default:
-                    return refused is not null ? Result<GrantToken?>.Success(null) : Required(key, action, "spent, or disconnected");
+                    return afterRefusal ? Result<GrantToken?>.Success(null) : Required(key, action, "spent, or disconnected");
             }
         }
     }
@@ -341,10 +352,21 @@ internal sealed class ProviderGrants
         }
         var key = Key(grant, action, call);
         ct.ThrowIfCancellationRequested();
-        long? turn;
-        using (var store = new CancellationTokenSource(OAuthGrants.StoreTimeout))
+        // Before the code is recorded spent: a job past its deadline sends nothing, and spends nothing either.
+        if (call.Deadline is { } due && _time.GetUtcNow() > due)
         {
+            return ProviderCall.DeadlinePassed(_provider.Name, action);
+        }
+        long? turn;
+        try
+        {
+            using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
             turn = await Grants.BeginConsentAsync(key, code, call, store.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Error.Unavailable(LeveeErrors.ProviderUnavailable,
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its store didn't answer in time, and the code may be recorded spent.");
         }
         if (turn is not { } taken)
         {
@@ -365,7 +387,7 @@ internal sealed class ProviderGrants
         return await Grants.EndConsentAsync(key, taken, Issued(answer.Value), call)
             ? Unit.Value
             : Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
-                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged.");
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged, or its store didn't answer.");
     }
 
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct)
@@ -413,7 +435,7 @@ internal sealed class ProviderGrants
     /// <summary>What a once marker of a send under this consent is keyed by: a reconnect to another account is another marker's.</summary>
     private static string Marker(OAuthGrantKey key, long generation) => $"{key.Connection}@{generation}";
 
-    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? (a < TimeSpan.Zero ? TimeSpan.Zero : a) : b;
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => TimeSpan.FromTicks(Math.Max(0, Math.Min(a.Ticks, b.Ticks)));
 
     private static CancellationTokenSource Within(TimeSpan left, CancellationToken ct)
     {

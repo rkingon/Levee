@@ -306,16 +306,16 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
             outcome == OAuthRefreshOutcome.Refreshed ? Sealed(claim.Key, scope, claim.Generation, issued!) : null, call, store));
     }
 
-    /// <summary>Whether <paramref name="unit"/> disconnected the grant made as <paramref name="grant"/>, for any provider.</summary>
-    public static bool DisconnectedIn(object unit, Guid grant)
+    /// <summary>Whether <paramref name="unit"/> disconnected the grant made as <paramref name="grant"/> at every one of <paramref name="providers"/>.</summary>
+    public static bool DisconnectedIn(object unit, Guid grant, IReadOnlyList<string> providers)
     {
         if (!Disconnected.TryGetValue(unit, out var keys))
         {
-            return false;
+            return providers.Count == 0;
         }
         lock (keys)
         {
-            return keys.Any(k => k.Key.Row.Grant == grant);
+            return providers.All(p => keys.Any(k => k.Key.Row.Grant == grant && k.Key.Provider == p));
         }
     }
 
@@ -354,8 +354,16 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
             {
                 return false;
             }
-            using var second = new CancellationTokenSource(StoreTimeout);
-            return await write(second.Token);
+            try
+            {
+                using var second = new CancellationTokenSource(StoreTimeout);
+                return await write(second.Token);
+            }
+            catch (Exception)
+            {
+                // Not kept, as one fenced off is: its claim's lease runs out to spent, and what was issued is still the caller's.
+                return false;
+            }
         }
     }
 

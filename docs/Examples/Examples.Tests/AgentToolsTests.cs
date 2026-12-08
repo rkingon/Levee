@@ -76,7 +76,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 create table tenant_webhooks ("Id" uuid primary key, "Tenant" text not null, "Endpoint" text not null, "SecretA" bytea, "SecretB" bytea,
                   "NewestSecretIsB" boolean not null);
                 {LeveeSchema.Isolation("tenant_webhooks", "Tenant")}
-                create table drive_connections ("Id" uuid primary key, "Tenant" text not null, "StartedBy" text not null, "Attempt" uuid, "Grant" uuid not null);
+                create table drive_connections ("Id" uuid primary key, "Tenant" text not null, "Member" text not null, "Attempt" uuid, "Grant" uuid not null);
                 {LeveeSchema.Isolation("drive_connections", "Tenant")}
                 {LeveeSchema.HoldAggregates(AppModel())}
                 """,

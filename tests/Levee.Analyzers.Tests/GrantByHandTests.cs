@@ -24,6 +24,9 @@ public sealed class GrantByHandTests
 
                 [ProviderAction("token", Acts.Reads)]
                 public Task<Result<Unit>> TokenAsync(string value, CancellationToken ct) => auth.SendAsync<Unit>(ProviderRequest.PostForm("oauth/token", {{made}}), ct);
+
+                [ProviderAction("token.named", Acts.Reads)]
+                public Task<Result<Unit>> NamedAsync(string value, CancellationToken ct) => auth.SendAsync<Unit>(ProviderRequest.PostForm(form: {{made}}, path: "oauth/token"), ct);
             }
             """, "App", [Levee, Http])).Errors.Where(d => d.Id is "LEVEE150" or "LEVEE151").Select(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))];
 
@@ -37,9 +40,10 @@ public sealed class GrantByHandTests
     {
         var raised = await CompileAsync(form, made);
 
-        var (id, message) = Assert.Single(raised);
-        Assert.Equal(rule, id);
-        Assert.StartsWith("AcmeAuth.TokenAsync sends OAuth's", message, StringComparison.Ordinal);
+        // Once as written, once with its arguments named out of order.
+        Assert.Equal([rule, rule], raised.Select(r => r.Id));
+        Assert.Contains(raised, r => r.Message.StartsWith("AcmeAuth.TokenAsync sends OAuth's", StringComparison.Ordinal));
+        Assert.Contains(raised, r => r.Message.StartsWith("AcmeAuth.NamedAsync sends OAuth's", StringComparison.Ordinal));
     }
 
     [Theory]

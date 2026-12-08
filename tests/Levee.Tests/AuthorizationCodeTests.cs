@@ -238,6 +238,41 @@ public sealed class AuthorizationCodeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_token_just_refreshed_and_refused_is_the_calls_answer()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2");
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, files.Error?.Code);
+        Assert.Equal("Bearer a-2", Assert.Single(_api.Sent).Authorization);
+        Assert.Equal(2, _tokens.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_consent_past_its_jobs_deadline_spends_no_code()
+    {
+        _tokens.Issues("a-1", "r-1");
+
+        var late = await InAsync((grant, call) =>
+        {
+            var past = new OperationContext(call.Principal, call.Descriptor, call.Scope, call.Now) { Unit = call.Unit, Deadline = _time.GetUtcNow().AddSeconds(-1) };
+            using (AmbientOperation.Enter(past))
+            {
+                return _services.GetRequiredService<AuthorizationCode<DriveApi>>().ConsentAsync(grant, "code-1", Ct);
+            }
+        });
+        var onTime = await ConsentAsync();
+
+        Assert.Equal(LeveeErrors.JobDeadlinePassed, late.Error?.Code);
+        Assert.True(onTime.IsSuccess, onTime.Error?.Message);
+        Assert.Single(_tokens.Sent);
+    }
+
+    [Fact]
     public async Task A_refused_token_whose_consent_changed_is_sent_nothing_more()
     {
         _tokens.Issues("a-1", "r-1").Issues("b-1", "rb-1");

@@ -409,7 +409,8 @@ public sealed class ProviderClient<TClient>
             return had.Error;
         }
         var token = had.Value!;
-        var first = await SendOnceAsync(request, action, read, new BearerToken(token.Access.Value, Again: true, null, "its OAuth grant's token"), ct, written,
+        // A token just refreshed is refused for good: no other is had for the call.
+        var first = await SendOnceAsync(request, action, read, new BearerToken(token.Access.Value, Again: token.Issuance >= 0, null, "its OAuth grant's token"), ct, written,
             marker: token.Marker);
         if (!first.Refused)
         {

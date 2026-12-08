@@ -30,7 +30,11 @@ internal sealed class ConnectDriveHandler(IDriveConnections connections) : IOper
     {
         if (await connections.FindAsync(operation.Connection, ct) is { } started)
         {
-            started.Restart(context.Principal.Subject, operation.Attempt);
+            if (!started.Belongs(context.Principal.Subject))
+            {
+                return Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
+            }
+            started.Restart(operation.Attempt);
         }
         else
         {
@@ -55,7 +59,7 @@ internal sealed class DisconnectDriveHandler(IDriveConnections connections, IDri
 {
     public async Task<Result<Unit>> HandleAsync(DisconnectDrive operation, OperationContext context, CancellationToken ct)
     {
-        if (await connections.FindAsync(operation.Connection, ct) is not { } connection)
+        if (await connections.FindAsync(operation.Connection, ct) is not { } connection || !connection.Belongs(context.Principal.Subject))
         {
             return Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
         }
@@ -69,7 +73,7 @@ internal sealed class DisconnectDriveHandler(IDriveConnections connections, IDri
 internal sealed class CountDriveFilesHandler(IDriveConnections connections, IDrive drive) : IOperationHandler<CountDriveFiles, int>
 {
     public async Task<Result<int>> HandleAsync(CountDriveFiles operation, OperationContext context, CancellationToken ct) =>
-        await connections.FindAsync(operation.Connection, ct) is { } connection
+        await connections.FindAsync(operation.Connection, ct) is { } connection && connection.Belongs(context.Principal.Subject)
             ? await drive.CountFilesAsync(connection.Grant, ct)
             : Error.NotFound("drive.unknown_connection", "The member has no such Drive connected.");
 }

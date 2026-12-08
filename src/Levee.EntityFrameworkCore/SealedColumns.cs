@@ -29,7 +29,11 @@ internal sealed record SealedCandidate(string Mapped, string Schema, string Tabl
 /// where nothing reads the mark, nor for a credential sealed here, which this unit never sends.
 /// </summary>
 internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, IReadOnlyDictionary<IEntityType, string> Schemas,
-    IReadOnlySet<(IEntityType Type, IProperty Column)> Platform, object Work, IsolationTarget Target);
+    IReadOnlySet<(IEntityType Type, IProperty Column)> Platform, object Work, IsolationTarget Target)
+{
+    /// <summary>The providers whose sends carry a connection's grant: each one's a grant replaced or removed is disconnected for.</summary>
+    public IReadOnlyList<string> GrantProviders { get; init; } = [];
+}
 
 /// <summary>
 /// The <see cref="Sealed{TCredential}"/> columns of a model: each a <c>bytea</c> of ciphertext, sealed as the unit of work saves
@@ -185,7 +189,7 @@ internal static class SealedColumns
     /// <summary>
     /// The entity's OAuth grant as its save begins: a new one bound to its row and remembered as made by this unit, which never
     /// sends with it; one copied from another row refused; and one replaced, or removed with its row, refused unless this unit
-    /// disconnected it, so no node sends with a grant its row no longer names. A platform's unit, which reaches no tenant's grant,
+    /// disconnected it at every provider that sends with grants, so no node sends with a grant its row no longer names. A platform's unit, which reaches no tenant's grant,
     /// may remove the row.
     /// </summary>
     private static void BindGrant(EntityEntry entry, SealedUnit? sealing)
@@ -198,7 +202,7 @@ internal static class SealedColumns
         var name = entry.Metadata.ClrType.Name;
         if (property.OriginalValue is OAuthGrant { } was && entry.State != EntityState.Added
             && (entry.State == EntityState.Deleted || property.CurrentValue is not OAuthGrant now || now.Id != was.Id)
-            && sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } work && !OAuthGrants.DisconnectedIn(work, was.Id))
+            && sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } work && !OAuthGrants.DisconnectedIn(work, was.Id, sealing.GrantProviders))
         {
             throw new RepeatedBugException(OAuthGrantChecks.GrantLeftConnected.Format(name, column.Name,
                 entry.State == EntityState.Deleted ? "removed" : "replaced"));

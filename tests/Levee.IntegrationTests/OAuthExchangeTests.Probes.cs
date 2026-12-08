@@ -85,6 +85,15 @@ internal sealed class LinkDriveApi(ProviderClient<LinkDriveApi> drive)
 
 internal sealed record LinkFiles(int Count);
 
+/// <summary>Another vendor the same link consents to: one grant, a provider's tokens each.</summary>
+[Provider("link_photos", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class LinkPhotosApi(ProviderClient<LinkPhotosApi> photos)
+{
+    [ProviderAction("albums.count", Acts.Reads)]
+    public Task<Result<LinkFiles>> AlbumsAsync(OAuthGrant grant, CancellationToken ct) =>
+        photos.SendAsync<LinkFiles>(ProviderRequest.Get("albums").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
 internal sealed record LinkDriveSettings(Uri TokenUrl);
 
 /// <summary>Where a test holds a handler between its load and its send, by the link's id.</summary>
@@ -100,7 +109,7 @@ public sealed record MakeLink(Guid Id, string Tenant) : IOperation<Unit>, IScope
 }
 
 [Operation("probe.link_consent", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record ConsentLink(Guid Id, string Tenant, [property: Secret] string Code) : IOperation<Unit>, IScopedOperation
+public sealed record ConsentLink(Guid Id, string Tenant, [property: Secret] string Code, bool Photos = false) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -119,7 +128,7 @@ public sealed record CountLinkFiles(Guid Id, string Tenant, bool Untracked = fal
 
 /// <summary>Disconnects the link's grant, then replaces it or removes the row as asked; refused after, to roll it all back.</summary>
 [Operation("probe.link_disconnect", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.refused"])]
-public sealed record DisconnectLink(Guid Id, string Tenant, bool Disconnect = true, bool Regrant = false, bool Remove = false, bool Refuse = false)
+public sealed record DisconnectLink(Guid Id, string Tenant, bool Disconnect = true, bool Regrant = false, bool Remove = false, bool Refuse = false, bool Photos = false)
     : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -134,10 +143,14 @@ internal sealed class MakeLinkHandler(IDriveLinks links) : IOperationHandler<Mak
     }
 }
 
-internal sealed class ConsentLinkHandler(IDriveLinks links, AuthorizationCode<LinkDriveApi> consents) : IOperationHandler<ConsentLink, Unit>
+internal sealed class ConsentLinkHandler(IDriveLinks links, AuthorizationCode<LinkDriveApi> consents, AuthorizationCode<LinkPhotosApi> photos)
+    : IOperationHandler<ConsentLink, Unit>
 {
-    public async Task<Result<Unit>> HandleAsync(ConsentLink operation, OperationContext context, CancellationToken ct) =>
-        await consents.ConsentAsync((await links.Links.SingleAsync(l => l.Id == operation.Id, ct)).Grant, operation.Code, ct);
+    public async Task<Result<Unit>> HandleAsync(ConsentLink operation, OperationContext context, CancellationToken ct)
+    {
+        var grant = (await links.Links.SingleAsync(l => l.Id == operation.Id, ct)).Grant;
+        return operation.Photos ? await photos.ConsentAsync(grant, operation.Code, ct) : await consents.ConsentAsync(grant, operation.Code, ct);
+    }
 }
 
 internal sealed class MakeAndConsentLinkHandler(IDriveLinks links, IFlush flush, AuthorizationCode<LinkDriveApi> consents) : IOperationHandler<MakeAndConsentLink, Unit>
@@ -167,7 +180,8 @@ internal sealed class CountLinkFilesHandler(IDriveLinks links, LinkDriveApi driv
     }
 }
 
-internal sealed class DisconnectLinkHandler(IDriveLinks links, AuthorizationCode<LinkDriveApi> consents) : IOperationHandler<DisconnectLink, Unit>
+internal sealed class DisconnectLinkHandler(IDriveLinks links, AuthorizationCode<LinkDriveApi> consents, AuthorizationCode<LinkPhotosApi> photos)
+    : IOperationHandler<DisconnectLink, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(DisconnectLink operation, OperationContext context, CancellationToken ct)
     {
@@ -175,6 +189,10 @@ internal sealed class DisconnectLinkHandler(IDriveLinks links, AuthorizationCode
         if (operation.Disconnect)
         {
             await consents.DisconnectAsync(link.Grant, ct);
+        }
+        if (operation.Photos)
+        {
+            await photos.DisconnectAsync(link.Grant, ct);
         }
         if (operation.Regrant)
         {

@@ -17,7 +17,7 @@ public sealed class DriveConnections : Migration
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
                 Tenant = table.Column<string>(type: "text", nullable: false),
-                StartedBy = table.Column<string>(type: "text", nullable: false),
+                Member = table.Column<string>(type: "text", nullable: false),
                 Attempt = table.Column<Guid>(type: "uuid", nullable: true),
                 Grant = table.Column<Guid>(type: "uuid", nullable: false),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),

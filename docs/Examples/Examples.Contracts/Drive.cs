@@ -5,7 +5,7 @@ namespace Examples.Contracts;
 // begin-snippet: consent-contract
 // The consent's start, as the member asks: the connection made (or its attempt begun again) before the vendor is ever asked.
 [Operation("drive.connect", "member", Summary = "Starts connecting the member's Acme Drive: the attempt the authorization request carries.",
-    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["drive.unknown_connection"])]
 public sealed record ConnectDrive(Guid Connection, string Tenant, Guid Attempt) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;

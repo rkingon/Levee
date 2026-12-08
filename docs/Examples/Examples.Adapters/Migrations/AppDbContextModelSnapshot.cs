@@ -394,7 +394,7 @@ namespace Examples.Adapters.Migrations
                     b.Property<Guid>("Grant")
                         .HasColumnType("uuid");
 
-                    b.Property<string>("StartedBy")
+                    b.Property<string>("Member")
                         .IsRequired()
                         .HasColumnType("text");
 

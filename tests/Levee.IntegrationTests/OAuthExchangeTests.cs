@@ -58,6 +58,10 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
         builder.Services.AddLeveeProvider<LinkDriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _api)
             .AddLeveeAuthorizationCode<LinkDriveSettings>(s => new AuthorizationCodeClient(s.TokenUrl, "app", "s3cret", new Uri("https://app.test/callback")));
+        builder.Services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("link_photos_authorization_code"), _tokens);
+        builder.Services.AddLeveeProvider<LinkPhotosApi>(http => http.BaseAddress = new Uri("https://photos.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .ConfigurePrimaryHttpMessageHandler(() => _api)
+            .AddLeveeAuthorizationCode<LinkDriveSettings>(s => new AuthorizationCodeClient(s.TokenUrl, "app", "s3cret", new Uri("https://app.test/callback")));
         return builder.Build();
     }
 
@@ -218,7 +222,7 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
         // Node A loads the link, then node B disconnects and replaces its grant before A sends.
         var stale = On(a, new CountLinkFiles(link, ada.Tenant), ada);
         await gate.Loaded.Task;
-        var regranted = await On(b, new DisconnectLink(link, ada.Tenant, Regrant: true), ada);
+        var regranted = await On(b, new DisconnectLink(link, ada.Tenant, Regrant: true, Photos: true), ada);
         gate.Go.SetResult();
         var staleSend = await stale;
         LinkGates.Held.TryRemove(link, out var _);
@@ -234,6 +238,22 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
+    public async Task A_grant_replaced_is_disconnected_at_every_provider_that_consented_to_it()
+    {
+        var (a, b, ada) = await NodesAsync();
+        using var _ = a;
+        using var __ = b;
+        var link = await ConsentedAsync(a, ada);
+        Assert.True((await On(a, new ConsentLink(link, ada.Tenant, Code(), Photos: true), ada)).IsSuccess);
+
+        var driveOnly = await On(b, new DisconnectLink(link, ada.Tenant, Regrant: true), ada);
+        var both = await On(b, new DisconnectLink(link, ada.Tenant, Regrant: true, Photos: true), ada);
+
+        Assert.Equal(ErrorKind.Internal, driveOnly.Error?.Kind);
+        Assert.True(both.IsSuccess, both.Error?.Message);
+    }
+
+    [Fact]
     public async Task A_row_removed_and_made_again_under_its_key_inherits_no_consent()
     {
         var (a, b, ada) = await NodesAsync();
@@ -241,7 +261,7 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
         using var __ = b;
         var link = await ConsentedAsync(a, ada);
 
-        var removed = await On(a, new DisconnectLink(link, ada.Tenant, Remove: true), ada);
+        var removed = await On(a, new DisconnectLink(link, ada.Tenant, Remove: true, Photos: true), ada);
         await On(b, new MakeLink(link, ada.Tenant), ada);
         var files = await On(b, new CountLinkFiles(link, ada.Tenant), ada);
 
