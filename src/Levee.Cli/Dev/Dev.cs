@@ -268,8 +268,8 @@ internal static partial class Dev
 
     /// <summary>
     /// Refuses a project that listens whose name isn't its own: one with <c>__</c>, which a variable's name splits into
-    /// sections, or two alike, since configuration's keys ignore case, and a Host and a web alike are told apart by neither
-    /// <c>--port</c> nor the URLs dev remembers, which are by project.
+    /// sections, or two alike ignoring case, as configuration's keys do; a Host and a web alike have keys of their own, but
+    /// <c>--port</c> and what dev remembers can't tell them apart.
     /// </summary>
     internal static void OneKeyPerName(IReadOnlyList<Runnable> all)
     {
