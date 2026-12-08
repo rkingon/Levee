@@ -19,6 +19,12 @@ public sealed class AuthorizationCodeClient
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentException.ThrowIfNullOrWhiteSpace(clientSecret);
         ArgumentNullException.ThrowIfNull(redirectUri);
+        // The code's exchange names it as the authorization request did, absolute; a client that can't is refused before a code is spent on it.
+        if (!redirectUri.IsAbsoluteUri)
+        {
+            throw new ArgumentException($"The redirect URI {redirectUri} isn't absolute, and a code's exchange names it as the authorization request did. "
+                + "Fix: set it to the absolute URI your authorization requests send, https://<your-app>/<your-callback>.", nameof(redirectUri));
+        }
         TokenEndpoint = tokenEndpoint;
         ClientId = clientId;
         Secret = clientSecret;
@@ -31,7 +37,7 @@ public sealed class AuthorizationCodeClient
     /// <summary>The app's client id at the vendor.</summary>
     public string ClientId { get; }
 
-    /// <summary>Where the vendor sends the user back with a code, as the authorization request named it.</summary>
+    /// <summary>Where the vendor sends the user back with a code, as the authorization request named it: absolute.</summary>
     public Uri RedirectUri { get; }
 
     internal string Secret { get; }

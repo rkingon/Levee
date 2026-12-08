@@ -395,6 +395,35 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.Equal("grant_type=refresh_token&refresh_token=r-1", tokens.Sent.Last().Body);
     }
 
+    [Fact]
+    public async Task A_redirect_uri_that_isnt_absolute_spends_no_code()
+    {
+        using var tokens = new TokenWire();
+        tokens.Issues("a-1", "r-1");
+        var settings = new DriveSettings(new Uri("https://auth.drive.test/oauth/token"), "app", "s3cret", new Uri("https://app.test/drive/callback"));
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<TimeProvider>(_time);
+        services.AddTransient(_ => settings);
+        services.AddSingleton<IOAuthGrantLedger>(_ledger);
+        services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
+        services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
+        services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("drive_authorization_code"), tokens);
+        services.AddLeveeProvider<DriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .AddLeveeAuthorizationCode<DriveSettings>(s => new AuthorizationCodeClient(s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl));
+        await using var built = services.BuildServiceProvider();
+        Task<Result<Unit>> Consent() => InAsync((grant, _) => built.GetRequiredService<AuthorizationCode<DriveApi>>().ConsentAsync(grant, "code-1", Ct));
+        _ = built.GetRequiredService<AuthorizationCode<DriveApi>>();
+
+        settings = settings with { RedirectUrl = new Uri("/drive/callback", UriKind.Relative) };
+        var refused = await Assert.ThrowsAsync<ArgumentException>(Consent);
+        settings = settings with { RedirectUrl = new Uri("https://app.test/drive/callback") };
+        var consented = await Consent();
+
+        Assert.Contains("isn't absolute", refused.Message, StringComparison.Ordinal);
+        Assert.True(consented.IsSuccess, consented.Error?.Message);
+        Assert.Equal("grant_type=authorization_code&code=code-1&redirect_uri=https%3A%2F%2Fapp.test%2Fdrive%2Fcallback", Assert.Single(tokens.Sent).Body);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError, "{}")]
     [InlineData(HttpStatusCode.OK, """{"not":"a token"}""")]
