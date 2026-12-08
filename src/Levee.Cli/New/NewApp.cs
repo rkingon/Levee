@@ -81,7 +81,7 @@ internal static partial class NewApp
     internal static bool IsAppName(string name) => AppName().IsMatch(name);
 
     /// <summary>The files a repository starts with that the app's own add to rather than replace.</summary>
-    private static readonly string[] Merged = [".gitignore", "nuget.config"];
+    private static readonly string[] Merged = [".gitignore", ".gitattributes", "nuget.config"];
 
     /// <summary>Where the app writes its tool manifest, unless the repository has one, at either place .NET reads one from.</summary>
     private static readonly string ToolManifest = Path.Combine(".config", "dotnet-tools.json");
@@ -440,6 +440,10 @@ internal static partial class NewApp
                 dotnet_diagnostic.CA1515.severity = none
 
                 """,
+            [".gitattributes"] = $"""
+                src/{name}.Host/catalog.json merge={CatalogMerge.Driver}
+
+                """,
             [".gitignore"] = """
                 bin/
                 obj/
@@ -466,7 +470,8 @@ internal static partial class NewApp
                 {{Brief.Idiomatic(Brief.Source, "`dotnet levee docs api`")}}
 
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
-                  `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to; the pipeline's
+                  `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to, merged entry by
+                  entry once a clone runs `{{CatalogMerge.Setup}}`; the pipeline's
                   tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web

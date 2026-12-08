@@ -99,6 +99,14 @@ dotnet levee catalog [PROJECT | ASSEMBLY | DIRECTORY] [--no-build] [--json | --w
 
 Every operation a Host (by default, the app's one Host) can see, read from its build. --json prints the catalog as it's published; --write publishes it, to catalog.json beside the project, naming each change it records over the one there that strands a client or a queued job, as diff would.
 
+## catalog merge
+
+```sh
+dotnet levee catalog merge <BASE> <OURS> <THEIRS> [PATH]
+```
+
+git's merge driver for catalog.json (%O %A %B %P): merges it entry by entry (an operation, an event, a process, what's tested of each, the refusals every operation shares), each side's change to an entry the other left as it was kept, written over OURS as catalog --write writes it. An entry both sides changed differently, or a type the base described once that the merge would describe two ways, is named and left unmerged as git merges its lines (exit 1, markers where the lines conflict); a file that isn't a catalog Levee writes is merged by lines alone, as git would without the driver (exit 129 where git merge-file itself fails). Set up once per clone, beside a line per published catalog in .gitattributes (src/&lt;App>.Host/catalog.json merge=levee-catalog, which dotnet levee new writes): git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P".
+
 ## diff
 
 ```sh

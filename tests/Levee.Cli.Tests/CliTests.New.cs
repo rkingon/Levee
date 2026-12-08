@@ -26,6 +26,7 @@ public sealed partial class CliTests
         Assert.Contains($"""<PackageVersion Include="Levee" Version="{Levee.Cli.Cli.Version}" />""", Read("Acme.Billing", "Directory.Packages.props"), StringComparison.Ordinal);
         Assert.Contains($"\"version\": \"{Levee.Cli.Cli.Version}\"", Read("Acme.Billing", ".config", "dotnet-tools.json"), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_dir, "Acme.Billing", "nuget.config")));
+        Assert.Equal("src/Acme.Billing.Host/catalog.json merge=levee-catalog\n", Read("Acme.Billing", ".gitattributes"));
         // LEVEE113: the policy decides by scope from the start.
         Assert.Contains("request.Scope.Key", Read("Acme.Billing", "src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         // A process that works no queue only enqueues: the scaffold's own Host runs the jobs it inserts.
@@ -45,7 +46,7 @@ public sealed partial class CliTests
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var said in new[] { "run `dotnet levee brief`", "`dotnet levee docs <page>#<heading>`", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
-            "tests/Acme.Billing.Tests/PipelineFixture.cs" })
+            "tests/Acme.Billing.Tests/PipelineFixture.cs", "`git config merge.levee-catalog.driver \"dotnet levee catalog merge %O %A %B %P\"`" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }
@@ -87,6 +88,7 @@ public sealed partial class CliTests
         Directory.CreateDirectory(Path.Combine(repo, ".git"));
         await File.WriteAllTextAsync(Path.Combine(repo, "README.md"), "# Ledger\n", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "bin/\n*.log\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(repo, ".gitattributes"), "* text=auto\n", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(repo, "nuget.config"), """
             <?xml version="1.0" encoding="utf-8"?>
             <configuration>
@@ -112,7 +114,9 @@ public sealed partial class CliTests
         // Its sources kept, the app's added beside them.
         var sources = XDocument.Parse(Read("repo", "nuget.config")).Descendants("add").Select(a => ((string?)a.Attribute("key"), (string?)a.Attribute("value")));
         Assert.Equal([("nuget.org", "https://api.nuget.org/v3/index.json"), ("levee", "/feeds/levee")], sources);
+        Assert.Equal("* text=auto\nsrc/Ledger.Host/catalog.json merge=levee-catalog\n", Read("repo", ".gitattributes"));
         Assert.Contains("  update  .gitignore", output, StringComparison.Ordinal);
+        Assert.Contains("  update  .gitattributes", output, StringComparison.Ordinal);
         Assert.Contains("  update  nuget.config", output, StringComparison.Ordinal);
         Assert.Contains("  create  Ledger.slnx", output, StringComparison.Ordinal);
     }

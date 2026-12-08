@@ -308,6 +308,38 @@ each change with its operation, whether it's breaking, and its message.
 it's written. No client or job was built on that one, so a catalog exactly as any release's `new` wrote it is a
 placeholder: replacing it strands no one. The first catalog the app writes is the first published.
 
+### Changes made in parallel
+
+Two changes that each add an operation between the same two neighbours conflict in `catalog.json` as lines, though
+not as a catalog. `dotnet levee catalog merge` is git's merge driver for it: it merges entry by entry (an operation, an
+event, a process, what's tested of each, the refusals every operation shares), keeping each side's change to an entry
+the other left as it was, and writes the result as `catalog --write` would. `dotnet levee new` writes the attribute for the
+Host's catalog, a line per catalog the app publishes; git takes no merge driver from a repository, since one runs code,
+so each clone sets it up once (a worktree shares its clone's):
+
+```sh
+echo 'src/Acme.Notes.Host/catalog.json merge=levee-catalog' >> .gitattributes    # an app from before 0.10.1; new writes it
+git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P"
+```
+
+git runs the driver at the repository's root, so `dotnet levee` there is the tool that root's manifest pins, at 0.10.1 or
+later. An app in a directory of the repository runs its own: `cd Acme.Notes && dotnet levee catalog merge ../%O ../%A
+../%B %P`, a `../` for each directory down. A `catalog.json` that isn't one Levee writes is merged by lines, as git would
+without the driver.
+
+An entry both sides changed differently, or a type the base described once that one side changed while an entry from
+the other still carries it as it was, leaves the file unmerged, each named: with git's markers where the lines
+conflict, without them where they don't. Merge the code, take either side
+(`git checkout --theirs -- src/Acme.Notes.Host/catalog.json`), write the merged build's catalog over it from its
+project's directory (`cd src/Acme.Notes.Host && dotnet levee catalog . --write`), review what it says it records, and
+`git add` it. GitHub's
+"Update branch" runs no driver: rebase or merge the branch locally.
+
+What no merge of the file can see is a change on one side that rewrites what the build writes for something only the
+other side added: a term one branch changes in the [vocabulary](#field-descriptions), describing a member of a type
+the other branch's new operation introduces. Both merge clean, and the catalog is stale on the merged commit, so `check`
+has to run on the merged result before it lands: a merge queue, or a branch required to be up to date.
+
 ### What's in it
 
 What a target serves is what its composition root says: the generator writes on the Composition project, or on a Host
@@ -591,3 +623,5 @@ recording a breaking change is the app's decision, made in review. A public API'
   it, the code shared as a constant.
 - [An error code an operation stops declaring, recorded as replaced by another](decisions/removed-error-code-replaced-by.md):
   the change is recorded as breaking; a `Projection` that keeps the old code maps the new one back with `.Translates`.
+- [The catalog generated at build time and checked, rather than committed](decisions/a-catalog-generated-at-build-not-committed.md):
+  it stays committed, and changes made in parallel merge through `dotnet levee catalog merge`.
