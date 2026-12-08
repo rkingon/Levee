@@ -233,7 +233,7 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
         var cancelled = await cancelling.WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         Assert.Equal(["Running"], cancelled.Value);
-        // Between writes now, waiting on its token: signalled, so it never sends its second.
+        // Signalled once that write commits, so it never sends its second.
         await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "cancelled");
         Assert.True(Cancellable.Cancelled.ContainsKey(id));
         Assert.Equal(1, Cancellable.Runs[id]);
@@ -660,12 +660,22 @@ internal sealed class CancellableProcess : IProcess<CancellableProcessInput>
 {
     public async Task RunAsync(CancellableProcessInput input, ProcessContext context, CancellationToken ct)
     {
-        var first = await context.StepAsync("first", t => context.SendAsync(new CancellableStep(input.Tenant, input.Id), t), ct);
-        if (!first.IsSuccess)
+        try
         {
-            throw new InvalidOperationException(first.Error.Code);
+            var first = await context.StepAsync("first", t => context.SendAsync(new CancellableStep(input.Tenant, input.Id), t), ct);
+            if (!first.IsSuccess)
+            {
+                throw new InvalidOperationException(first.Error.Code);
+            }
+            await Task.Delay(Timeout.Infinite, ct);
+            await context.StepAsync("second", t => context.SendAsync(new CancellableStep(input.Tenant, input.Id), t), ct);
         }
-        await Cancellable.WaitAsync(input.Id, Task.Delay(Timeout.Infinite, ct), ct);
-        await context.StepAsync("second", t => context.SendAsync(new CancellableStep(input.Tenant, input.Id), t), ct);
+        // The cancel commits once the first step's write does, so the token may be heard while that step's result is still
+        // being recorded, not only in the wait between writes.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Cancellable.Cancelled[input.Id] = true;
+            throw;
+        }
     }
 }
