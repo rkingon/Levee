@@ -32,7 +32,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
 
         Assert.True(sent.IsSuccess, sent.Error?.Message);
         // To the address the code was asked for, not the platform's account alone.
-        var mail = Assert.Single(pipeline.Mail.Sent, s => s.Key == key);
+        var mail = Assert.Single(pipeline.Mail.Sent, s => s.SendId == key);
         Assert.Equal("ada@example.test", JsonDocument.Parse(mail.Body).RootElement.GetProperty("to").GetString());
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
