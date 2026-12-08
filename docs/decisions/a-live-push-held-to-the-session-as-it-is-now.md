@@ -1,6 +1,6 @@
 ---
 status: open
-release: next
+release: 0.11.0
 from: an audit
 ---
 
