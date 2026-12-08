@@ -320,7 +320,7 @@ read the code it's compiled from before inventing:
 
 ### Another service, a CLI or a web calling the platform
 
-- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one key. Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
+- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one key; a caller resending a lost write passes its key, SendAsync(operation, key, ct); a web's form sends its own. Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
 - `LeveeDeviceSignIn`: new LeveeDeviceSignIn(http, "&lt;your-device-client>") (http.BaseAddress the Host): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire. ([Sign-in: A device](../sign-in.md#a-device))
 
 ### Data about a person (a name, a phone number, an email)

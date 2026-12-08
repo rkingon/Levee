@@ -140,8 +140,8 @@ stay the app's.
   `IVersionedOperation<TId>` ([Aggregates](aggregates.md)).
 - A write is retryable with an idempotency key (`SendAsync(operation, principal, key, ct)`, the `Idempotency-Key`
   header): sent again, it answers the first result instead of writing twice, and equal requests at once make one write.
-  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`
-  ([Clients](clients.md#a-typed-client)).
+  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`. A client sends one
+  with `LeveeClient.SendAsync(operation, key, ct)` ([Clients](clients.md#a-typed-client)).
 - Only the dispatcher commits, but a handler or an adapter may flush: `IFlush` sends pending writes inside the open
   transaction, so a later query or set-based statement sees them, and refuses outside an operation. A handler whose
   answer carries what the save writes (a root's new `Version`) flushes before it answers

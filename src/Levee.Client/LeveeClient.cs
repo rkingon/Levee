@@ -48,7 +48,7 @@ public sealed class LeveeClientOptions
 /// caller's cancellation is thrown, never answered.
 /// </summary>
 [Brief("Another service, a CLI or a web calling the platform",
-    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one key. Never its own HttpClient aimed at /ops.",
+    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one key; a caller resending a lost write passes its key, SendAsync(operation, key, ct); a web's form sends its own. Never its own HttpClient aimed at /ops.",
     Index = "`AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`",
     Doc = "docs/clients.md#You write")]
 public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, LeveeClientOptions? options = null)
@@ -59,8 +59,23 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// Sends <paramref name="operation"/> and answers its result, or its failure. A write carries an idempotency key of its
     /// own, kept across its retries, so what it commits in its own transaction is written once however many times it's sent
     /// within <see cref="LeveeClientOptions.RetryWindow"/>; an operation it sends that commits on its own isn't held by that key.
+    /// Sent from a web's post fragment for a signed-in visitor, a write's key is its form's instead (<c>Levee.Web</c>'s
+    /// <c>HxForm</c>), so the form sent again after its answer was lost gets the first answer.
     /// </summary>
-    public async Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct)
+    public Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, CancellationToken ct) =>
+        SendAsync(operation, idempotencyKey: null, ct);
+
+    /// <summary>
+    /// As <see cref="SendAsync{TResult}(IOperation{TResult}, CancellationToken)"/>, under the caller's own key: a write sent
+    /// again with the same <paramref name="idempotencyKey"/> by the same caller, in the same scope, with the same input,
+    /// within the platform's <c>IdempotencyKeyLifetime</c>, answers what the first committed rather than writing twice (or
+    /// <c>idempotency.replayed</c>, if that answer carried a <c>[Secret]</c>); other input under a key that committed is
+    /// <c>idempotency.mismatch</c>, though a change only to a <c>[Secret]</c> member of it isn't other input. Null is the
+    /// key the other overload sends; a read ignores it. Refused before it's sent
+    /// (<c>idempotency.invalid_key</c>) when it isn't 1 to 255 visible ASCII characters, which a header carries intact, or
+    /// the client holds no keys (<see cref="LeveeClientOptions.IdempotencyKeys"/>).
+    /// </summary>
+    public async Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, string? idempotencyKey, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
         var found = Find(operation);
@@ -69,8 +84,26 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             return found.Error;
         }
         var (descriptor, input) = found.Value;
+        if (idempotencyKey is null && !descriptor.ReadOnly && _options.IdempotencyKeys)
+        {
+            idempotencyKey = FormKey.Take(descriptor.Name);
+        }
+        if (idempotencyKey is not null && !descriptor.ReadOnly)
+        {
+            // Stricter than the platform's: a header carries no character past ASCII, and loses the spaces at its edges.
+            if (!FormKey.IsKey(idempotencyKey))
+            {
+                return Error.Validation(LeveeErrors.InvalidIdempotencyKey,
+                    $"{descriptor.Name}'s idempotency key isn't one this client sends: 1 to 255 characters, each visible ASCII.");
+            }
+            if (!_options.IdempotencyKeys)
+            {
+                return Error.Validation(LeveeErrors.InvalidIdempotencyKey,
+                    $"{descriptor.Name} was given an idempotency key by a client that holds none (LeveeClientOptions.IdempotencyKeys is off, for callers who don't sign in, whose key the platform refuses).");
+            }
+        }
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
-        var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : Guid.CreateVersion7().ToString();
+        var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
         var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
@@ -413,6 +446,50 @@ internal static class UiOrigin
     }
 
     private sealed class Restore(string? before) : IDisposable
+    {
+        public void Dispose() => Current.Value = before;
+    }
+}
+
+/// <summary>
+/// The key a web's form posted, set by <c>Levee.Web</c> for the post it answers, so a form sent again after its answer was
+/// lost repeats its writes' keys with no app code. The platform holds a claim per caller, operation and key, so each
+/// operation's first send takes the key itself and its next ones the key numbered (<c>key/2</c>), in the order the post
+/// calls <c>SendAsync</c>, which takes it before its first await: the same order again when the post runs again, for sends
+/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
+/// </summary>
+internal static class FormKey
+{
+    private static readonly AsyncLocal<Posted?> Current = new();
+
+    /// <summary>Until it's disposed, the writes this async flow sends go under <paramref name="key"/>, numbered past each operation's first.</summary>
+    public static IDisposable Use(string key)
+    {
+        var before = Current.Value;
+        Current.Value = new Posted(key);
+        return new Restore(before);
+    }
+
+    /// <summary>Whether a client sends <paramref name="key"/> as it was posted: what a form keeps and the client takes.</summary>
+    public static bool IsKey(string key) => key.Length is > 0 and <= 255 && key.All(c => c is > ' ' and <= '~');
+
+    public static string? Take(string operation)
+    {
+        if (Current.Value is not { } posted)
+        {
+            return null;
+        }
+        var sent = posted.Sends.AddOrUpdate(operation, 1, (_, n) => n + 1);
+        return sent == 1 || !IsKey(posted.Key) ? posted.Key : $"{posted.Key}/{sent}";
+    }
+
+    private sealed record Posted(string Key)
+    {
+        // A flow's forks (a Task.WhenAll) share it, so counting is atomic; forks of one operation number in the order they send.
+        public System.Collections.Concurrent.ConcurrentDictionary<string, int> Sends { get; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed class Restore(Posted? before) : IDisposable
     {
         public void Dispose() => Current.Value = before;
     }

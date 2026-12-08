@@ -118,8 +118,12 @@ public sealed class FragmentTests
     public async Task A_form_posts_to_its_fragment_and_targets_itself_whole()
     {
         var html = await RenderAsync<HxForm>(new() { ["Post"] = Save, ["id"] = "note-form" });
+        var again = await RenderAsync<HxForm>(new() { ["Post"] = Save, ["id"] = "note-form" });
 
-        Assert.Equal("""<form id="note-form" hx-post="/acme/notes" hx-target="this" hx-swap="outerHTML" method="post" action="/acme/notes"></form>""", html);
+        var key = System.Text.RegularExpressions.Regex.Match(html, """<input type="hidden" name="idempotency-key" value="([0-9a-f-]{36})" />""").Groups[1].Value;
+        Assert.Equal($"""<form id="note-form" hx-post="/acme/notes" hx-target="this" hx-swap="outerHTML" method="post" action="/acme/notes"><input type="hidden" name="idempotency-key" value="{key}" /></form>""", html);
+        // A form shown again is a new request: its key is its own.
+        Assert.DoesNotContain(key, again, StringComparison.Ordinal);
     }
 
     [Fact]
