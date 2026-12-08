@@ -51,29 +51,83 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         return builder.Build();
     }
 
-    private static OAuthGrantKey NewKey() => OAuthGrantKey.Of("acme_files", new OAuthConnectionRow("levee", "public", "connections", Guid.CreateVersion7(), Guid.CreateVersion7()));
+    private static OAuthGrantKey NewKey() =>
+        OAuthGrantKey.Of("acme_files", new OAuthConnectionRow("levee", "public", OAuthGrantConformance.Table, Guid.CreateVersion7(), Guid.CreateVersion7()));
 
     private static WorkScope NewTenant() => new($"t{Guid.CreateVersion7():N}", ReadOnly: false);
 
     private static OAuthIssued Issued(string name, TimeSpan? lifetime = null) =>
         new(new OAuthToken($"access-{name}"), lifetime ?? TimeSpan.FromHours(1), new OAuthToken($"refresh-{name}"), TimeProvider.System.GetTimestamp());
 
-    private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host, IStartCheck check)
+    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(1);
+
+    /// <summary>The table the conformance keys name, isolated by scope; and two whose policies only look like Levee's.</summary>
+    private async Task TablesAsync()
     {
-        await using var scope = host.Services.CreateAsyncScope();
-        return await check.ProblemsAsync(scope.ServiceProvider, Ct);
+        if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{OAuthGrantConformance.Table}'") == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table {OAuthGrantConformance.Table} (id uuid primary key, tenant text not null);
+                {LeveeSchema.Isolation(OAuthGrantConformance.Table, "tenant")}
+                create table oauth_shared_lookalike (id uuid primary key, tenant text not null);
+                alter table oauth_shared_lookalike enable row level security;
+                alter table oauth_shared_lookalike force row level security;
+                create policy levee_scope on oauth_shared_lookalike using (true) with check (true);
+                create table oauth_partition_lookalike (id uuid primary key, tenant text not null);
+                alter table oauth_partition_lookalike enable row level security;
+                alter table oauth_partition_lookalike force row level security;
+                create policy levee_scope on oauth_partition_lookalike
+                  using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''))
+                  with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''));
+                """);
+        }
     }
 
-    private static async Task<OAuthGrantRead> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
+    private static async Task<OAuthVerdict.Send> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
     {
         var turn = await node.InAsync(tenant, call => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct), Ct);
-        Assert.True(await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!.Value, Issued(name), call), Ct));
-        return await node.InAsync(tenant, call => grants.ReadAsync(key, call, Ct), Ct);
+        Assert.True(await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued(name), call), Ct));
+        return Assert.IsType<OAuthVerdict.Send>(await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh()));
     }
+
+    private static Task<OAuthVerdict> DecideAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, OAuthAsk ask, TimeSpan? lease = null) =>
+        node.InAsync(tenant, call => grants.DecideAsync(key, ask, lease ?? TimeSpan.FromSeconds(30), Skew, call, Ct), Ct);
+
+    /// <summary>A grant writer called as the runtime role, in <paramref name="scope"/>: its answer, or the SQLSTATE that refused it.</summary>
+    private async Task<(object? Answer, string? Refused)> AsAppAsync(string sql, string scope, string platform = "off")
+    {
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", app, tx)
+        {
+            Parameters = { new() { Value = scope }, new() { Value = platform } },
+        })
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, app, tx);
+        try
+        {
+            var answer = await command.ExecuteScalarAsync(Ct);
+            await tx.CommitAsync(Ct);
+            return (answer, null);
+        }
+        catch (PostgresException e)
+        {
+            return (null, e.SqlState);
+        }
+    }
+
+    /// <summary>A send's decision of <paramref name="key"/>'s grant, named by hand: <paramref name="column"/> of its answer.</summary>
+    private static string Decide(string scope, OAuthGrantKey key, string column = "verdict::text", string table = OAuthGrantConformance.Table) =>
+        $"select d.{column} from levee_oauth_grant_decide('{scope}', 'acme_files', 'public', '{table}', '{key.Row.Key}', '{key.Row.Grant}', 'send', null, null, null, null, "
+        + "null, null, null, interval '1 minute', interval '1 minute') d";
 
     [Fact]
     public async Task Postgres_holds_every_guarantee_across_two_hosts_with_their_own_directories_and_one_ring()
     {
+        await TablesAsync();
         using var one = Build();
         using var two = Build();
 
@@ -84,8 +138,8 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         var (node, grants) = (new ComposedNode(one.Services), one.Services.GetRequiredService<OAuthGrants>());
         var (tenant, key) = (NewTenant(), NewKey());
         await ConnectAsync(node, grants, tenant, key, "restart");
-        var read = await new ComposedNode(restarted.Services).InAsync(tenant, call => restarted.Services.GetRequiredService<OAuthGrants>().ReadAsync(key, call, Ct), Ct);
-        Assert.Equal("access-restart", read.Access?.Value);
+        var sent = await DecideAsync(new ComposedNode(restarted.Services), restarted.Services.GetRequiredService<OAuthGrants>(), tenant, key, new OAuthAsk.Fresh());
+        Assert.Equal("access-restart", Assert.IsType<OAuthVerdict.Send>(sent).Access.Value);
     }
 
     [Fact]
@@ -99,43 +153,75 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
-    public async Task The_runtime_role_reaches_neither_table_and_a_writer_holds_to_its_transactions_scope()
+    public async Task Every_answer_the_store_gives_a_send_is_of_one_closed_type_the_code_decodes_whole()
     {
-        using var host = Build();
-        var (tenant, key) = (NewTenant(), NewKey());
-        await ConnectAsync(new ComposedNode(host.Services), host.Services.GetRequiredService<OAuthGrants>(), tenant, key, "role");
-        await using var app = new NpgsqlConnection(postgres.App);
-        await app.OpenAsync(Ct);
-
-        async Task<string> RefusedAsync(string sql, string scope = "", string platform = "off")
+        await TablesAsync();
+        // As the runtime role: what every writer it's granted answers. None answers how a send stands as open text.
+        var answered = new List<string>();
+        foreach (var writer in LeveeSchema.OAuthGrantFunctions("public"))
         {
-            await using var tx = await app.BeginTransactionAsync(Ct);
-            await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", app, tx)
-            {
-                Parameters = { new() { Value = scope }, new() { Value = platform } },
-            })
-            {
-                await set.ExecuteNonQueryAsync(Ct);
-            }
-            await using var command = new NpgsqlCommand(sql, app, tx);
-            return (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync(Ct))).SqlState;
+            var (answer, refused) = await AsAppAsync($"select pg_get_function_result(to_regprocedure('{writer}'))", "");
+            Assert.Null(refused);
+            answered.Add($"{writer[..writer.IndexOf('(')]} → {answer}");
         }
+        Assert.Contains(answered, a => a.Contains("levee_oauth_grant_decide → TABLE(verdict levee_oauth_verdict,", StringComparison.Ordinal));
+        Assert.DoesNotContain(answered, a => a.EndsWith("→ text", StringComparison.Ordinal) || a.Contains("found text", StringComparison.Ordinal));
 
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await RefusedAsync("select * from levee_oauth_grant"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await RefusedAsync("select * from levee_oauth_code"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await RefusedAsync("update levee_oauth_grant set state = 'connected'"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await RefusedAsync("delete from levee_oauth_code"));
-        // Named for the tenant from another tenant's transaction, or from the platform's.
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
-            await RefusedAsync($"select * from levee_oauth_grant_read('{tenant.Key}', 'acme_files', '{key.Connection}')", scope: "another"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
-            await RefusedAsync($"select * from levee_oauth_grant_read('{tenant.Key}', 'acme_files', '{key.Connection}')", scope: tenant.Key!, platform: "on"));
-        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await RefusedAsync("select levee_oauth_grant_scope('')"));
+        // Every label the type has is one of the code's, decoded through the ledger's own decoder, each to a variant of its own.
+        var (labels, _) = await AsAppAsync("select enum_range(null::levee_oauth_verdict)::text[]", "");
+        Assert.Equal(OAuthDecided.Labels, (string[])labels!);
+        var decoded = OAuthDecided.Labels.Select(label => PostgresOAuthGrantLedger.Decode(
+            new PostgresOAuthGrantLedger.DecidedRow(label, "t", 1, 1, Guid.CreateVersion7(), [1], null, [2]), (_, _) => new NoEnd())).ToList();
+        Assert.Equal(OAuthDecided.Labels.Count, decoded.Select(d => d.GetType()).Distinct().Count());
+        Assert.Equal(OAuthDecided.Labels, decoded.Select(RecordingLedger.Label));
+        Assert.Throws<InvalidOperationException>(() => PostgresOAuthGrantLedger.Decode(new PostgresOAuthGrantLedger.DecidedRow("granted", "t", 1, 1, null, null, null, null), (_, _) => new NoEnd()));
+        Assert.Throws<InvalidOperationException>(() => PostgresOAuthGrantLedger.Decode(new PostgresOAuthGrantLedger.DecidedRow("send", "t", 1, 1, null, null, null, null), (_, _) => new NoEnd()));
+        var (outcomes, _) = await AsAppAsync("select enum_range(null::levee_oauth_refresh_outcome)::text[]", "");
+        Assert.Equal(["refreshed", "unsent", "spent"], (string[])outcomes!);
+    }
+
+    private sealed class NoEnd : IOAuthGrantEnd
+    {
+        public Task<OAuthHanded> HandAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<OAuthDecided> EndAsync(OAuthEnd end, CancellationToken ct) => throw new NotSupportedException();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]
-    public async Task Tokens_reach_the_table_sealed_and_a_refresh_token_never_leaves_through_a_read()
+    public async Task The_runtime_role_reaches_neither_table_and_a_writer_holds_to_its_transactions_scope_and_its_rows_isolation()
     {
+        await TablesAsync();
+        using var host = Build();
+        var (tenant, key) = (NewTenant(), NewKey());
+        await ConnectAsync(new ComposedNode(host.Services), host.Services.GetRequiredService<OAuthGrants>(), tenant, key, "role");
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select * from levee_oauth_grant", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select * from levee_oauth_code", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("update levee_oauth_grant set state = 'connected'", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("delete from levee_oauth_code", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select levee_oauth_grant_scope('')", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select levee_oauth_grant_kind('public', 'x')", "")).Refused);
+        // Named for the tenant from another tenant's transaction, or from the platform's.
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync(Decide(tenant.Key!, key), "another")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync(Decide(tenant.Key!, key), tenant.Key!, platform: "on")).Refused);
+        // Its own: sent, and a send's answer never carries the refresh token.
+        Assert.Equal("send", (await AsAppAsync(Decide(tenant.Key!, key), tenant.Key!)).Answer);
+        Assert.Equal(DBNull.Value, (await AsAppAsync(Decide(tenant.Key!, key, "refresh_token"), tenant.Key!)).Answer);
+        // From a subscope of the tenant, by hand, for a row its table holds to the tenant's own scope: refused, never a grant of the subscope's.
+        var live = WorkScope.Partitioned(tenant.Key!, "live");
+        Assert.Equal(LeveeSchema.GrantElsewhereState, (await AsAppAsync(Decide(live, key), live)).Refused);
+        // A table whose policy only looks like Levee's isolation keeps no grant, however it's asked.
+        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_shared_lookalike"), tenant.Key!)).Refused);
+        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_lookalike"), live)).Refused);
+        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "no_such_table"), tenant.Key!)).Refused);
+    }
+
+    [Fact]
+    public async Task Tokens_reach_the_table_sealed()
+    {
+        await TablesAsync();
         using var host = Build();
         var (tenant, key) = (NewTenant(), NewKey());
         await ConnectAsync(new ComposedNode(host.Services), host.Services.GetRequiredService<OAuthGrants>(), tenant, key, "sealed-at-rest");
@@ -144,15 +230,12 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
             select count(*) from levee_oauth_grant where connection = $1 and access_token is not null and refresh_token is not null
               and position(convert_to('access-sealed-at-rest', 'UTF8') in access_token) = 0 and position(convert_to('refresh-sealed-at-rest', 'UTF8') in refresh_token) = 0
             """, key.Connection));
-        Assert.Equal("generation,issuance,state,access_token,access_for,refreshable", await postgres.TextAsync("""
-            select string_agg(p, ',' order by o) from unnest((select proargnames from pg_proc where oid = 'public.levee_oauth_grant_read(text, text, text)'::regprocedure)) with ordinality a(p, o)
-            where o > 3
-            """));
     }
 
     [Fact]
     public async Task A_disconnect_commits_and_rolls_back_with_its_operation_and_what_was_kept_beside_it_stays()
     {
+        await TablesAsync();
         using var host = Build();
         var node = new ComposedNode(host.Services);
         var grants = host.Services.GetRequiredService<OAuthGrants>();
@@ -163,39 +246,42 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         // without waiting on the unit's own lock on the row.
         var claim = await node.InAsync(tenant, async call =>
         {
-            var claimed = Assert.IsType<OAuthRefresh.Claimed>(await grants.BeginRefreshAsync(read, TimeSpan.FromMilliseconds(500), call, Ct)).Claim;
+            var claimed = Assert.IsType<OAuthVerdict.Claimed>(await grants.DecideAsync(key, new OAuthAsk.Held(read.Generation, read.Issuance), TimeSpan.FromMilliseconds(500),
+                Skew, call, Ct)).Claim;
             await grants.DisconnectAsync(key, call, Ct);
-            Assert.Equal(OAuthGrantState.None, (await grants.ReadAsync(key, call, Ct)).State);
-            Assert.Equal(OAuthRefreshEnd.Changed, await grants.EndRefreshAsync(claimed, OAuthRefreshOutcome.Refreshed, Issued("d1"), call).WaitAsync(TimeSpan.FromSeconds(5), Ct));
-            Assert.IsType<OAuthRefresh.Changed>(await grants.BeginRefreshAsync(read, TimeSpan.FromSeconds(30), call, Ct));
+            Assert.IsType<OAuthVerdict.Required>(await grants.DecideAsync(key, new OAuthAsk.Fresh(), TimeSpan.FromSeconds(30), Skew, call, Ct));
+            Assert.IsType<OAuthVerdict.Superseded>(await grants.RefreshedAsync(claimed, Issued("d1"), call).WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.IsType<OAuthVerdict.Superseded>(await grants.DecideAsync(key, new OAuthAsk.Held(read.Generation, null), TimeSpan.FromSeconds(30), Skew, call, Ct));
+            Assert.Equal(OAuthHanded.Superseded, await grants.HandsAsync(key, read.Generation, call, Ct));
             Assert.StartsWith("oauth.conformance took a consent for acme_files's OAuth grant for a connection after disconnecting it in the same operation",
                 Assert.Throws<InvalidOperationException>(() => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct).GetAwaiter().GetResult()).Message,
                 StringComparison.Ordinal);
             return claimed;
         }, Ct, rollBack: true);
-        Assert.NotNull(claim);
-        Assert.Equal(OAuthGrantState.Refreshing, (await node.InAsync(tenant, call => grants.ReadAsync(key, call, Ct), Ct)).State);
+        await claim.End.DisposeAsync();
+        Assert.IsType<OAuthVerdict.Wait>(await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh()));
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
         // Its refresh token reached the wire, as far as anyone knows: spent, never handed out again.
-        Assert.Equal(OAuthGrantState.Spent, (await node.InAsync(tenant, call => grants.ReadAsync(key, call, Ct), Ct)).State);
+        Assert.IsType<OAuthVerdict.Required>(await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh()));
 
         // A code recorded in a unit that rolls back stays recorded.
         var code = $"code-{Guid.CreateVersion7():N}";
         Assert.NotNull(await node.InAsync(tenant, call => grants.BeginConsentAsync(key, code, call, Ct), Ct, rollBack: true));
         Assert.Null(await node.InAsync(tenant, call => grants.BeginConsentAsync(key, code, call, Ct), Ct));
 
-        // Committed, a disconnect holds on another host's next read.
+        // Committed, a disconnect holds on another host's next send.
         var other = NewKey();
         await ConnectAsync(node, grants, tenant, other, "d2");
         await node.InAsync(tenant, async call => { await grants.DisconnectAsync(other, call, Ct); return 0; }, Ct);
         using var another = Build();
-        Assert.Equal(OAuthGrantState.None,
-            (await new ComposedNode(another.Services).InAsync(tenant, call => another.Services.GetRequiredService<OAuthGrants>().ReadAsync(other, call, Ct), Ct)).State);
+        Assert.IsType<OAuthVerdict.Required>(await DecideAsync(new ComposedNode(another.Services), another.Services.GetRequiredService<OAuthGrants>(), tenant, other,
+            new OAuthAsk.Fresh()));
     }
 
     [Fact]
     public async Task An_access_token_ends_from_its_writes_arrival_however_long_it_waits_on_the_row()
     {
+        await TablesAsync();
         using var host = Build();
         var node = new ComposedNode(host.Services);
         var grants = host.Services.GetRequiredService<OAuthGrants>();
@@ -209,14 +295,14 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         {
             await hold.ExecuteNonQueryAsync(Ct);
         }
-        var ending = node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!.Value, Issued("waited", TimeSpan.FromSeconds(1)), call), Ct);
+        var ending = node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued("waited", TimeSpan.FromSeconds(1)), call), Ct);
         await Task.Delay(TimeSpan.FromSeconds(2), Ct);
         await holding.CommitAsync(Ct);
         Assert.True(await ending);
 
-        var read = await node.InAsync(tenant, call => grants.ReadAsync(key, call, Ct), Ct);
-        Assert.Equal("access-waited", read.Access?.Value);
-        Assert.False(read.Usable(TimeProvider.System, TimeSpan.Zero));
+        // Kept, and ended by the time anything asks: refreshed, never sent.
+        var decided = await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh());
+        await Assert.IsType<OAuthVerdict.Claimed>(decided).Claim.End.DisposeAsync();
     }
 
     [Fact]
@@ -228,7 +314,8 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
             create schema oauth authorization oauth_owner;
             """);
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = "oauth_owner", Password = "oauth" }.ConnectionString;
-        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Create("oauth") + LeveeSchema.Grants("oauth_app", "oauth"), Ct);
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Create("oauth") + LeveeSchema.Grants("oauth_app", "oauth")
+            + "create table oauth.c (id uuid primary key, tenant text not null);\n" + LeveeSchema.Isolation("oauth.c", "tenant", schema: "oauth"), Ct);
         await using var app = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.Owner) { Username = "oauth_app", Password = "oauth", SearchPath = "oauth" }.ConnectionString);
         await app.OpenAsync(Ct);
 
@@ -245,18 +332,26 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
             return answer;
         }
 
-        var turn = (long)(await AsAppAsync("select oauth.levee_oauth_consent_begin('acme', 'acme_files', 'c1', sha256('code'::bytea))"))!;
-        Assert.Equal(true, await AsAppAsync($"select oauth.levee_oauth_consent_end('acme', 'acme_files', 'c1', {turn}, '\\x01', interval '1 hour', '\\x02')"));
-        Assert.Equal("connected", await AsAppAsync("select state from oauth.levee_oauth_grant_read('acme', 'acme_files', 'c1')"));
-        Assert.Equal("claimed", await AsAppAsync($"select found from oauth.levee_oauth_refresh_begin('acme', 'acme_files', 'c1', {turn}, 1, interval '1 minute', false)"));
-        Assert.Equal(DBNull.Value, await AsAppAsync("select oauth.levee_oauth_consent_begin('acme', 'acme_files', 'c2', sha256('code'::bytea))"));
+        var (row, grant) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var at = $"'acme', 'acme_files', 'oauth', 'c', '{row}', '{grant}'";
+        var turn = (long)(await AsAppAsync($"select turn from oauth.levee_oauth_consent_begin({at}, sha256('code'::bytea))"))!;
+        Assert.Equal(true, await AsAppAsync($"select oauth.levee_oauth_consent_end({at}, {turn}, '\\x01', interval '1 hour', '\\x02')"));
+        Assert.Equal("send", await AsAppAsync($"select verdict::text from oauth.levee_oauth_grant_decide({at}, 'send', null, null, null, null, null, null, null, interval '1 minute', interval '1 minute')"));
+        Assert.Equal("claimed", await AsAppAsync($"select verdict::text from oauth.levee_oauth_grant_decide({at}, 'send', {turn}, 1, null, null, null, null, null, interval '1 minute', interval '1 minute')"));
+        Assert.Equal(DBNull.Value, await AsAppAsync($"select turn from oauth.levee_oauth_consent_begin({at}, sha256('code'::bytea))"));
+    }
+
+    private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host, IStartCheck check)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await check.ProblemsAsync(scope.ServiceProvider, Ct);
     }
 
     [Fact]
     public async Task Before_its_upgrade_a_Host_keeping_grants_doesnt_start_and_after_it_does()
     {
         using var host = Build();
-        await postgres.ExecuteAsync("drop function levee_oauth_refresh_end(text, text, text, uuid, bigint, text, bytea, interval, bytea)");
+        await postgres.ExecuteAsync($"drop function {LeveeSchema.OAuthGrantFunctions("public")[0]}");
         try
         {
             Assert.Contains(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()),
@@ -271,7 +366,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         // A Host with no provider keeping grants isn't refused for them. Each asked fresh: a Host that passed once isn't asked again.
         using var none = Build(uses: false);
         using var ungranted = Build();
-        await postgres.ExecuteAsync("revoke execute on function levee_oauth_grant_read(text, text, text) from app");
+        await postgres.ExecuteAsync($"revoke execute on function {LeveeSchema.OAuthGrantFunctions("public")[0]} from app");
         try
         {
             Assert.DoesNotContain(await ProblemsAsync(none, new IsolationAtStart<SampleDbContext>()), p => p.Contains("OAuth grant", StringComparison.Ordinal));

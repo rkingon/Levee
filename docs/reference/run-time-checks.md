@@ -1537,6 +1537,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … was handed …'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its own (the consent's start), and consent and send from the operations that load it after it commits.
 ```
 
+### Grant kept elsewhere
+
+```text wrap
+… reached …'s OAuth grant on … from scope '…', and the grant is kept under the scope its row was first consented in, spelled another way. Fix: name the operation's scope as the row's owner column holds it.
+```
+
 ### Grant left connected
 
 ```text wrap
@@ -1547,6 +1553,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … carries no OAuth grant, and … authenticates by its users' grants. Fix: send it WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)), the connection loaded by the operation that sends.
+```
+
+### Grant on unisolated root
+
+```text wrap
+… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
 ```
 
 ### Grant outside its operation

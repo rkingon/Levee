@@ -90,6 +90,9 @@ internal sealed partial class ProviderCall
     /// <summary>The call of an <see cref="Acts.Once"/> action it's a send of, whose claim is held as each attempt is handed over.</summary>
     public OnceRun? Once { get; init; }
 
+    /// <summary>The store asked, as each attempt is handed over, whether the consent its credential is under still stands; null for any other credential.</summary>
+    public Func<CancellationToken, Task<OAuthHanded>>? Held { get; init; }
+
     /// <summary>The job's mark that its run handed this send over, committed at the edge before each attempt leaves; null where none is kept.</summary>
     public Func<CancellationToken, Task>? Reach { get; init; }
 
@@ -424,6 +427,7 @@ internal sealed partial class ProviderCall
         DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
         CallDueException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
         OnceClaimLostException => OnceAnswers.InFlight(Named),
+        ConsentUnheldException e => e.Answer(Named),
         ReachUnmarkedException => Unavailable(LeveeErrors.StoreUnavailable, $"{Named} wasn't sent: its job's mark that it may reach {Provider.Name} couldn't be kept.", null),
         AnswerTooLargeException e => TooLarge(e.Max),
         StreamRefusedException e => e.Error,
@@ -525,6 +529,9 @@ internal sealed partial class ProviderCall
     public static void Unhad(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
         LogUnhad(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
 
+    /// <summary>A refresh whose caller had left by the time it failed: its claim ended as far as it could, its failure a bug of the exchange's.</summary>
+    public static void Unended(ILogger log, string provider, string connection, Exception failure) => Tell(() => LogUnended(log, provider, connection, failure));
+
     /// <summary>A send that never left: its client-credentials token couldn't be had (the token endpoint failing or refusing the client).</summary>
     public static void Untokened(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
         LogUntokened(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
@@ -621,6 +628,9 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its credential's exchange answered {Code} (operation {Operation})")]
     private static partial void LogUnhad(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Provider}'s refresh of {Connection}'s grant failed after its caller had left")]
+    private static partial void LogUnended(ILogger logger, string provider, string connection, Exception failure);
 
     [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its client-credentials token wasn't had ({Code}) (operation {Operation})")]
     private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string code, string operation);

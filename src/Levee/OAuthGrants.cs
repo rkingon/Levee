@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -45,85 +46,116 @@ internal sealed record OAuthGrantKey
     public override string ToString() => $"{Provider} {Connection}";
 }
 
-internal enum OAuthGrantState
-{
-    /// <summary>Never consented, or disconnected.</summary>
-    None,
-
-    Connected,
-
-    /// <summary>A refresh is under way under a live claim.</summary>
-    Refreshing,
-
-    /// <summary>
-    /// Its refresh token may have reached the vendor without an answer that could be kept (or the vendor refused it): sent
-    /// again it's a reuse a vendor may answer by revoking the grant (RFC 9700 §4.14.2), so only a new consent connects it.
-    /// </summary>
-    Spent,
-}
-
-/// <summary>
-/// A grant as a ledger keeps it: its tokens ciphertext, and never its refresh token, which only a claim hands out;
-/// <paramref name="Refreshable"/> says whether one is kept.
-/// </summary>
-internal sealed record OAuthGrantRow(long Generation, long Issuance, OAuthGrantState State, byte[]? Access, TimeSpan? AccessFor, bool Refreshable);
-
 /// <summary>
 /// Tokens as a ledger is handed them, sealed. <paramref name="AccessLeft"/> is what's left of the access token's life (null
 /// where the vendor gave none), asked by the ledger as it submits the write, so time spent reaching the store isn't kept as life.
 /// </summary>
 internal sealed record OAuthSealedTokens(byte[]? Access, Func<TimeSpan?> AccessLeft, byte[]? Refresh);
 
-internal enum OAuthRefreshFound
+/// <summary>A consent's turn, taken as its code was recorded, and the home its tokens are sealed under.</summary>
+internal sealed record OAuthConsentTurn(long Turn, string Home);
+
+/// <summary>What a send asks the store as it has a grant's token.</summary>
+internal abstract record OAuthAsk
 {
-    /// <summary>The caller's: committed before anything is exchanged, its refresh token handed to it alone.</summary>
-    Claimed,
+    private OAuthAsk()
+    {
+    }
 
-    /// <summary>Another issuance than the caller read, still usable: sent instead, nothing exchanged.</summary>
-    Newer,
+    /// <summary>A call's first: it holds no consent yet.</summary>
+    public sealed record Fresh : OAuthAsk;
 
-    InFlight,
-
-    Spent,
-
-    /// <summary>The consent changed since the caller read it (a reconnect, a disconnect): nothing of the caller's goes to it.</summary>
-    Changed,
-
-    None,
+    /// <summary>The consent the call holds, after a wait or the vendor's 401, and the issuance the vendor refused where it did.</summary>
+    public sealed record Held(long Generation, long? Refused) : OAuthAsk;
 }
 
-/// <summary>How a refresh's claim was found, as a ledger answers it: ciphertext, its access token only when <see cref="OAuthRefreshFound.Newer"/>.</summary>
-internal sealed record OAuthRefreshBegun(OAuthRefreshFound Found, Guid? Claim, byte[]? Refresh, long Generation, long Issuance, byte[]? Access, TimeSpan? AccessFor);
-
-/// <summary>How a refresh's end was found under its claim.</summary>
-internal enum OAuthRefreshEnd
+/// <summary>How a claimed refresh ended at the vendor, as its end is written: tokens sealed.</summary>
+internal abstract record OAuthEnd
 {
-    /// <summary>Written now, or already under the same claim (an answer lost).</summary>
-    Kept,
+    private OAuthEnd()
+    {
+    }
 
-    /// <summary>
-    /// The consent changed since the claim (a reconnect, a disconnect): nothing written, and what the vendor issued is the
-    /// former consent's, never sent under the new one.
-    /// </summary>
-    Changed,
-
-    /// <summary>
-    /// Not written, the consent unchanged: the claim's lease ran out, or the store didn't answer. What the vendor issued is
-    /// still the claimer's to send.
-    /// </summary>
-    Lapsed,
-}
-
-internal enum OAuthRefreshOutcome
-{
     /// <summary>The vendor answered tokens: kept, a refresh token it didn't rotate kept as it was.</summary>
-    Refreshed,
+    public sealed record Refreshed(OAuthSealedTokens Tokens) : OAuthEnd;
 
-    /// <summary>Nothing reached the vendor: the refresh token wasn't spent, and is the next claim's.</summary>
-    Unsent,
+    /// <summary>Nothing reached the vendor, or the wire's own answer refused the client: the refresh token is the next claim's.</summary>
+    public sealed record Unsent : OAuthEnd;
 
     /// <summary>It may have reached the vendor with no answer that could be kept, or the vendor refused it.</summary>
-    Spent,
+    public sealed record Spent : OAuthEnd;
+}
+
+/// <summary>
+/// The store's decision, as a ledger decodes it: one variant per <c>levee_oauth_verdict</c>, each with exactly what it carries,
+/// tokens as ciphertext under <c>Home</c>. Consumed only through <see cref="Match{T}"/>, so a variant added is one every
+/// consumer is made to handle.
+/// </summary>
+internal abstract record OAuthDecided
+{
+    private OAuthDecided()
+    {
+    }
+
+    /// <summary>Send this token now: the consent stands, and it's live.</summary>
+    public sealed record Send(string Home, long Generation, long Issuance, byte[] Access, TimeSpan? AccessFor) : OAuthDecided;
+
+    /// <summary>The caller's refresh, committed before anything is exchanged: its refresh token, and how it's ended.</summary>
+    public sealed record Claimed(string Home, long Generation, Guid Claim, byte[] Refresh, IOAuthGrantEnd End) : OAuthDecided;
+
+    /// <summary>Another's refresh is under way under consent <paramref name="Generation"/>: nothing is sent until it ends.</summary>
+    public sealed record Wait(long Generation) : OAuthDecided;
+
+    /// <summary>A refresh's end with nothing the call can send now: its exchange sent nothing, its token ended, or another's claim holds the grant.</summary>
+    public sealed record Released : OAuthDecided;
+
+    /// <summary>The consent the call holds changed (a reconnect, a disconnect): nothing of the call's goes to it.</summary>
+    public sealed record Superseded : OAuthDecided;
+
+    /// <summary>No consent to send under: never consented, disconnected, spent or retired.</summary>
+    public sealed record Required : OAuthDecided;
+
+    /// <summary>The database's names for the variants, as <c>levee_oauth_verdict</c> declares them.</summary>
+    public static readonly IReadOnlyList<string> Labels = ["send", "claimed", "wait", "released", "superseded", "required"];
+
+    public T Match<T>(Func<Send, T> send, Func<Claimed, T> claimed, Func<Wait, T> wait, Func<Released, T> released, Func<Superseded, T> superseded,
+        Func<Required, T> required) => this switch
+        {
+            Send s => send(s),
+            Claimed c => claimed(c),
+            Wait w => wait(w),
+            Released r => released(r),
+            Superseded x => superseded(x),
+            Required q => required(q),
+            _ => throw new UnreachableException($"{GetType().Name} is no store's decision."),
+        };
+}
+
+/// <summary>Whether a token's consent still stands as it's handed to the wire.</summary>
+internal enum OAuthHanded
+{
+    Stands,
+
+    Superseded,
+
+    Required,
+}
+
+/// <summary>
+/// How a claimed refresh is handed to the wire and ended, held from the operation as it's claimed: nothing of the operation's
+/// unit or transaction is used after, so a refresh its caller stopped waiting for still ends.
+/// </summary>
+internal interface IOAuthGrantEnd : IAsyncDisposable
+{
+    /// <summary>The refresh form's handoff to the wire: its claim the live one, under the consent it was claimed in.</summary>
+    Task<OAuthHanded> HandAsync(CancellationToken ct);
+
+    /// <summary>
+    /// The claim's end, written once under it (one sent again after its answer was lost applies nothing again); then what may
+    /// be sent now: <see cref="OAuthDecided.Send"/>, <see cref="OAuthDecided.Released"/>, <see cref="OAuthDecided.Superseded"/>
+    /// or <see cref="OAuthDecided.Required"/>.
+    /// </summary>
+    Task<OAuthDecided> EndAsync(OAuthEnd end, CancellationToken ct);
 }
 
 /// <summary>
@@ -137,10 +169,8 @@ internal interface IOAuthGrantLedger
     /// <summary>Whether what it keeps outlives a restart and is the same on every node: a rotated refresh token lost is a grant lost.</summary>
     bool Durable { get; }
 
-    Task<OAuthGrantRow?> ReadAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct);
-
     /// <summary>The code's digest recorded and a consent's turn taken, in one commit: the turn, or null when the code was recorded before.</summary>
-    Task<long?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct);
+    Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct);
 
     /// <summary>
     /// The consent's tokens kept, as generation <paramref name="turn"/>, only while that turn is the one pending: true when
@@ -149,19 +179,14 @@ internal interface IOAuthGrantLedger
     Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct);
 
     /// <summary>
-    /// A refresh claimed and committed before the exchange, for <paramref name="lease"/> by the store's clock; or how it was found.
-    /// <paramref name="refused"/>: the vendor answered 401 to <paramref name="issuance"/>, so a grant that can't be renewed is
-    /// retired rather than handed back while it lives.
+    /// Whether the grant's token may be sent now: <see cref="OAuthDecided.Send"/>, <see cref="OAuthDecided.Claimed"/> (for
+    /// <paramref name="lease"/> by the store's clock), <see cref="OAuthDecided.Wait"/>, <see cref="OAuthDecided.Superseded"/> or
+    /// <see cref="OAuthDecided.Required"/>. A token is sent only while it lives past <paramref name="skew"/>.
     /// </summary>
-    Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, bool refused, OperationContext call, CancellationToken ct);
+    Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct);
 
-    /// <summary>
-    /// The refresh's end under its claim, made under consent <paramref name="generation"/>, only while its lease is live and
-    /// that consent stands: kept when written now, or already under the same claim (an answer lost), nothing applied again;
-    /// otherwise why not, and nothing written.
-    /// </summary>
-    Task<OAuthRefreshEnd> EndRefreshAsync(OAuthGrantKey key, Guid claim, long generation, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens,
-        OperationContext call, CancellationToken ct);
+    /// <summary>Whether consent <paramref name="generation"/> still stands as a token of it is handed to the wire; nothing written.</summary>
+    Task<OAuthHanded> HandAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct);
 
     /// <summary>The grant forgotten, in the operation's own transaction: committed, or rolled back, with its write.</summary>
     Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct);
@@ -192,56 +217,65 @@ internal sealed class OAuthToken(string value)
 /// </summary>
 internal sealed record OAuthIssued(OAuthToken Access, TimeSpan? Lifetime, OAuthToken? Refresh, long AnsweredAt);
 
+/// <summary>A refresh claimed: its refresh token, to hand to the wire once, under the consent it was claimed in, and how it's ended.</summary>
+internal sealed record OAuthRefreshClaim(OAuthGrantKey Key, Guid Claim, long Generation, string Home, OAuthToken Refresh, IOAuthGrantEnd End);
+
 /// <summary>
-/// A grant as a send reads it: the consent it's under, the issuance of its access token, how that token opened, and whether
-/// a refresh token is kept to renew it. <paramref name="AccessFor"/> is from <paramref name="ReadAt"/>, so it ages by elapsed time.
+/// The store's decision as a send acts on it, tokens opened: the only source of a grant's token a send carries. Consumed only
+/// through <see cref="Match{T}"/>.
 /// </summary>
-internal sealed record OAuthGrantRead(OAuthGrantKey Key, long Generation, long Issuance, OAuthGrantState State, OAuthToken? Access, TimeSpan? AccessFor,
-    long ReadAt, SealedOutcome Opened, bool Refreshable = true)
+internal abstract record OAuthVerdict
 {
-    /// <summary>
-    /// An access token to send: opened, and at least <paramref name="skew"/> from its end, if it has one; one that can't be
-    /// renewed is sent until it ends, since nothing would be had in its place.
-    /// </summary>
-    public bool Usable(TimeProvider time, TimeSpan skew) =>
-        Access is not null && (AccessFor is not { } left || left - time.GetElapsedTime(ReadAt) > (Refreshable ? skew : TimeSpan.Zero));
-}
-
-/// <summary>A refresh claimed: its refresh token, to hand to the wire once, under the consent it was claimed in.</summary>
-internal sealed record OAuthRefreshClaim(OAuthGrantKey Key, Guid Claim, long Generation, OAuthToken Refresh);
-
-/// <summary>How a refresh was found, as a send has it: one of these, each carrying only what it has.</summary>
-internal abstract record OAuthRefresh
-{
-    private OAuthRefresh()
+    private OAuthVerdict()
     {
     }
 
-    /// <summary>The caller's: its refresh token, to hand to the wire once.</summary>
-    public sealed record Claimed(OAuthRefreshClaim Claim) : OAuthRefresh;
+    /// <summary>
+    /// Send <paramref name="Access"/> now. <paramref name="AccessFor"/> is its life left as the store answered, from
+    /// <paramref name="AskedAt"/> (<see cref="TimeProvider.GetTimestamp"/>), so it ages by elapsed time.
+    /// </summary>
+    public sealed record Send(OAuthToken Access, long Generation, long Issuance, TimeSpan? AccessFor, long AskedAt) : OAuthVerdict;
 
-    /// <summary>The caller's, but its refresh token didn't open: let go unsent, and answered as <paramref name="Opened"/>.</summary>
-    public sealed record Unopened(SealedOutcome Opened) : OAuthRefresh;
+    /// <summary>The caller's refresh: its refresh token, to hand to the wire once.</summary>
+    public sealed record Claimed(OAuthRefreshClaim Claim) : OAuthVerdict;
 
-    /// <summary>Another issuance than the caller read, still usable: sent instead, nothing exchanged.</summary>
-    public sealed record Newer(OAuthGrantRead Read) : OAuthRefresh;
+    /// <summary>The token the store chose, or the caller's claimed refresh token, didn't open: nothing sent, answered as <paramref name="Opened"/>.</summary>
+    public sealed record Unopened(SealedOutcome Opened) : OAuthVerdict;
 
-    /// <summary>Another's refresh under way: the grant's token isn't sent until it ends.</summary>
-    public sealed record InFlight : OAuthRefresh;
+    /// <summary>Another's refresh under consent <paramref name="Generation"/> is under way: asked again once it may have ended.</summary>
+    public sealed record Wait(long Generation) : OAuthVerdict;
 
-    public sealed record Spent : OAuthRefresh;
+    /// <summary>A refresh's end with nothing the call can send now.</summary>
+    public sealed record Released : OAuthVerdict;
 
-    /// <summary>The consent changed since the caller read it: nothing of the caller's goes to it.</summary>
-    public sealed record Changed : OAuthRefresh;
+    public sealed record Superseded : OAuthVerdict;
 
-    /// <summary>Never consented, or disconnected.</summary>
-    public sealed record None : OAuthRefresh;
+    public sealed record Required : OAuthVerdict;
+
+    /// <summary>The store never answered: nothing proves the consent stands, so nothing is sent.</summary>
+    public sealed record Unanswered : OAuthVerdict;
+
+    public T Match<T>(Func<Send, T> send, Func<Claimed, T> claimed, Func<Unopened, T> unopened, Func<Wait, T> wait, Func<Released, T> released,
+        Func<Superseded, T> superseded, Func<Required, T> required, Func<Unanswered, T> unanswered) => this switch
+        {
+            Send s => send(s),
+            Claimed c => claimed(c),
+            Unopened u => unopened(u),
+            Wait w => wait(w),
+            Released r => released(r),
+            Superseded x => superseded(x),
+            Required q => required(q),
+            Unanswered n => unanswered(n),
+            _ => throw new UnreachableException($"{GetType().Name} is no verdict of the store's."),
+        };
 }
 
 /// <summary>
-/// Connections' OAuth grants as a send has them: tokens sealed before the ledger is handed them, under purposes binding
-/// each to its database, row, scope, provider, consent and part, so ciphertext copied anywhere else doesn't open; the
-/// scope the operation's, refused for a platform operation (every tenant's) and at a parent's level.
+/// Connections' OAuth grants as a send has them: every token a send carries had by the store's decision
+/// (<see cref="DecideAsync"/>), every handoff of one to the wire checked by it (<see cref="HandsAsync"/>), every refresh ended
+/// through it. Tokens are sealed before the ledger is handed them, under purposes binding each to its database, row, home,
+/// provider, consent and part, so ciphertext copied anywhere else doesn't open; the scope the operation's, refused for a
+/// platform operation (every tenant's) and at a parent's level.
 /// </summary>
 internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal, TimeProvider time)
 {
@@ -254,26 +288,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     // grant as it was, and a beside write would wait on the unit that's waiting on it.
     private static readonly ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> Disconnected = [];
 
-    public async Task<OAuthGrantRead> ReadAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
-    {
-        var scope = Scope(key, call);
-        if (DisconnectedHere(call, scope, key))
-        {
-            return None(key, 0);
-        }
-        // Stamped before it's sent: an answer delivered late reads no fresher than the store had it.
-        var read = time.GetTimestamp();
-        var row = await ledger.ReadAsync(key, call, ct);
-        if (row is null)
-        {
-            return None(key, read);
-        }
-        var (access, opened) = Open(key, scope, row.Generation, Part.Access, row.Access);
-        return new OAuthGrantRead(key, row.Generation, row.Issuance, row.State, access, row.AccessFor, read, opened, row.Refreshable);
-    }
-
     /// <summary>The code recorded as spent before it's handed over: the consent's turn, or null when it was recorded before.</summary>
-    public Task<long?> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
+    public Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(code);
         if (DisconnectedHere(call, Scope(key, call), key))
@@ -283,76 +299,74 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         return ledger.BeginConsentAsync(key, SHA256.HashData(Encoding.UTF8.GetBytes(code)), call, ct);
     }
 
-    /// <summary>The consent's tokens kept as generation <paramref name="turn"/>: false when a newer consent or a disconnect came since.</summary>
-    public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthIssued issued, OperationContext call)
+    /// <summary>The consent's tokens kept as its turn's generation: false when a newer consent or a disconnect came since.</summary>
+    public Task<bool> EndConsentAsync(OAuthGrantKey key, OAuthConsentTurn turn, OAuthIssued issued, OperationContext call)
     {
+        ArgumentNullException.ThrowIfNull(turn);
         ArgumentNullException.ThrowIfNull(issued);
         var scope = Scope(key, call);
-        return KeepAsync(call, scope, key, false, false, store => ledger.EndConsentAsync(key, turn, Sealed(key, scope, turn, issued), call, store));
+        return KeepAsync(call, scope, key, false, false, store => ledger.EndConsentAsync(key, turn.Turn, Sealed(key, turn.Home, turn.Turn, issued), call, store));
     }
 
     /// <summary>
-    /// A refresh of <paramref name="read"/>'s issuance, claimed and committed before anything is exchanged; or the newer
-    /// issuance to send instead, or why there's none. Never a claim for another consent than the one read. <paramref name="refused"/>:
-    /// the vendor answered 401 to <paramref name="read"/>'s token at the wire.
+    /// Whether the grant's token may be sent now, and what: the one way a send has one. A unit's own disconnect answers as the
+    /// store would, since its transaction holds the row: a call holding no consent finds none, one holding one finds it superseded.
     /// </summary>
-    public async Task<OAuthRefresh> BeginRefreshAsync(OAuthGrantRead read, TimeSpan lease, OperationContext call, CancellationToken ct, bool refused = false)
+    public async Task<OAuthVerdict> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(read);
-        var key = read.Key;
+        ArgumentNullException.ThrowIfNull(ask);
         var scope = Scope(key, call);
         if (DisconnectedHere(call, scope, key))
         {
-            return new OAuthRefresh.Changed();
+            return ask is OAuthAsk.Fresh ? new OAuthVerdict.Required() : new OAuthVerdict.Superseded();
         }
         var at = time.GetTimestamp();
-        var begun = await ledger.BeginRefreshAsync(key, read.Generation, read.Issuance, lease, refused, call, ct);
-        switch (begun.Found)
-        {
-            case OAuthRefreshFound.Claimed:
-                var claim = begun.Claim ?? throw new InvalidOperationException($"{key}'s ledger answered a refresh claimed with no claim.");
-                var (refresh, opened) = Open(key, scope, begun.Generation, Part.Refresh, begun.Refresh);
-                if (refresh is null)
+        var decided = await ledger.DecideAsync(key, ask, lease, skew, call, ct);
+        return await decided.Match<Task<OAuthVerdict>>(
+            send: s => Task.FromResult(Sent(key, s, at)),
+            claimed: async c =>
+            {
+                var (refresh, opened) = Open(key, c.Home, c.Generation, Part.Refresh, c.Refresh);
+                if (refresh is not null)
                 {
-                    // Never handed to the wire, so not spent: the next claim's, once its ring reaches the key.
-                    using (var store = new CancellationTokenSource(StoreTimeout))
-                    {
-                        await ledger.EndRefreshAsync(key, claim, begun.Generation, OAuthRefreshOutcome.Unsent, null, call, store.Token);
-                    }
-                    return new OAuthRefresh.Unopened(opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened);
+                    return new OAuthVerdict.Claimed(new OAuthRefreshClaim(key, c.Claim, c.Generation, c.Home, refresh, c.End));
                 }
-                return new OAuthRefresh.Claimed(new OAuthRefreshClaim(key, claim, begun.Generation, refresh));
-            case OAuthRefreshFound.Newer:
-                var (access, accessOpened) = Open(key, scope, begun.Generation, Part.Access, begun.Access);
-                // The read's own issuance handed back is a token that can't be renewed, still live by the store's clock.
-                return new OAuthRefresh.Newer(new OAuthGrantRead(key, begun.Generation, begun.Issuance, OAuthGrantState.Connected, access, begun.AccessFor, at,
-                    accessOpened, Refreshable: begun.Issuance != read.Issuance));
-            case OAuthRefreshFound.InFlight:
-                return new OAuthRefresh.InFlight();
-            case OAuthRefreshFound.Spent:
-                return new OAuthRefresh.Spent();
-            case OAuthRefreshFound.Changed:
-                return new OAuthRefresh.Changed();
-            default:
-                return new OAuthRefresh.None();
-        }
+                // Never handed to the wire, so not spent: the next claim's, once its ring reaches the key.
+                await using (c.End)
+                {
+                    using var store = new CancellationTokenSource(StoreTimeout);
+                    await c.End.EndAsync(new OAuthEnd.Unsent(), store.Token);
+                }
+                return new OAuthVerdict.Unopened(opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened);
+            },
+            wait: w => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Wait(w.Generation)),
+            released: _ => throw Unanswerable(key, "released", "a send's decision"),
+            superseded: _ => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Superseded()),
+            required: _ => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Required()));
     }
 
-    /// <summary>The refresh's end, whatever its caller does now: a write that throws is made once more under the same claim.</summary>
-    public Task<OAuthRefreshEnd> EndRefreshAsync(OAuthRefreshClaim claim, OAuthRefreshOutcome outcome, OAuthIssued? issued, OperationContext call)
+    /// <summary>Whether consent <paramref name="generation"/> still stands as a token of it is handed to the wire.</summary>
+    public Task<OAuthHanded> HandsAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct) =>
+        DisconnectedHere(call, Scope(key, call), key) ? Task.FromResult(OAuthHanded.Superseded) : ledger.HandAsync(key, generation, call, ct);
+
+    /// <summary>A claimed refresh the vendor answered tokens to, ended: then what may be sent now.</summary>
+    public Task<OAuthVerdict> RefreshedAsync(OAuthRefreshClaim claim, OAuthIssued issued, OperationContext call)
     {
-        ArgumentNullException.ThrowIfNull(claim);
-        if (outcome == OAuthRefreshOutcome.Refreshed && issued is null)
-        {
-            throw new ArgumentNullException(nameof(issued), "A refresh the vendor answered keeps what it issued.");
-        }
-        var scope = Scope(claim.Key, call);
-        return KeepAsync(call, scope, claim.Key, OAuthRefreshEnd.Changed, OAuthRefreshEnd.Lapsed, store => ledger.EndRefreshAsync(claim.Key, claim.Claim,
-            claim.Generation, outcome, outcome == OAuthRefreshOutcome.Refreshed ? Sealed(claim.Key, scope, claim.Generation, issued!) : null, call, store));
+        ArgumentNullException.ThrowIfNull(issued);
+        return EndAsync(claim, new OAuthEnd.Refreshed(Sealed(claim.Key, claim.Home, claim.Generation, issued)), call);
     }
 
-    /// <summary>Whether <paramref name="unit"/> disconnected the grant made as <paramref name="grant"/> at every one of <paramref name="providers"/>.</summary>
-    public static bool DisconnectedIn(object unit, Guid grant, IReadOnlyList<string> providers)
+    /// <summary>A claimed refresh that reached no vendor, or whose client the wire refused: its refresh token the next claim's.</summary>
+    public Task<OAuthVerdict> UnsentAsync(OAuthRefreshClaim claim, OperationContext call) => EndAsync(claim, new OAuthEnd.Unsent(), call);
+
+    /// <summary>A claimed refresh that may have reached the vendor with no answer that could be kept: never sent again.</summary>
+    public Task<OAuthVerdict> SpentAsync(OAuthRefreshClaim claim, OperationContext call) => EndAsync(claim, new OAuthEnd.Spent(), call);
+
+    /// <summary>
+    /// Whether <paramref name="unit"/> disconnected <paramref name="row"/>'s grant at every one of <paramref name="providers"/>:
+    /// the row and the grant both, since one grant value may have been given to two rows.
+    /// </summary>
+    public static bool DisconnectedIn(object unit, OAuthConnectionRow row, IReadOnlyList<string> providers)
     {
         if (!Disconnected.TryGetValue(unit, out var keys))
         {
@@ -360,7 +374,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
         lock (keys)
         {
-            return providers.All(p => keys.Any(k => k.Key.Row.Grant == grant && k.Key.Provider == p));
+            return providers.All(p => keys.Any(k => k.Key.Row == row && k.Key.Provider == p));
         }
     }
 
@@ -374,6 +388,39 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
             keys.Add((scope, key));
         }
     }
+
+    /// <summary>
+    /// A claim's end, written on no caller's time, and then what may be sent; never one this unit disconnected, whose row its own
+    /// transaction holds. Unanswered, never a guess, where neither try reached the store.
+    /// </summary>
+    private async Task<OAuthVerdict> EndAsync(OAuthRefreshClaim claim, OAuthEnd end, OperationContext call)
+    {
+        var at = time.GetTimestamp();
+        var scope = Scope(claim.Key, call);
+        var decided = await KeepAsync<OAuthDecided?>(call, scope, claim.Key, new OAuthDecided.Superseded(), null, async store => await claim.End.EndAsync(end, store));
+        if (decided is null)
+        {
+            return new OAuthVerdict.Unanswered();
+        }
+        return decided.Match<OAuthVerdict>(
+            send: s => Sent(claim.Key, s, at),
+            claimed: _ => throw Unanswerable(claim.Key, "claimed", "a refresh's end"),
+            wait: _ => throw Unanswerable(claim.Key, "wait", "a refresh's end"),
+            released: _ => new OAuthVerdict.Released(),
+            superseded: _ => new OAuthVerdict.Superseded(),
+            required: _ => new OAuthVerdict.Required());
+    }
+
+    private OAuthVerdict Sent(OAuthGrantKey key, OAuthDecided.Send send, long at)
+    {
+        var (access, opened) = Open(key, send.Home, send.Generation, Part.Access, send.Access);
+        return access is null
+            ? new OAuthVerdict.Unopened(opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened)
+            : new OAuthVerdict.Send(access, send.Generation, send.Issuance, send.AccessFor, at);
+    }
+
+    private static InvalidOperationException Unanswerable(OAuthGrantKey key, string verdict, string asked) =>
+        new($"{key}'s grant store answered {verdict} to {asked}, which it never answers so.");
 
     /// <summary>
     /// A write after the vendor answered, sealed again on each attempt so what's left of the token's lifetime is what's kept;
@@ -407,26 +454,25 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
             }
             catch (Exception)
             {
-                // Not kept: a claim's lease runs out to spent, and what was issued is still the caller's.
                 return unkept;
             }
         }
     }
 
-    private OAuthSealedTokens Sealed(OAuthGrantKey key, string scope, long generation, OAuthIssued issued)
+    private OAuthSealedTokens Sealed(OAuthGrantKey key, string home, long generation, OAuthIssued issued)
     {
         TimeSpan? Left() => issued.Lifetime is { } lifetime ? lifetime - time.GetElapsedTime(issued.AnsweredAt) : null;
         // Ended while its write was recovered: kept as none, so the next send refreshes rather than send one that's ended.
-        var access = Left() is { } left && left <= TimeSpan.Zero ? null : Seal(key, scope, generation, Part.Access, issued.Access);
-        return new OAuthSealedTokens(access, Left, issued.Refresh is { } refresh ? Seal(key, scope, generation, Part.Refresh, refresh) : null);
+        var access = Left() is { } left && left <= TimeSpan.Zero ? null : Seal(key, home, generation, Part.Access, issued.Access);
+        return new OAuthSealedTokens(access, Left, issued.Refresh is { } refresh ? Seal(key, home, generation, Part.Refresh, refresh) : null);
     }
 
-    private byte[] Seal(OAuthGrantKey key, string scope, long generation, Part part, OAuthToken token)
+    private byte[] Seal(OAuthGrantKey key, string home, long generation, Part part, OAuthToken token)
     {
         var plain = Encoding.UTF8.GetBytes(token.Value);
         try
         {
-            return seal.Seal(Purposes(key, scope, generation, part), plain);
+            return seal.Seal(Purposes(key, home, generation, part), plain);
         }
         finally
         {
@@ -434,16 +480,12 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
     }
 
-    private (OAuthToken? Token, SealedOutcome Opened) Open(OAuthGrantKey key, string scope, long generation, Part part, byte[]? ciphertext)
+    private (OAuthToken? Token, SealedOutcome Opened) Open(OAuthGrantKey key, string home, long generation, Part part, byte[] ciphertext)
     {
-        if (ciphertext is null)
-        {
-            return (null, SealedOutcome.Opened);
-        }
         byte[]? plain = null;
         try
         {
-            plain = seal.Open(Purposes(key, scope, generation, part), ciphertext);
+            plain = seal.Open(Purposes(key, home, generation, part), ciphertext);
             return (new OAuthToken(Encoding.UTF8.GetString(plain)), SealedOutcome.Opened);
         }
         catch (CryptographicException e)
@@ -459,10 +501,10 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
     }
 
-    // Each its own purpose, never joined: a schema or a scope with a separator in it would otherwise name another's.
-    internal static string[] Purposes(OAuthGrantKey key, string scope, long generation, Part part) =>
+    // Each its own purpose, never joined: a schema or a home with a separator in it would otherwise name another's.
+    internal static string[] Purposes(OAuthGrantKey key, string home, long generation, Part part) =>
     [
-        Purpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), scope, key.Provider,
+        Purpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), home, key.Provider,
         generation.ToString(System.Globalization.CultureInfo.InvariantCulture), part == Part.Access ? "access" : "refresh",
     ];
 
@@ -471,8 +513,6 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         Access,
         Refresh,
     }
-
-    private static OAuthGrantRead None(OAuthGrantKey key, long read) => new(key, 0, 0, OAuthGrantState.None, null, null, read, SealedOutcome.Opened);
 
     private static bool DisconnectedHere(OperationContext call, string scope, OAuthGrantKey key)
     {
@@ -486,7 +526,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
     }
 
-    /// <summary>The scope the grant is kept under: the operation's whole key, <c>""</c> for an unscoped one's.</summary>
+    /// <summary>The scope the operation runs in: its whole key, <c>""</c> for an unscoped one's.</summary>
     private static string Scope(OAuthGrantKey key, OperationContext call)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -549,6 +589,14 @@ internal static class OAuthGrantChecks
     public static readonly RunTimeCheck GrantWhereItWasMade = new(Area,
         "{0} {1} was handed the OAuth grant of {2} in the operation that made it, which may still roll back. Fix: consent and send from an "
         + "operation that loads the connection after this one commits.");
+
+    public static readonly RunTimeCheck GrantOnUnisolatedRoot = new(Area,
+        "{0} reached {1}'s OAuth grant on {2}, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row "
+        + "one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.");
+
+    public static readonly RunTimeCheck GrantKeptElsewhere = new(Area,
+        "{0} reached {1}'s OAuth grant on {2} from scope '{3}', and the grant is kept under the scope its row was first consented in, spelled "
+        + "another way. Fix: name the operation's scope as the row's owner column holds it.");
 
     public static readonly StartupCheck NoStore = new(Area,
         "{0} by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database "

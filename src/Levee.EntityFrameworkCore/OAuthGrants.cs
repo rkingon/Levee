@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -11,80 +12,128 @@ using NpgsqlTypes;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// Connections' OAuth grants in Levee's schema, through its writers alone: each read, consent and refresh committed in a
-/// transaction of its own beside the operation's (<see cref="IUnitOfWork.BesideAsync"/>), so the operation's rollback never
+/// Connections' OAuth grants in Levee's schema, through its writers alone: each decision, consent and refresh's end committed
+/// in a transaction of its own beside the operation's (<see cref="IUnitOfWork.BesideAsync"/>), so the operation's rollback never
 /// takes a code recorded as spent or a token the vendor rotated; a disconnect in the operation's own, with its write.
 /// </summary>
 internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
 {
     public bool Durable => true;
 
-    public async Task<OAuthGrantRow?> ReadAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) =>
-        await BesideAsync(call, key.Provider, "* from levee_oauth_grant_read($1, $2, $3)", () => Key(call, key), async read =>
+    public async Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
+    {
+        await using var beside = await BesideAsync(call, key, ct);
+        return await beside.RunAsync("* from {0}.levee_oauth_consent_begin($1, $2, $3, $4, $5, $6, $7)", () => [.. Key(beside.Scope, key), new() { Value = codeDigest }],
+            async read => await read.ReadAsync(ct) && !read.IsDBNull(0) ? new OAuthConsentTurn(read.GetInt64(0), read.GetString(1)) : null, ct);
+    }
+
+    public async Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct)
+    {
+        await using var beside = await BesideAsync(call, key, ct);
+        return await beside.RunAsync("{0}.levee_oauth_consent_end($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            () => [.. Key(beside.Scope, key), new() { Value = turn }, .. Tokens(tokens)], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
+    }
+
+    public async Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
+    {
+        var (generation, refused) = ask switch
         {
-            if (!await read.ReadAsync(ct))
+            OAuthAsk.Fresh => ((long?)null, (long?)null),
+            OAuthAsk.Held held => (held.Generation, held.Refused),
+            _ => throw new UnreachableException($"{ask} is no ask of a send's."),
+        };
+        var beside = await BesideAsync(call, key, ct);
+        var owned = false;
+        try
+        {
+            var decided = await beside.DecideAsync(key, "send", generation, refused, claim: null, outcome: null, tokens: null, lease, skew,
+                (claimedUnder, claim) =>
+                {
+                    owned = true;
+                    return new End(beside, key, claim, claimedUnder);
+                }, ct);
+            return decided;
+        }
+        finally
+        {
+            // A claim's end owns the connection it was claimed on: nothing of the operation's is needed to end it.
+            if (!owned)
             {
-                return null;
+                await beside.DisposeAsync();
             }
-            return new OAuthGrantRow(read.GetInt64(0), read.GetInt64(1), State(read.GetString(2)), Bytes(read, 3), Interval(read, 4), read.GetBoolean(5));
-        }, ct);
+        }
+    }
 
-    public Task<long?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
-        BesideAsync(call, key.Provider, "levee_oauth_consent_begin($1, $2, $3, $4)", () => [.. Key(call, key), new() { Value = codeDigest }],
-            async read => await read.ReadAsync(ct) && !read.IsDBNull(0) ? read.GetInt64(0) : (long?)null, ct);
-
-    public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct) =>
-        BesideAsync(call, key.Provider, "levee_oauth_consent_end($1, $2, $3, $4, $5, $6, $7)",
-            () => [.. Key(call, key), new() { Value = turn }, .. Tokens(tokens)], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
-
-    public async Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, bool refused, OperationContext call,
-        CancellationToken ct) =>
-        await BesideAsync(call, key.Provider, "* from levee_oauth_refresh_begin($1, $2, $3, $4, $5, $6, $7)",
-            () => [.. Key(call, key), new() { Value = generation }, new() { Value = issuance }, new() { Value = lease }, new() { Value = refused }], async read =>
-            {
-                await read.ReadAsync(ct);
-                var found = read.GetString(0) switch
-                {
-                    "claimed" => OAuthRefreshFound.Claimed,
-                    "newer" => OAuthRefreshFound.Newer,
-                    "in_flight" => OAuthRefreshFound.InFlight,
-                    "spent" => OAuthRefreshFound.Spent,
-                    "changed" => OAuthRefreshFound.Changed,
-                    "none" => OAuthRefreshFound.None,
-                    var other => throw new InvalidOperationException($"levee_oauth_refresh_begin answered {other}, which isn't how a refresh is found."),
-                };
-                return new OAuthRefreshBegun(found, read.IsDBNull(1) ? null : read.GetGuid(1), Bytes(read, 2), read.GetInt64(3), read.GetInt64(4),
-                    Bytes(read, 5), Interval(read, 6));
-            }, ct);
-
-    public Task<OAuthRefreshEnd> EndRefreshAsync(OAuthGrantKey key, Guid claim, long generation, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens,
-        OperationContext call, CancellationToken ct) =>
-        BesideAsync(call, key.Provider, "levee_oauth_refresh_end($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            () => [
-                .. Key(call, key), new() { Value = claim }, new() { Value = generation },
-                new() { Value = outcome switch { OAuthRefreshOutcome.Refreshed => "refreshed", OAuthRefreshOutcome.Unsent => "unsent", _ => "spent" } },
-                .. Tokens(tokens),
-            ], async read =>
-            {
-                await read.ReadAsync(ct);
-                return read.GetString(0) switch
-                {
-                    "kept" => OAuthRefreshEnd.Kept,
-                    "changed" => OAuthRefreshEnd.Changed,
-                    "lapsed" => OAuthRefreshEnd.Lapsed,
-                    var other => throw new InvalidOperationException($"levee_oauth_refresh_end answered {other}, which isn't how a refresh ends."),
-                };
-            }, ct);
+    public async Task<OAuthHanded> HandAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct)
+    {
+        await using var beside = await BesideAsync(call, key, ct);
+        return Handed(await beside.RowAsync(key, "hand", generation, refused: null, claim: null, outcome: null, tokens: null, null, null, ct), key);
+    }
 
     public async Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
     {
         var db = (call.Unit as PostgresUnitOfWork)?.Context ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
-        await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"select {db.LeveeSchemaName()}.levee_oauth_disconnect({{0}}, {{1}}, {{2}})",
-            call.Scope.Key ?? "", key.Provider, key.Connection), ct);
+        try
+        {
+            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create($"select {db.LeveeSchemaName()}.levee_oauth_disconnect({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+                call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant), ct);
+        }
+        catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
+        {
+            throw refused;
+        }
     }
 
-    private static NpgsqlParameter[] Key(OperationContext call, OAuthGrantKey key) =>
-        [new() { Value = call.Scope.Key ?? "" }, new() { Value = key.Provider }, new() { Value = key.Connection }];
+    /// <summary>
+    /// The store's decision as it answered it, each variant with exactly what it carries: one that answers without what its
+    /// variant needs is a broken writer, never read as another answer.
+    /// </summary>
+    internal static OAuthDecided Decode(DecidedRow row, Func<long, Guid, IOAuthGrantEnd> claimed)
+    {
+        static T Carried<T>(T? value, string label, string column) where T : struct =>
+            value ?? throw new InvalidOperationException($"levee_oauth_grant_decide answered {label} with no {column}.");
+        static byte[] Bytes(byte[]? value, string label, string column) =>
+            value ?? throw new InvalidOperationException($"levee_oauth_grant_decide answered {label} with no {column}.");
+        return row.Verdict switch
+        {
+            "send" => new OAuthDecided.Send(row.Home, Carried(row.Generation, "send", "generation"), Carried(row.Issuance, "send", "issuance"),
+                Bytes(row.Access, "send", "access_token"), row.AccessFor),
+            "claimed" => new OAuthDecided.Claimed(row.Home, Carried(row.Generation, "claimed", "generation"), Carried(row.Claim, "claimed", "claim"),
+                Bytes(row.Refresh, "claimed", "refresh_token"), claimed(Carried(row.Generation, "claimed", "generation"), Carried(row.Claim, "claimed", "claim"))),
+            "wait" => new OAuthDecided.Wait(Carried(row.Generation, "wait", "generation")),
+            "released" => new OAuthDecided.Released(),
+            "superseded" => new OAuthDecided.Superseded(),
+            "required" => new OAuthDecided.Required(),
+            var other => throw new InvalidOperationException($"levee_oauth_grant_decide answered {other}, which levee_oauth_verdict doesn't name."),
+        };
+    }
+
+    /// <summary>One row of <c>levee_oauth_grant_decide</c>'s answer, as it came.</summary>
+    internal sealed record DecidedRow(string Verdict, string Home, long? Generation, long? Issuance, Guid? Claim, byte[]? Access, TimeSpan? AccessFor, byte[]? Refresh);
+
+    private static readonly Func<long, Guid, IOAuthGrantEnd> NoClaim = (_, _) => throw new InvalidOperationException("A refresh's end claimed a refresh.");
+
+    /// <summary>A handoff's answer: whether the consent stands, never a token.</summary>
+    private static OAuthHanded Handed(DecidedRow row, OAuthGrantKey key) => row.Verdict switch
+    {
+        "send" => OAuthHanded.Stands,
+        "superseded" => OAuthHanded.Superseded,
+        "required" => OAuthHanded.Required,
+        var other => throw new InvalidOperationException($"{key}'s grant store answered a handoff {other}, which a handoff is never answered."),
+    };
+
+    private static async Task<Beside> BesideAsync(OperationContext call, OAuthGrantKey key, CancellationToken ct)
+    {
+        var (connection, schema, target) = await (call.Unit?.BesideAsync(ct)
+            ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider)));
+        return new Beside((NpgsqlConnection)connection, schema, target, call.Scope, call.Descriptor.Name);
+    }
+
+    private static NpgsqlParameter[] Key(WorkScope scope, OAuthGrantKey key) =>
+    [
+        new() { Value = scope.Key ?? "" }, new() { Value = key.Provider }, new() { Value = key.Row.Schema }, new() { Value = key.Row.Table },
+        new() { Value = key.Row.Key }, new() { Value = key.Row.Grant },
+    ];
 
     private static NpgsqlParameter[] Tokens(OAuthSealedTokens? tokens) =>
     [
@@ -93,40 +142,99 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         new() { Value = (object?)tokens?.Refresh ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bytea },
     ];
 
-    private static byte[]? Bytes(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetFieldValue<byte[]>(column);
+    private static NpgsqlParameter Nullable(object? value, NpgsqlDbType type) => new() { Value = value ?? DBNull.Value, NpgsqlDbType = type };
 
-    private static TimeSpan? Interval(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetFieldValue<TimeSpan>(column);
-
-    private static OAuthGrantState State(string state) => state switch
+    /// <summary>The store's refusal of where the grant was asked from, as the run-time check that names its fix.</summary>
+    private static InvalidOperationException? Refusal(PostgresException e, string operation, WorkScope scope, OAuthGrantKey key) => e.SqlState switch
     {
-        "connected" => OAuthGrantState.Connected,
-        "refreshing" => OAuthGrantState.Refreshing,
-        "spent" => OAuthGrantState.Spent,
-        _ => OAuthGrantState.None,
+        LeveeSchema.GrantUnisolatedState => new(OAuthGrantChecks.GrantOnUnisolatedRoot.Format(operation, key.Provider, key.Row.Connection), e),
+        LeveeSchema.GrantElsewhereState => new(OAuthGrantChecks.GrantKeptElsewhere.Format(operation, key.Provider, key.Row.Connection, scope.Key ?? ""), e),
+        _ => null,
     };
 
-    /// <summary>One writer, committed in a transaction of its own under the operation's scope, beside its own.</summary>
-    /// <param name="parameters">Made once the connection is open and scoped: a token's life left is asked as the write is submitted.</param>
-    private static async Task<T> BesideAsync<T>(OperationContext call, string provider, string writer, Func<NpgsqlParameter[]> parameters, Func<NpgsqlDataReader, Task<T>> read,
-        CancellationToken ct)
+    /// <summary>
+    /// A connection of the grant's own, held to the operation's scope and its database, each use a transaction of its own that's
+    /// committed before the connection goes back to the pool: what a claim's end keeps once the operation has ended.
+    /// </summary>
+    private sealed class Beside(NpgsqlConnection connection, string schema, object target, WorkScope scope, string operation) : IAsyncDisposable
     {
-        var (beside, schema, target) = await (call.Unit?.BesideAsync(ct)
-            ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, provider)));
-        await using var connection = (NpgsqlConnection)beside;
-        await connection.OpenAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
-        await PostgresBilledSendLedger.ScopeAsync(connection, tx, call.Scope, target, ct);
-        // The writer's own name qualified: a set-returning one is read as a row, the rest as their one value.
-        var qualified = writer.StartsWith("* from ", StringComparison.Ordinal) ? $"* from {schema}.{writer[7..]}" : $"{schema}.{writer}";
-        await using var command = new NpgsqlCommand($"select {qualified}", connection, tx);
-        command.Parameters.AddRange(parameters());
-        T answer;
-        await using (var reader = await command.ExecuteReaderAsync(ct))
+        public WorkScope Scope => scope;
+
+        public async Task<T> RunAsync<T>(string writer, Func<NpgsqlParameter[]> parameters, Func<NpgsqlDataReader, Task<T>> read, CancellationToken ct)
         {
-            answer = await read(reader);
+            await connection.OpenAsync(ct);
+            try
+            {
+                await using var tx = await connection.BeginTransactionAsync(ct);
+                await PostgresBilledSendLedger.ScopeAsync(connection, tx, scope, target, ct);
+                await using var command = new NpgsqlCommand($"select {string.Format(System.Globalization.CultureInfo.InvariantCulture, writer, schema)}", connection, tx);
+                command.Parameters.AddRange(parameters());
+                T answer;
+                await using (var reader = await command.ExecuteReaderAsync(ct))
+                {
+                    answer = await read(reader);
+                }
+                await tx.CommitAsync(ct);
+                return answer;
+            }
+            finally
+            {
+                await connection.CloseAsync();
+            }
         }
-        await tx.CommitAsync(ct);
-        return answer;
+
+        public async Task<OAuthDecided> DecideAsync(OAuthGrantKey key, string ask, long? generation, long? refused, Guid? claim, string? outcome, OAuthSealedTokens? tokens,
+            TimeSpan? lease, TimeSpan? skew, Func<long, Guid, IOAuthGrantEnd> claimed, CancellationToken ct) =>
+            Decode(await RowAsync(key, ask, generation, refused, claim, outcome, tokens, lease, skew, ct), claimed);
+
+        public async Task<DecidedRow> RowAsync(OAuthGrantKey key, string ask, long? generation, long? refused, Guid? claim, string? outcome, OAuthSealedTokens? tokens,
+            TimeSpan? lease, TimeSpan? skew, CancellationToken ct)
+        {
+            try
+            {
+                return await RunAsync("d.verdict::text, d.home, d.generation, d.issuance, d.claim, d.access_token, d.access_for, d.refresh_token "
+                    + "from {0}.levee_oauth_grant_decide($1, $2, $3, $4, $5, $6, $7::{0}.levee_oauth_ask, $8, $9, $10, $11::{0}.levee_oauth_refresh_outcome, "
+                    + "$12, $13, $14, $15, $16) d",
+                    () => [
+                        .. Key(scope, key), new() { Value = ask }, Nullable(generation, NpgsqlDbType.Bigint), Nullable(refused, NpgsqlDbType.Bigint),
+                        Nullable(claim, NpgsqlDbType.Uuid), Nullable(outcome, NpgsqlDbType.Text), .. Tokens(tokens), Nullable(lease, NpgsqlDbType.Interval),
+                        Nullable(skew, NpgsqlDbType.Interval),
+                    ],
+                    async read => await read.ReadAsync(ct)
+                        ? new DecidedRow(read.GetString(0), read.GetString(1), read.IsDBNull(2) ? null : read.GetInt64(2), read.IsDBNull(3) ? null : read.GetInt64(3),
+                            read.IsDBNull(4) ? null : read.GetGuid(4), Bytes(read, 5), read.IsDBNull(6) ? null : read.GetFieldValue<TimeSpan>(6), Bytes(read, 7))
+                        : throw new InvalidOperationException("levee_oauth_grant_decide answered nothing."), ct);
+            }
+            catch (PostgresException e) when (Refusal(e, operation, scope, key) is { } refusal)
+            {
+                throw refusal;
+            }
+        }
+
+        public ValueTask DisposeAsync() => connection.DisposeAsync();
+
+        private static byte[]? Bytes(NpgsqlDataReader read, int column) => read.IsDBNull(column) ? null : read.GetFieldValue<byte[]>(column);
+    }
+
+    /// <summary>A claimed refresh's handoff and end, on the connection it was claimed on, under the consent it was claimed in.</summary>
+    private sealed class End(Beside beside, OAuthGrantKey key, Guid claim, long generation) : IOAuthGrantEnd
+    {
+        public async Task<OAuthHanded> HandAsync(CancellationToken ct) =>
+            Handed(await beside.RowAsync(key, "hand", generation, refused: null, claim, outcome: null, tokens: null, null, null, ct), key);
+
+        public Task<OAuthDecided> EndAsync(OAuthEnd end, CancellationToken ct)
+        {
+            var (outcome, tokens) = end switch
+            {
+                OAuthEnd.Refreshed refreshed => ("refreshed", refreshed.Tokens),
+                OAuthEnd.Unsent => ("unsent", (OAuthSealedTokens?)null),
+                OAuthEnd.Spent => ("spent", null),
+                _ => throw new UnreachableException($"{end} is no refresh's end."),
+            };
+            return beside.DecideAsync(key, "end", generation, refused: null, claim, outcome, tokens, null, TimeSpan.Zero, NoClaim, ct);
+        }
+
+        public ValueTask DisposeAsync() => beside.DisposeAsync();
     }
 }
 

@@ -202,7 +202,9 @@ internal static class SealedColumns
         var name = entry.Metadata.ClrType.Name;
         if (property.OriginalValue is OAuthGrant { } was && entry.State != EntityState.Added
             && (entry.State == EntityState.Deleted || property.CurrentValue is not OAuthGrant now || now.Id != was.Id)
-            && sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } work && !OAuthGrants.DisconnectedIn(work, was.Id, sealing.GrantProviders))
+            && sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } work
+            && SlotOf(entry.Metadata, column, entry.Property(entry.Metadata.FindPrimaryKey()!.Properties[0].Name).OriginalValue, sealing) is var row
+            && !OAuthGrants.DisconnectedIn(work, new OAuthConnectionRow(row.Database, row.Schema, row.Table, row.Key, was.Id), sealing.GrantProviders))
         {
             throw new RepeatedBugException(OAuthGrantChecks.GrantLeftConnected.Format(name, column.Name,
                 entry.State == EntityState.Deleted ? "removed" : "replaced"));
