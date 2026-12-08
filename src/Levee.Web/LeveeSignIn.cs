@@ -358,11 +358,12 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// How long this request's session token goes on before a request would refresh it, or its session end if that's sooner;
-    /// past that point already (the provider out of reach, holding while the token does), until the token expires. Null
-    /// without this sign-in. A live page's stream, which can't refresh what it opened with, ends there to be opened again.
+    /// How long this request's session goes on for what it opened: until its token is due a refresh, or its session ends if
+    /// that's sooner; past the refresh already (the provider out of reach, holding while the token does), until the token
+    /// expires; a token whose expiry nobody said, until the session ends. Null without this sign-in. A live page's stream,
+    /// which can't refresh what it opened with, ends there to be opened again.
     /// </summary>
-    internal static async Task<TimeSpan?> TokenLeftAsync(HttpContext http)
+    internal static async Task<TimeSpan?> SessionLeftAsync(HttpContext http)
     {
         if (http.RequestServices.GetService<LeveeSignInOptions>() is null
             || await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is not { Succeeded: true, Properties: { } properties })
@@ -370,12 +371,12 @@ public static partial class LeveeSignIn
             return null;
         }
         var (expires, refreshed, ends) = Times(properties);
-        // A token whose expiry nobody said is refreshed by each request, and held to nothing here.
+        var now = Now(http);
+        // Refreshed by each request, so only the session's end holds it.
         if (expires == DateTimeOffset.MinValue)
         {
-            return null;
+            return ends - now;
         }
-        var now = Now(http);
         var due = expires - NearExpiry(expires - refreshed);
         if (due <= now)
         {

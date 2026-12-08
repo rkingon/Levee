@@ -363,7 +363,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_token_whose_expiry_no_one_said_is_refreshed_as_the_stream_opens_and_holds_it_to_nothing()
+    public async Task A_token_whose_expiry_no_one_said_is_refreshed_as_the_stream_opens_and_holds_it_to_the_sessions_end()
     {
         _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
         await WebAsync();
@@ -372,6 +372,22 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Contains("event: notes", await stream.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_token_whose_expiry_no_one_said_pushes_nothing_rendered_past_the_sessions_end()
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
+        await WebAsync();
+        var cookie = await RefreshableAsync(expires: false);
+        _time.Advance(new LeveeSignInOptions().SessionLifetime - TimeSpan.FromSeconds(1));
+
+        var body = await (await SendAsync("/live/two", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        // The second render outlasts the session: the stream ends sending neither, as a token due a refresh does.
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
     }
 
     [Fact]
