@@ -67,12 +67,20 @@ internal static class VendorKeyStartChecks
         var schema = db.LeveeSchemaName();
         var table = $"{schema}.{LeveeSchema.VendorKeySecretTable}";
         var function = LeveeSchema.VendorKeySecretFunction(schema);
+        // Read from the ACLs, as the OAuth grant store's check does: ownership, or any entry for the role, a role it belongs to
+        // or PUBLIC, on the table or a column of it, inherited or not; or a predefined role that reaches every table.
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
               when to_regclass('{{table}}') is null or to_regprocedure('{{function}}') is null then 'missing'
+              when exists (select 1 from pg_catalog.pg_roles r where r.rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain')
+                           and pg_has_role(current_user, r.oid, 'member')) then 'reachable'
+              when exists (select 1 from pg_catalog.pg_class c where c.oid = to_regclass('{{table}}') and pg_has_role(current_user, c.relowner, 'member'))
+                or exists (select 1 from pg_catalog.pg_class c cross join lateral aclexplode(c.relacl) x
+                           where c.oid = to_regclass('{{table}}') and c.relacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+                or exists (select 1 from pg_catalog.pg_attribute a cross join lateral aclexplode(a.attacl) x
+                           where a.attrelid = to_regclass('{{table}}') and a.attacl is not null and (x.grantee = 0 or pg_has_role(current_user, x.grantee, 'member')))
+                then 'reachable'
               when not has_function_privilege(to_regprocedure('{{function}}'), 'execute') then 'ungranted'
-              when has_table_privilege(to_regclass('{{table}}'), 'select, insert, update, delete, truncate, references, trigger')
-                or has_any_column_privilege(to_regclass('{{table}}'), 'select, insert, update, references') then 'reachable'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);
         var named = actions.Count == 1 ? $"{actions[0]} is" : $"{string.Join(", ", actions)} are";

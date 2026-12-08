@@ -1,5 +1,5 @@
 ---
-bump: minor
+bump: major
 ---
 
 ## Upgrading
@@ -12,7 +12,9 @@ bump: minor
   action, its keys scoped, doesn't start until `levee_vendor_key_secret()` is there and granted.
 - **A keyed SDK call hands the SDK the key its call is handed:** `SendAsync(async (key, t) => await sdk.ChargeAsync(..., key, t), sendId, ct)`,
   in place of the send id.
-- **An adapter's test reads the send id as `VendorSend.SendId`;** `VendorSend.Key` is what the vendor read.
+- **An adapter's test reads the send id as `VendorSend.SendId`;** `VendorSend.Key` is what the vendor read. A test sending a
+  keyed action with neither `AddLeveeVendorWire` nor `AddLeveePostgres` registers no secret, and its send is refused: register
+  the wire.
 
 ## Levee.Http
 - **An idempotency key for a vendor account several tenants share:** two tenants' equal send ids reach the vendor as two
