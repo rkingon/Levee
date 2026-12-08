@@ -231,7 +231,7 @@ internal static partial class GenerateAdapter
                         {{{selection}}
                             ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
                             ["{{name}}:Key"] = "key-1",
-                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // Short, as a send again waits it out from the first's hand-off.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:00.2\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:00.2\"," : "")}}
+                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // A send again waits it out from the first's hand-off: long enough that the one asked right after lands inside it on a\n            // loaded machine, short enough to wait out.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:02\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:02\"," : "")}}
                         }).Build();
                         var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging();
                         // On its own line, so the wire's receiver is a ServiceCollection before the build has generated AddLeveeOperations.
@@ -310,7 +310,7 @@ internal static partial class GenerateAdapter
 
                         var unanswered = {{ask}};
                         var early = {{ask}};
-                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromMilliseconds(300), Ct);
+                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromSeconds(2.1), Ct);
                         var resent = {{ask}};
 
                         Assert.False(unanswered.IsSuccess);
