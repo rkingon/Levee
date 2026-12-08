@@ -205,6 +205,11 @@ internal sealed partial class CredentialHandover(Dispatcher dispatcher, Credenti
         {
             throw new InvalidOperationException(SealedChecks.HandedToAnotherStep.Format(to.Name, typeof(TRoot).Name, step.Step, step.Adapter.GetType().Name));
         }
+        // A held socket's step reads its own connection's alone: a claim on one never opens another's.
+        if (step.Holds is { } held && (held.Root != typeof(TRoot) || held.Key != key))
+        {
+            throw new InvalidOperationException(SealedChecks.HandedAnotherConnection.Format(to.Name, typeof(TRoot).Name, key, held.Root.Name, held.Key));
+        }
         var keys = ring is { Present: true } ? ring : throw new InvalidOperationException(SealedChecks.HandedWithNoKeyRing.Format(to.Name, typeof(TRoot).Name));
         var scope = Dispatcher.HandoverScope($"{to.Name}'s credential", step.Caller, step.Scope);
         if (!scope.IsSuccess)

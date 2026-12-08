@@ -48,6 +48,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public VendorWire DriveTokens { get; private set; } = null!;
 
+    /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
+    public VendorSocket Chat { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -73,8 +76,11 @@ public sealed class PipelineFixture : IAsyncLifetime
             await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
             await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
+        // Listening before the Host is built, so the adapter's setting names where it is.
+        Chat = await VendorSocket.StartAsync(TestContext.Current.CancellationToken);
         Host = _app.WithWebHostBuilder(host =>
         {
+            host.UseSetting("AcmeChat:Gateway", Chat.Url.ToString());
             host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)
@@ -92,6 +98,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
+                services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());

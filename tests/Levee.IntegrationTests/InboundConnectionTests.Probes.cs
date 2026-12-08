@@ -326,7 +326,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "sockets" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)

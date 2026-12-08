@@ -142,6 +142,10 @@ internal static class SealedChecks
         "{0} asked for a {1}'s credential in long step {2}, whose adapter is another ({3}): a credential is handed only to the adapter "
         + "resolved for its step. Fix: hand it in that adapter's own call, handover.OpenAsync(this, ...), from the port the step calls.");
 
+    public static readonly RunTimeCheck HandedAnotherConnection = new(Area,
+        "{0} asked for the credential of {1} {2} while it holds the socket of {3} {4}: a held socket's adapter is handed its own connection's alone. "
+        + "Fix: hand it the connection it holds, handover.OpenAsync(this, socket.Connection, (<YourRoot> r) => r.<YourColumn>, ...).");
+
     public static readonly RunTimeCheck HandedColumnNotSealed = new(Area,
         "A {0}'s credential was asked for by {1}, which isn't a property of {0} keeping a Sealed<{2}>. Fix: name the property itself, "
         + "(<YourRoot> r) => r.<YourColumn>.");

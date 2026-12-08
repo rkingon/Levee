@@ -239,9 +239,10 @@ internal interface IInbox
 
     /// <summary>
     /// A connection's socket claimed for its next holder when no one holds it, or when the claim held is <paramref name="over"/>;
-    /// null otherwise. Called in the transaction that holds the connection's root.
+    /// null otherwise. Called in the transaction that holds the connection's root. No lease is live past <paramref name="term"/>
+    /// from the take.
     /// </summary>
-    Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, CancellationToken ct);
+    Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, TimeSpan term, CancellationToken ct);
 
     /// <summary>The claim kept live another <paramref name="lease"/>; null once it isn't the one held, or lapsed.</summary>
     Task<DateTimeOffset?> SocketRenewAsync(string source, string @namespace, Guid claim, TimeSpan lease, CancellationToken ct);
@@ -256,6 +257,20 @@ internal interface IInbox
     Task SocketReleaseAsync(string source, string @namespace, Guid claim, CancellationToken ct);
 
     Task<IReadOnlyList<SocketHolder>> SocketHoldersAsync(string source, CancellationToken ct);
+
+    /// <summary>
+    /// <paramref name="claim"/> held for share to the end of this transaction, the connection's own, while it's the one held and
+    /// live; throws <see cref="AttemptSuperseded"/> otherwise.
+    /// </summary>
+    Task SocketFenceAsync(string source, string @namespace, Guid claim, CancellationToken ct);
+
+    /// <summary>
+    /// The namespaces of the source's connections given a holder, of those its roots name now; each of <paramref name="dead"/>, as
+    /// the roots' own listing saw it, swept while it's unchanged and dead still. A holder is due with no claim, a lapsed one, or
+    /// one whose term ends within <paramref name="lead"/>; a running holder counts for <paramref name="stale"/> after it began.
+    /// </summary>
+    Task<IReadOnlyList<string>> SocketDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
+        IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct);
 }
 
 /// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
@@ -424,6 +439,12 @@ internal sealed class InboundAtStart : IStartCheck
                 problems.Add(InboundChecks.RootUnstoredAtStart.Format(string.Join(", ", rooted)));
             }
         }
+        // Resolved as each holder's long step starts: unbound, every holder would fail, each supervised start after the last.
+        var known = services.GetService<IServiceProviderIsService>();
+        foreach (var held in services.GetServices<InboundSource>().Where(s => s.Options.Socket is { } socket && known?.IsService(socket.Port) == false))
+        {
+            problems.Add(InboundChecks.HeldPortUnbound.Format(held.Name, held.Options.Socket!.Port.Name));
+        }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 }
@@ -449,8 +470,37 @@ internal static class InboundChecks
         + "with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.");
 
     public static readonly RunTimeCheck PolledByNothing = new(Area,
-        "The inbound source {0} polls from {1}, but names no poll: nothing would read its connections. "
-        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
+        "The inbound source {0} polls or holds from {1}, but names no poll and no socket: nothing would read its connections. "
+        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; "
+        + "or o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\") beside HoldFrom, for a vendor that pushes over a socket.");
+
+    public static readonly RunTimeCheck HeldUnderParent = new(Area,
+        "The inbound source {0} holds its connections open from {1}, whose table is isolated under a parent: its holder's credential is read as the connection, "
+        + "and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, "
+        + "o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
+
+    public static readonly RunTimeCheck HeldQueueShared = new(Area,
+        "The inbound sources {0} and {1} share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, "
+        + "so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        + "apart from every source's Queue.");
+
+    public static readonly RunTimeCheck HeldFromSettings = new(Area,
+        "The inbound source {0} is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. "
+        + "Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.");
+
+    public static readonly RunTimeCheck HeldByBody = new(Area,
+        "The inbound source {0} is held open, but tells deliveries apart by their body's hash (IdentifyByBody): a socket's envelope is named by the vendor's id for it, "
+        + "so the one it sends again after a holder ends is the same delivery. Fix: drop IdentifyByBody, and name each envelope by the vendor's id in socket.AcceptAsync.");
+
+    public static readonly RunTimeCheck HeldByUnmarked = new(Area,
+        "The inbound source {0} is held by {1}, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for "
+        + "minutes outside any transaction, as a long step, bound by the generated composition. "
+        + "Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\").");
+
+    public static readonly RunTimeCheck HeldOutOfBounds = new(Area,
+        "The inbound source {0}'s held socket is out of bounds: its term from a minute to a day, and its holders on a queue named and apart from the source's Queue ({1}), "
+        + "since each holder takes a worker for its term. Fix: o.HeldBy<{2}>(TimeSpan.FromHours(1), \"<your-socket-queue>\"), that queue worked with a worker for "
+        + "each connection a node may hold.");
 
     public static readonly RunTimeCheck PollFromSettings = new(Area,
         "The inbound source {0} is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. "
@@ -500,6 +550,10 @@ internal static class InboundChecks
     public static readonly StartupCheck RootUnstoredAtStart = new(Area,
         "The inbound sources {0} connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be "
         + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
+
+    public static readonly StartupCheck HeldPortUnbound = new(Area,
+        "The inbound source {0} is held open by {1}, but no adapter of it is bound here, so no holder could run. Fix: reference the Adapter project whose "
+        + "[Adapter(TakesCredentials = true)] class implements {1} where this Host composes, so its generated registration binds it.");
 
     public static readonly RunTimeCheck OutOfBounds = new(Area,
         "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. "

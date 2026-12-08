@@ -51,8 +51,16 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         && named.OriginalDefinition.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.PortAttribute)?
             .NamedArguments.FirstOrDefault(a => a.Key == "RunsLong").Value.Value is true;
 
+    /// <summary>
+    /// Held and called as a marked port is: one marked, or a held socket's base (<c>IInboundSocket</c>), whose app port is marked,
+    /// so the base reaches nothing the port itself can't. Never a long step's target, which is the marked port.
+    /// </summary>
+    private static bool HeldLong(ITypeSymbol? type) =>
+        RunsLong(type) || type is INamedTypeSymbol { TypeKind: TypeKind.Interface, Name: "IInboundSocket", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } };
+
     /// <summary>The port marked to run long an interface is, or extends, whose members are its members; null for any other.</summary>
-    private static INamedTypeSymbol? Served(INamedTypeSymbol type) => RunsLong(type) ? type : type.AllInterfaces.FirstOrDefault(RunsLong);
+    private static INamedTypeSymbol? Served(INamedTypeSymbol type) =>
+        HeldLong(type) ? type : type.AllInterfaces.FirstOrDefault(RunsLong) ?? type.AllInterfaces.FirstOrDefault(HeldLong);
 
     /// <summary>The port marked to run long that <paramref name="type"/> is, implements, or is made of (a list, a factory, a set's adapters), or null.</summary>
     private static INamedTypeSymbol? LongPortIn(ITypeSymbol type, int depth = 0)
@@ -61,11 +69,11 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         {
             return null;
         }
-        if (RunsLong(type))
+        if (HeldLong(type))
         {
             return (INamedTypeSymbol)type;
         }
-        if (type.AllInterfaces.FirstOrDefault(RunsLong) is { } implemented)
+        if ((type.AllInterfaces.FirstOrDefault(RunsLong) ?? type.AllInterfaces.FirstOrDefault(HeldLong)) is { } implemented)
         {
             return implemented;
         }

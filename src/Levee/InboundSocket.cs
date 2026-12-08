@@ -7,7 +7,11 @@ namespace Levee;
 internal sealed record SocketClaim(Guid Token, string? Cursor);
 
 /// <summary>A connection's held socket as the inbox keeps its claim: which, when it was taken, and until when it's live.</summary>
-internal sealed record SocketHolder(string Namespace, string Connection, Guid? Claim, DateTimeOffset? TakenAt, DateTimeOffset? ClaimedUntil);
+internal sealed record SocketHolder(string Namespace, string Connection, Guid? Claim, DateTimeOffset? TakenAt, DateTimeOffset? ClaimedUntil)
+{
+    /// <summary>Its row's version as it was read: what a sweep requires to be unchanged since it saw it.</summary>
+    public string Version { get; init; } = "";
+}
 
 /// <summary>What an envelope a socket brought was answered: the vendor is acknowledged only once it's accepted or a duplicate.</summary>
 internal enum SocketAnswer
@@ -61,6 +65,9 @@ internal sealed class SocketHold
 
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
+    /// <summary>Held across an envelope's accept and its acknowledgement: a second waits until the first is acknowledged.</summary>
+    internal SemaphoreSlim Acknowledging { get; } = new(1, 1);
+
     private int _spent;
 
     /// <summary>Once spent, never held again: a release, or an accept that wasn't acknowledged, racing one that was, still ends it.</summary>
@@ -80,10 +87,10 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
     private static readonly SystemPrincipal Inbox = new("levee.inbound");
 
     /// <summary>
-    /// The connection's claim for a holder's term, when no one holds it, or when the one held is <paramref name="over"/>, the
-    /// claim a successor was started to take over; null otherwise, or when there's no such connection.
+    /// The connection's claim for a holder's <paramref name="term"/>, when no one holds it, or when the one held is
+    /// <paramref name="over"/>, the claim a successor was started to take over; null otherwise, or when there's no such connection.
     /// </summary>
-    public async Task<SocketHold?> TakeAsync(InboundSource source, Guid connection, Guid? over, TimeSpan lease, CancellationToken ct)
+    public async Task<SocketHold?> TakeAsync(InboundSource source, Guid connection, Guid? over, TimeSpan lease, TimeSpan term, CancellationToken ct)
     {
         if (source.Options.Root is null)
         {
@@ -105,7 +112,7 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
             }
             var inbox = unit.GetRequiredService<IInbox>();
             await inbox.OwnAsync(token);
-            return await inbox.SocketTakeAsync(source.Name, held.Binding.Namespace, named, over, lease, token);
+            return await inbox.SocketTakeAsync(source.Name, held.Binding.Namespace, named, over, lease, term, token);
         }, ct);
         return claim is null ? null : new SocketHold(source, connection, held, claim);
     }

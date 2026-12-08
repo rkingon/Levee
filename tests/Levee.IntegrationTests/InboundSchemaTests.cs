@@ -163,7 +163,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     [Fact]
     public async Task A_sockets_claim_is_taken_only_in_a_transaction_Levee_marked_its_own_as_the_platform()
     {
-        const string take = "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute')::text";
+        const string take = "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute', '1 hour')::text";
 
         var unmarked = await RefusedAsync(() => AsAppAsync(new Settings(Own: false, Platform: true), (c, t) => ScalarAsync(c, t, take, $"ns{Guid.NewGuid():N}")));
         var tenants = await RefusedAsync(() => AsAppAsync(new Settings(Scope: "t1", Subject: "connection/c1"), (c, t) => ScalarAsync(c, t, take, $"ns{Guid.NewGuid():N}")));
@@ -187,7 +187,7 @@ public sealed class InboundSchemaTests(PostgresFixture postgres) : IClassFixture
     {
         var ns = $"ns{Guid.NewGuid():N}";
         var claim = await AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
-            "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute') ->> 'claim'", ns));
+            "select public.levee_inbound_socket_take('acme', $1, 'c1', null, '1 minute', '1 hour') ->> 'claim'", ns));
 
         var unnamed = await RefusedAsync(() => AsAppAsync(new Settings(Platform: true), (c, t) => ScalarAsync(c, t,
             "select public.levee_inbound_socket_accept($1::regclass, 'acme', $2, $3::uuid, null, null, $4, '', 'sealed', 'c1', 'connection/c1', 't1', null, null, 'default', 5)::text",

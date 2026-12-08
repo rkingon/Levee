@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Examples.Application;
 using Examples.Domain;
 using Examples.Projection;
 using Levee;
@@ -36,6 +37,18 @@ public static class InboundComposition
         {
             o.PollFrom<TenantConnection>(where: c => c.Enabled);
             o.PolledBy<AcmeStatementsInbound>(TimeSpan.FromHours(1));
+        });
+    // end-snippet
+
+    // begin-snippet: held-socket-registration
+    // Acme's chat for each tenant's account it's enabled on, pushed over a socket one node holds at a time: an hour each, then
+    // another takes over. Its holders on a queue of their own, since each takes a worker for its term.
+    public static IServiceCollection AddAcmeChatInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeChatInbound, AcmeChatMessage>("acme-chat", o =>
+        {
+            o.HoldFrom<TenantConnection>(where: c => c.Enabled);
+            o.HeldBy<IAcmeChatSocket>(TimeSpan.FromHours(1), "acme-chat-sockets");
+            o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
         });
     // end-snippet
 

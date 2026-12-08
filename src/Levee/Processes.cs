@@ -170,7 +170,7 @@ public sealed class ProcessContext
             {
                 await using var services = OwnedScope.Of(steps.Services.GetRequiredService<IServiceScopeFactory>(), steps.Log, name);
                 var adapter = services.ServiceProvider.GetRequiredService<TPort>();
-                var entered = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token));
+                var entered = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token) { Holds = steps.Holds });
                 step = entered;
                 try
                 {
@@ -335,7 +335,11 @@ public sealed class ProcessContext
 }
 
 /// <summary>What a process's run hands its long steps: its services, where it's held, its token, and how often it tells the queue it's alive.</summary>
-internal sealed record LongSteps(IServiceProvider Services, WorkScope? Scope, TimeSpan HeartbeatEvery, ILogger Log, CancellationToken Ran);
+internal sealed record LongSteps(IServiceProvider Services, WorkScope? Scope, TimeSpan HeartbeatEvery, ILogger Log, CancellationToken Ran)
+{
+    /// <summary>The one connection its steps' credentials are read from (a held socket's root and key); null where any may be.</summary>
+    public (Type Root, Guid Key)? Holds { get; init; }
+}
 
 /// <summary>
 /// The long step running (<see cref="ProcessContext.LongStepAsync{TPort, T}"/>), flowing with what its port's call runs: what a
@@ -394,6 +398,9 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
 
     /// <summary>The step's token: the run's, and the process's own, linked.</summary>
     public CancellationToken Token { get; } = token;
+
+    /// <summary>The one connection a credential is handed from in it (a held socket's root and key); null where any its caller reads may be.</summary>
+    public (Type Root, Guid Key)? Holds { get; init; }
 
     /// <summary>The step's token, cancelled too as the step ends: what a credential's handover waits on, and is handed on.</summary>
     public CancellationToken Live => _live.Token;

@@ -434,6 +434,11 @@ internal static class InboundRootChecks
     public static readonly StartupCheck RootColumnUnmapped = new(Area,
         "The inbound source {0} reads {1}.{2}, which isn't a column the model maps: Levee reads it from the row. Fix: map {2} as a column of {1}'s table.");
 
+    public static readonly StartupCheck HeldUnderParent = new(Area,
+        "The inbound source {0} holds its connections open from {1}, whose table {2} is isolated under a parent: a holder's credential is read as the "
+        + "connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the "
+        + "platform's root, its table isolated by migrationBuilder.EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
+
     public static readonly StartupCheck RootUnisolated = new(Area,
         "The inbound source {0} connects from {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A delivery is "
         + "bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, "

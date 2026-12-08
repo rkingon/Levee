@@ -66,7 +66,7 @@ public sealed class InboundConnectionTests
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.IdentifyByBody = true; o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "tells deliveries apart by their body's hash" },
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<OtherPoll>(TimeSpan.FromMinutes(5)); }, "is polled by OtherPoll, which isn't an IInboundPoll<Hook>" },
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<HookPoll>(TimeSpan.FromMilliseconds(500)); }, "a poll every second or longer" },
-        { o => o.PollFrom<HookLine>(), "polls from HookLine, but names no poll" },
+        { o => o.PollFrom<HookLine>(), "polls or holds from HookLine, but names no poll and no socket" },
     };
 
     [Theory]

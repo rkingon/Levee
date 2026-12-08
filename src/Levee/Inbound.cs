@@ -237,7 +237,32 @@ public sealed class InboundOptions
     public void PolledBy<TPoll>(TimeSpan every)
         where TPoll : class => Poll = new InboundPolling(typeof(TPoll), every);
 
-    /// <summary>The root <see cref="ConnectFrom"/> or <see cref="PollFrom"/> names, as given: held to its shape where the source is registered.</summary>
+    /// <summary>
+    /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, for a vendor that pushes over a socket and sends no
+    /// webhook: its connections are held open (<see cref="HeldBy{TPort}"/>), each bound and its caller made as <see cref="ConnectFrom"/> does, with no key.
+    /// </summary>
+    /// <param name="where">Which roots are held (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and a hold on it ends.</param>
+    public void HoldFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
+        where TRoot : class, IAggregateRoot
+    {
+        Root = new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null);
+        Roots++;
+    }
+
+    /// <summary>
+    /// Each connection the root names held open by one node at a time, for <paramref name="term"/> at most, through
+    /// <typeparamref name="TPort"/>: a port of the app's marked <c>[Port(RunsLong = true)]</c> deriving <see cref="IInboundSocket"/>,
+    /// whose adapter connects, frames the vendor's envelopes into the inbox, acknowledges each once it's kept, and reconnects
+    /// until its term ends. Another holder then takes over, as one does a holder that died.
+    /// </summary>
+    /// <param name="term">How long one holder holds it, from a minute to a day: past it, nothing it brings is kept.</param>
+    /// <param name="queue">The queue its holders run on, apart from <see cref="Queue"/>: each takes a worker for its term.</param>
+    public void HeldBy<TPort>(TimeSpan term, string queue)
+        where TPort : class, IInboundSocket =>
+        Socket = new InboundHolding(typeof(TPort), term, queue,
+            (context, socket, ct) => context.LongStepAsync<TPort, Unit>("hold", (port, t) => port.HoldAsync(socket, t), ct));
+
+    /// <summary>The root <see cref="ConnectFrom"/>, <see cref="PollFrom"/> or <see cref="HoldFrom"/> names, as given: held to its shape where the source is registered.</summary>
     internal InboundRoot? Root { get; private set; }
 
     /// <summary>How many roots were named: more than one is two connections.</summary>
@@ -248,6 +273,18 @@ public sealed class InboundOptions
 
     /// <summary>How long a poll holds its connection: it's cancelled before this passes, and another may take the connection after.</summary>
     internal TimeSpan PollLease { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>The socket <see cref="HeldBy{TPort}"/> names; null when none is held.</summary>
+    internal InboundHolding? Socket { get; private set; }
+
+    /// <summary>How long a holder's claim is live unless it's renewed: how soon a holder that died is replaced.</summary>
+    internal TimeSpan SocketLease { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>A term shorter than <see cref="HeldBy{TPort}"/> takes, for a test; null for the one it was given.</summary>
+    internal TimeSpan? SocketTerm { get; set; }
+
+    /// <summary>How often the supervisor looks; null for a quarter of the term, from a second to 30.</summary>
+    internal TimeSpan? SocketSupervision { get; set; }
 
     /// <summary>How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.</summary>
     public int MaxAttempts { get; set; } = 10;
@@ -489,6 +526,14 @@ internal interface IInboundRoots
 /// <summary>How a source's connections are polled, as <see cref="InboundOptions.PolledBy{TPoll}"/> named it.</summary>
 internal sealed record InboundPolling(Type Type, TimeSpan Every);
 
+/// <summary>How a source's connections are held open, as <see cref="InboundOptions.HeldBy{TPort}"/> named it: its port, run as a long step.</summary>
+internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Func<ProcessContext, InboundSocket, CancellationToken, Task<Result<Unit>>> Hold)
+{
+    public static readonly TimeSpan Shortest = TimeSpan.FromMinutes(1);
+
+    public static readonly TimeSpan Longest = TimeSpan.FromDays(1);
+}
+
 [Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
     Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition, the key a [Credential] sealed on the connection's root, found by the route's {connection}: each delivery bound where its table's isolation puts it (scope, parent or platform), its caller ConnectionInScope, ConnectionUnderParent or system, keys opened on accepting it. A key in settings: o.Connect = (services, connection, ct) => ..., making an InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
@@ -527,6 +572,14 @@ public static class LeveeInboundServiceCollectionExtensions
             throw new ArgumentException(InboundChecks.OutOfBounds.Format(name), nameof(configure));
         }
         Polled<TRecord>(name, options);
+        Held(name, options);
+        // Across sources too: one's holders on another's delivery queue would take the workers its deliveries and supervisor need.
+        if (services.Select(d => d.ImplementationInstance).OfType<InboundSource>().FirstOrDefault(s =>
+                (options.Socket is { } mine && string.Equals(mine.Queue, s.Options.Queue, StringComparison.Ordinal))
+                || (s.Options.Socket is { } theirs && string.Equals(theirs.Queue, options.Queue, StringComparison.Ordinal))) is { } shared)
+        {
+            throw new ArgumentException(InboundChecks.HeldQueueShared.Format(name, shared.Name), nameof(configure));
+        }
         if (services.Any(s => s.ServiceType == typeof(InboundSource) && s.ImplementationInstance is InboundSource { Name: var taken }
                 && (taken == name || ((InboundSource)s.ImplementationInstance).Type == typeof(TSource))))
         {
@@ -545,13 +598,39 @@ public static class LeveeInboundServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>A held socket's connection is a root's, named by the vendor, through a port of the app's that runs long.</summary>
+    private static void Held(string name, InboundOptions options)
+    {
+        if (options.Socket is not { } held)
+        {
+            return;
+        }
+        if (options.Connect is not null)
+        {
+            throw new ArgumentException(InboundChecks.HeldFromSettings.Format(name), nameof(options));
+        }
+        if (options.IdentifyByBody)
+        {
+            throw new ArgumentException(InboundChecks.HeldByBody.Format(name), nameof(options));
+        }
+        if (!held.Port.IsInterface || held.Port.GetCustomAttribute<PortAttribute>(inherit: false) is not { RunsLong: true, Many: false })
+        {
+            throw new ArgumentException(InboundChecks.HeldByUnmarked.Format(name, held.Port.Name), nameof(options));
+        }
+        if (held.Term < InboundHolding.Shortest || held.Term > InboundHolding.Longest || string.IsNullOrWhiteSpace(held.Queue)
+            || string.Equals(held.Queue, options.Queue, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(InboundChecks.HeldOutOfBounds.Format(name, options.Queue, held.Port.Name), nameof(options));
+        }
+    }
+
     /// <summary>A poll fits its source, or a root polled alone has one: each held as the source is registered.</summary>
     private static void Polled<TRecord>(string name, InboundOptions options)
         where TRecord : class
     {
         if (options.Poll is not { } poll)
         {
-            if (options.Root is { Keyless: true })
+            if (options.Root is { Keyless: true } && options.Socket is null)
             {
                 throw new ArgumentException(InboundChecks.PolledByNothing.Format(name, options.Root.Type.Name), nameof(options));
             }

@@ -30,6 +30,8 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
+    private static readonly TimeSpan Term = TimeSpan.FromHours(1);
+
     private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-socket-keys");
 
     public void Dispose() => _keys.Delete(recursive: true);
@@ -38,7 +40,7 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
 
     private sealed record Host(WebApplication App, HttpClient Http, Dispatcher Dispatcher, InboundSocketHolder Holder, InboundSource Source) : IAsyncDisposable
     {
-        public Task<SocketHold?> TakeAsync(Guid line, Guid? over = null, TimeSpan? lease = null) => Holder.TakeAsync(Source, line, over, lease ?? Lease, Ct);
+        public Task<SocketHold?> TakeAsync(Guid line, Guid? over = null, TimeSpan? lease = null) => Holder.TakeAsync(Source, line, over, lease ?? Lease, Term, Ct);
 
         public Task<SocketAnswer> AcceptAsync(SocketHold hold, string eventId, string? cursor = null, string? body = null, string project = "acme") =>
             Holder.AcceptAsync(hold, eventId, Encoding.UTF8.GetBytes(body ?? Body(eventId, project)), cursor, Ct);
@@ -339,7 +341,7 @@ public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture
         Task<SocketAnswer> accepting;
         await using (connection)
         {
-            Assert.NotNull(await ScalarAsync(connection, transaction, "select public.levee_inbound_socket_take('projects', $1, $2, $3, '1 minute')::text",
+            Assert.NotNull(await ScalarAsync(connection, transaction, "select public.levee_inbound_socket_take('projects', $1, $2, $3, '1 minute', '1 hour')::text",
                 a.Namespace, line.ToString("D"), a.Claim));
             accepting = host.AcceptAsync(a, "g1", cursor: "2");
             await WaitingAsync(db, "levee_inbound_socket_accept");

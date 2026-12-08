@@ -204,7 +204,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             refusals.Add(unending);
         }
         if (await InboxChecksAtStart.MissingAsync(db, [.. (inbound ?? []).Select(s => s.Name).Order(StringComparer.Ordinal)],
-                inbound?.Any(s => s.Options.Poll is not null) == true, ct) is { } unkept)
+                inbound?.Any(s => s.Options.Poll is not null) == true, inbound?.Any(s => s.Options.Socket is not null) == true, ct) is { } unkept)
         {
             refusals.Add(unkept);
         }
@@ -799,6 +799,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             if (isolation is null)
             {
                 problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+            }
+            else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
+            {
+                problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
             }
         }
         return problems;

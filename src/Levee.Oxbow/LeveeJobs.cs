@@ -112,6 +112,8 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.AddWorker<SettleInbound, SettleInboundWorker>();
         oxbow.AddWorker<PollInbound, PollInboundWorker>();
         oxbow.AddWorker<PollInboundConnection, PollInboundConnectionWorker>();
+        oxbow.AddWorker<SuperviseInboundSockets, SuperviseInboundSocketsWorker>();
+        oxbow.AddWorker<HoldInboundSocket, HoldInboundSocketWorker>();
         oxbow.AddDiscardHandler<JobEndHook>();
         var services = oxbow.Services;
         oxbow.Services.AddSingleton(sp => JobTable.Of(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value));
@@ -121,15 +123,18 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         {
             if (o.Queues.Count > 0)
             {
+                // Never a held socket's holders' queue, each of whose workers a holder takes for its term.
+                var holders = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                var upkeep = o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault() ?? o.Queues.Keys.Order(StringComparer.Ordinal).First();
                 o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
-                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                    new InsertOptions { Queue = upkeep });
                 o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
-                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                    new InsertOptions { Queue = upkeep });
                 // Only where a vendor's source is registered: an installation without the inbox runs none of its functions.
                 if (services.Any(d => d.ServiceType == typeof(InboundSource)))
                 {
                     o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
-                        new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+                        new InsertOptions { Queue = upkeep });
                 }
                 // One fan-out per polled source, on the queue its deliveries are processed on, which some process works; none where a
                 // test's wire holds them, for the test to drive.
@@ -139,6 +144,14 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                     var name = polled.Name;
                     o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(polled.Options.Poll!.Every), () => new PollInbound(name),
                         new InsertOptions { Queue = polled.Options.Queue, MaxAttempts = 1, Unique = new UniqueOptions { ByArgs = true, ByState = PollInboundWorker.LiveStates } });
+                }
+                // One supervisor per held source, on its deliveries' queue, never its holders' (each takes a worker for its term).
+                var sockets = InboundSocketsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());
+                foreach (var heldOpen in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !sockets && s.Options.Socket is not null))
+                {
+                    var name = heldOpen.Name;
+                    o.AddPeriodicJob($"levee_inbound_socket:{name}", PeriodicSchedule.Every(InboundSocketHolder.Supervision(heldOpen)), () => new SuperviseInboundSockets(name),
+                        new InsertOptions { Queue = heldOpen.Options.Queue, MaxAttempts = 1, Unique = new UniqueOptions { ByArgs = true, ByState = PollInboundWorker.LiveStates } });
                 }
             }
         });
