@@ -201,8 +201,9 @@ public sealed class SquadTests(PostgresFixture postgres) : IClassFixture<Postgre
             $"select count(*) from levee_audit_part where part_table = 'squad_hands' and part_id = $1 and change = 'changed' and changes ? '{column}'", id);
         // Null to 1234, 1234 to 5678 and 5678 to null are changes; the edit of the call alone changes none of them.
         Assert.Equal((3L, 1L, 1L), (await Changed("Pin"), await Changed("Window"), await Changed("Hint")));
-        // Quoted, as a change carries a value: the tenant's hex beside it can hold the digits bare.
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and changes::text ~ '\"(1234|5678|kept)\"'", id));
+        // Quoted, as a change carries a value, its quotes escaped if it's rendered inside a string: the tenant's hex beside it
+        // can hold the digits bare.
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_audit_part where part_id = $1 and changes::text ~ '\\\\?\"(1234|5678|kept)\\\\?\"'", id));
         // What the audit's queries read: never a marked value, its rendering, or an md5 of either.
         // The marked values no unmarked column shares (Window's interval is Span's too, which is read as it should be).
         var marked = new[] { "1234", "5678", "kept", "b-1234" }

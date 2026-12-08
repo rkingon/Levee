@@ -12,5 +12,5 @@ bump: patch
 - **Tests that failed now and then under load hold what Levee promises, not a timing or a coincidence:** `LiveTests`
   answers a recheck as it's written, as a browser does, where an answer from the test's thread could miss the next 50 ms
   recheck, which rightly ended the stream unanswered. `SquadTests`' marked column and `PipelineTests`' two secret-input
-  job tests look for the secret as only it appears (quoted, or the whole tax id), not for four digits that the hex of a
-  tenant or an id beside it can hold.
+  job tests look for the secret quoted, its quotes escaped or not, or the whole tax id, not for four digits that the hex
+  of a tenant or an id beside it can hold.

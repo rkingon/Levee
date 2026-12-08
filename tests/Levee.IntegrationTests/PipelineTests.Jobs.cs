@@ -83,15 +83,16 @@ public sealed partial class PipelineTests
         using var host = Build(seal: true);
         var (acme, ada) = NewTenant();
         // A sealed job's tenant isn't readable, and other tests seal jobs into the same table: this one's is the one it adds.
-        // The secret quoted, as a job's arguments would carry it: the hex of every job's tenant and ids can hold its digits bare.
-        const string Sealed = "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text not like '%\"1234\"%'";
+        // The secret quoted, as a job's arguments would carry it, its quotes escaped if they're rendered inside a string: the hex
+        // of every job's tenant and ids can hold its digits bare.
+        const string Sealed = "select count(*) from oxbow_job where kind = 'levee_operation_sealed' and args #>> '{}' like 'oxbow:enc:%' and args::text !~ '\\\\?\"1234\\\\?\"'";
         var before = await postgres.CountAsync(Sealed);
 
         var result = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new EnqueueUnfit(acme, Unfit.Secret), ada, Ct);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(before + 1, await postgres.CountAsync(Sealed));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind like 'levee_operation%' and args::text like '%\"1234\"%'"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from oxbow_job where kind like 'levee_operation%' and args::text ~ '\\\\?\"1234\\\\?\"'"));
     }
 
     [Fact]
