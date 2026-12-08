@@ -215,11 +215,14 @@ internal interface IInbox
 
     /// <summary>
     /// The namespaces of the source's connections due a poll, of those its roots name now, each given a poll job unless one is
-    /// still to run, or running and started within <paramref name="stale"/>: a cursor no root names any longer (gone, left out by
-    /// <c>where</c>, or reassigned) is swept.
+    /// still to run, or running and started within <paramref name="stale"/>: a cursor no root named as they were listed (gone,
+    /// left out by <c>where</c>, or reassigned), <paramref name="dead"/>, is swept unless it changed since.
     /// </summary>
     Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        TimeSpan stale, CancellationToken ct);
+        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct);
+
+    /// <summary>The source's cursors, each its row's version, as this transaction's snapshot has them.</summary>
+    Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct);
 
     /// <summary>The connection's lease, unless another poll holds it or it's backing off: null then.</summary>
     Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct);
@@ -273,6 +276,9 @@ internal interface IInbox
     Task<IReadOnlyList<string>> SocketDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
         IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct);
 }
+
+/// <summary>A polled connection's cursor as a fan-out read it: its namespace and its row's version, what its sweep requires unchanged.</summary>
+internal sealed record PollCursor(string Namespace, string Version);
 
 /// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
 internal sealed record PollClaim(Guid Token, string? Cursor);

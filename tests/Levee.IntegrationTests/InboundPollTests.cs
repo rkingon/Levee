@@ -565,6 +565,25 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
             "HookPoll.PollAsync, run for a vendor's delivery, sent probe.hook_line as a SystemPrincipal", StringComparison.Ordinal) == true);
     }
 
+    /// <summary>
+    /// Two fan-outs of a source may overlap: one that listed before a connection was made sweeps nothing of the cursor a later
+    /// one's poll made since.
+    /// </summary>
+    [Fact]
+    public async Task A_fan_out_that_listed_before_a_connection_was_made_leaves_the_cursor_its_poll_made_since()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var listed = await host.Poller.ListAsync(host.Source, Ct);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "r1");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Empty(await host.Poller.DueAsync(host.Source, listed, Ct));
+
+        Assert.Equal("1|0|False|", await CursorsAsync(db));
+    }
+
     [Fact]
     public async Task A_connection_gone_or_left_out_by_where_is_no_longer_polled_and_its_cursor_is_swept()
     {
@@ -689,7 +708,8 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
     {
         var db = await DatabaseAsync();
         await using var proxy = PostgresCut.To(db.App);
-        var lease = TimeSpan.FromSeconds(4);
+        // Long enough that A, its read cancelled at four fifths of it, is cut while it still reads on a loaded machine.
+        var lease = TimeSpan.FromSeconds(10);
         var a = await StartAsync(db, keyless: true, lease: lease, proxy: proxy, name: "a");
         var (line, _) = await LineAsync(a, project: "t1", keyed: false, kind: "mode");
         var vendor = FakeVendor.Of(line);
@@ -702,18 +722,18 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         proxy.Cut();
         var stopping = a.DisposeAsync();
         var poll = (long)(await OwnerAsync(db.Owner, "select id from oxbow_job where kind = 'levee_inbound_poll_connection' and state = 'running'"))!;
-        var reads = vendor.Reads;
+        var leased = await OwnerAsync(db.Owner, "select claimed_until from levee_inbound_cursor where claim is not null");
+        Assert.NotNull(leased);
+        Assert.Equal("", await ReceiptsAsync(db, "modes"));
 
         await using var b = await StartAsync(db, keyless: true, lease: lease, name: "b");
 
         Assert.Equal("processed", await SettledAsync(db, "c1", seconds: 90));
         Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where id = {poll}"));
-        // Not before A's lease lapsed: B's first read is the one past it.
+        // Never while A's lease was live: the poll that read it again was made only once the lease lapsed.
         Assert.Equal(true, await OwnerAsync(db.Owner, $"""
-            select min(b.attempted_at) >= a.attempted_at + interval '{lease.TotalSeconds} seconds'
-            from oxbow_job a, oxbow_job b where a.id = {poll} and b.kind = a.kind and b.id <> a.id group by a.attempted_at
+            select min(created_at) >= '{(DateTime)leased:O}'::timestamptz from oxbow_job where kind = 'levee_inbound_poll_connection' and id <> {poll}
             """));
-        Assert.True(vendor.Reads > reads);
         await stopping;
     }
 

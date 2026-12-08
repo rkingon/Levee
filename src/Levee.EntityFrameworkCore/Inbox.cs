@@ -69,10 +69,22 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         PerformAsync("levee_inbound_sweep({0}, {1}, {2})", [source, retain, replay], ct);
 
     public async Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        TimeSpan stale, CancellationToken ct) =>
+        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct) =>
         await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select d as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}) d",
-            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray(), stale)).ToListAsync(ct);
+            $"select d as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}::text[], {{6}}::text[], {{7}}) d",
+            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray(), dead.Select(d => d.Namespace).ToArray(),
+            dead.Select(d => d.Version).ToArray(), stale)).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select c::text as \"Value\" from {Schema}.levee_inbound_poll_cursors({{0}}) c", source)).ToListAsync(ct);
+        return [.. rows.Select(json =>
+        {
+            using var document = JsonDocument.Parse(json);
+            return new PollCursor(document.RootElement.GetProperty("namespace").GetString()!, document.RootElement.GetProperty("version").GetString()!);
+        })];
+    }
 
     public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct)
     {
@@ -229,7 +241,7 @@ internal static class InboxChecksAtStart
         var schema = db.LeveeSchemaName();
         var functions = LeveeSchema.InboundFunctions(schema);
         string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
-        string[] fanOut = polled ? [LeveeSchema.InboundPollDue(schema)] : [];
+        string[] fanOut = polled ? LeveeSchema.InboundPollFanOut(schema) : [];
         string[] sockets = held ? LeveeSchema.InboundSocketFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case

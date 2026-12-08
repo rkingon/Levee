@@ -259,14 +259,24 @@ public static partial class LeveeSchema
                 return {{schema}}.levee_inbound_keep(p_jobs, p_id, p_source, p_namespace, p_key_kind, p_key, p_connection, p_subject, p_scope, p_parent,
                   p_partition, p_payload, p_queue, p_max_attempts, 'webhook');
               end $$;
+            -- A source's cursors, each its row's version, read in the snapshot its roots are listed in, for its fan-out's sweep.
+            create or replace function {{schema}}.levee_inbound_poll_cursors(p_source text) returns setof jsonb
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                return query select jsonb_build_object('namespace', c.namespace, 'version', c.xmin::text)
+                  from {{schema}}.{{InboundCursorTable}} c where c.source = p_source order by c.namespace;
+              end $$;
             -- A source's connections due a poll, of those its roots name now (each namespace with its connection): a cursor no
-            -- root names any longer (gone, left out by where, reassigned) is swept; one leased or backing off isn't due; each due
-            -- is given a poll job, inserted as the owner, unless one is still to run, or running and started within p_stale (its
-            -- lease): one older holds nothing, its node dead until Oxbow rescues it (0.11.0). One fan-out of a source at a time,
-            -- so two never both find a connection with none. Levee's own, as the platform.
+            -- root named in that snapshot (gone, left out by where, reassigned), p_dead, is swept unless it changed since, so a
+            -- fan-out that listed before a connection was made never sweeps the cursor a later one's poll made (0.11.0); one
+            -- leased or backing off isn't due; each due is given a poll job, inserted as the owner, unless one is still to run,
+            -- or running and started within p_stale (its lease): one older holds nothing, its node dead until Oxbow rescues it.
+            -- One fan-out of a source at a time, so two never both find a connection with none. Levee's own, as the platform.
             drop function if exists {{schema}}.levee_inbound_poll_due(regclass, text, text, text[], text[]);
             create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_connections text[],
-              p_stale interval)
+              p_dead text[], p_dead_versions text[], p_stale interval)
               returns setof text language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r record;
@@ -275,7 +285,8 @@ public static partial class LeveeSchema
                 perform {{schema}}.levee_inbound_poll_guard();
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
                 perform pg_advisory_xact_lock(hashtext('{{InboundPollJobKind}}'), hashtext(p_source));
-                delete from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and not (c.namespace = any(p_namespaces));
+                delete from {{schema}}.{{InboundCursorTable}} c using unnest(p_dead, p_dead_versions) as d(namespace, version)
+                  where c.source = p_source and c.namespace = d.namespace and c.xmin::text = d.version and not (c.namespace = any(p_namespaces));
                 for r in select n.namespace, n.connection from unnest(p_namespaces, p_connections) as n(namespace, connection)
                     where not exists (select 1 from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and c.namespace = n.namespace
                       and (c.claimed_until > clock_timestamp() or c.next_at > clock_timestamp()))
@@ -857,15 +868,19 @@ public static partial class LeveeSchema
     /// <summary>What the runtime role is granted of a vendor's polls (0.9.0): every one of their functions it calls.</summary>
     internal static string[] InboundPollFunctions(string schema) =>
     [
-        InboundPollDue(schema),
+        .. InboundPollFanOut(schema),
         $"{schema}.levee_inbound_poll_claim(text, text, text, interval)",
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, uuid)",
     ];
 
-    /// <summary>A poll's fan-out as 0.11.0 made it, holding back no connection behind a poll its node left running.</summary>
-    internal static string InboundPollDue(string schema) => $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], interval)";
+    /// <summary>A poll's fan-out as 0.11.0 made it: no connection held back behind a poll its node left running, no cursor swept that changed since it listed.</summary>
+    internal static string[] InboundPollFanOut(string schema) =>
+    [
+        $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], text[], text[], interval)",
+        $"{schema}.levee_inbound_poll_cursors(text)",
+    ];
 
     /// <summary>Each held socket's claim and cursor (0.11.0), by source and namespace.</summary>
     internal const string InboundSocketTable = "levee_inbound_socket";
