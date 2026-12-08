@@ -23,9 +23,6 @@ public sealed class ProviderPluginTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // The app's own image, which carries the extension.
-    private const string Image = "pgvector/pgvector:pg17";
-
     [DbContext(typeof(PassagesDb))]
     [Migration("20261207000000_Passages")]
     private sealed class PassagesMigration : Migration
@@ -48,9 +45,9 @@ public sealed class ProviderPluginTests
     [Fact]
     public async Task A_context_with_a_vector_column_migrates_holds_its_aggregates_and_saves_one()
     {
+        // No Image: the fixture runs the app's own, <LeveeDevPostgresImage> in the csproj, which carries the extension.
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
         {
-            Image = Image,
             Migrate = async (owner, ct) =>
             {
                 await using var db = new PassagesDb(new DbContextOptionsBuilder<PassagesDb>().UseNpgsql(owner, o => o.UseVector())
