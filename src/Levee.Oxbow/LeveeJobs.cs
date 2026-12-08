@@ -143,13 +143,20 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                     }
                 }
                 // One fan-out per polled source, on the queue its deliveries are processed on, which some process works; none where a
-                // test's wire holds them, for the test to drive.
+                // test's wire holds them, for the test to drive. Unique within an every only: a dead node's fan-out stays running
+                // until Oxbow rescues it (an hour by default), and would block every later one as long. Two at once are safe:
+                // levee_inbound_poll_due runs one per source at a time.
                 var held = InboundPollsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundPollsHeld>());
                 foreach (var polled in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !held && s.Options.Poll is not null))
                 {
                     var name = polled.Name;
-                    o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(polled.Options.Poll!.Every), () => new PollInbound(name),
-                        new InsertOptions { Queue = polled.Options.Queue, MaxAttempts = 1, Unique = new UniqueOptions { ByArgs = true, ByState = PollInboundWorker.LiveStates } });
+                    var every = polled.Options.Poll!.Every;
+                    o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(every), () => new PollInbound(name),
+                        new InsertOptions
+                        {
+                            Queue = polled.Options.Queue, MaxAttempts = 1,
+                            Unique = new UniqueOptions { ByArgs = true, ByPeriod = every, ByState = PollInboundWorker.LiveStates },
+                        });
                 }
                 // One supervisor per held source, on its deliveries' queue, never its holders' (each takes a worker for its term).
                 var sockets = InboundSocketsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());

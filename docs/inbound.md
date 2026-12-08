@@ -923,7 +923,8 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 - **A fan-out per source**, every `every`, as the platform, on the source's `Queue`: it finds each root `where` takes and
   enqueues a poll of each that's due, never while another is still to run. A cursor no root names any longer (the row
   gone, left out by `where`, or moved to another owner, another namespace) is dropped, so a root moved starts again with
-  none, as its webhook's deliveries start a new namespace.
+  none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
+  the next only for its `every` or its lease, not until Oxbow rescues it.
 - **A lease, then the vendor, then the page.** A poll takes its connection's lease in a short transaction of its own, reads
   the vendor in none, and is cancelled before the lease ends. Then one transaction holds the root for share, checks it's
   still the connection the poll read for (its row, its owner, `where`), that the lease is still this poll's and the cursor
