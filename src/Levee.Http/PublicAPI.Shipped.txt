@@ -113,13 +113,22 @@ Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<string!, System.Thre
 Levee.Http.ProviderClient<TClient>.StreamAsync<TEvent>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderStream<TEvent>!>>!
 Levee.Http.ProviderClient<TClient>.StreamAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
 Levee.Http.ProviderClient<TClient>.Transport() -> System.Net.Http.HttpClient!
+Levee.Http.EventRead
+Levee.Http.EventRead.EventRead() -> void
+Levee.Http.EventRead<TEvent>
+Levee.Http.EventRead<TEvent>.EventRead() -> void
+Levee.Http.EventRead<TEvent>.Bind<TOut>(System.Func<TEvent, Levee.Http.EventRead<TOut>>! next) -> Levee.Http.EventRead<TOut>
+Levee.Http.EventRead<TEvent>.Map<TOut>(System.Func<TEvent, TOut>! map) -> Levee.Http.EventRead<TOut>
+static Levee.Http.EventRead<TEvent>.Item(TEvent item) -> Levee.Http.EventRead<TEvent>
+static Levee.Http.EventRead<TEvent>.implicit operator Levee.Http.EventRead<TEvent>(Levee.Error! error) -> Levee.Http.EventRead<TEvent>
+static Levee.Http.EventRead<TEvent>.implicit operator Levee.Http.EventRead<TEvent>(Levee.Http.EventRead word) -> Levee.Http.EventRead<TEvent>
 Levee.Http.ProviderEvent
 Levee.Http.ProviderEvent.BrokeOff(string? why = null) -> Levee.Error!
 Levee.Http.ProviderEvent.DataIs(string! sentinel) -> bool
-Levee.Http.ProviderEvent.End() -> Levee.Error!
+Levee.Http.ProviderEvent.End() -> Levee.Http.EventRead
 Levee.Http.ProviderEvent.Name.get -> string!
-Levee.Http.ProviderEvent.Read<T>() -> Levee.Result<T>
-Levee.Http.ProviderEvent.Skip() -> Levee.Error!
+Levee.Http.ProviderEvent.Read<T>() -> Levee.Http.EventRead<T>
+Levee.Http.ProviderEvent.Skip() -> Levee.Http.EventRead
 Levee.Http.ProviderEvent.Unexpected(string? why = null) -> Levee.Error!
 Levee.Http.ProviderOptions.MaxStreamBytes.get -> long
 Levee.Http.ProviderOptions.MaxStreamBytes.set -> void
@@ -128,7 +137,7 @@ Levee.Http.ProviderOptions.StreamIdleTimeout.set -> void
 Levee.Http.ProviderOptions.UnscopedKeys.get -> bool
 Levee.Http.ProviderOptions.UnscopedKeys.set -> void
 Levee.Http.ProviderReply.Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>
-Levee.Http.ProviderReply.Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Result<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>
+Levee.Http.ProviderReply.Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Http.EventRead<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>
 Levee.Http.ProviderStream<TEvent>
 Levee.Http.ProviderStream<TEvent>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Levee.Http.ProviderStream<TEvent>.GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TEvent>!

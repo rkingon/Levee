@@ -1785,6 +1785,19 @@ there to write it with.
 - `ExpirySkew { get; set; } -> System.TimeSpan`: How long before a token expires it's had again, so none is sent as it runs out: a minute, or half the token's lifetime when that's shorter.
 - `Scope { get; set; } -> string?`: The scope the token is asked for, space-separated, where the vendor takes one; none when unset.
 
+**`Levee.Http.EventRead`**: An event's read that answers no item, said of the event (`ProviderEvent.Skip`, `ProviderEvent.End`): taken as any `EventRead`.
+
+- `EventRead() -> void`
+
+**`Levee.Http.EventRead<TEvent>`**: What a streamed answer's read makes of one event: its data read as an item (`ProviderEvent.Read`), the event passed over (`ProviderEvent.Skip`), the answer's last word (`ProviderEvent.End`), or a failure, any `Error` (`ProviderEvent.BrokeOff`, `ProviderEvent.Unexpected`).
+
+- `Bind<TOut>(System.Func<TEvent, Levee.Http.EventRead<TOut>>! next) -> Levee.Http.EventRead<TOut>`
+- `EventRead() -> void`
+- `static Item(TEvent item) -> Levee.Http.EventRead<TEvent>`: An item made otherwise than by reading the event's data (its name, what `EventRead.Bind` makes of one).
+- `Map<TOut>(System.Func<TEvent, TOut>! map) -> Levee.Http.EventRead<TOut>`
+- `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Error! error) -> Levee.Http.EventRead<TEvent>`
+- `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Http.EventRead word) -> Levee.Http.EventRead<TEvent>`
+
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
 - `static AddLeveeAuthorizationCode<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.AuthorizationCodeClient!>! client, System.Action<Levee.Http.AuthorizationCodeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
@@ -1850,10 +1863,10 @@ there to write it with.
 
 - `BrokeOff(string? why = null) -> Levee.Error!`: The vendor broke its answer off, saying so in an event (an `error` event of an overloaded model): `LeveeErrors.ProviderUnavailable`, transient, ending the stream as a connection that broke off does.
 - `DataIs(string! sentinel) -> bool`: Whether its data is exactly `sentinel` (a vendor's `[DONE]`): compared, never read as text.
-- `End() -> Levee.Error!`: The event is the answer's last word (a vendor's `[DONE]`): the stream ends there, whatever follows it.
+- `End() -> Levee.Http.EventRead`: The event is the answer's last word (a vendor's `[DONE]`): the stream ends there, whatever follows it.
 - `Name { get; } -> string!`: The event's `event` field, or `message` where it names none, as the spec reads it.
-- `Read<T>() -> Levee.Result<T>`
-- `Skip() -> Levee.Error!`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
+- `Read<T>() -> Levee.Http.EventRead<T>`
+- `Skip() -> Levee.Http.EventRead`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
 - `Unexpected(string? why = null) -> Levee.Error!`: An event the action doesn't read: `LeveeErrors.ProviderUnexpectedResponse`, ending the stream.
 
 **`Levee.Http.ProviderOptions`**: A provider's timeouts and retries: how a deployment tunes its calls. What the vendor's contract says is its typed client's.
@@ -1872,7 +1885,7 @@ there to write it with.
 
 - `CredentialRefused(string? why = null) -> Levee.Error!`: The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it disabled, as its documentation says): `LeveeErrors.ProviderCredentialRefused`, never transient, the call's span and its billed send's record saying so. Where the request's credential is had by an exchange (`ProviderRequest.WithCredential`), it's had again and the request sent once more, which this read then reads.
 - `Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
-- `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Result<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
+- `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Http.EventRead<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`

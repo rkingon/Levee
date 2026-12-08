@@ -211,7 +211,7 @@ public sealed class ProviderClient<TClient>
     /// <summary>
     /// Sends <paramref name="request"/> as the action it's called from, its answer read as it arrives, and has
     /// <paramref name="read"/> read whatever answer Levee doesn't answer itself: a 2xx taken as its events
-    /// (<see cref="ProviderReply.Events{TEvent}(Func{ProviderEvent, Result{TEvent}}, bool)"/>), the action's own statuses read whole.
+    /// (<see cref="ProviderReply.Events{TEvent}(Func{ProviderEvent, EventRead{TEvent}}, bool)"/>), the action's own statuses read whole.
     /// </summary>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
     public Task<Result<TResponse>> StreamAsync<TResponse>(ProviderRequest request, Func<ProviderReply, Result<TResponse>> read, CancellationToken ct,

@@ -32,6 +32,10 @@ internal sealed partial class Vendor
             _ => reply.Unexpected(),
         }, ct);
 
+    [ProviderAction("words", Acts.Reads)]
+    public Task<Result<ProviderStream<string>>> WordsAsync(Func<ProviderEvent, EventRead<string>> read, CancellationToken ct) =>
+        vendor.StreamAsync(ProviderRequest.Post("words"), reply => reply.Status == HttpStatusCode.OK ? reply.Events(read) : reply.Unexpected(), ct);
+
     [ProviderAction("chat.dropped", Acts.Reads)]
     public Task<Result<int>> DroppedAsync(CancellationToken ct) =>
         vendor.StreamAsync(ProviderRequest.Post("chat"), reply =>
@@ -174,6 +178,79 @@ public sealed partial class ProviderTests
         Assert.Equal(["delta:hi"], await All(stream, Ct));
         Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor messages").GetTagItem("levee.error.code"));
         Assert.True(body.Disposed);
+    }
+
+    [Fact]
+    public async Task Every_outcome_of_an_events_read_reaches_its_reader_however_its_word_was_made_and_passed_on()
+    {
+        using var traced = Traced.Start();
+        var body = new Gated();
+        _transport.Then((_, _) => Task.FromResult(EventStream(body)));
+        body.Write("event: ping\ndata: {}\n\nevent: delta\ndata: {\"text\":\"a\"}\n\nevent: named\ndata: [none]\n\n"
+            + "event: again\ndata: {}\n\nevent: delta\ndata: {\"text\":\"b\"}\n\nevent: done\ndata: {\"text\":\"\"}\n\nevent: delta\ndata: {\"text\":\"after\"}\n\n");
+        EventRead kept = default;
+        static EventRead<string> Never(Delta d) => throw new InvalidOperationException("a word or failure is never mapped");
+
+        await using var stream = (await Vendor().WordsAsync(e =>
+        {
+            switch (e.Name)
+            {
+                case "ping":
+                    // Kept as any value is: a copy taken from one event still says the same of another.
+                    kept = e.Skip();
+                    return ((EventRead<Delta>)kept).Bind(Never);
+                case "again":
+                    var copy = kept;
+                    return ((EventRead<Delta>)copy).Map(d => d.Text);
+                case "named":
+                    return EventRead<string>.Item(e.Name);
+                case "done":
+                    // A last word the item itself says, passed through what's bound after it.
+                    return e.Read<Delta>().Bind(d => d.Text.Length == 0 ? e.End() : EventRead<string>.Item(d.Text)).Bind(t => EventRead<string>.Item(t + "!"));
+                default:
+                    return e.Read<Delta>().Map(d => d.Text);
+            }
+        }, Ct)).Value;
+
+        Assert.Equal(["a", "named", "b"], await All(stream, Ct));
+        Assert.Null(Assert.Single(traced.Spans, s => s.DisplayName == "vendor words").GetTagItem("levee.error.code"));
+        Assert.True(body.Disposed);
+    }
+
+    public static TheoryData<string, string> Failures => new()
+    {
+        { "copied", LeveeErrors.ProviderUnavailable },
+        { "like-a-skip", "provider.event_skipped" },
+        { "said", "chat.refused" },
+        { "mapped", "chat.refused" },
+        { "default", LeveeErrors.Internal },
+        { "default-word", LeveeErrors.Internal },
+        { "default-mapped", LeveeErrors.Internal },
+    };
+
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public async Task No_error_is_a_word_and_a_read_that_says_nothing_fails_as_the_bug_it_is(string name, string code)
+    {
+        using var traced = Traced.Start();
+        _transport.Then((_, _) => Task.FromResult(EventStream($"event: {name}\ndata: {{\"text\":\"refused\"}}\n\nevent: delta\ndata: {{\"text\":\"b\"}}\n\n")));
+
+        await using var stream = (await Vendor().WordsAsync(e => e.Name switch
+        {
+            "copied" => e.BrokeOff("overloaded") with { Message = "A copy." },
+            // Equal to what a skip once was: an error is only ever a failure.
+            "like-a-skip" => Error.Conflict("provider.event_skipped", "The event was passed over."),
+            "said" => e.Read<Delta>().Bind<string>(d => Error.Validation("chat.refused", d.Text)),
+            "mapped" => ((EventRead<Delta>)Error.Validation("chat.refused", "Refused.")).Map<string>(_ => throw new InvalidOperationException("a failure is never mapped")),
+            "default" => default(EventRead<string>),
+            "default-word" => default(EventRead),
+            "default-mapped" => default(EventRead<Delta>).Map(d => d.Text),
+            _ => e.Read<Delta>().Map(d => d.Text),
+        }, Ct)).Value;
+        var refused = await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
+
+        Assert.Equal(code, refused.Error.Code);
+        Assert.Equal(code, Assert.Single(traced.Spans, s => s.DisplayName == "vendor words").GetTagItem("levee.error.code"));
     }
 
     [Fact]
