@@ -905,7 +905,13 @@ public sealed class ProviderTests
 
                 [ProviderAction("parts", Acts.Reads)]
                 public Task<Result<ProviderStream<string>>> PartsAsync(CancellationToken ct) =>
-                    other.StreamAsync(ProviderRequest.Post("parts"), reply => reply.Events(e => e.Name == "ping" ? e.Skip() : e.Read<Quote>().Map(q => q.Part)), ct);
+                    other.StreamAsync(ProviderRequest.Post("parts"), reply => reply.Events(e => e.Name switch
+                    {
+                        "ping" => e.Skip(),
+                        "stop" => e.End(),
+                        "error" => e.BrokeOff("overloaded"),
+                        _ => e.Read<Quote>().Map(q => q.Part),
+                    }), ct);
             }
             """);
 
@@ -916,7 +922,7 @@ public sealed class ProviderTests
 
     [Theory]
     [InlineData("reply.Events(e => e.Name == \"error\" ? Error.Unavailable(\"acme.overloaded\", \"Overloaded.\") : e.Read<Quote>())", "Other.TokensAsync")]
-    [InlineData("reply.Events<Quote>(Read)", "Other.Read")]
+    [InlineData("reply.Events(Read)", "Other.Read")]
     [InlineData("reply.Events(e => e.Name == \"error\" ? e.BrokeOff(\"overloaded\") : e.Read<Quote>())", null)]
     public async Task An_events_read_that_answers_transient_is_refused_and_one_its_vendor_broke_off_isnt(string events, string? named)
     {
