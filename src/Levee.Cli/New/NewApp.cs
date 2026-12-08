@@ -471,7 +471,8 @@ internal static partial class NewApp
 
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to, merged entry by
-                  entry once a clone runs `{{CatalogMerge.Setup}}`; the pipeline's
+                  entry once a clone runs `{{CatalogMerge.Setup}}` (from the app's directory where it's below the repository's root:
+                  `dotnet levee docs clients.md#changes-made-in-parallel`); the pipeline's
                   tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web

@@ -4,22 +4,22 @@
 
 What agents working in parallel hit first: branches that each add an operation conflict in `catalog.json` as lines,
 though not as a catalog. `dotnet levee catalog merge` is git's merge driver for it, merging entry by entry and stopping
-only where both sides changed one entry, set up once per clone; `check` on the merged result holds what no merge of the
+where the two sides can't both be kept, set up once per clone; `check` on the merged result holds what no merge of the
 file can see.
 
 **Upgrading:**
 
 - **catalog.json merges entry by entry, once a clone opts in:** add a line per published catalog to the app's
   `.gitattributes` (`src/<App>.Host/catalog.json merge=levee-catalog`), and run
-  `git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P"` once per clone, with the tool the
+  `git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P %L"` once per clone, with the tool the
   repository pins at 0.10.1 or later. Without it, git merges the file by lines, as before.
 
 ### Levee.Cli
-- **`dotnet levee catalog merge <BASE> <OURS> <THEIRS> [PATH]`:** git's merge driver for `catalog.json`, so branches that
+- **`dotnet levee catalog merge <BASE> <OURS> <THEIRS> [PATH [MARKER-SIZE]]`:** git's merge driver for `catalog.json`, so branches that
   each add an operation between the same neighbours no longer conflict: it merges entry by entry (an operation, an
   event, a process, what's tested of each, the refusals every operation shares) and writes what `catalog --write`
-  would. An entry both sides changed differently, or a shared type one side changed that the other's new entry carries
-  as it was, is named and left unmerged as git merges its lines, with the fix: merge the code, take either side, then
+  would. An entry both sides changed differently, an operation each side renamed its own way, or a shared type one side
+  changed that the other's new entry carries as it was, is named and left unmerged as git merges its lines, with the fix: merge the code, take either side, then
   `catalog --write` ([Changes made in parallel](docs/clients.md#changes-made-in-parallel)).
 - **`dotnet levee new` writes `.gitattributes`** with the Host's `src/<App>.Host/catalog.json merge=levee-catalog`,
   added to a repository's own, and its AGENTS.md says the clone's setup line.

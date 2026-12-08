@@ -319,16 +319,16 @@ so each clone sets it up once (a worktree shares its clone's):
 
 ```sh
 echo 'src/Acme.Notes.Host/catalog.json merge=levee-catalog' >> .gitattributes    # an app from before 0.10.1; new writes it
-git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P"
+git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P %L"
 ```
 
 git runs the driver at the repository's root, so `dotnet levee` there is the tool that root's manifest pins, at 0.10.1 or
 later. An app in a directory of the repository runs its own: `cd Acme.Notes && dotnet levee catalog merge ../%O ../%A
-../%B %P`, a `../` for each directory down. A `catalog.json` that isn't one Levee writes is merged by lines, as git would
+../%B %P %L`, a `../` for each directory down. A `catalog.json` that isn't one Levee writes is merged by lines, as git would
 without the driver.
 
-An entry both sides changed differently, or a type the base described once that one side changed while an entry from
-the other still carries it as it was, leaves the file unmerged, each named: with git's markers where the lines
+An entry both sides changed differently, an operation each side renamed its own way, or a type the base described once
+that one side changed while an entry from the other still carries it as it was, leaves the file unmerged, each named: with git's markers where the lines
 conflict, without them where they don't. Merge the code, take either side
 (`git checkout --theirs -- src/Acme.Notes.Host/catalog.json`), write the merged build's catalog over it from its
 project's directory (`cd src/Acme.Notes.Host && dotnet levee catalog . --write`), review what it says it records, and

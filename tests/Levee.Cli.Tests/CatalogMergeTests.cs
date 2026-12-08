@@ -14,10 +14,18 @@ public sealed class CatalogMergeTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private static View Op(string name, string summary = "Does it.", string[]? refusals = null, string[]? errors = null, string tenant = "string") =>
-        new(name, "member", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Input, Internal: false, Streams: false, Handled: true, summary,
-            "App.In", TypeRef.Parse("int"), Replayable: true, errors ?? [], refusals ?? ["access.denied"],
-            new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.In"] = new RecordShape([new("tenant", TypeRef.Parse(tenant))]) });
+    /// <summary>An operation whose input, its own type as in any build, reaches the shared <c>App.Tenant</c>.</summary>
+    private static View Op(string name, string summary = "Does it.", string[]? refusals = null, string[]? errors = null, string tenant = "string", string? input = null)
+    {
+        input ??= "App." + string.Concat(name.Split('.').Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+        return new(name, "member", Effects.Read, Idempotency.Safe, Platform: false, OperationScope.Input, Internal: false, Streams: false, Handled: true, summary,
+            input, TypeRef.Parse("int"), Replayable: true, errors ?? [], refusals ?? ["access.denied"],
+            new Dictionary<string, TypeShape>(StringComparer.Ordinal)
+            {
+                [input] = new RecordShape([new("tenant", TypeRef.Parse("App.Tenant"))]),
+                ["App.Tenant"] = new RecordShape([new("value", TypeRef.Parse(tenant))]),
+            });
+    }
 
     private static Tested Testing(params (string Operation, string[] Codes)[] tests) =>
         new(tests.ToDictionary(t => t.Operation, t => new OperationTested(true, t.Codes), StringComparer.Ordinal), new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal));
@@ -101,6 +109,23 @@ public sealed class CatalogMergeTests : IDisposable
     }
 
     [Fact]
+    public void An_operation_each_side_renamed_its_own_way_is_named_and_nothing_is_merged()
+    {
+        var (merged, conflicts) = CatalogMerge.Merge(Of(Op("notes.list")), Of(Op("notes.all", input: "App.NotesList")), Of(Op("notes.every", input: "App.NotesList")));
+
+        Assert.Null(merged);
+        Assert.Equal(["the operation whose input is App.NotesList (named notes.all and notes.every)"], conflicts);
+    }
+
+    [Fact]
+    public void An_operation_one_side_renamed_is_renamed()
+    {
+        var merged = Merged(Of(Op("notes.list"), Op("notes.pin")), Of(Op("notes.all", input: "App.NotesList"), Op("notes.pin")), Of(Op("notes.list"), Op("notes.pin", "Pins it.")));
+
+        Assert.Equal(CatalogFile.Serialize(Of(Op("notes.all", input: "App.NotesList"), Op("notes.pin", "Pins it."))), CatalogFile.Serialize(merged));
+    }
+
+    [Fact]
     public void A_type_one_side_changed_that_the_others_new_operation_carries_as_it_was_is_named()
     {
         var @base = Of(Op("notes.list"));
@@ -108,7 +133,7 @@ public sealed class CatalogMergeTests : IDisposable
         var (merged, conflicts) = CatalogMerge.Merge(@base, Of(Op("notes.list", tenant: "Guid")), Of(Op("notes.create"), Op("notes.list")));
 
         Assert.Null(merged);
-        Assert.Equal(["the type App.In (one side changed it, and an entry from the other carries it as it was)"], conflicts);
+        Assert.Equal(["the type App.Tenant (one side changed it, and an entry from the other carries it as it was)"], conflicts);
     }
 
     [Fact]
@@ -128,7 +153,7 @@ public sealed class CatalogMergeTests : IDisposable
     public void What_a_side_tests_of_an_operation_whose_input_the_other_replaced_counts_for_nothing()
     {
         var @base = Of(Op("notes.create"));
-        var replaced = Of(Op("notes.create") with { Type = "App.In2", Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.In2"] = new RecordShape([]) } });
+        var replaced = Of(Op("notes.create", input: "App.CreateNote2"));
 
         var merged = Merged(@base, replaced, @base with { Tested = Testing(("notes.create", [])) });
 
@@ -139,11 +164,23 @@ public sealed class CatalogMergeTests : IDisposable
     public void What_both_sides_test_alike_counts_where_either_tested_the_operation_the_merge_keeps()
     {
         var @base = Of(Op("notes.create"));
-        var replaced = Of(Op("notes.create") with { Type = "App.In2", Types = new Dictionary<string, TypeShape>(StringComparer.Ordinal) { ["App.In2"] = new RecordShape([]) } });
+        var replaced = Of(Op("notes.create", input: "App.CreateNote2"));
         var sent = Testing(("notes.create", []));
 
         Assert.Single(Merged(@base, @base with { Tested = sent }, replaced with { Tested = sent }).Tested!.Operations);
         Assert.Single(Merged(@base, replaced with { Tested = sent }, @base with { Tested = sent }).Tested!.Operations);
+    }
+
+    [Fact]
+    public void A_send_one_side_asserts_of_its_new_input_holds_though_the_other_asserted_a_code_of_the_old_one()
+    {
+        var @base = Of(Op("notes.send", errors: ["notes.closed"])) with { Tested = Testing(("notes.send", [])) };
+        var replaced = Of(Op("notes.send", errors: ["notes.closed"], input: "App.SendNote2")) with { Tested = Testing(("notes.send", [])) };
+
+        var merged = Merged(@base, replaced, @base with { Tested = Testing(("notes.send", ["notes.closed"])) });
+
+        var still = Assert.Single(merged.Tested!.Operations).Value;
+        Assert.Equal((true, 0), (still.Sent, still.Codes.Count));
     }
 
     [Fact]
@@ -209,16 +246,17 @@ public sealed class CatalogMergeTests : IDisposable
         var ours = Write("ours", Of(Op("notes.list", "Lists them.")));
         var theirs = Write("theirs", Of(Op("notes.list", "Lists the notes.")));
 
-        var (code, output, _) = await Run("catalog", "merge", @base, ours, theirs, "src/App.Host/catalog.json");
+        var (code, said, output) = await Run("catalog", "merge", @base, ours, theirs, "src/App.Host/catalog.json", "10");
 
-        Assert.NotEqual(0, code);
+        Assert.Equal("", said);
         Assert.Contains("src/App.Host/catalog.json: both sides changed notes.list, so it's left unmerged, as git merges its lines.", output, StringComparison.Ordinal);
         Assert.Contains("Fix: merge the code, then take either side (git checkout --theirs -- src/App.Host/catalog.json, at the repository's root), write the merged "
             + "build's catalog over it from its project's directory (cd src/App.Host && dotnet levee catalog . --write)", output, StringComparison.Ordinal);
         Assert.Equal(1, code);
         var left = await File.ReadAllTextAsync(ours, TestContext.Current.CancellationToken);
-        Assert.Contains("<<<<<<< src/App.Host/catalog.json (ours)", left, StringComparison.Ordinal);
-        Assert.Contains(">>>>>>> src/App.Host/catalog.json (theirs)", left, StringComparison.Ordinal);
+        // At the width the path's conflict-marker-size gives (%L), which rerere reads them by.
+        Assert.Contains("<<<<<<<<<< src/App.Host/catalog.json (ours)", left, StringComparison.Ordinal);
+        Assert.Contains(">>>>>>>>>> src/App.Host/catalog.json (theirs)", left, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -252,6 +290,25 @@ public sealed class CatalogMergeTests : IDisposable
     }
 
     [Fact]
+    public async Task As_gits_driver_a_catalog_no_reader_of_it_expects_is_merged_as_git_merges_lines()
+    {
+        // An event's type with no kind: a reader of the file throws something other than its own refusal.
+        var broken = CatalogFile.Serialize(Of(Op("notes.list"))).Replace("\"kind\": \"record\"", "\"shape\": \"record\"", StringComparison.Ordinal);
+        var @base = Path.Combine(_dir, "base");
+        var ours = Path.Combine(_dir, "ours");
+        var theirs = Path.Combine(_dir, "theirs");
+        File.WriteAllText(@base, broken);
+        File.WriteAllText(ours, broken.Replace("Does it.", "Lists them.", StringComparison.Ordinal));
+        File.WriteAllText(theirs, broken.Replace("access.denied", "access.refused", StringComparison.Ordinal));
+
+        var (code, _, _) = await Run("catalog", "merge", @base, ours, theirs, "src/App.Host/catalog.json");
+
+        Assert.Equal(0, code);
+        Assert.Equal(broken.Replace("Does it.", "Lists them.", StringComparison.Ordinal).Replace("access.denied", "access.refused", StringComparison.Ordinal),
+            await File.ReadAllTextAsync(ours, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Under_git_two_branches_adding_neighbouring_operations_merge_clean_as_the_bytes_the_build_writes()
     {
         var (repo, catalog) = await RepositoryAsync(Of(Op("notes.archive"), Op("notes.list")));
@@ -278,6 +335,8 @@ public sealed class CatalogMergeTests : IDisposable
         Assert.NotEqual(0, merged.Code);
         Assert.Contains("both sides changed notes.list", merged.Said, StringComparison.Ordinal);
         Assert.Equal(3, (await GitOutput(repo, "ls-files", "-u", "--", catalog)).Split('\n').Length);
+        // Its lines merged clean, so no markers: unmerged because only the build can say which access and summary it has.
+        Assert.DoesNotContain("<<<<<<<", await File.ReadAllTextAsync(Path.Combine(repo, catalog), TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     private async Task<(string Repo, string Catalog)> RepositoryAsync(Catalog first)
@@ -288,7 +347,7 @@ public sealed class CatalogMergeTests : IDisposable
         await Git(repo, "config", "user.email", "test@example.com");
         await Git(repo, "config", "user.name", "Test");
         await Git(repo, "config", "core.autocrlf", "true");
-        await Git(repo, "config", $"merge.{CatalogMerge.Driver}.driver", $"dotnet exec '{cli}' catalog merge %O %A %B %P");
+        await Git(repo, "config", $"merge.{CatalogMerge.Driver}.driver", $"dotnet exec '{cli}' catalog merge %O %A %B %P %L");
         await File.WriteAllTextAsync(Path.Combine(repo, ".gitattributes"), $"src/App.Host/catalog.json merge={CatalogMerge.Driver}\n", TestContext.Current.CancellationToken);
         const string catalog = "src/App.Host/catalog.json";
         Directory.CreateDirectory(Path.Combine(repo, "src", "App.Host"));

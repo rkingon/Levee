@@ -46,7 +46,7 @@ public sealed partial class CliTests
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var said in new[] { "run `dotnet levee brief`", "`dotnet levee docs <page>#<heading>`", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
-            "tests/Acme.Billing.Tests/PipelineFixture.cs", "`git config merge.levee-catalog.driver \"dotnet levee catalog merge %O %A %B %P\"`" })
+            "tests/Acme.Billing.Tests/PipelineFixture.cs", "`git config merge.levee-catalog.driver \"dotnet levee catalog merge %O %A %B %P %L\"`" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }

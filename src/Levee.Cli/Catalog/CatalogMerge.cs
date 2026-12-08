@@ -16,17 +16,22 @@ internal static class CatalogMerge
     public const string Driver = "levee-catalog";
 
     /// <summary>What a clone runs once: git takes no merge driver from the repository, since one runs code.</summary>
-    public const string Setup = $"git config merge.{Driver}.driver \"dotnet levee catalog merge %O %A %B %P\"";
+    public const string Setup = $"git config merge.{Driver}.driver \"dotnet levee catalog merge %O %A %B %P %L\"";
 
-    /// <summary>git's <c>%O %A %B %P</c>: the merge is written over ours, and only exit 0 is one git takes.</summary>
-    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
+    /// <summary>
+    /// git's <c>%O %A %B %P %L</c>: the merge is written over ours, and only exit 0 is one git takes. What it says goes to
+    /// standard error, where git shows it and nothing reading git's output (<c>merge-tree</c>'s tree) takes it for its own.
+    /// </summary>
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter error, CancellationToken ct)
     {
-        if (args.Count is < 4 or > 5)
+        if (args.Count is < 4 or > 6)
         {
             throw new CliException($"catalog merge takes the base, ours, theirs and the path, as git hands a merge driver them. Fix: {Setup}");
         }
         var (@base, ours, theirs) = (Full(args.Positional(1, "the base")), Full(args.Positional(2, "ours")), Full(args.Positional(3, "theirs")));
         var path = args.Count > 4 ? args.Positional(4, "the path") : CatalogFile.Name;
+        // Git's rerere finds a conflict by its markers, at the width the path's conflict-marker-size says.
+        var markers = args.Count > 5 ? args.Positional(5, "the marker size") : null;
         Catalog[] read;
         try
         {
@@ -39,10 +44,11 @@ internal static class CatalogMerge
                 CatalogFile.Parse(await File.ReadAllTextAsync(theirs, ct), path),
             ];
         }
-        catch (CliException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
-            // Not a catalog this tool writes (another catalog.json, another Levee's format): merged as git would without the driver.
-            return await LinesAsync(@base, ours, theirs, path, output, ct);
+            // Not a catalog this tool writes (another catalog.json, another Levee's format, one edited into something no
+            // reader of it expects): merged as git would without the driver.
+            return await LinesAsync(@base, ours, theirs, path, markers, error, ct);
         }
         var (merged, conflicts) = Merge(read[0], read[1], read[2]);
         if (merged is not null)
@@ -51,11 +57,11 @@ internal static class CatalogMerge
             return 0;
         }
         var project = Path.GetDirectoryName(path) is { Length: > 0 } directory ? directory : ".";
-        await output.WriteLineAsync($"{path}: both sides changed {string.Join(", ", conflicts)}, so it's left unmerged, as git merges its lines.");
-        await output.WriteLineAsync($"Fix: merge the code, then take either side (git checkout --theirs -- {Shell.Quote(path)}, at the repository's root), write the merged "
+        await error.WriteLineAsync($"{path}: both sides changed {string.Join(", ", conflicts)}, so it's left unmerged, as git merges its lines.");
+        await error.WriteLineAsync($"Fix: merge the code, then take either side (git checkout --theirs -- {Shell.Quote(path)}, at the repository's root), write the merged "
             + $"build's catalog over it from its project's directory (cd {Shell.Quote(project)} && dotnet levee catalog . --write), review what it says it records, and git add it.");
         // A line merge that happens to be clean is still two changes to one entry, which only the build can settle.
-        return await LinesAsync(@base, ours, theirs, path, output, ct) == Failed ? Failed : 1;
+        return await LinesAsync(@base, ours, theirs, path, markers, error, ct) == Failed ? Failed : 1;
 
         string Full(string file) => Path.GetFullPath(file, workingDirectory);
     }
@@ -72,6 +78,11 @@ internal static class CatalogMerge
         List<View> operations = [.. Entries(Apart(@base), Apart(ours), Apart(theirs), o => o.Name, n => n, conflicts).Select(o => o with { Refusals = refusals })];
         var events = Entries(@base.Events, ours.Events, theirs.Events, e => e.Name, n => $"the event {n}", conflicts);
         var processes = Entries(@base.Processes, ours.Processes, theirs.Processes, p => p.Name, n => $"the process {n}", conflicts);
+        // A type is one operation's input and one event's record in any build, so two names for one is each side renaming it.
+        conflicts.AddRange(operations.GroupBy(o => o.Type, StringComparer.Ordinal).Where(g => g.Count() > 1)
+            .Select(g => $"the operation whose input is {g.Key} (named {string.Join(" and ", g.Select(o => o.Name))})"));
+        conflicts.AddRange(events.GroupBy(e => e.Type, StringComparer.Ordinal).Where(g => g.Count() > 1)
+            .Select(g => $"the event whose record is {g.Key} (named {string.Join(" and ", g.Select(e => $"'{e.Name}'"))})"));
         var merged = new Catalog(operations, events) { Processes = processes };
         merged = merged with { Tested = Tested(@base, ours, theirs, merged, conflicts) };
         conflicts.AddRange(Described(@base, ours, theirs, merged));
@@ -129,24 +140,28 @@ internal static class CatalogMerge
         {
             return null;
         }
-        var tests = Keyed(Tests(@base), Tests(ours), Tests(theirs), n => $"what's tested of {n}", conflicts);
-        var vendors = Keyed(Vendors(@base), Vendors(ours), Vendors(theirs), n => $"the statuses tested of {n}", conflicts);
         var declared = merged.Operations.ToDictionary(o => o.Name, StringComparer.Ordinal);
-        var counted = new SortedDictionary<string, OperationTested>(StringComparer.Ordinal);
-        foreach (var (name, test) in tests)
-        {
-            // An assertion was made against its side's operation, and counts only where that's still the one of its name.
-            if (declared.TryGetValue(name, out var op) && new[] { ours, theirs }.Any(side => CatalogFile.Text(Tests(side).GetValueOrDefault(name)) == CatalogFile.Text(test)
-                    && side.Operations.FirstOrDefault(o => o.Name == name)?.Type == op.Type)
-                && test with { Codes = [.. test.Codes.Where(c => op.Errors.Contains(c, StringComparer.Ordinal))] } is { } still
-                && (still.Sent || still.Codes.Count > 0))
-            {
-                counted[name] = still;
-            }
-        }
-        return new(counted, vendors);
+        var tests = Keyed(Counted(@base), Counted(ours), Counted(theirs), n => $"what's tested of {n}", conflicts);
+        var vendors = Keyed(Vendors(@base), Vendors(ours), Vendors(theirs), n => $"the statuses tested of {n}", conflicts);
+        return new(tests, vendors);
 
-        static IReadOnlyDictionary<string, OperationTested> Tests(Catalog c) => c.Tested?.Operations ?? new Dictionary<string, OperationTested>();
+        // What a side asserts that still holds of the merged catalog, as the build counts it: of an operation of its name at
+        // the input type it was made against, and of a code the operation declares. The rest was asserted of something gone.
+        Dictionary<string, OperationTested> Counted(Catalog side)
+        {
+            var counted = new Dictionary<string, OperationTested>(StringComparer.Ordinal);
+            foreach (var (name, test) in side.Tested?.Operations ?? new Dictionary<string, OperationTested>())
+            {
+                if (declared.TryGetValue(name, out var op) && side.Operations.FirstOrDefault(o => o.Name == name)?.Type == op.Type
+                    && test with { Codes = [.. test.Codes.Where(c => op.Errors.Contains(c, StringComparer.Ordinal))] } is { } still
+                    && (still.Sent || still.Codes.Count > 0))
+                {
+                    counted[name] = still;
+                }
+            }
+            return counted;
+        }
+
         static IReadOnlyDictionary<string, IReadOnlyList<int>> Vendors(Catalog c) => c.Tested?.Vendors ?? new Dictionary<string, IReadOnlyList<int>>();
     }
 
@@ -216,10 +231,11 @@ internal static class CatalogMerge
     private const int Failed = 129;
 
     /// <summary>What git would have done without the driver: its line merge into <paramref name="ours"/>, markers and all.</summary>
-    private static async Task<int> LinesAsync(string @base, string ours, string theirs, string path, TextWriter output, CancellationToken ct)
+    private static async Task<int> LinesAsync(string @base, string ours, string theirs, string path, string? markers, TextWriter error, CancellationToken ct)
     {
         var start = new ProcessStartInfo("git");
-        foreach (var arg in new[] { "merge-file", "-L", $"{path} (ours)", "-L", $"{path} (base)", "-L", $"{path} (theirs)", ours, @base, theirs })
+        string[] sized = markers is null ? [] : ["--marker-size", markers];
+        foreach (var arg in (string[])["merge-file", .. sized, "-L", $"{path} (ours)", "-L", $"{path} (base)", "-L", $"{path} (theirs)", ours, @base, theirs])
         {
             start.ArgumentList.Add(arg);
         }
@@ -231,11 +247,11 @@ internal static class CatalogMerge
             {
                 return ran.Code;
             }
-            await output.WriteLineAsync($"git merge-file failed ({ran.Code}): {ran.Said.Trim()}");
+            await error.WriteLineAsync($"git merge-file failed ({ran.Code}): {ran.Said.Trim()}");
         }
         catch (CliException e)
         {
-            await output.WriteLineAsync(e.Message);
+            await error.WriteLineAsync(e.Message);
         }
         return Failed;
     }

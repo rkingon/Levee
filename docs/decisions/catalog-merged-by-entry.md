@@ -7,9 +7,9 @@ from: a consumer
 # catalog.json conflicts whenever changes made in parallel each add an operation
 
 `dotnet levee catalog merge` is git's merge driver for `catalog.json`: it merges entry by entry (an operation, an event,
-a process, what's tested of each), stops only on an entry both sides changed differently, and writes what
-`catalog --write` would. `new` writes the Host's `src/<App>.Host/catalog.json merge=levee-catalog` in `.gitattributes`; a clone sets the driver up
-once, `git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P"`.
+a process, what's tested of each), stops where the two sides can't both be kept, and writes what `catalog --write`
+would. `new` writes the Host's `src/<App>.Host/catalog.json merge=levee-catalog` in `.gitattributes`; a clone sets the
+driver up once, `git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P %L"`.
 
 **Why:** the file is sorted and written one way, but it's one file every contract change touches, so two branches whose
 new entries land between the same neighbours conflict as lines, and agents working in parallel on one area land there
