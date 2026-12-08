@@ -455,7 +455,8 @@ the refresh token back. A vendor that issues no refresh token is sent its token 
 
 The token endpoint is `<provider>_authorization_code`, its pipeline Levee's alone: no handler or configuration of the
 app's reaches it, its transport reuses no connection and answers no challenge, so a form is written once and what's read
-is the wire's own answer. A test fakes it with `AddLeveeVendorWire("<provider>_authorization_code")`.
+is the wire's own answer. Its client is read from the settings once for each exchange, and held to the origin the Host
+started with: settings that move it are refused before anything is spent. A test fakes it with `AddLeveeVendorWire("<provider>_authorization_code")`.
 
 A connection's grant is its operation's scope's, from a row that operation loaded, never one it made; a platform operation
 or one at a parent's level holds none. A grant replaced (`Grant = OAuthGrant.New()`) or its row removed is disconnected in

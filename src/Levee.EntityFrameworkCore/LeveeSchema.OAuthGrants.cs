@@ -182,11 +182,13 @@ public static partial class LeveeSchema
                   where r.scope = v_scope and r.provider = p_provider and r.connection = p_connection;
                 return query select 'claimed'::text, v_claim, g.refresh_token, g.generation, g.issuance, null::bytea, null::interval;
               end $$;
-            -- A refresh's end under its claim, its lease judged once the row is held: acknowledged, and not applied again, once it
-            -- was ended under that claim.
+            -- A refresh's end under its claim, claimed under consent p_generation, its lease judged once the row is held: kept, and
+            -- not applied again, once it was ended under that claim; changed where the consent has since, so the caller sends
+            -- nothing it issued under the new one; lapsed otherwise.
+            drop function if exists {{schema}}.levee_oauth_refresh_end(text, text, text, uuid, text, bytea, interval, bytea);
             create or replace function {{schema}}.levee_oauth_refresh_end(p_scope text, p_provider text, p_connection text, p_claim uuid,
-              p_outcome text, p_access bytea, p_left interval, p_refresh bytea)
-              returns boolean language plpgsql security definer set search_path = {{schema}}, pg_temp
+              p_generation bigint, p_outcome text, p_access bytea, p_left interval, p_refresh bytea)
+              returns text language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_scope text := {{schema}}.levee_oauth_grant_scope(p_scope);
               declare g {{schema}}.{{OAuthGrantTable}};
@@ -197,13 +199,16 @@ public static partial class LeveeSchema
                 select * into g from {{schema}}.{{OAuthGrantTable}} r
                   where r.scope = v_scope and r.provider = p_provider and r.connection = p_connection for update;
                 if not found then
-                  return false;
+                  return 'changed';
                 end if;
                 if g.ended_claim = p_claim then
-                  return true;
+                  return 'kept';
+                end if;
+                if g.generation <> p_generation then
+                  return 'changed';
                 end if;
                 if g.claim is distinct from p_claim or g.state <> 'refreshing' or g.claimed_until <= clock_timestamp() then
-                  return false;
+                  return 'lapsed';
                 end if;
                 update {{schema}}.{{OAuthGrantTable}} r set
                     state = case p_outcome when 'spent' then 'spent' else 'connected' end,
@@ -215,7 +220,7 @@ public static partial class LeveeSchema
                     refresh_token = case p_outcome when 'refreshed' then coalesce(p_refresh, r.refresh_token) when 'spent' then null else r.refresh_token end,
                     claim = null, claimed_until = null, ended_claim = p_claim, updated_at = clock_timestamp()
                   where r.scope = v_scope and r.provider = p_provider and r.connection = p_connection;
-                return true;
+                return 'kept';
               end $$;
             -- The grant forgotten at a generation of its own, in the caller's transaction: a consent under way, and any claim, fenced.
             create or replace function {{schema}}.levee_oauth_disconnect(p_scope text, p_provider text, p_connection text)
@@ -246,7 +251,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_oauth_consent_begin(text, text, text, bytea)",
         $"{schema}.levee_oauth_consent_end(text, text, text, bigint, bytea, interval, bytea)",
         $"{schema}.levee_oauth_refresh_begin(text, text, text, bigint, bigint, interval, boolean)",
-        $"{schema}.levee_oauth_refresh_end(text, text, text, uuid, text, bytea, interval, bytea)",
+        $"{schema}.levee_oauth_refresh_end(text, text, text, uuid, bigint, text, bytea, interval, bytea)",
         $"{schema}.levee_oauth_disconnect(text, text, text)",
     ];
 }

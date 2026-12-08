@@ -291,6 +291,110 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.DoesNotContain(_tokens.Sent, s => s.Body.Contains("grant_type=refresh_token", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_refresh_answered_after_the_consent_changed_sends_nothing_of_it()
+    {
+        // The member reconnects to another account while the refresh after a 401 is answered: what it had is the former account's.
+        _tokens.Issues("a-1", "r-1").Next(async _ =>
+        {
+            await ConsentAsync("code-2");
+            return ScriptedWire.Answer(HttpStatusCode.OK, """{"access_token":"former-account","token_type":"bearer","expires_in":3600,"refresh_token":"r-2"}""");
+        }).Issues("b-1", "rb-1");
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        await ConsentAsync();
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, files.Error?.Code);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_token_another_call_is_refreshing_after_its_401_is_never_sent_again()
+    {
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _tokens.Issues("a-1", "r-1").Next(async _ =>
+        {
+            refreshing.SetResult();
+            await answer.Task;
+            return ScriptedWire.Answer(HttpStatusCode.OK, """{"access_token":"a-2","token_type":"bearer","expires_in":3600,"refresh_token":"r-2"}""");
+        });
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        _api.Json(HttpStatusCode.OK, Files(1));
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+
+        var refused = FilesAsync();
+        await refreshing.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var during = FilesAsync();
+        answer.SetResult();
+        await refused.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // The second waits out the refresh on the provider's clock.
+        for (var i = 0; i < 200 && !during.IsCompleted; i++)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(10, Ct);
+        }
+
+        Assert.True((await refused).IsSuccess);
+        Assert.True((await during.WaitAsync(TimeSpan.FromSeconds(10), Ct)).IsSuccess);
+        Assert.Equal(["Bearer a-1", "Bearer a-2", "Bearer a-2"], _api.Sent.Select(s => s.Authorization).Order());
+    }
+
+    [Theory]
+    [InlineData(48L * 60 * 60)]
+    [InlineData(long.MaxValue)]
+    public async Task A_token_the_vendor_gave_longer_than_a_day_is_sent_past_a_day(long expiresIn)
+    {
+        _tokens.Answers(HttpStatusCode.OK, $$"""{"access_token":"a-1","token_type":"bearer","expires_in":{{expiresIn}}}""");
+        _api.Json(HttpStatusCode.OK, Files(2));
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromHours(25));
+
+        var files = await FilesAsync();
+
+        Assert.Equal(2, files.Value?.Count);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_token_endpoint_its_settings_moved_to_another_origin_spends_no_code_and_no_refresh_token()
+    {
+        using var tokens = new TokenWire();
+        tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2");
+        using var api = new ScriptedWire();
+        api.Json(HttpStatusCode.OK, Files(8));
+        var settings = new DriveSettings(new Uri("https://auth.drive.test/oauth/token"), "app", "s3cret", new Uri("https://app.test/drive/callback"));
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<TimeProvider>(_time);
+        services.AddTransient(_ => settings);
+        services.AddSingleton<IOAuthGrantLedger>(_ledger);
+        services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
+        services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
+        services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("drive_authorization_code"), tokens);
+        services.AddLeveeProvider<DriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .ConfigurePrimaryHttpMessageHandler(() => api)
+            .AddLeveeAuthorizationCode<DriveSettings>(s => new AuthorizationCodeClient(s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl));
+        await using var built = services.BuildServiceProvider();
+        Task<Result<Unit>> Consent(string code) => InAsync((grant, _) => built.GetRequiredService<AuthorizationCode<DriveApi>>().ConsentAsync(grant, code, Ct));
+        Task<Result<DriveFiles>> ListAsync() => InAsync((grant, _) => built.GetRequiredService<DriveApi>().FilesAsync(grant, Ct), Effects.Read);
+        Assert.True((await Consent("code-1")).IsSuccess);
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        settings = settings with { TokenUrl = new Uri("https://auth.elsewhere.test/oauth/token"), ClientSecret = "other" };
+        var consent = await Assert.ThrowsAsync<InvalidOperationException>(() => Consent("code-2"));
+        var refresh = await Assert.ThrowsAsync<InvalidOperationException>(ListAsync);
+        settings = settings with { TokenUrl = new Uri("https://auth.drive.test/oauth/token"), ClientSecret = "s3cret" };
+        var files = await ListAsync();
+
+        Assert.Contains("its settings now put it at https://auth.elsewhere.test", consent.Message, StringComparison.Ordinal);
+        Assert.Equal(consent.Message, refresh.Message);
+        Assert.Equal(8, files.Value?.Count);
+        Assert.Equal(["/oauth/token", "/oauth/token"], tokens.Sent.Select(s => s.Path));
+        Assert.Equal("grant_type=refresh_token&refresh_token=r-1", tokens.Sent.Last().Body);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError, "{}")]
     [InlineData(HttpStatusCode.OK, """{"not":"a token"}""")]

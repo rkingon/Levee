@@ -20,12 +20,14 @@ bump: minor
   refused token is refreshed by one node at a time, its claim committed before the form leaves and ended on no caller's
   time; a 401's retry is under the consent the call read, or not sent. A refresh that may have reached the vendor with no
   usable answer is spent, never sent again. The token endpoint's pipeline is Levee's alone, its transport reusing no
-  connection and answering no challenge.
+  connection and answering no challenge, and held to the origin the Host started with: settings that move it are refused
+  before a code or refresh token is spent.
 - **Levee's start checks run where a provider keeps grants** whether or not `AddLeveePostgres` registers its runner.
 
 ## Levee.EntityFrameworkCore
 - **The grant store's read says whether a refresh token is kept, and a grant with none is retired once it's refused or has
-  ended:** `levee_oauth_grant_read` and `levee_oauth_refresh_begin` change in place within 0.11.0's schema.
+  ended; a refresh's end says whether the consent changed since its claim:** `levee_oauth_grant_read`,
+  `levee_oauth_refresh_begin` and `levee_oauth_refresh_end` change in place within 0.11.0's schema.
 
 ## Levee.Testing
 - **`AddLeveeVendorWire("<provider>_authorization_code")`** fakes a token endpoint a user's consent is exchanged at.

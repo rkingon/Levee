@@ -1645,6 +1645,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … acts once, and was sent from …'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).
 ```
 
+### Origin moved
+
+```text wrap
+…'s token endpoint was at … as the Host started, and its settings now put it at …: the client's secret and every user's code and refresh token would go there. Fix: keep the token endpoint's origin as the Host started with it, and restart the Host to move it.
+```
+
 ### Path to endpoint provider
 
 ```text wrap

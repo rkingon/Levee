@@ -121,6 +121,7 @@ internal sealed class ProviderGrants
     private readonly ProviderRegistration _endpoint;
     private readonly AuthorizationCodeOptions _options;
     private readonly Func<AuthorizationCodeClient> _client;
+    private readonly Uri _origin;
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
     private readonly ILogger _log;
@@ -139,12 +140,13 @@ internal sealed class ProviderGrants
         {
             throw new ClientCredentialsRefused(AuthorizationCodeChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(made.TokenEndpoint)));
         }
+        _origin = ProviderClientCredentials.OriginOf(address);
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
             ? registered
             : throw new ClientCredentialsRefused(AuthorizationCodeChecks.ResourceUnregistered.Format(provider.Name));
         _time = services.GetRequiredService<TimeProvider>();
         _log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http");
-        _exchanges = new(() => Exchanges(made));
+        _exchanges = new(Exchanges);
     }
 
     public string Provider => _provider.Name;
@@ -162,12 +164,26 @@ internal sealed class ProviderGrants
     /// The pipeline of the token endpoint, built here rather than by the factory: Levee's retries and wire, and Levee's own
     /// transport, or the test's fake wire of the endpoint, so the answer read is the wire's and a form is written once.
     /// </summary>
-    private AuthorizationCodeEndpoint Exchanges(AuthorizationCodeClient client)
+    private AuthorizationCodeEndpoint Exchanges()
     {
         var transport = _services.GetKeyedService<HttpMessageHandler>(GrantTransport.FakeKey(_endpoint.Name)) ?? GrantTransport.Make();
         var pipeline = new ProviderRetries(ProviderPipeline.Resilience(_endpoint.Options, _time)) { InnerHandler = new ProviderWire { InnerHandler = transport } };
-        var http = new HttpClient(pipeline) { BaseAddress = ProviderClientCredentials.OriginOf(client.TokenEndpoint), Timeout = Timeout.InfiniteTimeSpan };
+        var http = new HttpClient(pipeline) { BaseAddress = _origin, Timeout = Timeout.InfiniteTimeSpan };
         return new AuthorizationCodeEndpoint(new ProviderClient<AuthorizationCodeEndpoint>(http, _endpoint, _log, _time, events: ObservedEvents.In(_services)));
+    }
+
+    /// <summary>
+    /// The app's client as its settings say now, read once for an exchange: where the form goes and who it says the client is
+    /// come from the one read, and that's the origin the token endpoint's pipeline was made for, or nothing is spent.
+    /// </summary>
+    private AuthorizationCodeClient Client()
+    {
+        var client = _client();
+        if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps || !ProviderSnapshot.OnOrigin(address, _origin))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.OriginMoved.Format(_provider.Name, ClientCredentials.Shown(_origin), ClientCredentials.Shown(client.TokenEndpoint)));
+        }
+        return client;
     }
 
     /// <summary>
@@ -226,9 +242,10 @@ internal sealed class ProviderGrants
             {
                 return Required(key, action, pinned.State == OAuthGrantState.None ? "not consented to, or disconnected" : "spent");
             }
-            if (pinned.Usable(_time, _options.ExpirySkew))
+            // A grant read mid-refresh waits for it: the refresh may be another call's after a 401 to this very token.
+            if (pinned is { State: OAuthGrantState.Connected, Access: { } access } && pinned.Usable(_time, _options.ExpirySkew))
             {
-                return new GrantToken(pinned.Access!, pinned.Generation, pinned.Issuance, Marker(key, pinned.Generation));
+                return new GrantToken(access, pinned.Generation, pinned.Issuance, Marker(key, pinned.Generation));
             }
         }
         else
@@ -238,6 +255,7 @@ internal sealed class ProviderGrants
         // Whether the call's first send was refused: kept apart from the issuance pinned, which a newer one may replace.
         var afterRefusal = refused is not null;
         var wait = TimeSpan.FromMilliseconds(50);
+        AuthorizationCodeClient? client = null;
         while (true)
         {
             if (Left() <= TimeSpan.Zero)
@@ -245,6 +263,8 @@ internal sealed class ProviderGrants
                 return Unavailable(key, action, "another node's refresh of it didn't end within the call");
             }
             ct.ThrowIfCancellationRequested();
+            // Read before anything is claimed: a client refused here spends nothing.
+            client ??= Client();
             OAuthRefresh found;
             // Never the caller's token: a begin may claim, and a claim cancelled at its commit would be one no one ends.
             using (var store = new CancellationTokenSource(Min(Left(), OAuthGrants.StoreTimeout)))
@@ -259,34 +279,34 @@ internal sealed class ProviderGrants
                     return Unavailable(key, action, "its store didn't answer a refresh's claim in time");
                 }
             }
-            switch (found.Found)
+            switch (found)
             {
-                case OAuthRefreshFound.Claimed when found.Claim is { } claim:
-                    return await RefreshAsync(grant, key, claim, call, action);
-                case OAuthRefreshFound.Claimed:
-                    Tell(grant, call, action, found.Opened);
-                    return Unopened(found.Opened, key, action)!;
-                case OAuthRefreshFound.Newer when found.Newer is { } newer:
+                case OAuthRefresh.Claimed { Claim: var claim }:
+                    return await RefreshAsync(grant, key, claim, client, call, action, afterRefusal);
+                case OAuthRefresh.Unopened { Opened: var opened }:
+                    Tell(grant, call, action, opened);
+                    return Unopened(opened, key, action) ?? Unavailable(key, action, "its refresh token didn't open");
+                case OAuthRefresh.Newer { Read: var newer }:
                     Tell(grant, call, action, newer.Opened);
                     if (Unopened(newer.Opened, key, action) is { } closed)
                     {
                         return closed;
                     }
-                    if (newer.Usable(_time, newer.Refreshable ? _options.ExpirySkew : TimeSpan.Zero))
+                    if (newer is { Access: { } access } && newer.Usable(_time, newer.Refreshable ? _options.ExpirySkew : TimeSpan.Zero))
                     {
-                        return new GrantToken(newer.Access!, newer.Generation, newer.Issuance, Marker(key, newer.Generation));
+                        return new GrantToken(access, newer.Generation, newer.Issuance, Marker(key, newer.Generation));
                     }
                     pinned = newer;
                     refused = null;
                     continue;
-                case OAuthRefreshFound.InFlight when Left() > TimeSpan.Zero:
+                case OAuthRefresh.InFlight when Left() > TimeSpan.Zero:
                     await Task.Delay(Min(wait, Left()), _time, ct);
                     wait = Min(wait * 2, TimeSpan.FromSeconds(1));
                     continue;
-                case OAuthRefreshFound.InFlight:
+                case OAuthRefresh.InFlight:
                     continue;
-                case OAuthRefreshFound.Changed:
-                    return afterRefusal ? Result<GrantToken?>.Success(null) : Superseded(key, action);
+                case OAuthRefresh.Changed:
+                    return Changed(key, action, afterRefusal);
                 default:
                     return afterRefusal ? Result<GrantToken?>.Success(null) : Required(key, action, "spent, or disconnected");
             }
@@ -296,11 +316,12 @@ internal sealed class ProviderGrants
     /// <summary>
     /// A claimed refresh, exchanged and ended on no caller's time: a caller that stops waiting never leaves its refresh token
     /// spent. Put back unsent only where nothing of it was written to a connection, or the wire's own answer refused the
-    /// client, which is judged before the grant; anything else handed over is spent, never sent again.
+    /// client, which is judged before the grant; anything else handed over is spent, never sent again. What it had is sent
+    /// only while the consent it was claimed under stands.
     /// </summary>
-    private async Task<Result<GrantToken?>> RefreshAsync(OAuthGrant grant, OAuthGrantKey key, OAuthRefreshClaim claim, OperationContext call, string action)
+    private async Task<Result<GrantToken?>> RefreshAsync(OAuthGrant grant, OAuthGrantKey key, OAuthRefreshClaim claim, AuthorizationCodeClient client, OperationContext call,
+        string action, bool afterRefusal)
     {
-        var client = _client();
         var seen = new WireSeen();
         var form = new RefreshTokenForm("refresh_token", claim.Refresh.Value,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.ClientId : null,
@@ -318,7 +339,10 @@ internal sealed class ProviderGrants
         if (answer.IsSuccess)
         {
             var issued = Issued(answer.Value);
-            await Grants.EndRefreshAsync(claim, OAuthRefreshOutcome.Refreshed, issued, call);
+            if (await Grants.EndRefreshAsync(claim, OAuthRefreshOutcome.Refreshed, issued, call) == OAuthRefreshEnd.Changed)
+            {
+                return Changed(key, action, afterRefusal);
+            }
             // Measured from its answer: one ended while its write was kept is none to send.
             if (issued.Lifetime is { } lifetime && lifetime - _time.GetElapsedTime(issued.AnsweredAt) <= TimeSpan.Zero)
             {
@@ -351,6 +375,7 @@ internal sealed class ProviderGrants
             throw new InvalidOperationException(AuthorizationCodeChecks.ConsentOutsideExternal.Format(_provider.Name, $"from {call.Descriptor.Name}'s discard"));
         }
         var key = Key(grant, action, call);
+        var client = Client();
         ct.ThrowIfCancellationRequested();
         // Before the code is recorded spent: a job past its deadline sends nothing, and spends nothing either.
         if (call.Deadline is { } due && _time.GetUtcNow() > due)
@@ -372,7 +397,6 @@ internal sealed class ProviderGrants
         {
             return Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its code was delivered before, and exchanged then.");
         }
-        var client = _client();
         var form = new AuthorizationCodeForm("authorization_code", code, client.RedirectUri.AbsoluteUri, verifier,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.ClientId : null,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.Secret : null);
@@ -426,11 +450,16 @@ internal sealed class ProviderGrants
 
     private static string FormEncoded(string text) => Uri.EscapeDataString(text).Replace("%20", "+", StringComparison.Ordinal);
 
-    private OAuthIssued Issued(GrantAnswer answer) => new(new OAuthToken(answer.AccessToken),
-        answer.ExpiresIn is { } seconds ? TimeSpan.FromSeconds(Math.Min(seconds, MaxLifetime)) : null,
+    private OAuthIssued Issued(GrantAnswer answer) => new(new OAuthToken(answer.AccessToken), Lifetime(answer.ExpiresIn),
         answer.RefreshToken is { Length: > 0 } refresh ? new OAuthToken(refresh) : null, _time.GetTimestamp());
 
-    private const double MaxLifetime = 24 * 60 * 60;
+    /// <summary>
+    /// The vendor's <c>expires_in</c> as it said it. One past a century is read as none stated (sent until refused): no token is
+    /// renewed on that scale, and a clock adding a longer one overflows.
+    /// </summary>
+    private static TimeSpan? Lifetime(long? expiresIn) => expiresIn is { } seconds && seconds <= Unbounded ? TimeSpan.FromSeconds(seconds) : null;
+
+    private const long Unbounded = 100L * 366 * 24 * 60 * 60;
 
     /// <summary>What a once marker of a send under this consent is keyed by: a reconnect to another account is another marker's.</summary>
     private static string Marker(OAuthGrantKey key, long generation) => $"{key.Connection}@{generation}";
@@ -461,6 +490,10 @@ internal sealed class ProviderGrants
 
     private Error Required(OAuthGrantKey key, string action, string why) =>
         Error.Forbidden(LeveeErrors.ProviderConsentRequired, $"{_provider.Name} {action} wasn't sent: {key.Row.Connection}'s consent is {why}. The user consents again.");
+
+    /// <summary>The consent changed during the call: after a 401 its answer stands, before one nothing was sent.</summary>
+    private Result<GrantToken?> Changed(OAuthGrantKey key, string action, bool afterRefusal) =>
+        afterRefusal ? Result<GrantToken?>.Success(null) : Superseded(key, action);
 
     private Error Superseded(OAuthGrantKey key, string action) =>
         Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
@@ -594,6 +627,10 @@ internal static class AuthorizationCodeChecks
     public static readonly StartupCheck GrantsBeside = new(Area,
         "{0} is registered with both its users' grants (AddLeveeAuthorizationCode) and client credentials, so a send couldn't be told which "
         + "token it carries. Fix: one per provider; a second typed client, a provider of its own, for the vendor's calls made as the app.");
+
+    public static readonly RunTimeCheck OriginMoved = new(Area,
+        "{0}'s token endpoint was at {1} as the Host started, and its settings now put it at {2}: the client's secret and every user's code and refresh "
+        + "token would go there. Fix: keep the token endpoint's origin as the Host started with it, and restart the Host to move it.");
 
     public static readonly RunTimeCheck TransportUnheld = new(Area,
         "{0}'s exchanges went through {1}, which isn't Levee's own transport for a token endpoint: one that reuses a connection, or answers a "
