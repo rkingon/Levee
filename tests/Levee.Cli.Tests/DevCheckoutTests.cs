@@ -270,7 +270,9 @@ public sealed class DevCheckoutTests : IDisposable
         var tests = Project("Server.Tests", "Test");
         async Task<string?> Carried()
         {
-            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", tests, "-nologo", .. Child.NoNodeReuse, "-getItem:RuntimeHostConfigurationOption"]), Child.Evaluate, Ct);
+            // The target the build runs before the runtimeconfig's inputs are hashed, so its items are what the run gets.
+            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", tests, "-nologo", .. Child.NoNodeReuse, "-t:_LeveeDevPostgresImage", "-getItem:RuntimeHostConfigurationOption"]),
+                Child.Evaluate, Ct);
             Assert.True(ran.Code == 0, ran.Said);
             using var evaluated = System.Text.Json.JsonDocument.Parse(ran.Output);
             return evaluated.RootElement.GetProperty("Items").GetProperty("RuntimeHostConfigurationOption").EnumerateArray()
@@ -281,6 +283,10 @@ public sealed class DevCheckoutTests : IDisposable
         Assert.Equal(DevDatabase.DefaultImage, DevPostgresImage.Of(null));
 
         File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), """
+            <Project><PropertyGroup><LeveeDevPostgresImage>postgres:16-alpine</LeveeDevPostgresImage></PropertyGroup></Project>
+            """);
+        // Imported after Levee.targets, as a package's are: the value evaluation ends with is the one carried.
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"), """
             <Project><PropertyGroup><LeveeDevPostgresImage> pgvector/pgvector:pg17 </LeveeDevPostgresImage></PropertyGroup></Project>
             """);
 

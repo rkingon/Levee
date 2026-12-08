@@ -38,10 +38,7 @@ internal sealed class PostgresServer : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Refuses a server older than Levee's schema runs on, before that schema fails on a function it lacks: the image may be
-    /// the app's, named for development.
-    /// </summary>
+    /// <summary>Refuses a server older than Levee's schema runs on, before that schema fails on a function it lacks.</summary>
     private async Task HoldsLeveeAsync(string image, CancellationToken ct)
     {
         await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(Owner) { Pooling = false, Enlist = false }.ConnectionString);
@@ -51,10 +48,7 @@ internal sealed class PostgresServer : IAsyncDisposable
         await rows.ReadAsync(ct).ConfigureAwait(false);
         if (rows.GetInt32(0) < MinimumVersion)
         {
-            var named = AppContext.GetData(DevPostgresImage.Switch) is string configured && DevPostgresImage.Of(configured) == image
-                ? $"<{DevPostgresImage.Property}> in the app's Directory.Build.props, which dotnet levee dev runs too"
-                : "the fixture's LeveePostgresOptions.Image";
-            throw new InvalidOperationException(TestingChecks.PostgresTooOld.Format(image, rows.GetString(1), named));
+            throw new InvalidOperationException(TestingChecks.PostgresTooOld.Format(image, rows.GetString(1)));
         }
     }
 

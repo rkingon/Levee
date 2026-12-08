@@ -126,10 +126,21 @@ public sealed class TestingTests
     [Fact]
     public async Task An_image_older_than_Levees_schema_is_refused_before_its_setup()
     {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions { Image = "postgres:15-alpine" }, Ct));
+        var migrated = false;
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = "postgres:15-alpine",
+            Migrate = (_, _) =>
+            {
+                migrated = true;
+                return Task.CompletedTask;
+            },
+        }, Ct));
 
-        Assert.Matches(@"^postgres:15-alpine runs Postgres 15\.\d+, and Levee's schema needs 16 or later\. Fix: name an image on Postgres 16 or later as the fixture's "
-            + @"LeveePostgresOptions\.Image, such as postgres:17-alpine or, with pgvector, pgvector/pgvector:pg17\.$", refused.Message);
+        Assert.False(migrated);
+        Assert.Matches(@"^postgres:15-alpine runs Postgres 15\.\d+, and Levee's schema needs 16 or later\. Fix: name an image on Postgres 16 or later "
+            + @"\(postgres:17-alpine; with pgvector, pgvector/pgvector:pg17\) where the fixture's comes from: its LeveePostgresOptions\.Image where it sets one, "
+            + @"else the app's <LeveeDevPostgresImage>, which dotnet levee dev runs too\.$", refused.Message);
     }
 
     [Fact]

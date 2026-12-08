@@ -50,12 +50,16 @@
   </Target>
 
   <!--
-    The image dotnet levee dev runs (LeveeDevPostgresImage, named once in Directory.Build.props), carried into the test run's
-    runtimeconfig, where LeveePostgres reads it: the app's tests run on the Postgres its development does.
+    The image dotnet levee dev runs (LeveeDevPostgresImage), carried into the test run's runtimeconfig, where LeveePostgres
+    reads it: the app's tests run on the Postgres its development does. In a target, so the value is the one evaluation ends
+    with (Directory.Build.targets is imported after this), and before the runtimeconfig's inputs are hashed, so a change rewrites it.
   -->
-  <ItemGroup Condition="'$(LeveeRole)' == 'Test' and '$(LeveeDevPostgresImage.Trim())' != ''">
-    <RuntimeHostConfigurationOption Include="Levee.DevPostgresImage" Value="$(LeveeDevPostgresImage.Trim())" />
-  </ItemGroup>
+  <Target Name="_LeveeDevPostgresImage" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache"
+          Condition="'$(LeveeRole)' == 'Test' and '$(LeveeDevPostgresImage.Trim())' != ''">
+    <ItemGroup>
+      <RuntimeHostConfigurationOption Include="Levee.DevPostgresImage" Value="$(LeveeDevPostgresImage.Trim())" />
+    </ItemGroup>
+  </Target>
 
   <!-- dotnet levee check reads what each compilation suppressed from its error log: one per project and target framework. -->
   <PropertyGroup Condition="'$(LeveeCheckLogs)' != ''">
