@@ -1,4 +1,9 @@
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Sample.Adapters;
 
@@ -16,6 +21,7 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
     [Theory]
     [InlineData("0.9.0")]
     [InlineData("0.9.1")]
+    [InlineData("0.10.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
@@ -33,6 +39,57 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
         Assert.Equal("", string.Join("\n", made.Except(brought)));
         Assert.Equal("", string.Join("\n", brought.Except(made)));
     }
+
+    /// <summary>
+    /// 0.11.0 changed how a drain reads (in passes, past a transaction still running) on columns and a trigger its upgrade
+    /// adds: an installation 0.10.0 made, its drain started then and its drain's role granted only then, drains by passes
+    /// once the owner upgrades.
+    /// </summary>
+    [Fact]
+    public async Task A_drain_started_on_0_10_0_reads_past_a_running_transaction_once_upgraded_as_the_role_0_10_0_granted()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.10.0");
+        var owner = await InstalledAsync("drained",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct) + "\n" + await File.ReadAllTextAsync(Path.Combine(upgrades, "drain.sql"), Ct));
+        var database = new NpgsqlConnectionStringBuilder(owner).Database;
+        var (sink, name) = (new RecordingDrain(), "upgraded");
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(postgres.App) { Database = database }.ConnectionString));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null).AddLeveeJobs()
+            .AddLeveeEvents(name, EventsFrom.Now, _ => sink, o => o.ConnectionString = new NpgsqlConnectionStringBuilder(postgres.Drain) { Database = database }.ConnectionString);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+        var drains = host.Services.GetRequiredService<DrainEventsWorker>();
+        await drains.RunAsync(name, Ct);
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var slow = await connection.BeginTransactionAsync(Ct);
+        await using (var write = new NpgsqlCommand(Written("slow"), connection, slow))
+        {
+            await write.ExecuteNonQueryAsync(Ct);
+        }
+        await OwnerAsync(owner, $"begin; {Written("fast")} commit;");
+        await drains.RunAsync(name, Ct);
+
+        Assert.Equal(["fast"], sink.Events.Select(e => e.Scope));
+
+        await slow.CommitAsync(Ct);
+        await drains.RunAsync(name, Ct);
+        await drains.RunAsync(name, Ct);
+
+        Assert.Equal(["fast", "slow"], sink.Events.Select(e => e.Scope));
+    }
+
+    private static string Written(string scope) =>
+        $"select set_config('levee.scope', '{scope}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{scope}', 'ada@{scope}', 'probe.fast', '{{}}'::jsonb);";
 
     private async Task<string> InstalledAsync(string kind, string schema, string grants)
     {

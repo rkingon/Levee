@@ -323,3 +323,4 @@ static Levee.Web.LeveeSignIn.SignInAsGuest(string? returnUrl = null) -> Microsof
 static Levee.Web.LeveeSignIn.LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?
 const Levee.Web.LeveeSignIn.GuestLinkPath = "/_levee/guest/link" -> string!
 const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!
+const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!
